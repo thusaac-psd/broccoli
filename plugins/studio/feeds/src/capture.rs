@@ -209,6 +209,11 @@ pub struct CaptureOptions {
     /// Whether `ffmpeg` has the filters the activity meter runs; without
     /// them the screen goes without the meter.
     pub meter: bool,
+    /// Whether ffmpeg runs at the lowest CPU and I/O priority, so the
+    /// contestant's work comes first. The agent always does; a test on a
+    /// machine its other tests keep busy does not, so the feeds it checks
+    /// are not starved.
+    pub lowest_priority: bool,
     pub devices: Box<dyn Devices>,
 }
 
@@ -627,13 +632,15 @@ impl Feed {
     }
 }
 
-/// Starts ffmpeg for `want`, publishing with `token`, at low priority.
+/// Starts ffmpeg for `want`, publishing with `token`, at the lowest
+/// priority with `lowest_priority`.
 fn spawn(
     ffmpeg: &Path,
     want: &Want,
     token: &str,
     error: Arc<Mutex<Option<String>>>,
     meter: Option<Arc<Mutex<Meter>>>,
+    lowest_priority: bool,
 ) -> anyhow::Result<Child> {
     let url = publish_url(&want.base, &want.path, token);
     let thumb = want
@@ -659,7 +666,7 @@ fn spawn(
         })
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    low_priority(&mut command);
+    priority(&mut command, lowest_priority);
     let mut child = command
         .spawn()
         .with_context(|| format!("starting {}", ffmpeg.display()))?;
@@ -694,10 +701,13 @@ fn spawn(
     Ok(child)
 }
 
-/// The contestant's work comes first: ffmpeg runs at the lowest CPU
-/// priority and, on Linux, the idle I/O class.
+/// With `lowest`, the contestant's work comes first: ffmpeg runs at the
+/// lowest CPU priority and, on Linux, the idle I/O class.
 #[cfg(unix)]
-fn low_priority(command: &mut Command) {
+fn priority(command: &mut Command, lowest: bool) {
+    if !lowest {
+        return;
+    }
     // SAFETY: between fork and exec only async-signal-safe calls run, and
     // these two system calls are.
     unsafe {
@@ -720,14 +730,19 @@ fn low_priority(command: &mut Command) {
 }
 
 #[cfg(windows)]
-fn low_priority(command: &mut Command) {
+fn priority(command: &mut Command, lowest: bool) {
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW);
+    let class = if lowest {
+        BELOW_NORMAL_PRIORITY_CLASS
+    } else {
+        0
+    };
+    command.creation_flags(class | CREATE_NO_WINDOW);
 }
 
 #[cfg(not(any(unix, windows)))]
-fn low_priority(_command: &mut Command) {}
+fn priority(_command: &mut Command, _lowest: bool) {}
 
 /// The wait before restarting a feed that has stopped `stops` times in a row.
 fn restart_wait(stops: usize) -> Duration {
@@ -1019,7 +1034,14 @@ pub async fn run(
                 continue;
             };
             let meter = feed.metering().then(|| feed.meter.clone());
-            match spawn(&options.ffmpeg, want, token, feed.error.clone(), meter) {
+            match spawn(
+                &options.ffmpeg,
+                want,
+                token,
+                feed.error.clone(),
+                meter,
+                options.lowest_priority,
+            ) {
                 Ok(child) => {
                     info!(
                         feed = feed.kind.name(),
@@ -1390,8 +1412,15 @@ mod tests {
         };
         let error = Arc::new(Mutex::new(None));
         let meter = Arc::new(Mutex::new(Meter::default()));
-        let mut child = spawn(&ffmpeg, &want, "token", error.clone(), Some(meter.clone()))
-            .expect("ffmpeg starts");
+        let mut child = spawn(
+            &ffmpeg,
+            &want,
+            "token",
+            error.clone(),
+            Some(meter.clone()),
+            false,
+        )
+        .expect("ffmpeg starts");
 
         // Two frames a second: six lines in well under the time a buffered
         // pipe would hold them, and ffmpeg still running when they arrive.
@@ -1434,5 +1463,23 @@ mod tests {
             "frame times go forward: {read:?}"
         );
         eprintln!("six meter lines after {waited:?}: {read:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ffmpeg_runs_at_the_lowest_priority_only_when_asked() {
+        // SAFETY: getpriority only reads this process's niceness.
+        let ours = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        for (lowest, niceness) in [(true, 19), (false, ours)] {
+            let mut command = Command::new("nice");
+            command.stdout(Stdio::piped());
+            priority(&mut command, lowest);
+            let out = command.output().await.expect("nice runs");
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                niceness.to_string(),
+                "lowest: {lowest}"
+            );
+        }
     }
 }
