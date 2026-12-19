@@ -7,6 +7,7 @@ import {
   type MockRoute,
   NOW,
   type Page,
+  runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
 import {
@@ -2048,12 +2049,20 @@ test.describe('feed wall', () => {
     await list.evaluate((el) => (el.scrollTop = 0));
     // Two more boards are read and drawn; the wall stays at the top.
     const before = reads;
-    await expect
-      .poll(() => reads, { timeout: 15_000 })
-      .toBeGreaterThan(before + 1);
-    await expect(page.getByTestId('standings')).toContainText(
-      String(9_000 + reads),
+    await runClockUntil(
+      page,
+      async () => expect(reads).toBeGreaterThan(before + 1),
+      { stepMs: 2_000 },
     );
+    // The board drawn is one read after the scroll: its marked team's time
+    // is the count of the read it came from.
+    const time = page
+      .getByTestId('standings')
+      .locator(`tr[data-team="${board(false).rows[199]!.user_id}"] td`)
+      .nth(3);
+    await expect
+      .poll(async () => Number(await time.textContent()))
+      .toBeGreaterThan(9_000 + before + 1);
     expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
     await expect(tile(page, 1001)).toBeInViewport();
   });
