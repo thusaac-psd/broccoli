@@ -1313,7 +1313,9 @@ test.describe('program overlay', () => {
   async function drawnMarks(page: Page) {
     return page.locator('.bc-floor .seat').evaluateAll((seats) =>
       seats.flatMap((seat) => {
-        const marks = [...seat.querySelectorAll<HTMLElement>('.marks i')];
+        const marks = Array.from(
+          seat.querySelectorAll<HTMLElement>('.marks i'),
+        );
         const more = seat.querySelector<HTMLElement>('.marks em');
         if (marks.length === 0 && !more) return [];
         const box = (el: Element | null) => {
@@ -1383,7 +1385,7 @@ test.describe('program overlay', () => {
       let served = first;
       const asked: (string | null)[] = [];
       const template = TEMPLATES.find((t) => t.id === 'floor')!;
-      const slate = instantiate(template, words(locale));
+      const slate = instantiate(template, words(locale))!;
       const map = slate.blocks.find((b) => b.kind === 'floor')!;
       Object.assign(map.props, {
         room: 'Hall A',
@@ -1522,7 +1524,7 @@ test.describe('program overlay', () => {
       const frozen = board(true, { teams: 240 });
       const { body, list } = deliveriesOver(frozen);
       const template = TEMPLATES.find((t) => t.id === 'floor')!;
-      const slate = instantiate(template, words(locale));
+      const slate = instantiate(template, words(locale))!;
       const map = slate.blocks.find((b) => b.kind === 'floor')!;
       Object.assign(map.props, {
         deliveries: DESK_PLUGIN,
