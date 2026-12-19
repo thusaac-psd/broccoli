@@ -247,11 +247,11 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
   }, []);
 
   // The change in motion: the animation whose clock the rest keep, and
-  // the rows begun.
+  // the element each row's move began on.
   const motion = useRef<{
     change: Change;
     lead: Animation | null;
-    begun: Set<number>;
+    begun: Map<number, HTMLElement>;
     /** Every move started, so the frame loop asks them, not the page. */
     started: Animation[];
     /** Rows held for the flier, by id: how far above their place, in px. */
@@ -266,7 +266,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const m = motion.current;
     const move = m?.change.moves.get(id);
     if (!m || !move) return;
-    m.begun.add(id);
+    m.begun.set(id, el);
     const time = m.lead?.currentTime;
     const now = typeof time === 'number' ? time : 0;
     if (now >= move.delayMs + move.ms) return;
@@ -330,7 +330,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const m = {
       change,
       lead: null as Animation | null,
-      begun: new Set<number>(),
+      begun: new Map<number, HTMLElement>(),
       started: [] as Animation[],
       waiting: new Map<number, number>(),
     };
@@ -480,14 +480,15 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     };
   }, [change]);
 
-  // A row the travelling window brings into the page mid-move starts as
-  // far into its move as the change is.
+  // A row the travelling window brings into the page mid-move, the first
+  // time or again after it left, starts as far into its move as the change
+  // is.
   useLayoutEffect(() => {
     const m = motion.current;
     if (!m || m.change !== change || !moving) return;
     for (const [id, el] of els.current) {
       const move = change.moves.get(id);
-      if (!move || m.begun.has(id)) continue;
+      if (!move || m.begun.get(id) === el) continue;
       begin(id, el, move.shownFrom * ROW_PX);
     }
   });
