@@ -317,6 +317,10 @@ pub enum Scope {
     Delivered,
     /// Stored, but the solve no longer stands: to fetch back.
     Revoked,
+    /// What a broadcast's floor map shows: outside the hold window, the
+    /// solve standing, and either out with a runner or handed over in the
+    /// last [`broccoli_server_sdk::delivery_feed::HANDED_FOR_MS`].
+    Deliveries,
 }
 
 impl Scope {
@@ -331,6 +335,11 @@ impl Scope {
             Scope::Claimed => "e.user_id IS NOT NULL AND b.state = 'claimed'".into(),
             Scope::Delivered => "e.user_id IS NOT NULL AND b.state = 'delivered'".into(),
             Scope::Revoked => "e.user_id IS NULL".into(),
+            Scope::Deliveries => format!(
+                "e.user_id IS NOT NULL AND NOT e.held AND (b.state = 'claimed' \
+                 OR (b.state = 'delivered' AND b.delivered_at >= now() - interval '{} milliseconds'))",
+                broccoli_server_sdk::delivery_feed::HANDED_FOR_MS
+            ),
         }
     }
 }

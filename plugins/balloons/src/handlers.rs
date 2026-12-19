@@ -3,8 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use broccoli_server_sdk::delivery_feed::{Delivery, DeliveryFeed, DeliveryState};
 use broccoli_server_sdk::prelude::*;
 use broccoli_server_sdk::types::host_io::LiveAudience;
+use broccoli_server_sdk::types::{BroadcastScope, ResultsHold};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -782,6 +784,106 @@ pub fn handle_summary(
     })
 }
 
+/// `ms` in whole minutes, rounded up.
+fn whole_minutes(ms: i64) -> i32 {
+    i32::try_from((ms + 59_999) / 60_000).unwrap_or(i32::MAX)
+}
+
+/// The minutes of the contest's end that its board holds back now, by the
+/// contest type's rule, for a contest `duration_ms` long: `None` when what
+/// the board shows is not known, or nothing may be shown at all. While a
+/// hold is open, it reaches back to where it opened, so an end moved later
+/// never shows what it held.
+pub fn board_hold_minutes(rule: Option<ResultsHold>, duration_ms: i64) -> Option<i32> {
+    let whole = whole_minutes(duration_ms);
+    match rule? {
+        ResultsHold::Never => Some(0),
+        ResultsHold::Always => None,
+        // `Windows` hold nothing once the contest is over.
+        ResultsHold::UntilEnd => Some(whole),
+        ResultsHold::LastMinutes { revealed: true, .. } => Some(0),
+        ResultsHold::LastMinutes {
+            minutes, opened_ms, ..
+        } => {
+            let since_opened = opened_ms.map_or(0, |at| whole_minutes((duration_ms - at).max(0)));
+            Some(minutes.max(since_opened))
+        }
+    }
+}
+
+/// The feed of `rows` (read in [`board::Scope::Deliveries`]), each in its
+/// problem's color.
+pub fn deliveries_of(rows: &[BalloonRow], problems: &[board::ProblemRow]) -> DeliveryFeed {
+    let color: HashMap<i32, &str> = problems
+        .iter()
+        .filter_map(|p| p.color.as_deref().map(|c| (p.problem_id, c)))
+        .collect();
+    let mut deliveries: Vec<Delivery> = rows
+        .iter()
+        .filter(|row| row.solved_at.is_some() && !row.held)
+        .filter_map(|row| {
+            let (state, at) = match row.state.as_deref() {
+                Some("delivered") => (DeliveryState::Handed, row.delivered_at?),
+                Some(_) => (DeliveryState::Out, row.claimed_at?),
+                None => return None,
+            };
+            Some(Delivery {
+                user_id: row.user_id,
+                problem_id: row.problem_id,
+                color: color.get(&row.problem_id).map(|c| (*c).to_string()),
+                state,
+                at_ms: (at * 1000.0).round() as i64,
+            })
+        })
+        .collect();
+    deliveries.sort_by_key(|d| (d.user_id, d.problem_id));
+    DeliveryFeed { deliveries }
+}
+
+/// What runners carry and just handed over, for a broadcast's floor map
+/// (`[[server.feeds]]` of kind `deliveries`): an overlay, desk or director
+/// key, or the contest's staff. A display key is anyone in the hall, and
+/// the runners are never named. It leaves out every balloon whose solve
+/// falls in balloons' own hold or the board's, whichever is longer.
+pub fn handle_deliveries(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    let reader = matches!(
+        info.broadcast,
+        Some(BroadcastScope::Overlay | BroadcastScope::Desk | BroadcastScope::Director)
+    ) || (info.broadcast.is_none() && req.is_staff());
+    if !reader {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::DeliveriesHidden,
+            "Deliveries are read with an overlay, desk or director key, or by the contest's staff",
+        )
+        .into());
+    }
+    let contest = contest_of(host, req)?;
+    let cfg = config::load(host, &contest)?;
+    if !cfg.enabled {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoDeliveries,
+            "This contest does not use balloons",
+        )
+        .into());
+    }
+    let Some(board) = board_hold_minutes(info.results_hold, contest.time.clock.duration_ms())
+    else {
+        return ok(DeliveryFeed {
+            deliveries: Vec::new(),
+        });
+    };
+    let windows = contest.windows(cfg.hold_last_minutes.max(board));
+    let rows = board::balloons(host, contest.id, &windows, board::Scope::Deliveries)?;
+    let problems = board::problems(host, contest.id)?;
+    ok(deliveries_of(&rows, &problems))
+}
+
 /// The topic every runner's view hears (`balloons.board`).
 pub const BOARD_TOPIC: &str = "board";
 
@@ -977,6 +1079,116 @@ mod tests {
     use broccoli_server_sdk::contest::ContestTime;
     use broccoli_server_sdk::types::{ContestClock, ContestPause, ParticipantTime};
     use std::collections::HashMap;
+
+    #[test]
+    fn the_board_holds_back_what_its_rule_holds() {
+        const MIN: i64 = 60_000;
+        let last = |minutes, revealed, opened_ms| {
+            Some(ResultsHold::LastMinutes {
+                minutes,
+                revealed,
+                opened_ms,
+            })
+        };
+        // Unknown, or never public: nothing is listed.
+        assert_eq!(board_hold_minutes(None, 300 * MIN), None);
+        assert_eq!(
+            board_hold_minutes(Some(ResultsHold::Always), 300 * MIN),
+            None
+        );
+        assert_eq!(
+            board_hold_minutes(Some(ResultsHold::Never), 300 * MIN),
+            Some(0)
+        );
+        assert_eq!(
+            board_hold_minutes(Some(ResultsHold::UntilEnd), 300 * MIN),
+            Some(300)
+        );
+        assert_eq!(
+            board_hold_minutes(Some(ResultsHold::UntilEnd), 90 * MIN + 1),
+            Some(91)
+        );
+        assert_eq!(
+            board_hold_minutes(last(60, false, None), 300 * MIN),
+            Some(60)
+        );
+        assert_eq!(board_hold_minutes(last(60, true, None), 300 * MIN), Some(0));
+        // An open hold whose end moved later still reaches back to where it
+        // opened.
+        assert_eq!(
+            board_hold_minutes(last(60, false, Some(240 * MIN)), 330 * MIN),
+            Some(90)
+        );
+    }
+
+    #[test]
+    fn the_feed_lists_balloons_out_and_handed_in_their_problems_colors() {
+        let out = BalloonRow {
+            state: Some("claimed".into()),
+            runner_id: Some(9),
+            runner_name: Some("Runner".into()),
+            claimed_at: Some(1_000.5),
+            ..row(2, 7)
+        };
+        let handed = BalloonRow {
+            state: Some("delivered".into()),
+            claimed_at: Some(900.0),
+            delivered_at: Some(1_100.0),
+            ..row(1, 8)
+        };
+        let held = BalloonRow {
+            held: true,
+            state: Some("claimed".into()),
+            claimed_at: Some(1_000.0),
+            ..row(3, 7)
+        };
+        let revoked = BalloonRow {
+            solved_at: None,
+            state: Some("claimed".into()),
+            claimed_at: Some(1_000.0),
+            ..row(4, 7)
+        };
+        let waiting = row(5, 7);
+        let problems = vec![
+            board::ProblemRow {
+                problem_id: 7,
+                label: "A".into(),
+                title: "a".into(),
+                color: Some("#ff0000".into()),
+                color_name: None,
+            },
+            board::ProblemRow {
+                problem_id: 8,
+                label: "B".into(),
+                title: "b".into(),
+                color: None,
+                color_name: None,
+            },
+        ];
+        let feed = deliveries_of(&[out, handed, held, revoked, waiting], &problems);
+        assert_eq!(
+            feed.deliveries,
+            vec![
+                Delivery {
+                    user_id: 1,
+                    problem_id: 8,
+                    color: None,
+                    state: DeliveryState::Handed,
+                    at_ms: 1_100_000,
+                },
+                Delivery {
+                    user_id: 2,
+                    problem_id: 7,
+                    color: Some("#ff0000".into()),
+                    state: DeliveryState::Out,
+                    at_ms: 1_000_500,
+                },
+            ]
+        );
+        // No runner is named.
+        let json = serde_json::to_string(&feed).unwrap();
+        assert!(!json.contains("Runner") && !json.contains("runner"));
+    }
 
     fn row(user_id: i32, problem_id: i32) -> BalloonRow {
         BalloonRow {

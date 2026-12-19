@@ -144,3 +144,6 @@
 'config.balloons.balloons.hold_last_minutes.title' = 'Hold balloons in the last'
 'config.balloons.balloons.hold_last_minutes.description' = 'Balloons for later solves wait until the contest ends. Match the scoreboard freeze. Unset, it holds the last 60 minutes, as the ICPC freeze does, and none on a contest shorter than two hours.'
 'config.balloons.balloons.hold_last_minutes.unit' = 'minutes'
+'balloons.apiError.DELIVERIES_HIDDEN' = 'Deliveries are read with a broadcast key or by the contest staff.'
+'balloons.apiError.NO_DELIVERIES' = 'This contest does not use balloons.'
+'balloons.feed.deliveries' = 'Balloons'

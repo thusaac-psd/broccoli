@@ -49,4 +49,5 @@ mod entry {
     http_entry!(api_undeliver => handlers::handle_undeliver);
     http_entry!(api_retrieved => handlers::handle_retrieved);
     http_entry!(api_set_colors => handlers::handle_set_colors);
+    http_entry!(api_deliveries => handlers::handle_deliveries);
 }

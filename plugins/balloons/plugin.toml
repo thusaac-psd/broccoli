@@ -83,6 +83,23 @@ path = "/api/plugins/balloons/contests/{contest_id}/colors"
 handler = "api_set_colors"
 permission = "contest:manage"
 
+# What runners carry and just handed over, for a broadcast's floor map: an
+# overlay, desk or director key, or the contest's staff (the handler checks).
+# Declared `spectator` so a broadcast key reaches it, and `results_held` so
+# it leaves out the solves the board still holds back.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/balloons/contests/{contest_id}/deliveries"
+handler = "api_deliveries"
+access = "spectator"
+contest = "{contest_id}"
+results_held = true
+
+[[server.feeds]]
+kind = "deliveries"
+route = "/api/plugins/balloons/contests/{contest_id}/deliveries"
+label = "balloons.feed.deliveries"
+
 # -- Configuration --
 [config.balloons]
 title = "Balloons"

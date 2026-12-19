@@ -7,18 +7,18 @@ use serde_json::{Value, json};
 
 use crate::common::E2eTestApp;
 
-const BALLOONS: &str = "/api/v1/p/balloons/api/plugins/balloons/contests";
+pub(crate) const BALLOONS: &str = "/api/v1/p/balloons/api/plugins/balloons/contests";
 
-struct Contest {
-    admin: String,
-    id: i32,
-    problems: [i32; 2],
+pub(crate) struct Contest {
+    pub(crate) admin: String,
+    pub(crate) id: i32,
+    pub(crate) problems: [i32; 2],
 }
 
 /// A contest with problems A and B and balloons turned on, holding solves
 /// in the last `hold` minutes of a contest that ends `ends_in` minutes from
 /// now.
-async fn contest(app: &E2eTestApp, tag: &str, ends_in: i64, hold: i32) -> Contest {
+pub(crate) async fn contest(app: &E2eTestApp, tag: &str, ends_in: i64, hold: i32) -> Contest {
     let admin = app
         .create_user_with_role(&format!("{tag}_admin"), "password", "admin")
         .await;
@@ -63,7 +63,7 @@ async fn contest(app: &E2eTestApp, tag: &str, ends_in: i64, hold: i32) -> Contes
 }
 
 /// An enrolled contestant seated at `seat`, and their user id.
-async fn team(app: &E2eTestApp, c: &Contest, name: &str, seat: &str) -> (String, i32) {
+pub(crate) async fn team(app: &E2eTestApp, c: &Contest, name: &str, seat: &str) -> (String, i32) {
     let token = app.create_authenticated_user(name, "password").await;
     app.register_for_contest(c.id, &token).await;
     let id = app.get_with_token("/api/v1/auth/me", &token).await.id();
@@ -80,7 +80,7 @@ async fn team(app: &E2eTestApp, c: &Contest, name: &str, seat: &str) -> (String,
 
 /// A submission by `token` that the judges accepted. It is judged first and
 /// its verdict then set by hand, so judging never writes over it.
-async fn solve(app: &E2eTestApp, c: &Contest, token: &str, problem: i32) -> i32 {
+pub(crate) async fn solve(app: &E2eTestApp, c: &Contest, token: &str, problem: i32) -> i32 {
     let id = app
         .create_contest_submission(c.id, problem, token, "cpp", "int main() {}")
         .await;
@@ -107,7 +107,13 @@ async fn board(app: &E2eTestApp, c: &Contest, token: &str) -> Value {
     res.body
 }
 
-async fn act(app: &E2eTestApp, c: &Contest, token: &str, mv: &str, body: Value) -> Vec<Value> {
+pub(crate) async fn act(
+    app: &E2eTestApp,
+    c: &Contest,
+    token: &str,
+    mv: &str,
+    body: Value,
+) -> Vec<Value> {
     let res = app
         .post_with_token(&format!("{BALLOONS}/{}/{mv}", c.id), &body, token)
         .await;
@@ -115,7 +121,7 @@ async fn act(app: &E2eTestApp, c: &Contest, token: &str, mv: &str, body: Value) 
     res.body["items"].as_array().expect("items").clone()
 }
 
-fn item(user: i32, problem: i32) -> Value {
+pub(crate) fn item(user: i32, problem: i32) -> Value {
     json!({ "items": [{ "user_id": user, "problem_id": problem }] })
 }
 
@@ -555,7 +561,7 @@ async fn a_late_starter_solves_on_their_own_clock() {
     );
 }
 
-async fn set_config(app: &E2eTestApp, c: &Contest, enabled: bool, hold: i32) {
+pub(crate) async fn set_config(app: &E2eTestApp, c: &Contest, enabled: bool, hold: i32) {
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{}/config/balloons/balloons", c.id),
