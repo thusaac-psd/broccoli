@@ -43,12 +43,23 @@ impl Window {
     /// holding solves from the last `hold_minutes` minutes of the contest's
     /// length on their clock: extra time is held too.
     pub fn of(time: &ContestTime, own: &ParticipantTime, hold_minutes: i32) -> Self {
+        Self::holding(time, own, hold_minutes, false)
+    }
+
+    /// [`Window::of`], with the hold standing past the contest's close when
+    /// `past_close`: as a board that keeps its freeze until a reveal.
+    fn holding(
+        time: &ContestTime,
+        own: &ParticipantTime,
+        hold_minutes: i32,
+        past_close: bool,
+    ) -> Self {
         let theirs = time.for_participant(own);
         Window {
             from_ms: theirs.clock.start_ms,
             until_ms: theirs.clock.end_at_ms(time.now_ms),
             hold_from_ms: hold_opens_ms(&theirs, time.clock.duration_ms(), hold_minutes)
-                .filter(|_| time.now_ms < time.closes_at_ms()),
+                .filter(|_| past_close || time.now_ms < time.closes_at_ms()),
         }
     }
 }
@@ -71,14 +82,30 @@ impl Windows {
         own_times: &HashMap<i32, ParticipantTime>,
         hold_minutes: i32,
     ) -> Self {
+        Self::holding(time, own_times, hold_minutes, false)
+    }
+
+    /// [`Windows::of`], with the hold standing past the contest's close when
+    /// `past_close`.
+    pub fn holding(
+        time: &ContestTime,
+        own_times: &HashMap<i32, ParticipantTime>,
+        hold_minutes: i32,
+        past_close: bool,
+    ) -> Self {
         let mut by_user: Vec<(i32, Window)> = own_times
             .iter()
-            .map(|(user_id, own)| (*user_id, Window::of(time, own, hold_minutes)))
+            .map(|(user_id, own)| {
+                (
+                    *user_id,
+                    Window::holding(time, own, hold_minutes, past_close),
+                )
+            })
             .collect();
         by_user.sort_by_key(|(user_id, _)| *user_id);
         Windows {
             settled_ms: time.settled_elapsed_ms(),
-            default: Window::of(time, &ParticipantTime::default(), hold_minutes),
+            default: Window::holding(time, &ParticipantTime::default(), hold_minutes, past_close),
             by_user,
         }
     }
@@ -203,6 +230,12 @@ impl ContestRow {
     pub fn windows(&self, hold_minutes: i32) -> Windows {
         Windows::of(&self.time, &self.own_times, hold_minutes)
     }
+
+    /// The contest's [`Windows`] holding the last `hold_minutes` minutes,
+    /// past its close too when `past_close`.
+    pub fn windows_holding(&self, hold_minutes: i32, past_close: bool) -> Windows {
+        Windows::holding(&self.time, &self.own_times, hold_minutes, past_close)
+    }
 }
 
 /// The contest `contest_id`, its clock and its contestants' own times, in two
@@ -317,6 +350,9 @@ pub enum Scope {
     Delivered,
     /// Stored, but the solve no longer stands: to fetch back.
     Revoked,
+    /// What a broadcast's floor map shows: outside the hold window, the
+    /// solve standing, and either out with a runner or handed over.
+    Deliveries,
 }
 
 impl Scope {
@@ -331,6 +367,9 @@ impl Scope {
             Scope::Claimed => "e.user_id IS NOT NULL AND b.state = 'claimed'".into(),
             Scope::Delivered => "e.user_id IS NOT NULL AND b.state = 'delivered'".into(),
             Scope::Revoked => "e.user_id IS NULL".into(),
+            Scope::Deliveries => "e.user_id IS NOT NULL AND NOT e.held \
+                                  AND b.state IN ('claimed', 'delivered')"
+                .into(),
         }
     }
 }
@@ -369,6 +408,57 @@ pub fn balloons(
          WHERE {condition}"
     );
     host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// A balloon a broadcast's floor map shows: out with a runner or at the
+/// seat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct DeliveryRow {
+    pub user_id: i32,
+    pub problem_id: i32,
+    /// At the seat; otherwise out with a runner.
+    pub delivered: bool,
+}
+
+/// The balloons of the contest in [`Scope::Deliveries`], with only what the
+/// feed sends, gathered into one row: a floor map reads every one, every few
+/// seconds, and one row of pairs crosses into the plugin far faster than a
+/// row a balloon.
+pub fn deliveries(
+    host: &Host,
+    contest_id: i32,
+    window: &Windows,
+) -> Result<Vec<DeliveryRow>, SdkError> {
+    #[derive(Deserialize)]
+    struct Gathered {
+        rows: Vec<(i32, i32, bool)>,
+    }
+    let mut p = Params::new();
+    p.bind(contest_id);
+    p.bind(window.json());
+    let solves = solves();
+    let condition = Scope::Deliveries.condition("");
+    let sql = format!(
+        "WITH {solves} \
+         SELECT COALESCE(json_agg(json_build_array(e.user_id, e.problem_id, \
+                  b.state = 'delivered')), '[]'::json) AS rows \
+         FROM eligible e \
+         JOIN balloon b ON b.contest_id = $1 \
+           AND b.user_id = e.user_id AND b.problem_id = e.problem_id \
+         WHERE {condition}"
+    );
+    let args = p.into_args();
+    let gathered: Option<Gathered> = host.db.query_one_with_args(&sql, &args)?;
+    Ok(gathered
+        .map(|g| g.rows)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(user_id, problem_id, delivered)| DeliveryRow {
+            user_id,
+            problem_id,
+            delivered,
+        })
+        .collect())
 }
 
 /// How many balloons of one kind, in the chosen room or not, for one problem
