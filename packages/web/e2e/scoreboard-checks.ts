@@ -75,6 +75,8 @@ export function scoreboardChecks({
       change: { topic: `${plugin}.board`, contest: 1 },
       pollsWithinMs: 40_000,
       random: 0,
+      // SHARED_BOARD_TURNOVER_MS: it waits out the server's shared copy.
+      delayMs: 2_500,
     },
   ]);
   test('the scoreboard exports as CSV the table it publishes', async ({
