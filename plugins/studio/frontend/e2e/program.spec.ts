@@ -1497,20 +1497,45 @@ test.describe('program overlay', () => {
         path: info.outputPath(`floor-deliveries-${locale}.png`),
       });
       // A balloon goes out: one dot travels from the desk to its ring, once.
+      // Each flight is recorded as it comes and goes, since the clock may
+      // run past its whole life before the check looks.
+      await floorMap.evaluate((map) => {
+        const seen: string[] = [];
+        (window as unknown as { flights: string[] }).flights = seen;
+        new MutationObserver((changes) => {
+          for (const change of changes) {
+            for (const node of Array.from(change.addedNodes)) {
+              const key = (node as HTMLElement).dataset?.flight;
+              if (key) seen.push(key);
+            }
+            for (const node of Array.from(change.removedNodes)) {
+              const key = (node as HTMLElement).dataset?.flight;
+              if (key) seen.push(`gone ${key}`);
+            }
+          }
+        }).observe(map, { childList: true, subtree: true });
+      });
+      const flights = () =>
+        page.evaluate(
+          () => (window as unknown as { flights: string[] }).flights,
+        );
       served = second;
       const key = `${sent.user_id}:${sent.problem_id}`;
       await page.clock.runFor(5_000);
-      const flight = floorMap.locator(`.flight[data-flight="${key}"]`);
-      await expect(flight).toHaveCount(1);
-      await expect(floorMap.locator('.flight')).toHaveCount(1);
+      await expect.poll(flights).toContain(key);
       const ring = floorMap.locator(`.marks i[data-run="${key}"]`);
       await expect(ring).toHaveAttribute('data-state', 'out');
+      // It lands after its run and leaves the ring.
       await page.clock.runFor(1_500);
+      await expect.poll(flights).toEqual([key, `gone ${key}`]);
       await expect(floorMap.locator('.flight')).toHaveCount(0);
       await expect(ring).toBeVisible();
       // The next read changes nothing: no flight again.
       await page.clock.runFor(5_000);
-      await expect(floorMap.locator('.flight')).toHaveCount(0);
+      await expect
+        .poll(() => asked.filter((v) => v === 'v2').length)
+        .toBeGreaterThanOrEqual(1);
+      expect(await flights()).toEqual([key, `gone ${key}`]);
     });
   }
 
