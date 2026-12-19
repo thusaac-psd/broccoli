@@ -88,6 +88,8 @@ the screen is kept: no picture, no keystroke, no history.
 - [ ] Make a key for OBS and import the scene collection. See
       [Make a key for OBS](./setup.md#make-a-key-for-obs).
 - [ ] Look at the **Check card** scene on each OBS machine.
+- [ ] On each OBS machine, **Settings → Video → Common FPS Values** is **60**.
+      See [Make a key for OBS](./setup.md#make-a-key-for-obs).
 - [ ] Make the MC tablet's key and scan it on the tablet. See
       [Make a key for the MC tablet](./setup.md#make-a-key-for-the-mc-tablet).
 - [ ] Write desk notes for each problem.

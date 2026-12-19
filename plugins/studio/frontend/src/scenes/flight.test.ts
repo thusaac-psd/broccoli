@@ -5,6 +5,7 @@ import {
   FLIGHT_MAX_MS,
   FLIGHT_MIN_MS,
   flightMs,
+  FRAME_RATE,
   MAX_FRAME_PX,
   plan,
   ROW_PX,
@@ -28,12 +29,12 @@ test('a move takes longer the further it goes, within its bounds', () => {
 test('no frame of a move, however far, carries the board further than the eye follows', () => {
   for (const places of [1, 2, 5, 12, 30, 31, 60, 148, 199, 500]) {
     const ms = flightMs(places);
-    const frames = Math.ceil((ms * 60) / 1000);
+    const frames = Math.ceil((ms * FRAME_RATE) / 1000);
     let worst = 0;
     for (let f = 1; f <= frames; f += 1) {
       const step =
-        (wayAt(Math.min(1, (f * 1000) / 60 / ms)) -
-          wayAt(((f - 1) * 1000) / 60 / ms)) *
+        (wayAt(Math.min(1, (f * 1000) / FRAME_RATE / ms)) -
+          wayAt(((f - 1) * 1000) / FRAME_RATE / ms)) *
         places *
         ROW_PX;
       worst = Math.max(worst, step);
