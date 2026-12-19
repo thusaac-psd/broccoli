@@ -15,6 +15,7 @@ pub mod evaluate_batch;
 pub mod failed_sign_ins;
 pub mod import_job;
 pub mod ip_quota;
+pub mod judge_scope;
 pub mod judging;
 pub mod judging_holds;
 pub mod judging_sessions;

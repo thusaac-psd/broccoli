@@ -2,6 +2,7 @@ import type { ApiClient } from '@broccoli/web-sdk/api';
 import type {
   AnswerClarificationsBody,
   Clarification,
+  ClarificationJudges,
   ClarificationReply,
   ClarificationTemplate,
   CreateClarificationBody,
@@ -186,4 +187,33 @@ export async function deleteClarificationTemplate(
     { params: { path: { id: contestId, template_id: templateId } } },
   );
   if (error) throw error;
+}
+
+export async function fetchClarificationJudges(
+  apiClient: ApiClient,
+  contestId: number,
+): Promise<ClarificationJudges> {
+  const { data, error } = await apiClient.GET(
+    '/contests/{id}/clarifications/judges',
+    { params: { path: { id: contestId } } },
+  );
+  if (error) throw error;
+  return data;
+}
+
+export async function setProblemJudges(
+  apiClient: ApiClient,
+  contestId: number,
+  problemId: number,
+  userIds: number[],
+): Promise<ClarificationJudges> {
+  const { data, error } = await apiClient.PUT(
+    '/contests/{id}/clarifications/judges/{problem_id}',
+    {
+      params: { path: { id: contestId, problem_id: problemId } },
+      body: { user_ids: userIds },
+    },
+  );
+  if (error) throw error;
+  return data;
 }

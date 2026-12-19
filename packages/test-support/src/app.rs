@@ -356,6 +356,14 @@ pub mod routes {
         format!("/api/v1/contests/{contest_id}/clarifications/answer")
     }
 
+    pub fn contest_clarification_judges(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/judges")
+    }
+
+    pub fn contest_problem_judges(contest_id: i32, problem_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/judges/{problem_id}")
+    }
+
     pub fn contest_clarification_templates(contest_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/clarifications/templates")
     }

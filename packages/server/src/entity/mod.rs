@@ -19,6 +19,7 @@ pub mod contest_disqualification;
 pub mod contest_participant_pause;
 pub mod contest_pause;
 pub mod contest_problem;
+pub mod contest_problem_judge;
 pub mod contest_time_adjustment;
 pub mod contest_user;
 pub mod dead_letter_message;
