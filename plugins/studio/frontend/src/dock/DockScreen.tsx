@@ -23,6 +23,7 @@ import type { Issue } from '../issue-reports.ts';
 import { CANVAS } from '../setup/obs.ts';
 import type { Scene } from '../shot.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
+import { fpsShown, frameRateSummary, FULL_FPS } from './frame-rate.ts';
 import type { ObsLink } from './obs-socket.ts';
 import {
   COLLECTION_NAMES,
@@ -166,6 +167,14 @@ export function DockScreen() {
       summary: `OBS canvas ${canvas.width}x${canvas.height}, not ${CANVAS.width}x${CANVAS.height}`,
     });
   }
+  // The overlay's motion is planned for 60 frames a second: under it a
+  // climbing board looks to stand still.
+  const slow = obs.link === 'connected' ? obs.slow : [];
+  const rateSummary = frameRateSummary(canvas?.fps ?? null, slow);
+  const slowCanvas = canvas !== null && canvas.fps < FULL_FPS;
+  if (rateSummary) {
+    standing.push({ condition: 'frame-rate', summary: rateSummary });
+  }
   if (stream && stream.dropped >= DROPPING) {
     standing.push({
       condition: 'frames',
@@ -278,6 +287,27 @@ export function DockScreen() {
                 height: canvas.height,
               })}
             </p>
+          )}
+          {rateSummary && (
+            <div
+              className="flex flex-col gap-1 rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-300"
+              role="alert"
+              data-testid="dock-frame-rate"
+            >
+              {canvas && slowCanvas && (
+                <p>
+                  {t('studio.dock.canvasFps', { fps: fpsShown(canvas.fps) })}
+                </p>
+              )}
+              {slow.map((source) => (
+                <p key={source.inputName}>
+                  {t('studio.dock.sourceFps', {
+                    name: source.inputName,
+                    fps: fpsShown(source.fps),
+                  })}
+                </p>
+              ))}
+            </div>
           )}
           <section
             className="flex flex-col gap-1 rounded-md border p-2"

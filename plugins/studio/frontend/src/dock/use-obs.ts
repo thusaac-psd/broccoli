@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { obsFps, type SlowSource, slowSources } from './frame-rate.ts';
 import {
   OBS_ADDRESS,
   type ObsEvent,
@@ -15,14 +16,16 @@ import {
 
 /** How often the stream's status is read. */
 const STREAM_EVERY_MS = 2_000;
-/** How many stream reads pass between reads of the canvas, which OBS
-    announces no change of. */
+/** How many stream reads pass between reads of the canvas and the browser
+    sources' rates, which OBS announces no change of. */
 const CANVAS_EVERY_READS = 5;
 
 /** OBS's base canvas, in pixels. */
 export interface Canvas {
   width: number;
   height: number;
+  /** Frames a second. */
+  fps: number;
 }
 
 export interface Obs {
@@ -34,6 +37,8 @@ export interface Obs {
   stream: StreamHealth | null;
   /** The base canvas; null until read. */
   canvas: Canvas | null;
+  /** Broccoli pages drawn at a rate of their own under the full one. */
+  slow: SlowSource[];
   /** The open connection, for requests; null while there is none. */
   socket: ObsSocket | null;
 }
@@ -53,6 +58,7 @@ export function useObs(password: string | null): Obs {
   const [stream, setStream] = useState<StreamHealth | null>(null);
   const [socket, setSocket] = useState<ObsSocket | null>(null);
   const [canvas, setCanvas] = useState<Canvas | null>(null);
+  const [slow, setSlow] = useState<SlowSource[]>([]);
   const watch = useRef(new StreamWatch());
 
   useEffect(() => {
@@ -76,12 +82,44 @@ export function useObs(password: string | null): Obs {
       const video = await obs.request<{
         baseWidth: number;
         baseHeight: number;
+        fpsNumerator: number;
+        fpsDenominator: number;
       }>('GetVideoSettings');
       if (!live) return;
+      const fps = obsFps(video.fpsNumerator, video.fpsDenominator);
       setCanvas((was) =>
-        was?.width === video.baseWidth && was.height === video.baseHeight
+        was?.width === video.baseWidth &&
+        was.height === video.baseHeight &&
+        was.fps === fps
           ? was
-          : { width: video.baseWidth, height: video.baseHeight },
+          : { width: video.baseWidth, height: video.baseHeight, fps },
+      );
+    };
+    const readRates = async (obs: ObsSocket) => {
+      const { inputs } = await obs.request<{
+        inputs: { inputName: string }[];
+      }>('GetInputList', { inputKind: 'browser_source' });
+      const rates = await Promise.all(
+        inputs.map(async ({ inputName }) => {
+          const { inputSettings } = await obs.request<{
+            inputSettings: {
+              url?: unknown;
+              fps_custom?: unknown;
+              fps?: unknown;
+            };
+          }>('GetInputSettings', { inputName });
+          return {
+            inputName,
+            url: typeof inputSettings.url === 'string' ? inputSettings.url : '',
+            fps_custom: inputSettings.fps_custom,
+            fps: inputSettings.fps,
+          };
+        }),
+      );
+      if (!live) return;
+      const found = slowSources(rates);
+      setSlow((was) =>
+        JSON.stringify(was) === JSON.stringify(found) ? was : found,
       );
     };
     const onEvent = (event: ObsEvent) => {
@@ -108,10 +146,12 @@ export function useObs(password: string | null): Obs {
           setSocket(obs);
           void readScenes(obs).catch(() => {});
           void readCanvas(obs).catch(() => {});
+          void readRates(obs).catch(() => {});
         } else {
           setSocket(null);
           setStream(null);
           setCanvas(null);
+          setSlow([]);
         }
       },
       onEvent,
@@ -121,8 +161,10 @@ export function useObs(password: string | null): Obs {
     const timer = window.setInterval(() => {
       if (!obs.connected) return;
       reads += 1;
-      if (reads % CANVAS_EVERY_READS === 0)
+      if (reads % CANVAS_EVERY_READS === 0) {
         void readCanvas(obs).catch(() => {});
+        void readRates(obs).catch(() => {});
+      }
       // Timed when asked: OBS answers in its own time, the counters are
       // as of the request.
       const at = performance.now();
@@ -141,5 +183,5 @@ export function useObs(password: string | null): Obs {
     };
   }, [password]);
 
-  return { link, scenes, program, stream, canvas, socket };
+  return { link, scenes, program, stream, canvas, slow, socket };
 }

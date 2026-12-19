@@ -141,6 +141,8 @@
 'studio.mc.notesAtStart' = '比赛开始后，这里会显示题目名称和备注。'
 'studio.mc.solvedOf' = '{solved}/{tried}'
 'studio.dock.canvas' = 'OBS 基础画布为 {width}×{height}，但场景按 1920×1080 排版。请在 OBS“设置 → 视频 → 基础（画布）分辨率”中选择 1920x1080。'
+'studio.dock.canvasFps' = 'OBS 帧率为 {fps}，但叠加画面的动画按每秒 60 帧设计：榜单长距离上升时会像停在原地。请在 OBS“设置 → 视频 → 常用 FPS 值”中选择 60。'
+'studio.dock.sourceFps' = '浏览器源“{name}”自定了每秒 {fps} 帧。请在它的属性里把 FPS 设为 60，或者关闭“使用自定义帧率”。'
 'studio.dock.title' = 'Broccoli 停靠窗口'
 'studio.dock.noKey' = '此窗口需要叠加层密钥打开：请从直播设置复制它的地址，在 OBS 的“停靠窗口 → 自定义浏览器停靠窗口”中添加。'
 'studio.dock.obs' = 'OBS'
