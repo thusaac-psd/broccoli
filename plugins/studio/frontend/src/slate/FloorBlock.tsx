@@ -39,9 +39,10 @@ const MARKS = { inset: 4, gap: 3, more: 12 };
     seat, in milliseconds. */
 export const FLIGHT_MS = 1500;
 
-/** The size of a seat's delivery marks for a tile `cellH` tall. */
+/** The size of a seat's delivery marks for a tile `cellH` tall: never under
+    ten pixels, so a ring's hole stays open on the smallest seats. */
 export const markSize = (cellH: number): number =>
-  Math.max(8, Math.min(16, Math.round(cellH * 0.2)));
+  Math.max(10, Math.min(16, Math.round(cellH * 0.22)));
 
 const deliveryKey = (d: Delivery) => `${d.user_id}:${d.problem_id}`;
 

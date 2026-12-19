@@ -1658,7 +1658,7 @@
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
 }
 .bc-screen .bc-floor .marks i[data-state='out'] {
-  border: max(2px, calc(var(--bc-mark) / 4)) solid
+  border: max(2px, calc(var(--bc-mark) * 0.18)) solid
     var(--bc-run, var(--bc-paper));
   background: transparent;
   animation: bc-floor-pulse 1.6s ease-in-out infinite;
@@ -1684,7 +1684,8 @@
 }
 @keyframes bc-floor-pulse {
   50% {
-    opacity: 0.45;
+    opacity: 0.4;
+    transform: scale(1.25);
   }
 }
 @media (prefers-reduced-motion: reduce) {
