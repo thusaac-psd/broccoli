@@ -13,6 +13,7 @@
 //! each a systemd service, so it starts at boot. [`operations`] tells
 //! Broccoli how each stands.
 
+pub mod activity;
 pub mod capture;
 pub mod clics;
 pub mod danmaku;

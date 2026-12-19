@@ -133,6 +133,9 @@ const STATEMENTS: &[&str] = &[
     // Whether machines also send the small copies the console's feed wall
     // plays.
     "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS thumbs BOOLEAN NOT NULL DEFAULT true",
+    // Whether machines measure how much the screen changes, as one number a
+    // beat, on the screen's small copy. Off unless staff turn it on.
+    "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS activity BOOLEAN NOT NULL DEFAULT false",
     r#"
     CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_code
         ON studio_capture (code) WHERE code IS NOT NULL

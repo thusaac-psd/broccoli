@@ -995,6 +995,7 @@ mod tests {
             code_expires_in_secs: None,
             paused,
             thumbs: false,
+            activity: false,
             started: true,
             guessing: false,
             agents,

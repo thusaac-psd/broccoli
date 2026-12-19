@@ -859,11 +859,12 @@ pub fn handle_capture_revoke(
 struct Switch {
     paused: Option<bool>,
     thumbs: Option<bool>,
+    activity: Option<bool>,
 }
 
 /// Pauses capture on every machine, or resumes it, and turns the small
-/// copies for the feed wall on or off: each machine follows within one
-/// beat.
+/// copies for the feed wall and the screen activity meter on or off: each
+/// machine follows within one beat.
 pub fn handle_capture_switch(
     host: &Host,
     req: &PluginHttpRequest,
@@ -875,6 +876,9 @@ pub fn handle_capture_switch(
     }
     if let Some(thumbs) = switch.thumbs {
         capture::set_thumbs(host, contest_id, thumbs, by(req))?;
+    }
+    if let Some(activity) = switch.activity {
+        capture::set_activity(host, contest_id, activity, by(req))?;
     }
     json(&capture::read(host, contest_id)?)
 }

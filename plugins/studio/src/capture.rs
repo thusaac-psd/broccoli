@@ -167,6 +167,13 @@ pub struct AgentReport {
     /// The feeds, `cam` or `screen`, whose lost small copy it gave up
     /// bringing back: restarting the feed did not.
     pub copy_lost: Vec<String>,
+    /// It cannot measure screen activity: its ffmpeg lacks the meter's
+    /// filters, or the meter kept its screen feed from starting.
+    pub no_meter: bool,
+    /// How much the screen changes against its own last 10 minutes, from 0
+    /// to [`ACTIVITY_MAX`]; none when the agent has no value. Only the
+    /// latest is kept.
+    pub activity: Option<f64>,
 }
 
 /// The most cameras, and the longest names and error, a report keeps.
@@ -174,6 +181,8 @@ const CAMERAS_MAX: usize = 8;
 const NAME_MAX: usize = 100;
 const ERROR_MAX: usize = 300;
 const VERSION_MAX: usize = 32;
+/// The highest activity value: the agent's clamp.
+pub const ACTIVITY_MAX: f64 = 10.0;
 
 fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
@@ -207,6 +216,11 @@ impl AgentReport {
                 .filter(|kind| kind == "cam" || kind == "screen")
                 .take(2)
                 .collect(),
+            no_meter: self.no_meter,
+            activity: self
+                .activity
+                .filter(|value| value.is_finite())
+                .map(|value| value.clamp(0.0, ACTIVITY_MAX)),
         }
     }
 }
@@ -263,6 +277,9 @@ pub struct AgentOrders {
     /// the feed itself carries on: the agent starts that feed's ffmpeg
     /// again, which blips the feed, so only while the team is off air.
     pub respawn: Vec<String>,
+    /// Whether to measure screen activity: only while the small copies are
+    /// sent, since the meter reads the screen's.
+    pub activity: bool,
     /// Seconds to the next beat.
     pub beat_secs: u32,
 }
@@ -278,6 +295,7 @@ struct AgentRow {
     unconfirmed: bool,
     paused: Option<bool>,
     thumbs: Option<bool>,
+    activity: Option<bool>,
     relay_url: Option<String>,
     relay_feeds: Option<Value>,
     program: Option<Value>,
@@ -401,6 +419,7 @@ fn orders(row: AgentRow, feeds: &[StoredFeed]) -> AgentOrders {
         screen: SCREEN,
         thumb: THUMB,
         respawn,
+        activity: thumbs && row.activity.unwrap_or(false),
         beat_secs: BEAT_SECS,
     }
 }
@@ -519,7 +538,7 @@ pub fn beat(
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, f.relay_url, \
+                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, c.activity, f.relay_url, \
                     f.relay_feeds, s.program, s.preview \
              FROM studio_capture_agent a \
              LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
@@ -690,6 +709,24 @@ pub fn set_thumbs(host: &Host, contest_id: i32, thumbs: bool, by: &str) -> Resul
          ON CONFLICT (contest_id) DO UPDATE \
            SET thumbs = EXCLUDED.thumbs, changed_at = now(), changed_by = EXCLUDED.changed_by",
         &[Value::from(contest_id), Value::from(thumbs), Value::from(by)],
+    )?;
+    Ok(())
+}
+
+/// Turns the screen activity meter on or off on every machine of contest
+/// `contest_id`.
+pub fn set_activity(
+    host: &Host,
+    contest_id: i32,
+    activity: bool,
+    by: &str,
+) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, activity, changed_at, changed_by) \
+         VALUES ($1, NULL, NULL, false, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET activity = EXCLUDED.activity, changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(activity), Value::from(by)],
     )?;
     Ok(())
 }
@@ -911,6 +948,8 @@ pub struct CaptureView {
     pub paused: bool,
     /// Machines send the small copies the feed wall plays.
     pub thumbs: bool,
+    /// Machines measure screen activity on the screen's small copy.
+    pub activity: bool,
     /// The contest has started: a code still live lets anyone holding it
     /// enrol, so the page says to revoke it.
     pub started: bool,
@@ -929,6 +968,7 @@ struct CaptureRow {
     expires_in_secs: Option<f64>,
     paused: bool,
     thumbs: bool,
+    activity: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -942,7 +982,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         "SELECT CASE WHEN code_expires_at > now() THEN code END AS code, \
                 CASE WHEN code_expires_at > now() \
                   THEN extract(epoch FROM code_expires_at - now())::float8 END AS expires_in_secs, \
-                paused, thumbs \
+                paused, thumbs, activity \
          FROM studio_capture WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
@@ -971,15 +1011,22 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         ),
         &[Value::from(contest_id)],
     )?;
-    let (code, code_expires_in_secs, paused, thumbs) = match row {
-        Some(row) => (row.code, row.expires_in_secs, row.paused, row.thumbs),
-        None => (None, None, false, true),
+    let (code, code_expires_in_secs, paused, thumbs, activity) = match row {
+        Some(row) => (
+            row.code,
+            row.expires_in_secs,
+            row.paused,
+            row.thumbs,
+            row.activity,
+        ),
+        None => (None, None, false, true, false),
     };
     Ok(CaptureView {
         code,
         code_expires_in_secs,
         paused,
         thumbs,
+        activity,
         started: started.is_some_and(|s| s.started),
         guessing: guessing(host)?,
         agents,
@@ -1052,6 +1099,7 @@ mod tests {
             unconfirmed: false,
             paused,
             thumbs: None,
+            activity: None,
             relay_url: relay.map(String::from),
             relay_feeds: None,
             program: None,
@@ -1101,6 +1149,24 @@ mod tests {
             (plain.cam_thumb_path, plain.screen_thumb_path),
             (None, None)
         );
+
+        // Screen activity is off unless the contest turns it on, and needs
+        // the small copies, since the meter reads the screen's.
+        assert!(!capturing.activity);
+        let measured = |thumbs, activity| {
+            orders(
+                AgentRow {
+                    thumbs,
+                    activity,
+                    ..row(Some(3), false, None, relay)
+                },
+                &[],
+            )
+            .activity
+        };
+        assert!(measured(None, Some(true)));
+        assert!(!measured(Some(false), Some(true)));
+        assert!(!measured(None, Some(false)));
 
         for (row, idle) in [
             (row(None, false, None, relay), Idle::Unassigned),
@@ -1210,5 +1276,18 @@ mod tests {
             ..AgentReport::default()
         };
         assert_eq!(blank.trimmed().last_error, None);
+        let activity = |value: Option<f64>| {
+            AgentReport {
+                activity: value,
+                ..AgentReport::default()
+            }
+            .trimmed()
+            .activity
+        };
+        assert_eq!(activity(Some(2.5)), Some(2.5));
+        assert_eq!(activity(Some(1e9)), Some(ACTIVITY_MAX));
+        assert_eq!(activity(Some(-1.0)), Some(0.0));
+        assert_eq!(activity(Some(f64::NAN)), None);
+        assert_eq!(activity(None), None);
     }
 }
