@@ -57,6 +57,10 @@ pub struct Meter {
     steady_since: Option<f64>,
     held: bool,
     value: Option<f64>,
+    /// Every frame read, as its time and mean difference, so a test sees
+    /// what ffmpeg printed before the meter clamps or drops it.
+    #[cfg(test)]
+    pub read: Vec<(f64, f64)>,
 }
 
 impl Meter {
@@ -71,6 +75,8 @@ impl Meter {
         } else if let Some(value) = line.strip_prefix("lavfi.signalstats.YAVG=")
             && let (Some(t), Ok(value)) = (self.frame.take(), value.parse::<f64>())
         {
+            #[cfg(test)]
+            self.read.push((t, value));
             self.frame_at(t, value);
         }
     }

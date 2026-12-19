@@ -582,7 +582,8 @@ jobs:
 
   # The downloads (stress-test, print client, contestant CLI) ship for
   # Windows and macOS, and nothing else in CI builds there, so a Unix-only
-  # call would otherwise surface only on a release tag.
+  # call would otherwise surface only on a release tag. On Windows it also
+  # runs the capture agent's activity meter against the runner's desktop.
   #
   # macOS checks only on master: GitHub's macOS arm64 runners are short of
   # capacity ("Due to capacity constraints, jobs targeting macOS arm64 runners
@@ -613,6 +614,27 @@ jobs:
         run: |
           cargo check -p stress-test -p broccoli-contestant-cli --all-targets --locked
           cargo check --manifest-path plugins/print/client/Cargo.toml --all-targets --locked
+
+      # The capture agent's screen activity meter on Windows: ffmpeg started
+      # through the agent's own spawn path reads the runner's desktop with
+      # gdigrab and publishes to a local MediaMTX, and the meter's lines
+      # must reach the agent through the Windows pipe while ffmpeg runs.
+      - name: Cache the pinned ffmpeg and MediaMTX
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: .media-tools
+          key: media-tools-windows-${{ hashFiles('scripts/fetch-ffmpeg.sh', 'scripts/fetch-mediamtx.sh') }}
+
+      - name: Read the Windows screen through the activity meter
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          FFMPEG="$(cygpath -w "$(realpath "$(CARGO_TARGET_DIR=.media-tools scripts/fetch-ffmpeg.sh windows-x86_64)")")"
+          MEDIAMTX="$(cygpath -w "$(realpath "$(CARGO_TARGET_DIR=.media-tools scripts/fetch-mediamtx.sh)")")"
+          export FFMPEG MEDIAMTX
+          cargo test -p broccoli-feeds --lib --locked -- --ignored --nocapture \
+            the_meter_reads_ffmpegs_lines_through_the_agents_pipe_as_they_come
 
   release-scripts:
     name: Release / installer scripts

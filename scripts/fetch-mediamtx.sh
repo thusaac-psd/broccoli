@@ -21,24 +21,33 @@ case "$(uname -s)/$(uname -m)" in
     SHA=f6b1df4e97b18c1e0ca1a76e4f687c2afcb78b4c49521680565b28262204ad51 ;;
   Darwin/arm64) PLATFORM=darwin_arm64
     SHA=eb73011e3fc8ad2e709bf962e7101417cfcf700d465125d55686bbe6a50e85ce ;;
+  MINGW*/x86_64 | MSYS*/x86_64) PLATFORM=windows_amd64
+    SHA=6e089bab90e6bc95ac1493665935c27c6f0c317df085785f14ed704c366b80a2 ;;
   *) echo "error: no pinned MediaMTX for $(uname -s)/$(uname -m)" >&2; exit 1 ;;
 esac
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/target}/test-tools/mediamtx-${VERSION}"
-BIN="${DIR}/mediamtx"
+EXT=""
+ARCHIVE_EXT="tar.gz"
+if [[ "${PLATFORM}" = windows_* ]]; then EXT=".exe" ARCHIVE_EXT="zip"; fi
+BIN="${DIR}/mediamtx${EXT}"
 if [[ ! -x "${BIN}" || ! -f "${DIR}/LICENSE" ]]; then
   mkdir -p "${DIR}"
-  ARCHIVE="${DIR}/mediamtx.tar.gz"
+  ARCHIVE="${DIR}/mediamtx.${ARCHIVE_EXT}"
   curl -fsSL --retry 3 -o "${ARCHIVE}" \
-    "${BASE}/${VERSION}/mediamtx_${VERSION}_${PLATFORM}.tar.gz"
+    "${BASE}/${VERSION}/mediamtx_${VERSION}_${PLATFORM}.${ARCHIVE_EXT}"
   if ! echo "${SHA}  ${ARCHIVE}" | sha256sum -c --status 2>/dev/null &&
     ! echo "${SHA}  ${ARCHIVE}" | shasum -a 256 -c --status 2>/dev/null; then
     rm -f "${ARCHIVE}"
     echo "error: MediaMTX ${VERSION} (${PLATFORM}) does not match its pinned SHA-256" >&2
     exit 1
   fi
-  tar -xzf "${ARCHIVE}" -C "${DIR}" mediamtx LICENSE
+  if [[ -n "${EXT}" ]]; then
+    unzip -q -o "${ARCHIVE}" mediamtx.exe LICENSE -d "${DIR}"
+  else
+    tar -xzf "${ARCHIVE}" -C "${DIR}" mediamtx LICENSE
+  fi
   rm -f "${ARCHIVE}"
 fi
 echo "${BIN}"
