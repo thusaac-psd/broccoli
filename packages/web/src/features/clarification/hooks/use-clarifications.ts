@@ -15,11 +15,13 @@ import {
   createClarification,
   createClarificationTemplate,
   deleteClarificationTemplate,
+  fetchClarificationJudges,
   fetchClarifications,
   fetchClarificationTemplates,
   pinClarification,
   replyClarification,
   resolveClarification,
+  setProblemJudges,
   setReplyPublic,
 } from '../api/api';
 
@@ -353,6 +355,51 @@ export function useDeleteClarificationTemplate(contestId: number) {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: templatesKey(contestId) });
+    },
+  });
+}
+
+const judgesKey = (contestId: number) => [
+  'contest-clarification-judges',
+  contestId,
+];
+
+/**
+ * Who answers the questions about which problem, and which the viewer is
+ * assigned: a judge assigned to any problem answers only those and the
+ * general questions.
+ */
+export function useClarificationJudges(contestId: number, enabled = true) {
+  const apiClient = useApiClient();
+  return useQuery({
+    queryKey: judgesKey(contestId),
+    queryFn: () => fetchClarificationJudges(apiClient, contestId),
+    enabled,
+  });
+}
+
+export function useSetProblemJudges(contestId: number) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      problemId,
+      userIds,
+    }: {
+      problemId: number;
+      userIds: number[];
+    }) => setProblemJudges(apiClient, contestId, problemId, userIds),
+    onSuccess: (data) => {
+      queryClient.setQueryData(judgesKey(contestId), data);
+    },
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error, t('clarification.judges.saveError')));
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: judgesKey(contestId) });
+      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
     },
   });
 }

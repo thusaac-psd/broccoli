@@ -1,7 +1,9 @@
-//! Recording on the real relay: MediaMTX records a team's feeds once staff
-//! turn it on, a recorder that cannot write leaves the live feeds alone,
-//! and a delete empties the disk. Needs MediaMTX and ffmpeg, as
-//! `capture_media` does.
+//! Recording on the real relay: with a relay set, MediaMTX keeps the last
+//! minutes of webcams for replays until staff choose; it records a team's
+//! feeds once staff turn it on, a recorder that cannot write leaves the
+//! live feeds alone, and a delete empties the disk. A replay token plays a
+//! short, recent clip of one team's webcam and nothing else. Needs MediaMTX
+//! and ffmpeg, as `capture_media` does.
 
 use std::path::{Path, PathBuf};
 
@@ -40,16 +42,21 @@ fn files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Whether MediaMTX records the path entry for contest `contest`'s feeds
-/// of `kind`, as its API says.
-async fn records(contest: i32, kind: &str) -> bool {
+/// MediaMTX's path entry for contest `contest`'s feeds of `kind`, as its
+/// API says.
+async fn entry(contest: i32, kind: &str) -> Value {
     let route = broccoli_feeds::recording::patch_route(&path_name(contest, kind))
         .replace("/patch/", "/get/");
     let Ok(res) = reqwest::get(format!("{MEDIAMTX_API}{route}")).await else {
-        return false;
+        return Value::Null;
     };
-    let body: Value = res.json().await.unwrap_or(Value::Null);
-    body["record"] == true
+    res.json().await.unwrap_or(Value::Null)
+}
+
+/// Whether MediaMTX records the path entry for contest `contest`'s feeds
+/// of `kind`.
+async fn records(contest: i32, kind: &str) -> bool {
+    entry(contest, kind).await["record"] == true
 }
 
 /// Reads one frame of `path` off the relay over RTSP with `token`, as an
@@ -96,6 +103,7 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
             dir: relay_dir.clone(),
             take_over: false,
             source: "relay".into(),
+            director: None,
         },
         stop.clone(),
     ));
@@ -141,6 +149,10 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
             ffmpeg: ffmpeg.clone(),
             devices: Box::new(Generated),
             tee: true,
+            meter: true,
+            // Beside the suite's other tests, ffmpeg at the lowest priority
+            // starves and the feeds never come up.
+            lowest_priority: false,
         },
         enrolment,
         halt.clone(),
@@ -154,7 +166,8 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
     })
     .await;
 
-    // Off, nothing is written, and the page knows the relay's disk.
+    // Until staff choose, a contest with a relay keeps replays: the last
+    // ten minutes of webcams, and no screen.
     until("the relay reports its disk", || async {
         let res = app
             .get_with_token(&studio(contest, "recording"), &admin)
@@ -162,8 +175,52 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
         res.body["disk"]["total_bytes"].as_u64().unwrap_or(0) > 0
     })
     .await;
-    assert!(!records(contest, "cam").await);
+    let res = app
+        .get_with_token(&studio(contest, "recording"), &admin)
+        .await;
+    assert_eq!(
+        (&res.body["mode"], &res.body["chosen"]),
+        (&json!("replays"), &json!(false)),
+        "{}",
+        res.text
+    );
+    // MediaMTX answers durations as Go writes them.
+    until("MediaMTX keeps the webcams for replays", || async {
+        entry(contest, "cam").await["recordDeleteAfter"] == "10m0s" && records(contest, "cam").await
+    })
+    .await;
+    assert!(!records(contest, "screen").await);
+
+    // Off, as staff choose, nothing is written, and what replays kept goes.
+    let res = app
+        .put_with_token(
+            &studio(contest, "recording"),
+            &json!({ "mode": "off", "retention_days": 7 }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    until("MediaMTX stops keeping replays", || async {
+        !records(contest, "cam").await
+    })
+    .await;
+    let res = app
+        .post_with_token(&studio(contest, "recording/delete"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    until("the relay deletes what replays kept", || async {
+        let res = app
+            .get_with_token(&studio(contest, "recording"), &admin)
+            .await;
+        res.body["delete_pending"] == false && res.body["deleted_ms"].is_number()
+    })
+    .await;
     assert!(files(&recordings).is_empty(), "{:?}", files(&recordings));
+    let first_delete = app
+        .get_with_token(&studio(contest, "recording"), &admin)
+        .await
+        .body["deleted_ms"]
+        .clone();
 
     // The recorder cannot write: a file stands where its directory goes.
     std::fs::create_dir_all(&relay_dir).unwrap();
@@ -277,7 +334,9 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
         let res = app
             .get_with_token(&studio(contest, "recording"), &admin)
             .await;
-        res.body["delete_pending"] == false && res.body["deleted_ms"].is_number()
+        res.body["delete_pending"] == false
+            && res.body["deleted_ms"].is_number()
+            && res.body["deleted_ms"] != first_delete
     })
     .await;
     let res = app
@@ -308,6 +367,306 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
     .await;
     assert!(files(&recordings).is_empty(), "{:?}", files(&recordings));
     assert!(reads(&ffmpeg, &cam, &token).await);
+
+    halt.cancel();
+    stop.cancel();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What MediaMTX's playback server answers `route` with `token` sent as an
+/// overlay sends it: a bearer header, nothing in the address.
+async fn play(route: &str, query: &[(&str, &str)], token: &str) -> reqwest::Response {
+    reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{PLAYBACK_PORT}/{route}"))
+        .query(query)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+/// `at` as the relay's playback server reads a start.
+fn rfc3339(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothing_else() {
+    let _ports = RELAY_PORTS.lock().await;
+    let (mediamtx, ffmpeg) = (mediamtx(), ffmpeg());
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("replay_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let team = app
+        .create_authenticated_user("replay_team", "pass1234")
+        .await;
+    app.register_for_contest(contest, &team).await;
+    let relay_key = make_key(&app, &admin, contest, "relay").await;
+    let overlay = make_key(&app, &admin, contest, "overlay").await;
+    let desk = make_key(&app, &admin, contest, "desk").await;
+    let dir = std::env::temp_dir().join(format!("broccoli-replay-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let stop = CancellationToken::new();
+    tokio::spawn(relay::run(
+        RelayOptions {
+            server: app.base_url.clone(),
+            contest,
+            key: relay_key,
+            mediamtx,
+            dir: dir.join("relay"),
+            take_over: false,
+            source: "relay".into(),
+            director: None,
+        },
+        stop.clone(),
+    ));
+    until("the relay serves WebRTC", || async {
+        let addr = WEBRTC.trim_start_matches("http://");
+        tokio::net::TcpStream::connect(addr).await.is_ok()
+    })
+    .await;
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": WEBRTC }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    let code = res.body["code"].as_str().unwrap().to_string();
+    let user = res.body["teams"][0]["user_id"].as_i64().unwrap();
+    let enrolment = capture::enrol(&app.base_url, &code, "lab-02")
+        .await
+        .unwrap();
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    let machine = res.body["agents"][0]["id"].as_i64().unwrap();
+    let res = app
+        .put_with_token(
+            &studio(contest, &format!("capture/agents/{machine}")),
+            &json!({ "user_id": user, "stopped": false }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let halt = CancellationToken::new();
+    tokio::spawn(capture::run(
+        CaptureOptions {
+            dir: dir.join("agent"),
+            ffmpeg: ffmpeg.clone(),
+            devices: Box::new(Generated),
+            tee: true,
+            meter: true,
+            // Beside the suite's other tests, ffmpeg at the lowest priority
+            // starves and the feeds never come up.
+            lowest_priority: false,
+        },
+        enrolment,
+        halt.clone(),
+    ));
+    let cam = format!("c{contest}/u{user}/cam");
+    let screen = format!("c{contest}/u{user}/screen");
+
+    // Replays keep the webcam by default. A staff playback token lists it
+    // once 12 s are recorded: a replay's 10 s and the second it waits.
+    let res = app
+        .post_with_token(
+            &studio(contest, &format!("recording/playback/{user}")),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let staff = res.body["token"].as_str().unwrap().to_string();
+    let end = |spans: &Value| -> Option<chrono::DateTime<chrono::Utc>> {
+        let last = spans.as_array()?.last()?;
+        let start: chrono::DateTime<chrono::Utc> = last["start"].as_str()?.parse().ok()?;
+        let secs = last["duration"].as_f64()?;
+        (secs >= 12.0).then(|| start + chrono::Duration::milliseconds((secs * 1000.0) as i64))
+    };
+    let ends = std::sync::Mutex::new(None);
+    until("12 s of the webcam are recorded", || async {
+        let res = play("list", &[("path", cam.as_str())], &staff).await;
+        if res.status() != 200 {
+            return false;
+        }
+        let found = end(&res.json().await.unwrap_or(Value::Null));
+        *ends.lock().unwrap() = found;
+        found.is_some()
+    })
+    .await;
+    let ends = ends.into_inner().unwrap().unwrap();
+
+    // No replay on air or in preview: no token.
+    let token = |key: String| {
+        let app = &app;
+        async move { with_key(app, &studio(contest, "replay/token"), &key).await }
+    };
+    let (status, body) = token(overlay.clone()).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (409, &json!("studio.NO_REPLAY")),
+        "{body}"
+    );
+
+    // A replay in preview (readied as the console readies an offered one,
+    // which `replay` tests): the overlay key gets a token for that team's
+    // webcam; the desk's key gets none.
+    let replay = json!({ "scene": "replay", "params": { "team": user } });
+    crate::suggestions::as_owner(
+        &app,
+        &format!(
+            "INSERT INTO studio_show \
+               (contest_id, version, program, preview, previous, held, changed_at, changed_by) \
+             VALUES ({contest}, 1, '{{\"scene\":\"blank\",\"params\":{{}}}}', '{replay}', \
+                     NULL, false, now(), 'test');"
+        ),
+    )
+    .await;
+    let (status, body) = token(desk).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (409, &json!("studio.NO_REPLAY")),
+        "{body}"
+    );
+    let (status, body) = token(overlay.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["path"], json!(cam));
+    assert_eq!(
+        body["base"],
+        json!(format!("http://127.0.0.1:{PLAYBACK_PORT}"))
+    );
+    let replay_token = body["token"].as_str().unwrap().to_string();
+
+    // A browser asks first whether it may send the header, from the
+    // overlay's own address.
+    let res = reqwest::Client::new()
+        .request(
+            reqwest::Method::OPTIONS,
+            format!("http://127.0.0.1:{PLAYBACK_PORT}/get"),
+        )
+        .header("Origin", app.base_url.as_str())
+        .header("Access-Control-Request-Method", "GET")
+        .header("Access-Control-Request-Headers", "authorization")
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    let allowed = |name: &str| {
+        res.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    assert!(
+        allowed("access-control-allow-origin") == "*"
+            || allowed("access-control-allow-origin") == app.base_url.to_ascii_lowercase(),
+        "{:?}",
+        res.headers()
+    );
+    assert!(
+        allowed("access-control-allow-headers").contains("authorization"),
+        "{:?}",
+        res.headers()
+    );
+
+    // The clip: the last recorded 10 s but one, whole.
+    let start = rfc3339(ends - chrono::Duration::seconds(11));
+    let res = play("list", &[("path", cam.as_str())], &replay_token).await;
+    assert_eq!(res.status(), 200);
+    let res = play(
+        "get",
+        &[
+            ("path", cam.as_str()),
+            ("start", start.as_str()),
+            ("duration", "10"),
+            ("format", "fmp4"),
+        ],
+        &replay_token,
+    )
+    .await;
+    assert_eq!(res.status(), 200);
+    let clip = dir.join("clip.mp4");
+    std::fs::write(&clip, res.bytes().await.unwrap()).unwrap();
+    let probe = tokio::process::Command::new(ffmpeg.with_file_name("ffprobe"))
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&clip)
+        .output()
+        .await
+        .unwrap();
+    let secs: f64 = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse()
+        .unwrap();
+    assert!((9.8..=10.2).contains(&secs), "the clip lasts {secs} s");
+
+    // Nothing else: longer than 15 s, older than the replays keep, the
+    // team's screen, another team's webcam, or the webcam live.
+    let ask = |path: String, start: String, duration: &'static str| {
+        let replay_token = replay_token.clone();
+        async move {
+            play(
+                "get",
+                &[
+                    ("path", path.as_str()),
+                    ("start", start.as_str()),
+                    ("duration", duration),
+                    ("format", "fmp4"),
+                ],
+                &replay_token,
+            )
+            .await
+            .status()
+        }
+    };
+    assert_eq!(ask(cam.clone(), start.clone(), "16").await, 401);
+    let old = rfc3339(chrono::Utc::now() - chrono::Duration::minutes(20));
+    assert_eq!(ask(cam.clone(), old, "10").await, 401);
+    assert_eq!(ask(screen.clone(), start.clone(), "10").await, 401);
+    let other = format!("c{contest}/u{}/cam", user + 1000);
+    assert_eq!(ask(other, start.clone(), "10").await, 401);
+    // A start that is no time is refused before any database reads it, and
+    // the token still plays its clip after.
+    for odd in ["yesterday", "2026-02-30T20:00:00Z", "1' OR '1'='1"] {
+        assert_eq!(ask(cam.clone(), odd.into(), "10").await, 401, "{odd}");
+    }
+    assert_eq!(ask(cam.clone(), start.clone(), "10").await, 200);
+    assert!(!reads(&ffmpeg, &cam, &replay_token).await);
+    assert_eq!(
+        play("list", &[("path", screen.as_str())], &replay_token)
+            .await
+            .status(),
+        401
+    );
+
+    // Each replay token is logged as a replay among who opened which
+    // team's recordings.
+    let res = app
+        .get_with_token(&studio(contest, "recording"), &admin)
+        .await;
+    let viewers: Vec<&str> = res.body["playbacks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["viewer"].as_str())
+        .collect();
+    assert_eq!(viewers, ["replay", "replay_admin"], "{}", res.text);
 
     halt.cancel();
     stop.cancel();

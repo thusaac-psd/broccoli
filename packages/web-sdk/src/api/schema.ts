@@ -1384,7 +1384,7 @@ export interface paths {
     put?: never;
     /**
      * Make a broadcast key
-     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room, `director` for a program that proposes what goes on air. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, take a relay key for what only that machine does, and take a director key's proposals. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     * @description Makes a key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results; a program holding one also sends to the contest's plugin routes declared with `access = "broadcast"` that take its scope, which nothing else reaches. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room, `director` for a program that proposes what goes on air. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, take a relay key for what only that machine does, and take a director key's proposals. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
      */
     post: operations['createBroadcastKey'];
     delete?: never;
@@ -1522,7 +1522,7 @@ export interface paths {
     };
     /**
      * List clarifications for a contest
-     * @description Returns clarifications visible to the current user. Users with `contest:manage` see all; others see their own questions, public announcements, public replies, and direct messages addressed to them.
+     * @description Returns clarifications visible to the current user. Users with `contest:manage` see all, but a judge assigned to problems of the contest (`/judges`) sees the questions about those and the general ones; others see their own questions, public announcements, public replies, and direct messages addressed to them.
      */
     get: operations['listClarifications'];
     put?: never;
@@ -1551,6 +1551,46 @@ export interface paths {
      * @description Requires `contest:manage` permission. Replies to every question named, 1 to 100 of them, with the same text, in one transaction. With `publish`, the answer is published once, under the earliest of the questions, which becomes public with it; the other askers get it as a private reply, so participants do not see the same answer repeated. With `resolve`, every question is marked answered. Each question's claim is released.
      */
     post: operations['answerClarifications'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/judges': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Who answers the questions about which problem
+     * @description Requires `contest:manage` permission. The judges assigned to each problem of the contest, who can be assigned, and the problems the caller is assigned. A judge assigned to any problem of a contest answers only the questions about their problems and the questions about the contest in general; a judge assigned to none answers every question.
+     */
+    get: operations['listClarificationJudges'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/judges/{problem_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set who answers the questions about a problem
+     * @description Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, so a judge cannot widen their own scope. Replaces the problem's judges with those named, at most 50, each an account holding `contest:manage`; an empty list clears them. A judge assigned to any problem answers only the questions about their problems and the general ones.
+     */
+    put: operations['setProblemJudges'];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1810,6 +1850,26 @@ export interface paths {
      * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. With a broadcast key for the contest (`X-Broadcast-Key`, see `createBroadcastKey`) instead of a token, the stream hears what the whole contest hears, whatever the contest publishes, and ends with `reauth` within 10 seconds of the key's revocation (the reconnect is answered 401 BROADCAST_KEY_INVALID). An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
      */
     get: operations['streamContestEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/feeds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find the plugins that serve a kind of feed for a contest
+     * @description Lists, for the contest, the feeds of `kind` that the plugins loaded on this server declare (`[[server.feeds]]`): the plugin, the route that serves the feed for this contest and the key of its name in the plugin's translations. A broadcast program finds a delivery feed this way without naming the plugin that serves it. Each route keeps its own access rule and may still refuse the reader, or answer that the contest does not use it. Read by whoever may read the contest's board: a broadcast key for the contest (the `X-Broadcast-Key` header), anyone while the contest is active and publishes its results, or a signed-in user who can read the contest. Any other reader gets 404.
+     */
+    get: operations['listContestFeeds'];
     put?: never;
     post?: never;
     delete?: never;
@@ -4944,6 +5004,46 @@ export interface components {
       /** @example true */
       claimed: boolean;
     };
+    /** @description A judge, as the judge assignments name one. */
+    ClarificationJudge: {
+      /** @example Alice */
+      display_name: string;
+      /**
+       * Format: int32
+       * @example 4
+       */
+      user_id: number;
+      /** @example setter_alice */
+      username: string;
+    };
+    /** @description Who answers the questions about which problem of a contest. */
+    ClarificationJudgesResponse: {
+      /**
+       * @description Whether the caller may change the assignments: a judge assigned to no
+       *     problem of the contest.
+       */
+      can_assign: boolean;
+      /**
+       * @description Every account that holds `contest:manage`, by username: who can be
+       *     assigned.
+       */
+      candidates: components['schemas']['ClarificationJudge'][];
+      /**
+       * @description The problems the caller is assigned, empty when they answer every
+       *     question.
+       * @example [
+       *       12
+       *     ]
+       */
+      mine: number[];
+      /**
+       * @description Each problem with judges assigned, in the contest's order. A judge
+       *     assigned to any problem answers only the questions about their
+       *     problems and the general ones; a judge assigned to none answers every
+       *     question.
+       */
+      problems: components['schemas']['ProblemJudges'][];
+    };
     ClarificationListResponse: {
       data: components['schemas']['ClarificationResponse'][];
     };
@@ -5543,6 +5643,27 @@ export interface components {
       window_from: string;
       /** Format: date-time */
       window_to: string;
+    };
+    /** @description One feed of a contest. */
+    ContestFeed: {
+      /** @example deliveries */
+      kind: string;
+      /**
+       * @description The key, in the plugin's own translations, of the feed's name.
+       * @example venue-desk.feed.deliveries
+       */
+      label: string;
+      /**
+       * @description The route that serves it, for this contest, as the plugin proxy
+       *     serves the plugin's routes. It keeps its own access rule.
+       * @example /api/plugins/venue-desk/contests/7/deliveries
+       */
+      path: string;
+      /**
+       * @description The plugin that serves it.
+       * @example venue-desk
+       */
+      plugin_id: string;
     };
     /**
      * @description One contest in a contest list. The server always sends `timeline`; a
@@ -8161,6 +8282,15 @@ export interface components {
        */
       total_blobs: number;
     };
+    /** @description The judges assigned to one problem of the contest. */
+    ProblemJudges: {
+      judges: components['schemas']['ClarificationJudge'][];
+      /**
+       * Format: int32
+       * @example 12
+       */
+      problem_id: number;
+    };
     /** @description One problem in a problem list. */
     ProblemListItem: {
       /** @example lines */
@@ -8738,7 +8868,22 @@ export interface components {
      * @description The `access` key of a route.
      * @enum {string}
      */
-    RouteAccessLevel: 'public' | 'user' | 'participant' | 'spectator';
+    RouteAccessLevel:
+      | 'public'
+      | 'user'
+      | 'participant'
+      | 'spectator'
+      | 'broadcast';
+    /**
+     * @description A `[server.routes.limits]` table: the largest body a `broadcast` route
+     *     takes (413 past it) and the most requests one key sends it in a second
+     *     (429 past it, counted across every replica).
+     */
+    RouteLimits: {
+      max_body_bytes: number;
+      /** Format: int32 */
+      per_second: number;
+    };
     /**
      * @description A `[server.routes.list]` table: the route's answer is a JSON object whose
      *     `field` holds every row of a list, in order, and the host serves each
@@ -8960,6 +9105,7 @@ export interface components {
        */
       contest_type?: string | null;
       handler: string;
+      limits?: components['schemas']['RouteLimits'] | null;
       list?: components['schemas']['RouteList'] | null;
       method: string;
       path: string;
@@ -8972,6 +9118,19 @@ export interface components {
        *     problem there.
        */
       problem?: string | null;
+      /**
+       * @description The route reads whether its contest's results are held now
+       *     ([`crate::types::RouteContest::results_held`]). Only a route that
+       *     names a contest and shares no answer may ask: the host asks the
+       *     contest's type on each request, so no other route pays for it.
+       */
+      results_held?: boolean;
+      /**
+       * @description The broadcast key scopes a `broadcast` route takes. A key of any
+       *     other scope is refused with 403 before the plugin runs. A broadcast
+       *     route must name at least one, and no other route may.
+       */
+      scopes?: components['schemas']['BroadcastScope'][];
       shared?: components['schemas']['SharedRead'] | null;
     };
     /**
@@ -9034,6 +9193,20 @@ export interface components {
        *     it out says nothing, so it is refused rather than read as `null`.
        */
       enabled: boolean | null;
+    };
+    /**
+     * @description The judges to answer the questions about one problem, replacing those
+     *     assigned before. Empty clears the problem's judges.
+     */
+    SetProblemJudgesRequest: {
+      /**
+       * @description At most 50 accounts, each holding `contest:manage`.
+       * @example [
+       *       4,
+       *       9
+       *     ]
+       */
+      user_ids: number[];
     };
     /**
      * @description The visibility a reply should have. A desired state, not a flip, so two
@@ -15301,6 +15474,121 @@ export interface operations {
       };
     };
   };
+  listClarificationJudges: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's judge assignments */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationJudgesResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setProblemJudges: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Problem ID */
+        problem_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetProblemJudgesRequest'];
+      };
+    };
+    responses: {
+      /** @description The contest's judge assignments, as the change left them */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationJudgesResponse'];
+        };
+      };
+      /** @description Too many judges, or an account named does not hold `contest:manage` (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or the problem is not in it (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listClarificationTemplates: {
     parameters: {
       query?: never;
@@ -16331,6 +16619,52 @@ export interface operations {
       };
       /** @description Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestFeeds: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description A broadcast key for this contest */
+        'X-Broadcast-Key'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The kind of feed (`deliveries`). */
+        kind: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The feeds, by plugin id */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestFeed'][];
+        };
+      };
+      /** @description The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such contest for this reader (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };

@@ -56,9 +56,9 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_hold"
 
-# Auto-cut: turned on by one console, which then drives it (cut, return,
-# beat); any console turns it off or keeps the shot. Every rule is checked
-# here at the move, so two consoles never fight over program.
+# Auto: any console turns it on or off, or pins the shot on air. The
+# server cuts when the director's suggestions are posted, by Auto's rules
+# (`auto.rs`), so no console drives it and two consoles never fight.
 [[server.routes]]
 method = "POST"
 path = "/api/plugins/studio/contests/{contest_id}/auto/on"
@@ -79,27 +79,6 @@ path = "/api/plugins/studio/contests/{contest_id}/auto/pause"
 contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_auto_pause"
-
-[[server.routes]]
-method = "POST"
-path = "/api/plugins/studio/contests/{contest_id}/auto/cut"
-contest = "{contest_id}"
-permission = "contest:manage"
-handler = "api_auto_cut"
-
-[[server.routes]]
-method = "POST"
-path = "/api/plugins/studio/contests/{contest_id}/auto/return"
-contest = "{contest_id}"
-permission = "contest:manage"
-handler = "api_auto_return"
-
-[[server.routes]]
-method = "POST"
-path = "/api/plugins/studio/contests/{contest_id}/auto/beat"
-contest = "{contest_id}"
-permission = "contest:manage"
-handler = "api_auto_beat"
 
 # Keeps one run on the ticker past its time, or lets it go; announces
 # `studio.show` like the moves above.
@@ -304,7 +283,18 @@ handler = "api_save_presets"
 method = "GET"
 path = "/api/plugins/studio/contests/{contest_id}/feeds"
 contest = "{contest_id}"
+results_held = true
 handler = "api_feeds"
+access = "spectator"
+
+# The teams at work on their screens, for the overlay's mark. Declared
+# `spectator` so a broadcast key reaches it; the handler answers only a key
+# or the contest's staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/activity"
+contest = "{contest_id}"
+handler = "api_activity"
 access = "spectator"
 
 # Sets the relay address; announces `studio.feeds`.
@@ -331,6 +321,34 @@ method = "GET"
 path = "/api/plugins/studio/contests/{contest_id}/feeds/token"
 contest = "{contest_id}"
 handler = "api_feed_token"
+access = "spectator"
+
+# The director's suggestions. A director key posts the ranked list: a
+# `broadcast` route, so the host takes only a director key, a body of at most
+# 16 KiB (twelve suggestions with the longest ids and labels) and 10 posts a
+# second from one key. The contest's staff and a desk key read it: the engine
+# reads only the public board and runs, so a reason holds nothing the public
+# feeds do not show. Declared `spectator` so a desk key reaches it; the
+# handler refuses every other key and every person but the contest's staff.
+# Each post runs Auto, which puts screens on air only while the contest's
+# results are public.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/suggestions"
+contest = "{contest_id}"
+results_held = true
+handler = "api_post_suggestions"
+access = "broadcast"
+scopes = ["director"]
+limits = { max_body_bytes = 16384, per_second = 10 }
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/suggestions"
+contest = "{contest_id}"
+# Screens go on air only while the contest's results are public.
+results_held = true
+handler = "api_suggestions"
 access = "spectator"
 
 # The relay's MediaMTX config. Declared `spectator` so a broadcast key
@@ -455,6 +473,29 @@ path = "/api/plugins/studio/contests/{contest_id}/recording/playback/{user_id}"
 contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_playback"
+
+# A replay token for the replay on air or in preview: one team's webcam,
+# a short clip of the last minutes. A GET, as the feed token is, and
+# declared `spectator` so an overlay key reaches it; the handler answers
+# only an overlay key or the contest's staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/replay/token"
+contest = "{contest_id}"
+handler = "api_replay_token"
+access = "spectator"
+
+# An overlay reports that the replay it played ended, or that it could not
+# play it: what the replay replaced goes back on air. The first of the
+# overlays reporting one replay ends it; the rest are no-ops.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/replay/end"
+contest = "{contest_id}"
+handler = "api_replay_end"
+access = "broadcast"
+scopes = ["overlay"]
+limits = { max_body_bytes = 256, per_second = 10 }
 
 # What contestants are told: whether machines capture and what is
 # recorded. Anyone signed in who sees the contest asks; it answers people

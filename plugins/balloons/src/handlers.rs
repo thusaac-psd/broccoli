@@ -3,8 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use broccoli_server_sdk::delivery_feed::{Delivery, DeliveryFeed, DeliveryState, VERSION_PARAM};
 use broccoli_server_sdk::prelude::*;
 use broccoli_server_sdk::types::host_io::LiveAudience;
+use broccoli_server_sdk::types::{BroadcastScope, ResultsHold};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -558,17 +560,68 @@ pub struct Board {
     pub settings: Settings,
     pub problems: Vec<Problem>,
     pub rooms: Vec<String>,
+    /// Every runner's view: what anyone carries counts as `out`, and
+    /// `mine` and `mine_revoked` are 0; [`Mine`] has the caller's own.
     pub counts: Counts,
-    /// The balloons the caller carries, by problem, in problem order.
-    pub pickup: Vec<Pickup>,
     /// When the hold window opens, epoch seconds, if there is one.
     pub hold_from: Option<f64>,
     pub participant_count: usize,
     pub unseated_count: usize,
     /// The first few contestants with no seat, by name.
     pub unseated: Vec<String>,
+}
+
+/// What the caller carries: the part of the board that is theirs alone, read
+/// on its own so the rest is computed once for every runner.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Mine {
     /// The caller, so the page knows which claims are theirs.
     pub me: i32,
+    /// Balloons the caller carries whose solve stands.
+    pub mine: usize,
+    /// Balloons the caller carries whose solve no longer stands: they go
+    /// back to the desk.
+    pub mine_revoked: usize,
+    /// The balloons the caller carries, by problem, in problem order.
+    pub pickup: Vec<Pickup>,
+}
+
+impl Mine {
+    /// The caller's balloons from [`board::mine`]'s rows, one a kind and
+    /// problem, in the order of `problems`.
+    pub fn from_rows(me: i32, problems: &[board::ProblemRow], rows: &[board::CountRow]) -> Self {
+        let n = |v: i64| usize::try_from(v).unwrap_or(0);
+        let mut carried: BTreeMap<i32, usize> = BTreeMap::new();
+        let (mut mine, mut mine_revoked) = (0, 0);
+        for row in rows {
+            let Some(problem) = row.problem_id else {
+                continue;
+            };
+            match row.kind.as_str() {
+                "mine" => {
+                    mine += n(row.balloons);
+                    *carried.entry(problem).or_default() += n(row.balloons);
+                }
+                "mine_revoked" => mine_revoked += n(row.balloons),
+                _ => {}
+            }
+        }
+        let pickup = problems
+            .iter()
+            .filter_map(|p| {
+                carried.get(&p.problem_id).map(|&count| Pickup {
+                    problem_id: p.problem_id,
+                    count,
+                })
+            })
+            .collect();
+        Self {
+            me,
+            mine,
+            mine_revoked,
+            pickup,
+        }
+    }
 }
 
 /// Assembles the board from what [`board`] read. Pure, so it unit-tests.
@@ -578,7 +631,6 @@ pub fn assemble(
     problems: Vec<board::ProblemRow>,
     counts: &[board::CountRow],
     roster: board::Roster,
-    me: i32,
 ) -> Board {
     let problems: Vec<Problem> = problems
         .into_iter()
@@ -588,21 +640,6 @@ pub fn assemble(
             title: p.title,
             color: p.color,
             color_name: p.color_name.filter(|n| !n.is_empty()),
-        })
-        .collect();
-    let mut carried: BTreeMap<i32, usize> = BTreeMap::new();
-    for row in counts.iter().filter(|r| r.kind == "mine") {
-        if let Some(problem) = row.problem_id {
-            *carried.entry(problem).or_default() += usize::try_from(row.balloons).unwrap_or(0);
-        }
-    }
-    let pickup = problems
-        .iter()
-        .filter_map(|p| {
-            carried.get(&p.problem_id).map(|&count| Pickup {
-                problem_id: p.problem_id,
-                count,
-            })
         })
         .collect();
     let mut rooms = roster.rooms.unwrap_or_default();
@@ -623,16 +660,17 @@ pub fn assemble(
         problems,
         rooms,
         counts: Counts::from_rows(counts),
-        pickup,
         participant_count: usize::try_from(roster.participants).unwrap_or(0),
         unseated_count: usize::try_from(roster.unseated).unwrap_or(0),
         unseated: roster.unseated_names.unwrap_or_default(),
-        me,
     }
 }
 
+/// The board every runner of the contest shares, in the chosen room: a
+/// shared read (`plugin.toml`), so a poll burst at a freeze release costs
+/// one computation a room. Names no runner; [`handle_mine`] has the caller's
+/// own.
 pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let me = req.require_user_id()?;
     let contest = contest_of(host, req)?;
     let cfg = config::load(host, &contest)?;
     let filter = Filter::from_request(req);
@@ -640,7 +678,7 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         host,
         contest.id,
         &contest.windows(cfg.hold_last_minutes),
-        me,
+        None,
         filter.room.as_deref(),
     )?;
     let problems = board::problems(host, contest.id)?;
@@ -654,8 +692,22 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         problems,
         &counts,
         roster,
-        me,
     ))
+}
+
+/// What the caller carries, read at once after each of their moves.
+pub fn handle_mine(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let me = req.require_user_id()?;
+    let contest = contest_of(host, req)?;
+    let cfg = config::load(host, &contest)?;
+    let rows = board::mine(
+        host,
+        contest.id,
+        &contest.windows(cfg.hold_last_minutes),
+        me,
+    )?;
+    let problems = board::problems(host, contest.id)?;
+    ok(Mine::from_rows(me, &problems, &rows))
 }
 
 /// The balloons in `scope` with their teams, and with what those teams have
@@ -780,6 +832,117 @@ pub fn handle_summary(
         waiting: counts.waiting,
         mine: counts.mine,
     })
+}
+
+/// `ms` in whole minutes, rounded up.
+fn whole_minutes(ms: i64) -> i32 {
+    i32::try_from((ms + 59_999) / 60_000).unwrap_or(i32::MAX)
+}
+
+/// What a contest's board holds back now, by the contest type's rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardHold {
+    /// The minutes of the contest's end it holds.
+    pub minutes: i32,
+    /// It keeps holding them after the contest closes, until staff reveal
+    /// the results.
+    pub past_close: bool,
+}
+
+/// What the board holds back now, by the contest type's rule, for a contest
+/// `duration_ms` long: `None` when what the board shows is not known, or
+/// nothing may be shown at all. While a hold is open, it reaches back to
+/// where it opened, so an end moved later never shows what it held.
+pub fn board_hold(rule: Option<ResultsHold>, duration_ms: i64) -> Option<BoardHold> {
+    let whole = whole_minutes(duration_ms);
+    let hold = |minutes, past_close| {
+        Some(BoardHold {
+            minutes,
+            past_close,
+        })
+    };
+    match rule? {
+        ResultsHold::Never => hold(0, false),
+        ResultsHold::Always => None,
+        // Held until the end, then public.
+        ResultsHold::UntilEnd => hold(whole, false),
+        ResultsHold::LastMinutes { revealed: true, .. } => hold(0, false),
+        ResultsHold::LastMinutes {
+            minutes, opened_ms, ..
+        } => {
+            let since_opened = opened_ms.map_or(0, |at| whole_minutes((duration_ms - at).max(0)));
+            hold(minutes.max(since_opened), true)
+        }
+    }
+}
+
+/// The feed of `rows` (read in [`board::Scope::Deliveries`]), with the
+/// problems' colors, for a reader that holds version `held`.
+pub fn deliveries_of(
+    rows: &[board::DeliveryRow],
+    problems: &[board::ProblemRow],
+    held: Option<&str>,
+) -> DeliveryFeed {
+    let colors: BTreeMap<i32, String> = problems
+        .iter()
+        .filter_map(|p| p.color.clone().map(|c| (p.problem_id, c)))
+        .collect();
+    let deliveries = rows
+        .iter()
+        .map(|row| Delivery {
+            user_id: row.user_id,
+            problem_id: row.problem_id,
+            state: if row.delivered {
+                DeliveryState::Handed
+            } else {
+                DeliveryState::Out
+            },
+        })
+        .collect();
+    DeliveryFeed::answer(colors, deliveries, held)
+}
+
+/// What runners carry and what has reached the seats, for a broadcast's floor map
+/// (`[[server.feeds]]` of kind `deliveries`): an overlay, desk or director
+/// key, or the contest's staff. A display key is anyone in the hall, and
+/// the runners are never named. It leaves out every balloon whose solve
+/// falls in balloons' own hold or the board's, whichever is longer.
+pub fn handle_deliveries(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    let reader = matches!(
+        info.broadcast,
+        Some(BroadcastScope::Overlay | BroadcastScope::Desk | BroadcastScope::Director)
+    ) || (info.broadcast.is_none() && req.is_staff());
+    if !reader {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::DeliveriesHidden,
+            "Deliveries are read with an overlay, desk or director key, or by the contest's staff",
+        )
+        .into());
+    }
+    let contest = contest_of(host, req)?;
+    let cfg = config::load(host, &contest)?;
+    if !cfg.enabled {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoDeliveries,
+            "This contest does not use balloons",
+        )
+        .into());
+    }
+    let held = req.query.get(VERSION_PARAM).map(String::as_str);
+    let Some(board) = board_hold(info.results_hold, contest.time.clock.duration_ms()) else {
+        return ok(DeliveryFeed::answer(BTreeMap::new(), Vec::new(), held));
+    };
+    let windows =
+        contest.windows_holding(cfg.hold_last_minutes.max(board.minutes), board.past_close);
+    let rows = board::deliveries(host, contest.id, &windows)?;
+    let problems = board::problems(host, contest.id)?;
+    ok(deliveries_of(&rows, &problems, held))
 }
 
 /// The topic every runner's view hears (`balloons.board`).
@@ -977,6 +1140,97 @@ mod tests {
     use broccoli_server_sdk::contest::ContestTime;
     use broccoli_server_sdk::types::{ContestClock, ContestPause, ParticipantTime};
     use std::collections::HashMap;
+
+    #[test]
+    fn the_board_holds_back_what_its_rule_holds() {
+        const MIN: i64 = 60_000;
+        let last = |minutes, revealed, opened_ms| {
+            Some(ResultsHold::LastMinutes {
+                minutes,
+                revealed,
+                opened_ms,
+            })
+        };
+        let hold = |minutes, past_close| {
+            Some(BoardHold {
+                minutes,
+                past_close,
+            })
+        };
+        // Unknown, or never public: nothing is listed.
+        assert_eq!(board_hold(None, 300 * MIN), None);
+        assert_eq!(board_hold(Some(ResultsHold::Always), 300 * MIN), None);
+        assert_eq!(
+            board_hold(Some(ResultsHold::Never), 300 * MIN),
+            hold(0, false)
+        );
+        // Held until the end, then public.
+        assert_eq!(
+            board_hold(Some(ResultsHold::UntilEnd), 300 * MIN),
+            hold(300, false)
+        );
+        assert_eq!(
+            board_hold(Some(ResultsHold::UntilEnd), 90 * MIN + 1),
+            hold(91, false)
+        );
+        // A freeze holds past the end until the reveal.
+        assert_eq!(board_hold(last(60, false, None), 300 * MIN), hold(60, true));
+        assert_eq!(board_hold(last(60, true, None), 300 * MIN), hold(0, false));
+        // An open hold whose end moved later still reaches back to where it
+        // opened.
+        assert_eq!(
+            board_hold(last(60, false, Some(240 * MIN)), 330 * MIN),
+            hold(90, true)
+        );
+    }
+
+    #[test]
+    fn the_feed_lists_balloons_out_and_at_the_seat_with_the_problems_colors() {
+        let row = |user_id, problem_id, delivered| board::DeliveryRow {
+            user_id,
+            problem_id,
+            delivered,
+        };
+        let problems = vec![
+            board::ProblemRow {
+                problem_id: 7,
+                label: "A".into(),
+                title: "a".into(),
+                color: Some("#ff0000".into()),
+                color_name: None,
+            },
+            board::ProblemRow {
+                problem_id: 8,
+                label: "B".into(),
+                title: "b".into(),
+                color: None,
+                color_name: None,
+            },
+        ];
+        let feed = deliveries_of(&[row(2, 7, false), row(1, 8, true)], &problems, None);
+        assert_eq!(
+            feed.deliveries,
+            Some(vec![
+                Delivery {
+                    user_id: 1,
+                    problem_id: 8,
+                    state: DeliveryState::Handed,
+                },
+                Delivery {
+                    user_id: 2,
+                    problem_id: 7,
+                    state: DeliveryState::Out,
+                },
+            ])
+        );
+        assert_eq!(
+            feed.colors,
+            Some(BTreeMap::from([(7, "#ff0000".to_string())]))
+        );
+        // No runner is named.
+        let json = serde_json::to_string(&feed).unwrap();
+        assert!(!json.contains("Runner") && !json.contains("runner"));
+    }
 
     fn row(user_id: i32, problem_id: i32) -> BalloonRow {
         BalloonRow {
@@ -1339,7 +1593,7 @@ mod tests {
             unseated_names: Some(vec!["Team 7".into()]),
             rooms: Some(vec!["Hall B10".into(), "Hall B2".into()]),
         };
-        let b = assemble(&contest(), settings(), problems.clone(), &counts, roster, 9);
+        let b = assemble(&contest(), settings(), problems.clone(), &counts, roster);
         assert_eq!(
             b.counts,
             Counts {
@@ -1354,8 +1608,17 @@ mod tests {
             },
             "queue and held count the room; the rest count everywhere"
         );
+        let mine = Mine::from_rows(
+            9,
+            &problems,
+            &[
+                count("mine", true, Some(2), 2, 2),
+                count("mine", true, Some(1), 1, 1),
+                count("mine_revoked", true, Some(2), 1, 1),
+            ],
+        );
         assert_eq!(
-            b.pickup,
+            mine.pickup,
             vec![
                 Pickup {
                     problem_id: 2,
@@ -1368,6 +1631,7 @@ mod tests {
             ],
             "in problem order, from every room"
         );
+        assert_eq!((mine.me, mine.mine, mine.mine_revoked), (9, 3, 1));
         assert_eq!(b.rooms, vec!["Hall B2", "Hall B10"]);
         assert_eq!(b.unseated_count, 1);
         assert_eq!(b.unseated, vec!["Team 7"]);
@@ -1379,7 +1643,7 @@ mod tests {
             enabled: true,
             hold_last_minutes: 5,
         };
-        let b = assemble(&contest(), held, problems, &[], board::Roster::default(), 9);
+        let b = assemble(&contest(), held, problems, &[], board::Roster::default());
         assert_eq!(b.hold_from, Some(700.0));
         assert_eq!(b.counts, Counts::default());
         assert!(b.rooms.is_empty());
@@ -1400,7 +1664,7 @@ mod tests {
             enabled: true,
             hold_last_minutes: 5,
         };
-        let b = assemble(&paused, held, Vec::new(), &[], board::Roster::default(), 9);
+        let b = assemble(&paused, held, Vec::new(), &[], board::Roster::default());
         assert_eq!(
             b.hold_from,
             Some(800.0),

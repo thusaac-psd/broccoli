@@ -60,6 +60,14 @@ export interface FloorProps {
       or username; an empty cell is no seat. Set, it places every seat of
       `room`, or of every room for "". */
   grid: string;
+  /** The plugin whose delivery feed the map draws (as the contest's feed
+      lookup names it); unset or "" draws none. */
+  deliveries?: string;
+  /** Where the desk deliveries leave from, counted from 1, in a block that
+      lays out one room by rows and columns; unset or 0 for no desk. A
+      pasted grid names its desk with a `desk` cell instead. */
+  desk_row?: number;
+  desk_col?: number;
 }
 
 /** A seat in its room's grid. */
@@ -78,7 +86,12 @@ export interface Room {
   cols: number;
   aisles: number[];
   cells: Cell[];
+  /** The desk deliveries leave from, where the layout names one. */
+  desk: { row: number; col: number } | null;
 }
+
+/** The text of a pasted grid's cell that marks the desk. */
+const DESK = 'desk';
 
 /** Where a place sorts in its room: by seat label, then machine. */
 const sortKey = (place: Place, team: BoardRow | null): string =>
@@ -122,10 +135,12 @@ export function layoutRooms(
     }
     const grid = gridCells(props.grid);
     const cells: Cell[] = [];
+    let desk: Room['desk'] = null;
     grid.forEach((line, row) =>
       line.forEach((name, col) => {
         const place = name ? byName.get(name.toLowerCase()) : undefined;
         if (place) cells.push({ row, col, place, team: teamOf(place) });
+        else if (name.toLowerCase() === DESK) desk ??= { row, col };
       }),
     );
     return [
@@ -135,6 +150,7 @@ export function layoutRooms(
         cols: Math.max(0, ...grid.map((line) => line.length)),
         aisles: [],
         cells,
+        desk,
       },
     ];
   }
@@ -146,6 +162,12 @@ export function layoutRooms(
     groups.set(room, [...(groups.get(room) ?? []), place]);
   }
   const aisles = props.aisles.filter((a) => a > 0).sort((a, b) => a - b);
+  // A desk by row and column belongs to one room, so it stands only where
+  // the block draws one.
+  const deskAt =
+    groups.size === 1 && (props.desk_row ?? 0) > 0 && (props.desk_col ?? 0) > 0
+      ? { row: props.desk_row! - 1, col: props.desk_col! - 1 }
+      : null;
   return [...groups.keys()]
     .sort((a, b) => (a === '' ? 1 : b === '' ? -1 : collator.compare(a, b)))
     .map((name) => {
@@ -155,25 +177,36 @@ export function layoutRooms(
         .sort((a, b) =>
           collator.compare(sortKey(a.place, a.team), sortKey(b.place, b.team)),
         );
-      const n = seated.length;
-      const cols =
+      // The desk takes a cell of its own, which the seats fill around.
+      const n = seated.length + (deskAt ? 1 : 0);
+      const cols = Math.max(
         props.cols > 0
           ? props.cols
           : props.rows > 0
             ? Math.ceil(n / props.rows)
-            : autoCols(n);
-      const rowCount = Math.max(props.rows, Math.ceil(n / Math.max(1, cols)));
+            : autoCols(n),
+        deskAt ? deskAt.col + 1 : 0,
+      );
+      const desk = deskAt ? deskAt.row * cols + deskAt.col : -1;
+      const at = (i: number) => (desk >= 0 && i >= desk ? i + 1 : i);
+      const last = seated.length > 0 ? at(seated.length - 1) : -1;
+      const rowCount = Math.max(
+        props.rows,
+        Math.ceil((last + 1) / Math.max(1, cols)),
+        deskAt ? deskAt.row + 1 : 0,
+      );
       return {
         name,
         rows: rowCount,
         cols,
         aisles: aisles.filter((a) => a < cols),
         cells: seated.map(({ place, team }, i) => ({
-          row: Math.floor(i / cols),
-          col: i % cols,
+          row: Math.floor(at(i) / cols),
+          col: at(i) % cols,
           place,
           team,
         })),
+        desk: deskAt,
       };
     });
 }
@@ -301,4 +334,139 @@ export function fittedName(cell: Cell, room: number): string {
     if (name && textEms(name) <= room) return name;
   }
   return '';
+}
+
+/** A hand-out a `deliveries` feed lists: on its way to a team's seat, or
+    at the seat. */
+export interface Delivery {
+  user_id: number;
+  problem_id: number;
+  /** The problem's colour, as `#rrggbb`, where the venue gave one. */
+  color?: string;
+  state: 'out' | 'handed';
+}
+
+/** A feed's list as last read, and the version it was read at. */
+export interface DeliveryList {
+  version: string;
+  deliveries: Delivery[];
+}
+
+const COLOR = /^#[0-9a-f]{6}$/i;
+
+/**
+ * The list in a `deliveries` feed's answer, each entry read with a guard and
+ * given its problem's colour. An answer that carries only the version
+ * `held` was read at means nothing changed, so it is `held` again. Null for
+ * an answer that is neither.
+ */
+export function readDeliveries(
+  body: unknown,
+  held: DeliveryList | null = null,
+): DeliveryList | null {
+  const feed = body as {
+    version?: unknown;
+    colors?: unknown;
+    deliveries?: unknown;
+  } | null;
+  if (!feed || typeof feed.version !== 'string') return null;
+  if (feed.deliveries === undefined) {
+    return held?.version === feed.version ? held : null;
+  }
+  if (!Array.isArray(feed.deliveries)) return null;
+  const colors =
+    feed.colors && typeof feed.colors === 'object'
+      ? (feed.colors as Record<string, unknown>)
+      : {};
+  const deliveries = feed.deliveries.flatMap((raw: unknown): Delivery[] => {
+    const d = raw as Record<string, unknown> | null;
+    if (
+      !d ||
+      typeof d.user_id !== 'number' ||
+      typeof d.problem_id !== 'number' ||
+      (d.state !== 'out' && d.state !== 'handed')
+    ) {
+      return [];
+    }
+    const color = colors[String(d.problem_id)];
+    return [
+      {
+        user_id: d.user_id,
+        problem_id: d.problem_id,
+        color:
+          typeof color === 'string' && COLOR.test(color) ? color : undefined,
+        state: d.state,
+      },
+    ];
+  });
+  return { version: feed.version, deliveries };
+}
+
+/**
+ * The deliveries a map may draw: only those for a cell the public board
+ * shows solved, so a feed that runs ahead of the board, or lists a solve a
+ * rejudge took back, puts nothing on air the board does not. In the
+ * board's problem order, one a team and problem.
+ */
+export function shownDeliveries(
+  deliveries: Delivery[] | null | undefined,
+  board: BoardFeed | null,
+): Delivery[] {
+  if (!deliveries || !board) return [];
+  const column = new Map(board.problems.map((p, i) => [p.id, i]));
+  const rows = new Map(board.rows.map((row) => [row.user_id, row]));
+  const seen = new Set<string>();
+  return deliveries
+    .filter((d) => {
+      const i = column.get(d.problem_id);
+      const cell = i === undefined ? undefined : rows.get(d.user_id)?.cells[i];
+      const key = `${d.user_id}:${d.problem_id}`;
+      if (cell?.status !== 'solved' || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        a.user_id - b.user_id ||
+        column.get(a.problem_id)! - column.get(b.problem_id)!,
+    );
+}
+
+/** Where row `row`, column `col` of `room` sits, in slate pixels from the
+    room's top left, for cells `cell` wide. */
+export function cellBox(
+  room: Room,
+  row: number,
+  col: number,
+  cell: number,
+): { x: number; y: number; w: number; h: number } {
+  const h = cell * SHAPE.height;
+  return {
+    x: colAt(room, col) * cell,
+    y: ROOM.head + row * (h + SHAPE.gap * cell),
+    w: cell,
+    h,
+  };
+}
+
+/**
+ * How many of a seat's `count` marks fit in a row `width` pixels wide,
+ * each `dot` wide with `gap` between: all of them, or as many as leave room
+ * for the "+n" that counts the rest, `more(n)` pixels wide.
+ */
+export function fitMarks(
+  count: number,
+  width: number,
+  dot: number,
+  gap: number,
+  more: (n: number) => number,
+): { shown: number; more: number } {
+  const fits = (room: number) =>
+    Math.max(0, Math.floor((room + gap) / (dot + gap)));
+  if (count <= fits(width)) return { shown: count, more: 0 };
+  for (let shown = Math.min(count, fits(width)); shown >= 0; shown -= 1) {
+    const rest = count - shown;
+    if (shown * (dot + gap) + more(rest) <= width) return { shown, more: rest };
+  }
+  return { shown: 0, more: count };
 }

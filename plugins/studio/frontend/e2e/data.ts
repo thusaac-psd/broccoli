@@ -16,6 +16,7 @@ export const KIT = SHOW.replace(/\/show$/, '/kit');
 export const FLOOR = SHOW.replace(/\/show$/, '/floor');
 /** Where team feeds play from: no relay unless a check sets one. */
 export const FEEDS = SHOW.replace(/\/show$/, '/feeds');
+export const ACTIVITY = SHOW.replace(/\/show$/, '/activity');
 /** The feed token the mocked studio hands a screen for the relay. */
 export const FEED_TOKEN = 'ft_e2e_token';
 
@@ -365,8 +366,11 @@ export function ceremony({
   const frozen = board(true);
   const rows = frozen.rows.map((row, i) => {
     const final = i >= frozen.rows.length - placed;
+    // Every row stands somewhere; only a placed row's rank is final.
     const { rank, ...rest } = row;
-    return final ? { ...rest, rank } : rest;
+    return final
+      ? { ...rest, rank, position: rank }
+      : { ...rest, position: rank };
   });
   return {
     started,
@@ -461,6 +465,8 @@ export function capture({
     version: '0.1.0',
     no_tee: false,
     copy_lost: [],
+    no_meter: false,
+    activity: null,
   });
   const agents = teams.map((team, i) => {
     const hostname =
@@ -507,6 +513,7 @@ export function capture({
     code_expires_in_secs: code ? 86_000 : null,
     paused,
     thumbs: true,
+    activity: false,
     started: true,
     guessing,
     agents,
@@ -535,14 +542,16 @@ export const NOTICE = SHOW.replace(/\/show$/, '/recording/notice');
 const HOUR_MS = 3_600_000;
 
 /**
- * The contest's recording as the setup page reads it: off by default, for
- * the 200 machines of the extreme board, with the relay's disk reported.
+ * The contest's recording as the setup page reads it: off, as staff chose,
+ * for the 200 machines of the extreme board, with the relay's disk
+ * reported.
  */
 export function recording(over: Record<string, unknown> = {}) {
   const now = NOW;
   const perHour = (kbps: number) => ((kbps * 1000) / 8) * 200 * 3600;
   return {
     mode: 'off',
+    chosen: true,
     retention_days: 30,
     window_start_ms: now - HOUR_MS,
     window_end_ms: now + 5 * HOUR_MS,
@@ -551,7 +560,10 @@ export function recording(over: Record<string, unknown> = {}) {
     recording_screens: false,
     stopped_for_space: false,
     machines: 200,
+    activity: false,
     estimates: {
+      // The last 10 minutes and one segment.
+      replays: (perHour(1_000) * 660) / 3600,
       webcams: perHour(1_000) * 6,
       screens: perHour(1_500) * 6,
       both: perHour(2_500) * 6,
@@ -571,4 +583,41 @@ export function recording(over: Record<string, unknown> = {}) {
     playbacks: [],
     ...over,
   };
+}
+
+/**
+ * `rows` with the row at `from` moved to `to` by the result that moved it:
+ * it takes the figures and cells of the row it lands above, a minute ahead
+ * of it, and its rank and position where that row has them; the rows it
+ * passes each drop one place.
+ */
+export function climbed<
+  T extends {
+    rank?: number;
+    position?: number;
+    solved?: number;
+    penalty_minutes?: number;
+    cells: unknown[];
+  },
+>(rows: T[], from: number, to: number): T[] {
+  const next = rows.slice();
+  const [row] = next.splice(from, 1);
+  const below = rows[to]!;
+  next.splice(to, 0, {
+    ...row!,
+    solved: below.solved,
+    penalty_minutes: (below.penalty_minutes ?? 1) - 1,
+    cells: below.cells,
+    ...(below.rank !== undefined ? { rank: below.rank } : {}),
+    ...(below.position !== undefined ? { position: below.position } : {}),
+  });
+  return next.map((r, i) =>
+    i > to && i <= from
+      ? {
+          ...r,
+          ...(r.rank !== undefined ? { rank: r.rank + 1 } : {}),
+          ...(r.position !== undefined ? { position: r.position + 1 } : {}),
+        }
+      : r,
+  );
 }

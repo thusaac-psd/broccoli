@@ -97,6 +97,7 @@ async fn contest(
     started_mins_ago: i64,
     length_mins: i64,
     hold: i32,
+    team_count: usize,
 ) -> Contest {
     let admin = app
         .create_user_with_role(&format!("{tag}_admin"), "password", "admin")
@@ -145,7 +146,7 @@ async fn contest(
             "WITH u AS ( \
                INSERT INTO \"user\" (username, display_name, password, credentials_changed_at) \
                SELECT '{tag}_team' || g, '{tag} team ' || g, NULL, now() \
-               FROM generate_series(1, {TEAMS}) g RETURNING id) \
+               FROM generate_series(1, {team_count}) g RETURNING id) \
              INSERT INTO contest_user (contest_id, user_id, registered_at, room, seat) \
              SELECT {id}, id, now(), \
                     'Hall ' || chr(65 + ((row_number() OVER (ORDER BY id) - 1) % {ROOMS})::int), \
@@ -166,7 +167,7 @@ async fn contest(
         .iter()
         .map(|r| r.try_get::<i32>("", "user_id").expect("user_id"))
         .collect();
-    assert_eq!(teams.len(), TEAMS);
+    assert_eq!(teams.len(), team_count);
     Contest {
         admin,
         admin_name: format!("{tag}_admin"),
@@ -396,11 +397,13 @@ async fn runner(client: Client, n: usize, done: Arc<AtomicBool>) -> Vec<(i32, i3
     let mut handed = Vec::new();
     loop {
         let tick = Instant::now();
-        let Some(board) = client.get("board", "board").await else {
+        // The page reads the shared board and what it carries together.
+        let (board, mine) = tokio::join!(client.get("board", "board"), client.get("mine", "mine"));
+        let (Some(board), Some(mine)) = (board, mine) else {
             tokio::time::sleep(PAGE_EVERY).await;
             continue;
         };
-        let me = board["me"].as_i64().expect("me");
+        let me = mine["me"].as_i64().expect("me");
         let queue = client
             .get("teams?queue", "teams?view=queue&page=1&per_page=20")
             .await;
@@ -463,7 +466,7 @@ async fn runner(client: Client, n: usize, done: Arc<AtomicBool>) -> Vec<(i32, i3
 async fn desk(client: Client, done: Arc<AtomicBool>, stop: Arc<AtomicBool>) {
     while !(done.load(Ordering::SeqCst) && stop.load(Ordering::SeqCst)) {
         let tick = Instant::now();
-        client.get("board", "board").await;
+        tokio::join!(client.get("board", "board"), client.get("mine", "mine"));
         client
             .get("balloons?out", "balloons?view=out&page=1&per_page=20")
             .await;
@@ -570,6 +573,9 @@ async fn rush(
         started.elapsed()
     );
 
+    // The shared board may be up to a second old: the totals are checked
+    // on one computed now.
+    app.forget_shared_reads();
     let board = client(admin).get("board", "board").await.expect("board");
     let counts = &board["counts"];
     let timings = timings.lock().await;
@@ -602,7 +608,7 @@ async fn rush(
 #[ignore = "a measurement of minutes; run with --ignored --nocapture"]
 async fn the_opening_rush_reaches_every_team() {
     let app = Arc::new(E2eTestApp::start(crate::common::stack().db_pool(20)).await);
-    let c = Arc::new(contest(&app, "open", 0, 300, 60).await);
+    let c = Arc::new(contest(&app, "open", 0, 300, 60, TEAMS).await);
     let mut rng = Rng(2027);
     let runs = runs(&mut rng, &c, &mut HashSet::new(), 510, 390);
     let per_second = runs.len() as f64 / 300.0;
@@ -616,7 +622,7 @@ async fn the_opening_rush_reaches_every_team() {
 #[ignore = "a measurement of minutes; run with --ignored --nocapture"]
 async fn the_freeze_hour_released_at_the_end_reaches_every_team() {
     let app = Arc::new(E2eTestApp::start(crate::common::stack().db_pool(20)).await);
-    let c = Arc::new(contest(&app, "freeze", 240, 300, 60).await);
+    let c = Arc::new(contest(&app, "freeze", 240, 300, 60, TEAMS).await);
     let mut rng = Rng(2028);
     let mut solved = HashSet::new();
     // The first four hours: 7,552 runs, 2,900 of them solves, all handed
@@ -652,6 +658,10 @@ async fn the_freeze_hour_released_at_the_end_reaches_every_team() {
         ),
     )
     .await;
+    // The four hours were loaded in one go, so the planner has no
+    // statistics for them yet; a contest's tables grow over hours, which
+    // autovacuum analyzes as they do.
+    sql(&app, "ANALYZE").await;
     let freeze = runs(&mut rng, &c, &mut solved, 353, 2_302);
     let per_second = freeze.len() as f64 / (60.0 * 60.0 / 15.0);
     let ends = {
@@ -669,4 +679,154 @@ async fn the_freeze_hour_released_at_the_end_reaches_every_team() {
         }
     };
     rush(app, c, "freeze", freeze, per_second, 2_900 + 353, ends).await;
+}
+
+/// What a broadcast's floor map pulls from the delivery feed late in a
+/// final: 240 teams, 1,500 balloons at their seats and 10 on their way.
+/// Prints the answer's size and how long the server takes, for the whole
+/// feed and for a read whose version is still current.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement; run with --ignored --nocapture"]
+async fn a_floor_map_reads_a_whole_contests_deliveries() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    // Minute 200 of 300: the board's hour of freeze is still ahead.
+    let c = contest(&app, "floor", 200, 300, 60, 240).await;
+    let mut rng = Rng(2029);
+    let history = runs(&mut rng, &c, &mut HashSet::new(), 1_510, 1_000);
+    let n = history.len();
+    let past: Vec<Run> = history
+        .iter()
+        .enumerate()
+        .map(|(i, &(user_id, problem_id, accepted))| Run {
+            user_id,
+            problem_id,
+            accepted,
+            // raw-contest-time: the history is laid out from the start of a
+            // contest that never paused.
+            at: format!(
+                "(SELECT start_time FROM contest WHERE id = {}) + interval '{} seconds'",
+                c.id,
+                i * 190 * 60 / n
+            ),
+        })
+        .collect();
+    insert(&app, &c, &past).await;
+    // The ten latest solves are on their way; the rest are at the seats.
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO plugin_balloons.balloon (contest_id, user_id, problem_id, state, runner_id, \
+               runner_name, claimed_at, delivered_at) \
+             SELECT contest_id, user_id, problem_id, \
+               CASE WHEN rank <= 10 THEN 'claimed' ELSE 'delivered' END, 0, 'runner', now(), \
+               CASE WHEN rank <= 10 THEN NULL ELSE now() END \
+             FROM (SELECT DISTINCT ON (user_id, problem_id) contest_id, user_id, problem_id, \
+                     created_at FROM submission WHERE contest_id = {} AND verdict = 'Accepted' \
+                   ORDER BY user_id, problem_id, created_at) s, \
+                  LATERAL (SELECT count(*) AS rank FROM submission t \
+                           WHERE t.contest_id = s.contest_id AND t.verdict = 'Accepted' \
+                             AND t.created_at >= s.created_at) r",
+            c.id
+        ),
+    )
+    .await;
+    // The tables were filled in one go; a contest's grow over hours, which
+    // autovacuum analyzes as they do.
+    sql(&app, "ANALYZE").await;
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{}/broadcast-keys", c.id),
+            &json!({ "label": "obs", "scope": "overlay" }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let key = res.body["key"].as_str().unwrap().to_string();
+    let url = format!("{}{BALLOONS}/{}/deliveries", app.base_url, c.id);
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{}/broadcast-keys", c.id),
+            &json!({ "label": "hall", "scope": "display" }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let display = res.body["key"].as_str().unwrap().to_string();
+    let read_as = |query: String, key: String, status: u16| {
+        let request = app
+            .client
+            .get(format!("{url}{query}"))
+            .header("X-Broadcast-Key", key);
+        async move {
+            let started = Instant::now();
+            let res = request.send().await.expect("read the feed");
+            assert_eq!(res.status(), status);
+            let body = res.bytes().await.expect("the feed's body");
+            (started.elapsed(), body)
+        }
+    };
+    let read = |query: String| read_as(query, key.clone(), 200);
+    let (_, first) = read(String::new()).await;
+    let feed: Value = serde_json::from_slice(&first).expect("a feed");
+    let list = feed["deliveries"].as_array().expect("deliveries");
+    let out = list.iter().filter(|d| d["state"] == "out").count();
+    assert_eq!(list.len(), 1_510, "{}", list.len());
+    assert_eq!(out, 10);
+    let version = feed["version"].as_str().unwrap().to_string();
+    let mut whole = Vec::new();
+    let mut current = Vec::new();
+    let mut current_bytes = 0;
+    // The plugin route's own cost: a read refused before any query.
+    let mut refused = Vec::new();
+    let mut desk = Vec::new();
+    let board_url = format!("{BALLOONS}/{}/board", c.id);
+    for _ in 0..30 {
+        let started = Instant::now();
+        let res = app.get_with_token(&board_url, &c.admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        desk.push(started.elapsed());
+        refused.push(read_as(String::new(), display.clone(), 403).await.0);
+        whole.push(read(String::new()).await.0);
+        let (took, body) = read(format!("?version={version}")).await;
+        current.push(took);
+        current_bytes = body.len();
+    }
+    let ms = |times: &mut Vec<Duration>| {
+        times.sort();
+        let at =
+            |q: f64| times[((times.len() - 1) as f64 * q).round() as usize].as_secs_f64() * 1000.0;
+        (at(0.5), at(0.95))
+    };
+    let (whole_p50, whole_p95) = ms(&mut whole);
+    let (current_p50, current_p95) = ms(&mut current);
+    let (refused_p50, refused_p95) = ms(&mut refused);
+    let (desk_p50, desk_p95) = ms(&mut desk);
+    println!(
+        "\nthe delivery feed, 240 teams, {} balloons ({out} on their way)",
+        list.len()
+    );
+    println!(
+        "{:<22} {:>8} {:>8} {:>8}",
+        "read", "bytes", "p50 ms", "p95 ms"
+    );
+    println!(
+        "{:<22} {:>8} {:>8.1} {:>8.1}",
+        "whole feed",
+        first.len(),
+        whole_p50,
+        whole_p95
+    );
+    println!(
+        "{:<22} {:>8} {:>8.1} {:>8.1}",
+        "version still current", current_bytes, current_p50, current_p95
+    );
+    println!(
+        "{:<22} {:>8} {:>8.1} {:>8.1}",
+        "refused (route cost)", "", refused_p50, refused_p95
+    );
+    println!(
+        "{:<22} {:>8} {:>8.1} {:>8.1}",
+        "runners' board", "", desk_p50, desk_p95
+    );
+    assert!(current_bytes < 64, "{current_bytes}");
 }

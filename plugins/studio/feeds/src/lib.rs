@@ -7,14 +7,18 @@
 //! team's screen and webcam to the relay, from the inputs [`devices`]
 //! finds, and [`notice`] tells the contestant at their desktop that capture
 //! is on. [`clics`] serves a contest to ICPC tools as the CLICS Contest API,
-//! from the same board and run feeds the overlays read. [`install`] makes
+//! from the same board and run feeds the overlays read. [`director`] runs
+//! studio's broadcast engine on those feeds and posts its suggestions,
+//! inside the relay or on its own. [`install`] makes
 //! each a systemd service, so it starts at boot. [`operations`] tells
 //! Broccoli how each stands.
 
+pub mod activity;
 pub mod capture;
 pub mod clics;
 pub mod danmaku;
 pub mod devices;
+pub mod director;
 #[cfg(target_os = "linux")]
 pub mod install;
 pub mod notice;

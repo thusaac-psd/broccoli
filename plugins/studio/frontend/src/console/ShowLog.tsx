@@ -4,6 +4,7 @@ import { Button, QueryView, Timestamp } from '@broccoli/web-sdk/ui';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 
+import type { BoardFeed } from '../feed/types.ts';
 import { useStudioApi } from './api.ts';
 import { useNoteText } from './AutoCut.tsx';
 import { type CsvWords, logCsv } from './log-csv.ts';
@@ -16,14 +17,17 @@ const LOG_POLL_MS = 10_000;
 export function ShowLog({
   contestId,
   version,
+  board,
 }: {
   contestId: number;
   /** The show's version, so a move re-reads the log at once. */
   version: number;
+  /** Names the teams in Auto's reasons. */
+  board: BoardFeed | null;
 }) {
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
-  const noteText = useNoteText();
+  const noteText = useNoteText(board);
   const query = useLiveQuery({
     queryKey: ['studio', String(contestId), 'log', String(version)],
     queryFn: () => studio.log(LOG_LIMIT),
@@ -40,7 +44,7 @@ export function ShowLog({
   });
   return (
     <div className="flex flex-col gap-2">
-      <ExportLog contestId={contestId} />
+      <ExportLog contestId={contestId} board={board} />
       <QueryView
         query={query}
         isEmpty={(data) => data.entries.length === 0}
@@ -89,10 +93,16 @@ export function ShowLog({
 }
 
 /** Downloads the whole log, moves and openings of recordings, as CSV. */
-function ExportLog({ contestId }: { contestId: number }) {
+function ExportLog({
+  contestId,
+  board,
+}: {
+  contestId: number;
+  board: BoardFeed | null;
+}) {
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
-  const noteText = useNoteText();
+  const noteText = useNoteText(board);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const words: CsvWords = {

@@ -8,10 +8,12 @@ import type {
   Item,
   Line,
   LineView,
+  Mine,
   Move,
   Outcome,
   Page,
   Problem,
+  SharedBoard,
   Summary,
   TeamCard,
   TeamView,
@@ -86,7 +88,10 @@ export function useBalloonsApi(contestId: number) {
   return useMemo(
     () => ({
       board: (room: string) =>
-        api.get<Board>(`${ROUTES}/${contestId}/board?${search({ room })}`),
+        api.get<SharedBoard>(
+          `${ROUTES}/${contestId}/board?${search({ room })}`,
+        ),
+      mine: () => api.get<Mine>(`${ROUTES}/${contestId}/mine`),
       teams: (view: TeamView, p: ListParams) =>
         api.get<Page<TeamCard>>(
           `${ROUTES}/${contestId}/teams?${search({ view, ...p, per_page: PER_PAGE })}`,

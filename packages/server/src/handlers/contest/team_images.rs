@@ -263,6 +263,32 @@ pub async fn clear_team_image(
     )))
 }
 
+/// Whether the request may read `contest`'s board: a broadcast key for it,
+/// anyone while it is active and publishes its results, or a signed-in user
+/// who can read it. A request with a key is the key's, as on every route
+/// that reads one: what an overlay shows never depends on who previews it.
+/// `publishes` is whether the contest publishes its results now
+/// (`publishes_results`).
+pub(super) async fn reads_board(
+    state: &AppState,
+    contest_id: i32,
+    publishes: bool,
+    auth_user: Option<&AuthUser>,
+    headers: &HeaderMap,
+) -> Result<bool, AppError> {
+    let now = state.clock.now();
+    let pass = broadcast_key::authenticate(&state.db, headers, now).await?;
+    Ok(match (pass, auth_user) {
+        (Some(pass), _) => pass.contest_id == contest_id || publishes,
+        (None, _) if publishes => true,
+        (None, Some(user)) => !VisibilityKernel::new(state, Subject::from_auth_user(user))
+            .decide(Action::Read, Resource::Contest(contest_id))
+            .await?
+            .is_denied(),
+        (None, None) => false,
+    })
+}
+
 #[utoipa::path(
     get,
     path = "/{id}/team-images/{hash}",
@@ -290,21 +316,9 @@ pub async fn get_team_image(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let not_found = || AppError::NotFound("Team picture not found".into());
-    let now = state.clock.now();
-    let pass = broadcast_key::authenticate(&state.db, &headers, now).await?;
     let contest = find_contest(&state.db, contest_id).await?;
-    // A request with a key is the key's, as on every route that reads one:
-    // what an overlay shows never depends on who previews it.
-    let readable = match (pass, &auth_user) {
-        (Some(pass), _) => pass.contest_id == contest.id || publishes_results(&contest, now),
-        (None, _) if publishes_results(&contest, now) => true,
-        (None, Some(user)) => !VisibilityKernel::new(&state, Subject::from_auth_user(user))
-            .decide(Action::Read, Resource::Contest(contest_id))
-            .await?
-            .is_denied(),
-        (None, None) => false,
-    };
-    if !readable {
+    let publishes = publishes_results(&contest, state.clock.now());
+    if !reads_board(&state, contest_id, publishes, auth_user.as_ref(), &headers).await? {
         return Err(not_found());
     }
     let Ok(content_hash) = ContentHash::from_hex(&hash) else {

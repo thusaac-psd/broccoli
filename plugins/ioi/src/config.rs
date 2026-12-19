@@ -1,4 +1,4 @@
-use broccoli_server_sdk::types::TestCaseRow;
+use broccoli_server_sdk::types::{ResultsHold, TestCaseRow};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +177,26 @@ pub struct ContestConfig {
     pub tokens: TokenConfig,
 }
 
+impl ContestConfig {
+    /// How this contest holds its results back from the public, as the host's
+    /// `results_hold` query asks. While it runs, a contestant reads other
+    /// contestants' results only on a board every contest viewer reads, and
+    /// there only per problem at a level that shows subtask scores
+    /// (`full_scoreboard_visible_for_phase`,
+    /// [`FeedbackLevel::for_scores`]); after the end everyone reads the full
+    /// board. So the rule holds until the end unless both show everything,
+    /// and never otherwise.
+    pub fn results_hold(&self) -> ResultsHold {
+        if self.scoreboard_visibility == ScoreboardVisibility::AllContestViewers
+            && self.feedback_level.shows_subtask_scores()
+        {
+            ResultsHold::Never
+        } else {
+            ResultsHold::UntilEnd
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubtaskDef {
     pub name: String,
@@ -241,6 +261,42 @@ mod tests {
     use super::*;
     use broccoli_server_sdk::Host;
     use serde_json::json;
+
+    /// The rule holds exactly while a contestant cannot read every other
+    /// contestant's per-problem results on the board, for every audience and
+    /// level, while the contest runs and after its end.
+    #[test]
+    fn the_hold_rule_holds_while_a_contestant_cannot_read_the_full_board() {
+        use broccoli_server_sdk::types::ContestClock;
+        const MIN: i64 = 60_000;
+        let clock = ContestClock::new(0, 300 * MIN, Vec::new());
+        let mut config = ContestConfig::schema_defaults();
+        for visibility in [
+            ScoreboardVisibility::AllContestViewers,
+            ScoreboardVisibility::AdminsOnly,
+        ] {
+            for level in [
+                FeedbackLevel::Full,
+                FeedbackLevel::SubtaskScores,
+                FeedbackLevel::TotalOnly,
+                FeedbackLevel::None,
+            ] {
+                config.scoreboard_visibility = visibility;
+                config.feedback_level = level;
+                let rule = config.results_hold();
+                for (phase, now) in [("during", 100 * MIN), ("after", 310 * MIN)] {
+                    let readable = crate::scoreboard::full_scoreboard_visible_for_phase(
+                        phase, false, visibility,
+                    ) && level.for_scores(false, phase).shows_subtask_scores();
+                    assert_eq!(
+                        rule.holds_at(&clock, now),
+                        !readable,
+                        "{visibility:?} {level:?} {phase}: {rule:?}"
+                    );
+                }
+            }
+        }
+    }
 
     /// The manifest offers exactly the methods scoring knows, by the names
     /// they are stored under, and `ALL` lists every variant (the match fails

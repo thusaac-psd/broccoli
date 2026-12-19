@@ -34,6 +34,9 @@ pub struct RecordAnswer {
     pub webcams: bool,
     pub screens: bool,
     pub delete_after_days: i32,
+    /// For replays only: keep this many minutes instead of the days.
+    #[serde(default)]
+    pub delete_after_minutes: Option<i32>,
     #[serde(default)]
     pub delete: Option<String>,
     /// Seconds until the window closes: the relay stops recording then on
@@ -156,12 +159,27 @@ pub fn path_name(contest: i32, kind: &str) -> String {
     format!("~^c{contest}/u[1-9][0-9]*/{kind}$")
 }
 
-/// The patch that sets one path entry's recording.
-pub fn patch_body(record: bool, delete_after_days: i32) -> serde_json::Value {
-    serde_json::json!({
-        "record": record,
-        "recordDeleteAfter": format!("{}h", i64::from(delete_after_days.max(1)) * 24),
-    })
+impl RecordAnswer {
+    /// How long MediaMTX keeps a segment, in minutes: the answer's minutes
+    /// for replays, else its days.
+    pub fn keep_minutes(&self) -> i64 {
+        match self.delete_after_minutes {
+            Some(minutes) => i64::from(minutes.max(1)),
+            None => i64::from(self.delete_after_days.max(1)) * 24 * 60,
+        }
+    }
+}
+
+/// The patch that sets one path entry's recording, keeping segments for
+/// `keep_minutes`.
+pub fn patch_body(record: bool, keep_minutes: i64) -> serde_json::Value {
+    let keep = keep_minutes.max(1);
+    let after = if keep % 60 == 0 {
+        format!("{}h", keep / 60)
+    } else {
+        format!("{keep}m")
+    };
+    serde_json::json!({ "record": record, "recordDeleteAfter": after })
 }
 
 #[cfg(test)]
@@ -176,9 +194,28 @@ mod tests {
             "/v3/config/paths/patch/~%5Ec7%2Fu%5B1-9%5D%5B0-9%5D%2A%2Fcam%24"
         );
         assert_eq!(
-            patch_body(true, 30),
+            patch_body(true, 30 * 24 * 60),
             serde_json::json!({ "record": true, "recordDeleteAfter": "720h" })
         );
+        assert_eq!(
+            patch_body(true, 10),
+            serde_json::json!({ "record": true, "recordDeleteAfter": "10m" })
+        );
+    }
+
+    #[test]
+    fn replays_keep_minutes_and_a_relay_answer_without_them_keeps_days() {
+        let answer: RecordAnswer = serde_json::from_value(serde_json::json!({
+            "webcams": true, "screens": false, "delete_after_days": 1,
+            "delete_after_minutes": 10, "stop_in_secs": 60
+        }))
+        .unwrap();
+        assert_eq!(answer.keep_minutes(), 10);
+        let days: RecordAnswer = serde_json::from_value(serde_json::json!({
+            "webcams": true, "screens": true, "delete_after_days": 7, "stop_in_secs": 60
+        }))
+        .unwrap();
+        assert_eq!(days.keep_minutes(), 7 * 24 * 60);
     }
 
     #[test]

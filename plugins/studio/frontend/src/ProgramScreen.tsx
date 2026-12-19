@@ -9,6 +9,7 @@ import {
   screensOnAir,
   useScreenFeed,
 } from './feed/use-screen-feed.ts';
+import { useWorkingMarks } from './feed/working.ts';
 import { useFontsReady } from './fonts.ts';
 import { useHeartbeat } from './heartbeat.ts';
 import { useRelayReach } from './relay-reach.ts';
@@ -32,7 +33,8 @@ export function ProgramScreen() {
   const contestId = Number(/\/contests\/(\d+)\//.exec(pathname)?.[1]);
   const params = useMemo(() => screenParams(), []);
   const key = screenKey(params);
-  const feed = useScreenFeed(contestId, key);
+  const feed = useScreenFeed(contestId, key, { withActivity: true });
+  const working = useWorkingMarks(feed.activity);
   const now = useServerNow(250);
   const fontsReady = useFontsReady();
 
@@ -96,6 +98,10 @@ export function ProgramScreen() {
       </div>
     );
   }
+  // The replay on air, by when it went on air: what this overlay reports
+  // the end of.
+  const replayAt =
+    shot.scene === 'replay' ? (feed.show.data?.replay?.at_ms ?? null) : null;
   // Nothing until both faces are in, so no face swaps on air.
   if (!fontsReady || !feed.contest.data) return <div className="bc-screen" />;
 
@@ -117,6 +123,9 @@ export function ProgramScreen() {
       feedToken={feed.feedToken}
       slates={feed.slates}
       chatSince={feed.show.data?.on_air_at_ms ?? null}
+      replay={replayAt === null ? null : { atMs: replayAt, call: feed.studio }}
+      aired={feed.show.data?.aired ?? null}
+      working={working}
     />
   );
 }

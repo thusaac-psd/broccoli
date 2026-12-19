@@ -86,6 +86,9 @@ pub fn parse_manifest(toml_content: &str) -> Result<PluginManifest, PluginError>
                     ))
                 })?;
         }
+        server
+            .feed_contest_params()
+            .map_err(|e| PluginError::LoadFailed(format!("Invalid feed: {e}")))?;
     }
     Ok(manifest)
 }

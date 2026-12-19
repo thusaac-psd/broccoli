@@ -66,6 +66,7 @@ mod broadcast_assets;
 mod broadcast_keys;
 mod broadcast_sources;
 mod disqualification;
+mod feeds;
 mod participant_batch;
 mod participants;
 mod pauses;
@@ -80,6 +81,7 @@ pub use broadcast_assets::*;
 pub use broadcast_keys::*;
 pub use broadcast_sources::*;
 pub use disqualification::*;
+pub use feeds::*;
 pub use participant_batch::*;
 pub use participants::*;
 pub use pauses::*;
@@ -568,6 +570,8 @@ pub async fn update_contest(
     };
     txn.commit().await?;
     state.live.contest_changed(id);
+    // Its times or type may change what its type's results hold rule says.
+    crate::services::results_hold::changed(&state.hold_rules, &state.live, id);
     if let Some(change) = change {
         change
             .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)

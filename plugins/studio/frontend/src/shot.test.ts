@@ -41,3 +41,17 @@ test('a team card names its team by user id', () => {
     undefined,
   );
 });
+
+test('a replay reads its team and verdict time, and no other scene does', () => {
+  const replay = resolveShot(
+    { scene: 'replay', params: { team: 7, verdict_at_ms: 1_797_624_000_000 } },
+    blank,
+  );
+  assert.equal(replay.team, 7);
+  assert.equal(replay.verdictAt, 1_797_624_000_000);
+  const team = resolveShot(
+    { scene: 'team', params: { team: 7, verdict_at_ms: 1 } },
+    blank,
+  );
+  assert.equal(team.verdictAt, undefined);
+});

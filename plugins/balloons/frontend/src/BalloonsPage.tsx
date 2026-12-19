@@ -36,6 +36,7 @@ import {
   BOARD_POLL_MS,
   useBalloonsApi,
 } from './lib/api';
+import { withMine } from './lib/board';
 import { contestIdOf } from './lib/contest-route';
 import type { Board, Item, TeamCard } from './types';
 
@@ -68,7 +69,13 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
   const room = roomChoice === ALL_ROOMS ? '' : roomChoice;
   const query = useLiveQuery<Board>({
     queryKey: balloonKeys.board(contestId, room),
-    queryFn: () => api.board(room),
+    // The board is shared by every runner of the room and may be a second
+    // old; what the caller carries is read fresh beside it, so their own
+    // move shows at once.
+    queryFn: async () => {
+      const [board, mine] = await Promise.all([api.board(room), api.mine()]);
+      return withMine(board, mine);
+    },
     // While live every solve and move is heard; balloons held for the end
     // join the queue when the contest ends, which no event tells, so a board
     // holding some keeps its pace.

@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use broccoli_studio_engine::Stakes;
+
 use crate::refusal::Refusal;
 
 /// The longest scene name.
@@ -60,123 +62,149 @@ impl Shot {
     }
 }
 
-/// The quiet auto-cut keeps after any move the director makes by hand.
+/// The quiet Auto keeps after any move the director makes by hand.
 pub const MANUAL_QUIET_MS: i64 = 20_000;
-/// The least a shot stays on air before auto-cut moves on from it.
-pub const MIN_SHOT_MS: i64 = 15_000;
-/// How long auto-cut leaves a team before it cuts to that team again.
-pub const REPEAT_MS: i64 = 60_000;
-/// The longest auto-cut keeps its own shot on air before it goes back to
-/// the shot it cut away from. The driving console times it; the server
-/// holds it to `MIN_SHOT_MS`.
-pub const DWELL_MS: i64 = 40_000;
-/// How long the driving console may go unheard before auto-cut stops.
-pub const LAPSE_MS: i64 = 15_000;
-/// The scenes auto-cut may cut away from, besides its own shot: never a
+/// How long Auto stays on with no suggestions posted before it turns
+/// itself off: it says so in the log, and the shot on air stays.
+pub const UNHEARD_MS: i64 = 60_000;
+/// The scenes Auto may cut away from, whoever put them on air: never a
 /// slate, a break, the desk, the ceremony or anything else the director
 /// put up on purpose.
-pub const AUTO_FROM: &[&str] = &["board", "team"];
-/// The longest console id and text in a reason.
-pub const CONSOLE_MAX: usize = 64;
+pub const AUTO_FROM: &[&str] = &["board", "team", "first-solve"];
+/// The scene of the standings, which Auto goes back to.
+pub const STANDINGS: &str = "board";
+/// The most teams Auto remembers showing, newest kept.
+pub const SHOWN_MAX: usize = 4096;
+/// The longest text in a reason.
 pub const WHY_TEXT_MAX: usize = 120;
 
-/// What made auto-cut cut: one of the console's suggested moments, named in
-/// words the public board already shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WhyKind {
-    FirstSolve,
-    NewLeader,
-    FreezeSoon,
-    AboutToPass,
-    ManyTries,
-    /// A team's run is being judged.
-    Judging,
-    /// A team submitted while results are hidden: no verdict is named.
-    Submitted,
-}
+/// Why Auto took a shot: the reason of the suggestion it took, as the
+/// engine wrote it, with teams by id; each reader names them from the board.
+pub type Why = broccoli_studio_engine::Reason;
 
-/// Why auto-cut took a shot, as the console and the log tell it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Why {
-    pub kind: WhyKind,
-    /// The team's user id, which the repeat rule keys on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub team: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub problem: Option<String>,
-    /// about-to-pass: the team it passes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub passes: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tries: Option<u32>,
-    /// freeze-soon: whole minutes to the freeze.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub minutes: Option<u32>,
-}
-
-impl Why {
-    fn checked(self) -> Result<Self, (Refusal, String)> {
-        let long = [&self.name, &self.problem, &self.passes]
-            .into_iter()
-            .flatten()
-            .any(|text| text.chars().count() > WHY_TEXT_MAX);
-        if long {
-            return Err((
-                Refusal::InvalidRequestBody,
-                format!("A reason's names are at most {WHY_TEXT_MAX} characters"),
-            ));
-        }
-        Ok(self)
+/// `why`, unless a name in it (a problem's label) runs past
+/// [`WHY_TEXT_MAX`].
+fn checked_why(why: Why) -> Result<Why, (Refusal, String)> {
+    let long = match serde_json::to_value(&why) {
+        Ok(Value::Object(fields)) => fields
+            .values()
+            .filter_map(Value::as_str)
+            .any(|text| text.chars().count() > WHY_TEXT_MAX),
+        _ => true,
+    };
+    if long {
+        return Err((
+            Refusal::InvalidRequestBody,
+            format!("A reason's names are at most {WHY_TEXT_MAX} characters"),
+        ));
     }
+    Ok(why)
 }
 
-/// The console that drives auto-cut: the one that turned it on.
+/// A reason as stored: the engine's, or the shape studio stored before the
+/// engine named reasons (`kind`, the team by id and by name, the problem),
+/// read as the engine's nearest reason so an older show and its log still
+/// read. A run being judged, or submitted while results were held, reads as
+/// a team waiting for that run.
+fn stored_why<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Why, D::Error> {
+    use serde::de::Error;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    enum OldKind {
+        FirstSolve,
+        NewLeader,
+        FreezeSoon,
+        AboutToPass,
+        ManyTries,
+        Judging,
+        Submitted,
+    }
+    #[derive(Deserialize)]
+    struct Old {
+        kind: OldKind,
+        team: Option<i64>,
+        problem: Option<String>,
+        tries: Option<u32>,
+        minutes: Option<u32>,
+    }
+
+    let value = Value::deserialize(reader)?;
+    if value.get("key").is_some() {
+        return serde_json::from_value(value).map_err(D::Error::custom);
+    }
+    let old: Old = serde_json::from_value(value).map_err(D::Error::custom)?;
+    let missing = |field: &str| D::Error::custom(format!("an older reason without its {field}"));
+    let team = || {
+        old.team
+            .and_then(|team| i32::try_from(team).ok())
+            .ok_or_else(|| missing("team"))
+    };
+    let problem = || old.problem.clone().ok_or_else(|| missing("problem"));
+    Ok(match old.kind {
+        OldKind::FirstSolve => Why::FirstSolve {
+            team: team()?,
+            problem: problem()?,
+        },
+        OldKind::NewLeader => Why::NewLeader { team: team()? },
+        OldKind::FreezeSoon => Why::FreezeSoon {
+            minutes: i64::from(old.minutes.ok_or_else(|| missing("minutes"))?),
+        },
+        OldKind::ManyTries => Why::ManyTries {
+            team: team()?,
+            problem: problem()?,
+            tries: old.tries.ok_or_else(|| missing("tries"))?,
+        },
+        OldKind::AboutToPass | OldKind::Judging | OldKind::Submitted => Why::Waiting {
+            team: team()?,
+            problem: problem()?,
+        },
+    })
+}
+
+/// Who turned Auto on, and when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Driver {
-    /// The console's own id, made when it opened.
-    pub console: String,
-    /// Who turned it on.
     pub by: String,
-    /// When the console last said it is still there, epoch milliseconds.
-    pub beat_at_ms: i64,
+    /// Epoch milliseconds. A show stored while a console drove Auto keeps
+    /// that console's last beat here.
+    #[serde(alias = "beat_at_ms")]
+    pub on_at_ms: i64,
 }
 
-/// A team auto-cut cut to, and when.
+/// A team that went on air, by Auto or by hand, and when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Recent {
     pub team: i64,
     pub at_ms: i64,
 }
 
-/// Why auto-cut stopped.
+/// Why Auto stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OffReason {
     /// Someone turned it off.
     TurnedOff,
-    /// The director took a shot by hand.
+    /// The director took a shot by hand: an older show's reason, from
+    /// before a move by hand only kept Auto quiet.
     Take,
-    /// The director undid by hand.
+    /// The director undid by hand, as `Take`.
     Undo,
-    /// The driving console went unheard for `LAPSE_MS`.
+    /// No suggestions came for `UNHEARD_MS`.
     Lapsed,
 }
 
-/// The last thing auto-cut did, which every console shows.
+/// The last thing Auto did, which every console shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Note {
     Cut {
+        #[serde(deserialize_with = "stored_why")]
         why: Why,
         at_ms: i64,
     },
-    /// It went back to the shot it cut away from.
-    Return {
-        at_ms: i64,
-    },
+    /// It went back to the standings.
+    Return { at_ms: i64 },
     Off {
         reason: OffReason,
         by: String,
@@ -184,34 +212,204 @@ pub enum Note {
     },
 }
 
-/// Auto-cut: off while it has no driver.
+/// Auto: off while it has no driver.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Auto {
     pub driver: Option<Driver>,
-    /// The director keeps the shot on air: no cut and no return.
+    /// The director pinned the shot on air: Auto leaves it until unpinned.
     #[serde(default)]
     pub paused: bool,
-    /// The shot auto-cut first cut away from, which it goes back to.
-    pub returns_to: Option<Shot>,
-    /// The shot auto-cut put on air, while it is still on air.
+    /// The shot Auto put on air, while it is still on air.
     pub own: Option<Shot>,
-    /// Teams it cut to in the last `REPEAT_MS`.
+    /// How much the story Auto took for `own` matters.
     #[serde(default)]
-    pub recent: Vec<Recent>,
+    pub own_stakes: Option<Stakes>,
+    /// When each team last went on air, one entry a team, oldest first.
+    #[serde(default)]
+    pub shown: Vec<Recent>,
+    /// When Auto last turned a page of the standings.
+    #[serde(default)]
+    pub paged_at_ms: Option<i64>,
     pub last: Option<Note>,
 }
 
 impl Auto {
-    /// Auto-cut turned off for `reason`, keeping only that note.
-    fn off(reason: OffReason, by: &str, at_ms: i64) -> Self {
+    /// Auto turned off for `reason`, keeping that note and the teams shown.
+    fn off(&self, reason: OffReason, by: &str, at_ms: i64) -> Self {
         Self {
             last: Some(Note::Off {
                 reason,
                 by: by.to_owned(),
                 at_ms,
             }),
+            shown: self.shown.clone(),
             ..Self::default()
         }
+    }
+
+    /// When `team` last went on air.
+    pub fn shown_at(&self, team: i64) -> Option<i64> {
+        self.shown.iter().find(|r| r.team == team).map(|r| r.at_ms)
+    }
+
+    /// Notes `team` on air at `at_ms`.
+    fn show_team(&mut self, team: i64, at_ms: i64) {
+        self.shown.retain(|r| r.team != team);
+        self.shown.push(Recent { team, at_ms });
+        if self.shown.len() > SHOWN_MAX {
+            let extra = self.shown.len() - SHOWN_MAX;
+            self.shown.drain(..extra);
+        }
+    }
+}
+
+/// The scene that replays a team's webcam around a verdict: `team`, and
+/// `verdict_at_ms`, when the verdict was given on the server's clock.
+pub const REPLAY: &str = "replay";
+/// How long after its verdict a story that went on air may be replayed.
+pub const REPLAY_OFFER_MS: i64 = 120_000;
+/// A replay plays the webcam from this long before the verdict...
+pub const REPLAY_BEFORE_MS: i64 = 3_000;
+/// ...to this long after it.
+pub const REPLAY_AFTER_MS: i64 = 7_000;
+/// A replay is ready once this long after the verdict is recorded: its
+/// end, and a second for the relay to write it.
+pub const REPLAY_READY_MS: i64 = REPLAY_AFTER_MS + 1_000;
+/// A replay on air longer than this is ended by the server, whatever the
+/// overlays say: the clip, and two seconds of slack.
+pub const REPLAY_LONGEST_MS: i64 = REPLAY_BEFORE_MS + REPLAY_AFTER_MS + 2_000;
+
+/// A high story that went on air: what a replay replays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Aired {
+    pub team: i64,
+    /// When the verdict that made the story was given, epoch milliseconds
+    /// on the server's clock.
+    pub verdict_at_ms: i64,
+    pub why: Why,
+    /// When it went on air, epoch milliseconds.
+    pub at_ms: i64,
+}
+
+impl Aired {
+    /// The shot that replays it.
+    pub fn replay(&self) -> Shot {
+        let mut params = Map::new();
+        params.insert("team".into(), Value::from(self.team));
+        params.insert("verdict_at_ms".into(), Value::from(self.verdict_at_ms));
+        Shot {
+            scene: REPLAY.into(),
+            params,
+        }
+    }
+}
+
+/// A replay on air, and what it gives back when it ends: the shot it
+/// replaced, when that shot first went on air, and whether it was Auto's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Replaying {
+    /// When it went on air, epoch milliseconds: the replay's own name,
+    /// which an overlay reporting its end gives back.
+    pub at_ms: i64,
+    pub back: Shot,
+    pub back_on_air_at_ms: Option<i64>,
+    pub back_own: Option<Shot>,
+    pub back_own_stakes: Option<Stakes>,
+}
+
+/// What a replay needs that the show does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReplayNeeds {
+    /// When a post of the director's suggestions last found the contest's
+    /// results held, epoch milliseconds.
+    pub results_held_at_ms: Option<i64>,
+    /// The relay records webcams now, and said so lately.
+    pub webcams_recorded: bool,
+    /// Since when the team's webcam has been up without a break, epoch
+    /// milliseconds, while it is up.
+    pub cam_up_since_ms: Option<i64>,
+}
+
+/// A replay the console may take now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Offer {
+    pub team: i64,
+    pub verdict_at_ms: i64,
+    pub why: Why,
+    /// How long until the replay's end is recorded: it may be taken before,
+    /// and the overlay waits.
+    pub ready_in_ms: i64,
+    /// When the offer goes, epoch milliseconds.
+    pub until_ms: i64,
+}
+
+/// The replay `show` offers at `now_ms`: its last high story on air, within
+/// [`REPLAY_OFFER_MS`] of the verdict, when that verdict was given after the
+/// results were last held (a reaction never tells a held verdict, even once
+/// the results are out), the relay records webcams, and the team's webcam
+/// has been up since [`REPLAY_BEFORE_MS`] before the verdict.
+pub fn replay_offer(show: &Show, now_ms: i64, needs: &ReplayNeeds) -> Result<Offer, Unoffered> {
+    let aired = show.aired.as_ref().ok_or(Unoffered::NoStory)?;
+    let verdict = aired.verdict_at_ms;
+    if verdict > now_ms || now_ms - verdict > REPLAY_OFFER_MS {
+        return Err(Unoffered::Expired);
+    }
+    if needs.results_held_at_ms.is_some_and(|held| held >= verdict) {
+        return Err(Unoffered::ResultsHeld);
+    }
+    if !needs.webcams_recorded {
+        return Err(Unoffered::NotRecorded);
+    }
+    let covered = needs
+        .cam_up_since_ms
+        .is_some_and(|up| up <= verdict - REPLAY_BEFORE_MS);
+    if !covered {
+        return Err(Unoffered::FeedDropped);
+    }
+    Ok(Offer {
+        team: aired.team,
+        verdict_at_ms: verdict,
+        why: aired.why.clone(),
+        ready_in_ms: (verdict + REPLAY_READY_MS - now_ms).max(0),
+        until_ms: verdict + REPLAY_OFFER_MS,
+    })
+}
+
+/// Why no replay is offered, for the console to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unoffered {
+    /// No high story has gone on air yet.
+    NoStory,
+    /// The last one's verdict is over [`REPLAY_OFFER_MS`] old.
+    Expired,
+    /// Its verdict was given while the results were held.
+    ResultsHeld,
+    /// The relay does not record webcams, or has not said so lately.
+    NotRecorded,
+    /// The team's webcam was not up through the clip.
+    FeedDropped,
+}
+
+/// Whether `shot` replays what `offer` offers.
+pub fn replays(shot: &Shot, offer: &Offer) -> bool {
+    shot.scene == REPLAY
+        && shot.params.get("team").and_then(Value::as_i64) == Some(offer.team)
+        && shot.params.get("verdict_at_ms").and_then(Value::as_i64) == Some(offer.verdict_at_ms)
+}
+
+/// What the clock did to a show on a read ([`settle`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Settled {
+    /// Auto went unheard for [`UNHEARD_MS`] and turned off.
+    pub lapsed: bool,
+    /// A replay ran past [`REPLAY_LONGEST_MS`] and ended.
+    pub replay_ended: bool,
+}
+
+impl Settled {
+    pub fn any(self) -> bool {
+        self.lapsed || self.replay_ended
     }
 }
 
@@ -231,7 +429,7 @@ pub struct Show {
     /// The run the director keeps on the ticker, by its id, whatever the
     /// ticker's rules for how long a run stays.
     pub pinned_run: Option<i64>,
-    /// Auto-cut, on or off, and what it did last.
+    /// Auto, on or off, and what it did last.
     #[serde(default)]
     pub auto: Auto,
     /// When program last changed, epoch milliseconds.
@@ -240,6 +438,13 @@ pub struct Show {
     /// When the director last moved by hand, epoch milliseconds.
     #[serde(default)]
     pub manual_at_ms: Option<i64>,
+    /// The last high story that went on air, by Auto or by hand from the
+    /// suggestions: what the console offers to replay.
+    #[serde(default)]
+    pub aired: Option<Aired>,
+    /// The replay on air, while it is.
+    #[serde(default)]
+    pub replay: Option<Replaying>,
 }
 
 impl Default for Show {
@@ -254,11 +459,13 @@ impl Default for Show {
             auto: Auto::default(),
             on_air_at_ms: None,
             manual_at_ms: None,
+            aired: None,
+            replay: None,
         }
     }
 }
 
-/// One of the director's moves.
+/// One of the director's moves, or Auto's.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Move {
     /// Ready `shot` in preview.
@@ -274,25 +481,32 @@ pub enum Move {
     /// Move slate `slate`, on air or in preview, to `version`: its latest
     /// save. A slate on air keeps the version taken until this.
     UpdateSlate { slate: i64, version: i64 },
-    /// Turn auto-cut on, driven by `console`.
-    AutoOn { console: String },
-    /// Turn auto-cut off, from any console.
+    /// Turn Auto on.
+    AutoOn,
+    /// Turn Auto off.
     AutoOff,
-    /// Keep the shot on air, or let auto-cut go on.
+    /// Pin the shot on air, or let Auto go on.
     AutoPause(bool),
-    /// The driving console cuts to `shot` for `why`. `screens` says whether
-    /// a team's screen may go on air now; when not, a team shot plays its
-    /// webcam.
+    /// Auto cuts to `shot` for `why`, a story with `stakes` made by a
+    /// verdict given at `verdict_at_ms`, if one made it. `screens` says
+    /// whether a team's screen may go on air now; when not, a team shot
+    /// plays its webcam.
     AutoCut {
-        console: String,
         shot: Shot,
         why: Why,
+        stakes: Stakes,
+        verdict_at_ms: Option<i64>,
         screens: bool,
     },
-    /// The driving console goes back to the shot auto-cut cut away from.
-    AutoReturn { console: String },
+    /// Auto goes back to the standings.
+    AutoReturn,
+    /// Auto turns the standings to `page`: no cut, the standings stay.
+    AutoPage(u32),
     /// Take the danmaku off air, and out of preview.
     ChatOff,
+    /// The replay that went on air at `at_ms` ended, played or, when
+    /// `unavailable`, not: what it replaced goes back on air.
+    ReplayEnd { at_ms: i64, unavailable: bool },
 }
 
 impl Move {
@@ -307,14 +521,29 @@ impl Move {
             Move::Pin(Some(_)) => "pin",
             Move::Pin(None) => "unpin",
             Move::UpdateSlate { .. } => "update-slate",
-            Move::AutoOn { .. } => "auto-on",
+            Move::AutoOn => "auto-on",
             Move::AutoOff => "auto-off",
             Move::AutoPause(true) => "auto-pause",
             Move::AutoPause(false) => "auto-resume",
             Move::AutoCut { .. } => "auto-cut",
-            Move::AutoReturn { .. } => "auto-return",
+            Move::AutoReturn => "auto-return",
+            Move::AutoPage(_) => "auto-page",
             Move::ChatOff => "chat-off",
+            Move::ReplayEnd {
+                unavailable: false, ..
+            } => "replay-end",
+            Move::ReplayEnd {
+                unavailable: true, ..
+            } => "replay-unavailable",
         }
+    }
+
+    /// Whether Auto makes it, not a person.
+    pub fn by_auto(&self) -> bool {
+        matches!(
+            self,
+            Move::AutoCut { .. } | Move::AutoReturn | Move::AutoPage(_)
+        )
     }
 }
 
@@ -336,31 +565,87 @@ pub fn shows_slate(shot: &Shot, id: i64) -> bool {
     shot.scene == SLATE && shot.params.get("slate").and_then(Value::as_i64) == Some(id)
 }
 
-/// `show` as it stands at `now_ms`: auto-cut off once its driving console
-/// has gone unheard for `LAPSE_MS`, and whether that turned it off.
-pub fn settle(show: &Show, now_ms: i64) -> (Show, bool) {
-    match &show.auto.driver {
-        Some(driver) if now_ms - driver.beat_at_ms > LAPSE_MS => {
-            let at_ms = driver.beat_at_ms + LAPSE_MS;
-            let mut next = show.clone();
-            // Auto-cut's own shot would stay on air with nobody to time
-            // its return, so it goes back with the lapse.
-            if let (Some(own), Some(back)) = (&show.auto.own, &show.auto.returns_to)
-                && own == &show.program
-            {
-                next.previous = Some(show.program.clone());
-                next.program = back.clone();
-                next.on_air_at_ms = Some(at_ms);
-            }
-            next.auto = Auto::off(OffReason::Lapsed, &driver.by, at_ms);
-            (next, true)
+/// The standings at `page` (0-based): the first page has no params.
+pub fn standings(page: u32) -> Shot {
+    let mut shot = Shot {
+        scene: STANDINGS.into(),
+        params: Map::new(),
+    };
+    if page > 0 {
+        shot.params.insert("page".into(), Value::from(page));
+    }
+    shot
+}
+
+/// `show` as it stands at `now_ms`, with suggestions last posted at
+/// `heard_at_ms`, and what the clock did to it: a replay on air past
+/// [`REPLAY_LONGEST_MS`] ends, as its overlay would have ended it, and Auto
+/// turns off once no suggestions came for [`UNHEARD_MS`] since it turned on
+/// (the shot on air stays). The time comes from the clock on every read, so
+/// no timer is needed.
+pub fn settle(show: &Show, now_ms: i64, heard_at_ms: Option<i64>) -> (Show, Settled) {
+    let mut next = show.clone();
+    let mut settled = Settled::default();
+    if let Some(replay) = &show.replay
+        && now_ms - replay.at_ms > REPLAY_LONGEST_MS
+        && let Some(ended) = end_replay(show)
+    {
+        next = ended;
+        settled.replay_ended = true;
+    }
+    if let Some(driver) = &next.auto.driver {
+        let since = heard_at_ms.map_or(driver.on_at_ms, |at| at.max(driver.on_at_ms));
+        if now_ms - since > UNHEARD_MS {
+            next.auto = next
+                .auto
+                .off(OffReason::Lapsed, &driver.by.clone(), since + UNHEARD_MS);
+            settled.lapsed = true;
         }
-        _ => (show.clone(), false),
+    }
+    (next, settled)
+}
+
+/// `show` with its replay ended: what the replay replaced back on air as it
+/// was, from when it first went on air and, while Auto is on, as Auto's
+/// own if it was. None when no replay is on air.
+fn end_replay(show: &Show) -> Option<Show> {
+    let replay = show.replay.as_ref()?;
+    if show.program.scene != REPLAY {
+        return None;
+    }
+    let mut next = show.clone();
+    next.program = replay.back.clone();
+    next.on_air_at_ms = replay.back_on_air_at_ms;
+    if next.auto.driver.is_some() {
+        next.auto.own = replay.back_own.clone();
+        next.auto.own_stakes = replay.back_own_stakes;
+    }
+    next.replay = None;
+    Some(next)
+}
+
+/// Notes on `show` that the shot just taken at `now_ms` is `story`'s, a high
+/// story made by a verdict, when it shows that story's team: what the
+/// console then offers to replay.
+pub fn note_aired(show: &mut Show, story: Option<(Why, i64)>, now_ms: i64) {
+    let Some((why, verdict_at_ms)) = story else {
+        return;
+    };
+    let Some(team) = why.team().map(i64::from) else {
+        return;
+    };
+    if shot_team(&show.program) == Some(team) || show.program.scene == "first-solve" {
+        show.aired = Some(Aired {
+            team,
+            verdict_at_ms,
+            why,
+            at_ms: now_ms,
+        });
     }
 }
 
 /// The team a shot shows: a team shot's `team`, a number or its digits.
-fn shot_team(shot: &Shot) -> Option<i64> {
+pub fn shot_team(shot: &Shot) -> Option<i64> {
     if shot.scene != "team" {
         return None;
     }
@@ -371,34 +656,36 @@ fn shot_team(shot: &Shot) -> Option<i64> {
     }
 }
 
-/// Why auto-cut may not move now, if it may not.
-fn auto_waits(show: &Show, console: &str, now_ms: i64) -> Result<(), (Refusal, String)> {
+/// Why Auto may not move now, if it may not: it is off, the shot is
+/// pinned, the show is held, the director moved by hand in the last
+/// [`MANUAL_QUIET_MS`], or the shot on air is not one Auto leaves.
+pub fn auto_waits(show: &Show, now_ms: i64) -> Result<(), (Refusal, String)> {
     let auto = &show.auto;
-    if auto.driver.as_ref().map(|d| d.console.as_str()) != Some(console) {
-        return Err((
-            Refusal::AutoNotDriver,
-            "Auto-cut is off, or another console drives it".into(),
-        ));
+    if auto.driver.is_none() {
+        return Err((Refusal::AutoNotDriver, "Auto is off".into()));
     }
     let wait = |why: &str| Err((Refusal::AutoWaits, why.to_owned()));
     if auto.paused {
-        return wait("The director keeps this shot");
+        return wait("The director pinned this shot");
     }
     if show.held {
         return wait("The show is held");
     }
-    let since = |at: Option<i64>| at.map_or(i64::MAX, |at| now_ms - at);
-    if since(show.manual_at_ms) < MANUAL_QUIET_MS {
+    if show
+        .manual_at_ms
+        .is_some_and(|at| now_ms - at < MANUAL_QUIET_MS)
+    {
         return wait("The director moved in the last 20 seconds");
     }
-    if since(show.on_air_at_ms) < MIN_SHOT_MS {
-        return wait("The shot on air has run less than 15 seconds");
+    if !AUTO_FROM.contains(&show.program.scene.as_str()) {
+        return wait("The director put this shot on air: Auto leaves it");
     }
     Ok(())
 }
 
-/// `show` after `mv` by `by`, made at `now_ms` on the show the console
-/// read at `expected`.
+/// `show` after `mv` by `by`, made at `now_ms` on the show read at
+/// `expected`: a compare-and-set, so a move decided on an older show is
+/// refused.
 pub fn apply(
     show: &Show,
     expected: i64,
@@ -417,14 +704,15 @@ pub fn apply(
     }
     let mut next = show.clone();
     next.version += 1;
-    let by_hand = |next: &mut Show, reason: OffReason| {
+    // A move by hand keeps Auto quiet; whatever it put on air is no longer
+    // Auto's own.
+    let by_hand = |next: &mut Show| {
         next.manual_at_ms = Some(now_ms);
         next.on_air_at_ms = Some(now_ms);
-        if next.auto.driver.is_some() {
-            next.auto = Auto::off(reason, by, now_ms);
-        } else {
-            next.auto.own = None;
-            next.auto.returns_to = None;
+        next.auto.own = None;
+        next.auto.own_stakes = None;
+        if let Some(team) = shot_team(&next.program) {
+            next.auto.show_team(team, now_ms);
         }
     };
     match mv {
@@ -436,7 +724,26 @@ pub fn apply(
             next.previous = Some(show.program.clone());
             next.program = show.preview.clone();
             next.preview = without_chat(&show.preview);
-            by_hand(&mut next, OffReason::Take);
+            if next.program.scene == REPLAY {
+                // A replay over a replay gives back what the first replaced.
+                next.replay = Some(match &show.replay {
+                    Some(earlier) if show.program.scene == REPLAY => Replaying {
+                        at_ms: now_ms,
+                        ..earlier.clone()
+                    },
+                    _ => Replaying {
+                        at_ms: now_ms,
+                        back: show.program.clone(),
+                        back_on_air_at_ms: show.on_air_at_ms,
+                        back_own: show.auto.own.clone(),
+                        back_own_stakes: show.auto.own_stakes,
+                    },
+                });
+                if let Some(Replaying { back, .. }) = &next.replay {
+                    next.previous = Some(back.clone());
+                }
+            }
+            by_hand(&mut next);
         }
         Move::Undo => {
             let Some(previous) = show.previous.clone() else {
@@ -447,7 +754,7 @@ pub fn apply(
             };
             next.previous = Some(show.program.clone());
             next.program = without_chat(&previous);
-            by_hand(&mut next, OffReason::Undo);
+            by_hand(&mut next);
         }
         Move::Hold(held) => {
             next.held = held;
@@ -464,60 +771,35 @@ pub fn apply(
                 }
             }
         }
-        Move::AutoOn { console } => {
-            if console.is_empty() || console.len() > CONSOLE_MAX {
-                return Err((
-                    Refusal::InvalidRequestBody,
-                    format!("A console id is 1 to {CONSOLE_MAX} bytes"),
-                ));
+        Move::AutoOn => {
+            if show.auto.driver.is_none() {
+                next.auto = Auto {
+                    driver: Some(Driver {
+                        by: by.to_owned(),
+                        on_at_ms: now_ms,
+                    }),
+                    shown: show.auto.shown.clone(),
+                    last: show.auto.last.clone(),
+                    ..Auto::default()
+                };
             }
-            next.auto = Auto {
-                driver: Some(Driver {
-                    console,
-                    by: by.to_owned(),
-                    beat_at_ms: now_ms,
-                }),
-                ..Auto::default()
-            };
         }
-        Move::AutoOff => next.auto = Auto::off(OffReason::TurnedOff, by, now_ms),
+        Move::AutoOff => next.auto = show.auto.off(OffReason::TurnedOff, by, now_ms),
         Move::AutoPause(paused) => {
             if next.auto.driver.is_none() {
-                return Err((Refusal::AutoNotDriver, "Auto-cut is off".into()));
+                return Err((Refusal::AutoNotDriver, "Auto is off".into()));
             }
             next.auto.paused = paused;
         }
         Move::AutoCut {
-            console,
             mut shot,
             why,
+            stakes,
+            verdict_at_ms,
             screens,
         } => {
-            auto_waits(show, &console, now_ms)?;
-            let own = show.auto.own.as_ref() == Some(&show.program);
-            if !own && !AUTO_FROM.contains(&show.program.scene.as_str()) {
-                return Err((
-                    Refusal::AutoWaits,
-                    "The director put this shot on air: auto-cut leaves it".into(),
-                ));
-            }
-            let why = why.checked()?;
-            let recent: Vec<Recent> = show
-                .auto
-                .recent
-                .iter()
-                .filter(|r| now_ms - r.at_ms < REPEAT_MS)
-                .cloned()
-                .collect();
-            let team = shot_team(&shot).or(why.team);
-            if let Some(team) = team
-                && recent.iter().any(|r| r.team == team)
-            {
-                return Err((
-                    Refusal::AutoWaits,
-                    "Auto-cut showed this team in the last minute".into(),
-                ));
-            }
+            auto_waits(show, now_ms)?;
+            let why = checked_why(why)?;
             if shot.scene == "team" && !screens {
                 shot.params.insert("view".into(), Value::from("cam"));
             }
@@ -526,44 +808,143 @@ pub fn apply(
             next.program = shot.clone();
             next.on_air_at_ms = Some(now_ms);
             let auto = &mut next.auto;
-            if !own {
-                auto.returns_to = Some(without_chat(&show.program));
+            if let Some(team) = shot_team(&shot).or(why.team().map(i64::from)) {
+                auto.show_team(team, now_ms);
             }
             auto.own = Some(shot);
-            auto.recent = recent;
-            if let Some(team) = team {
-                auto.recent.push(Recent {
-                    team,
-                    at_ms: now_ms,
-                });
+            auto.own_stakes = Some(stakes);
+            auto.last = Some(Note::Cut {
+                why: why.clone(),
+                at_ms: now_ms,
+            });
+            if stakes == Stakes::High {
+                note_aired(&mut next, verdict_at_ms.map(|at| (why, at)), now_ms);
             }
-            auto.last = Some(Note::Cut { why, at_ms: now_ms });
         }
-        Move::AutoReturn { console } => {
-            auto_waits(show, &console, now_ms)?;
-            let (Some(own), Some(back)) = (&show.auto.own, &show.auto.returns_to) else {
-                return Err((Refusal::AutoWaits, "Auto-cut has nothing on air".into()));
-            };
-            if own != &show.program {
-                return Err((Refusal::AutoWaits, "Auto-cut has nothing on air".into()));
+        Move::AutoReturn => {
+            auto_waits(show, now_ms)?;
+            if show.program.scene == STANDINGS {
+                return Err((Refusal::AutoWaits, "The standings are on air".into()));
             }
             next.previous = Some(show.program.clone());
-            next.program = back.clone();
+            next.program = standings(0);
             next.on_air_at_ms = Some(now_ms);
             next.auto.own = None;
-            next.auto.returns_to = None;
+            next.auto.own_stakes = None;
             next.auto.last = Some(Note::Return { at_ms: now_ms });
+        }
+        Move::AutoPage(page) => {
+            auto_waits(show, now_ms)?;
+            if show.program.scene != STANDINGS {
+                return Err((Refusal::AutoWaits, "The standings are not on air".into()));
+            }
+            // A page is no cut: the standings stay on air, and Undo still
+            // puts back what was on air before them.
+            next.program = standings(page);
+            next.auto.paged_at_ms = Some(now_ms);
         }
         Move::ChatOff => {
             next.program = without_chat(&show.program);
             next.preview = without_chat(&show.preview);
         }
+        Move::ReplayEnd { at_ms, .. } => {
+            let ended = show
+                .replay
+                .as_ref()
+                .filter(|replay| replay.at_ms == at_ms)
+                .and_then(|_| end_replay(show))
+                .ok_or((Refusal::NoReplay, "That replay is not on air".to_owned()))?;
+            next = Show {
+                version: next.version,
+                ..ended
+            };
+        }
+    }
+    // Whatever takes a replay off air ends it.
+    if next.program.scene != REPLAY {
+        next.replay = None;
     }
     Ok(next)
 }
 
 #[cfg(test)]
 mod tests {
+
+    /// A show and log stored before the engine named reasons still read,
+    /// each older reason as the engine's nearest.
+    #[test]
+    fn an_older_reason_reads_as_the_engines_nearest() {
+        let read = |why: Value| {
+            let note: Note =
+                serde_json::from_value(json!({ "kind": "cut", "why": why, "at_ms": 1 })).unwrap();
+            match note {
+                Note::Cut { why, .. } => why,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            read(json!({ "kind": "first-solve", "team": 7, "name": "Seven", "problem": "C" })),
+            Why::FirstSolve {
+                team: 7,
+                problem: "C".into()
+            }
+        );
+        assert_eq!(
+            read(json!({ "kind": "new-leader", "team": 7, "name": "Seven" })),
+            Why::NewLeader { team: 7 }
+        );
+        assert_eq!(
+            read(json!({ "kind": "freeze-soon", "minutes": 4 })),
+            Why::FreezeSoon { minutes: 4 }
+        );
+        assert_eq!(
+            read(
+                json!({ "kind": "many-tries", "team": 7, "name": "Seven", "problem": "B", "tries": 3 })
+            ),
+            Why::ManyTries {
+                team: 7,
+                problem: "B".into(),
+                tries: 3
+            }
+        );
+        for kind in ["about-to-pass", "judging", "submitted"] {
+            assert_eq!(
+                read(
+                    json!({ "kind": kind, "team": 7, "name": "Seven", "problem": "D", "passes": "Six" })
+                ),
+                Why::Waiting {
+                    team: 7,
+                    problem: "D".into()
+                },
+                "{kind}"
+            );
+        }
+        // The engine's own shape reads as it is.
+        assert_eq!(
+            read(json!({ "key": "waiting", "team": 7, "problem": "C" })),
+            Why::Waiting {
+                team: 7,
+                problem: "C".into()
+            }
+        );
+        // A stored show with such a note still reads whole.
+        let show: Show = serde_json::from_value(json!({
+            "version": 3, "program": { "scene": "board", "params": {} },
+            "preview": { "scene": "board", "params": {} }, "previous": null,
+            "held": false, "pinned_run": null,
+            "auto": { "driver": null, "returns_to": null, "own": null,
+                      "last": { "kind": "cut", "at_ms": 1,
+                                "why": { "kind": "judging", "team": 7, "name": "Seven", "problem": "C" } } },
+        }))
+        .unwrap();
+        assert!(matches!(
+            show.auto.last,
+            Some(Note::Cut {
+                why: Why::Waiting { team: 7, .. },
+                ..
+            })
+        ));
+    }
     use super::*;
     use serde_json::json;
 
@@ -709,16 +1090,15 @@ mod tests {
         assert!(other.is_err());
     }
 
-    /// A show on `program` since time 0, with auto-cut on and driven by
-    /// console "a", and nothing done by hand.
+    /// A show on `program` since time 0, with Auto on and nothing done by
+    /// hand.
     fn auto_on(program: Shot) -> Show {
         let show = Show {
             program,
             on_air_at_ms: Some(0),
             ..Show::default()
         };
-        let console = "a".to_string();
-        apply(&show, 0, Move::AutoOn { console }, 0, "dana").unwrap()
+        apply(&show, 0, Move::AutoOn, 0, "dana").unwrap()
     }
 
     fn team(id: i64) -> Shot {
@@ -728,27 +1108,19 @@ mod tests {
         }
     }
 
-    fn why(team: i64) -> Why {
-        Why {
-            kind: WhyKind::FirstSolve,
-            team: Some(team),
-            name: Some(format!("Team {team}")),
-            problem: Some("C".into()),
-            passes: None,
-            tries: None,
-            minutes: None,
-        }
-    }
-
-    fn cut(show: &Show, console: &str, to: i64, now: i64) -> Result<Show, Refusal> {
+    fn cut(show: &Show, to: i64, screens: bool, now: i64) -> Result<Show, Refusal> {
         apply(
             show,
             show.version,
             Move::AutoCut {
-                console: console.into(),
                 shot: team(to),
-                why: why(to),
-                screens: true,
+                why: Why::FirstSolve {
+                    team: i32::try_from(to).unwrap(),
+                    problem: "C".into(),
+                },
+                stakes: Stakes::High,
+                verdict_at_ms: None,
+                screens,
             },
             now,
             "dana",
@@ -757,39 +1129,36 @@ mod tests {
     }
 
     #[test]
-    fn auto_cut_takes_straight_to_program_and_leaves_preview_alone() {
+    fn an_auto_cut_takes_straight_to_program_and_leaves_preview_alone() {
         let mut show = auto_on(shot("board"));
         show.preview = shot("stats");
-        let show = cut(&show, "a", 7, 15_000).unwrap();
+        let show = cut(&show, 7, true, 15_000).unwrap();
         assert_eq!(show.program, team(7));
         assert_eq!(show.preview, shot("stats"));
         assert_eq!(show.previous, Some(shot("board")));
-        assert_eq!(show.auto.returns_to, Some(shot("board")));
-        assert_eq!(
+        assert_eq!(show.auto.own, Some(team(7)));
+        assert_eq!(show.auto.own_stakes, Some(Stakes::High));
+        assert_eq!(show.auto.shown_at(7), Some(15_000));
+        assert!(matches!(
             show.auto.last,
-            Some(Note::Cut {
-                why: why(7),
-                at_ms: 15_000
-            })
-        );
-        assert_eq!(
-            Move::AutoCut {
-                console: String::new(),
-                shot: team(1),
-                why: why(1),
-                screens: true
-            }
-            .action(),
-            "auto-cut"
-        );
+            Some(Note::Cut { at_ms: 15_000, .. })
+        ));
     }
 
     #[test]
-    fn only_the_console_that_turned_auto_cut_on_may_cut() {
+    fn while_screens_may_not_go_on_air_an_auto_cut_plays_the_webcam() {
         let show = auto_on(shot("board"));
-        assert_eq!(cut(&show, "b", 7, 30_000), Err(Refusal::AutoNotDriver));
+        let held = cut(&show, 7, false, 15_000).unwrap();
+        assert_eq!(held.program.params.get("view"), Some(&json!("cam")));
+        let open = cut(&show, 7, true, 15_000).unwrap();
+        assert_eq!(open.program.params.get("view"), None);
+    }
+
+    #[test]
+    fn auto_moves_only_while_on_unpinned_unheld_and_quiet_on_a_shot_it_may_leave() {
+        let show = auto_on(shot("board"));
         let off = apply(&show, show.version, Move::AutoOff, 1, "lee").unwrap();
-        assert_eq!(cut(&off, "a", 7, 30_000), Err(Refusal::AutoNotDriver));
+        assert_eq!(cut(&off, 7, true, 30_000), Err(Refusal::AutoNotDriver));
         assert_eq!(
             off.auto.last,
             Some(Note::Off {
@@ -798,237 +1167,365 @@ mod tests {
                 at_ms: 1
             })
         );
-        // Turned on again from another console, that one drives.
-        let console = "b".to_string();
-        let show = apply(&off, off.version, Move::AutoOn { console }, 2, "lee").unwrap();
-        assert!(cut(&show, "b", 7, 30_000).is_ok());
-        assert_eq!(cut(&show, "a", 7, 30_000), Err(Refusal::AutoNotDriver));
-    }
-
-    #[test]
-    fn auto_cut_waits_while_held_or_kept() {
-        let mut show = auto_on(shot("board"));
-        show.held = true;
-        assert_eq!(cut(&show, "a", 7, 30_000), Err(Refusal::AutoWaits));
-        let show = auto_on(shot("board"));
-        let kept = apply(&show, show.version, Move::AutoPause(true), 1, "dana").unwrap();
-        assert_eq!(cut(&kept, "a", 7, 30_000), Err(Refusal::AutoWaits));
-        let going = apply(&kept, kept.version, Move::AutoPause(false), 2, "dana").unwrap();
-        assert!(cut(&going, "a", 7, 30_000).is_ok());
-    }
-
-    #[test]
-    fn auto_cut_waits_20_seconds_after_a_move_by_hand() {
-        let show = auto_on(shot("board"));
-        let show = apply(
+        let pinned = apply(&show, show.version, Move::AutoPause(true), 1, "lee").unwrap();
+        assert_eq!(cut(&pinned, 7, true, 30_000), Err(Refusal::AutoWaits));
+        let mut held = show.clone();
+        held.held = true;
+        assert_eq!(cut(&held, 7, true, 30_000), Err(Refusal::AutoWaits));
+        let readied = apply(
             &show,
             show.version,
             Move::Preview(shot("stats")),
             10_000,
-            "dana",
+            "lee",
         )
         .unwrap();
-        assert_eq!(cut(&show, "a", 7, 29_999), Err(Refusal::AutoWaits));
-        assert!(cut(&show, "a", 7, 30_000).is_ok());
-    }
-
-    #[test]
-    fn a_shot_stays_15_seconds_before_auto_cut_moves_on() {
-        let show = auto_on(shot("board"));
-        assert_eq!(cut(&show, "a", 7, 14_999), Err(Refusal::AutoWaits));
-        let show = cut(&show, "a", 7, 15_000).unwrap();
-        assert_eq!(cut(&show, "a", 8, 29_999), Err(Refusal::AutoWaits));
-        // From its own shot to another team: back still goes to the board.
-        let show = cut(&show, "a", 8, 30_000).unwrap();
-        assert_eq!(show.auto.returns_to, Some(shot("board")));
-    }
-
-    #[test]
-    fn auto_cut_leaves_a_team_alone_for_a_minute() {
-        let show = auto_on(shot("board"));
-        let show = cut(&show, "a", 7, 15_000).unwrap();
-        let show = cut(&show, "a", 8, 30_000).unwrap();
-        assert_eq!(cut(&show, "a", 7, 74_999), Err(Refusal::AutoWaits));
-        let show = cut(&show, "a", 7, 75_000).unwrap();
-        // The minute-old cut to 7 is forgotten; 8 is still recent.
-        let teams: Vec<i64> = show.auto.recent.iter().map(|r| r.team).collect();
-        assert_eq!(teams, vec![8, 7]);
-    }
-
-    #[test]
-    fn auto_cut_never_cuts_away_from_a_shot_the_director_chose() {
-        for scene in [
-            "slate",
-            "hold",
-            "paused",
-            "ceremony",
-            "lower-third",
-            "split",
-            "blank",
-        ] {
-            let show = auto_on(shot(scene));
+        assert_eq!(cut(&readied, 7, true, 29_999), Err(Refusal::AutoWaits));
+        assert!(cut(&readied, 7, true, 30_000).is_ok());
+        for scene in ["slate", "ceremony", "split", "blank"] {
             assert_eq!(
-                cut(&show, "a", 7, 60_000),
+                cut(&auto_on(shot(scene)), 7, true, 60_000),
                 Err(Refusal::AutoWaits),
                 "{scene}"
             );
         }
-        for scene in ["board", "team"] {
+        for scene in ["board", "team", "first-solve"] {
             assert!(
-                cut(&auto_on(shot(scene)), "a", 7, 60_000).is_ok(),
+                cut(&auto_on(shot(scene)), 7, true, 60_000).is_ok(),
                 "{scene}"
             );
         }
-        // Its own first-solve shot is its to leave.
-        let show = auto_on(shot("board"));
-        let show = apply(
-            &show,
-            show.version,
-            Move::AutoCut {
-                console: "a".into(),
-                shot: shot("first-solve"),
-                why: why(3),
-                screens: true,
-            },
-            15_000,
-            "dana",
-        )
-        .unwrap();
-        assert!(cut(&show, "a", 7, 30_000).is_ok());
     }
 
     #[test]
-    fn while_screens_may_not_go_on_air_an_auto_cut_plays_the_webcam() {
-        let show = auto_on(shot("board"));
-        let held = apply(
-            &show,
-            show.version,
-            Move::AutoCut {
-                console: "a".into(),
-                shot: team(7),
-                why: Why {
-                    kind: WhyKind::Submitted,
-                    ..why(7)
-                },
-                screens: false,
-            },
-            15_000,
-            "dana",
-        )
-        .unwrap();
-        assert_eq!(held.program.params.get("view"), Some(&json!("cam")));
-        let open = cut(&show, "a", 7, 15_000).unwrap();
-        assert_eq!(open.program.params.get("view"), None);
-    }
-
-    #[test]
-    fn auto_cut_goes_back_to_where_it_cut_away_from() {
-        let show = auto_on(shot("board"));
-        let console = || "a".to_string();
-        let back = |show: &Show, now| {
-            apply(
-                show,
-                show.version,
-                Move::AutoReturn { console: console() },
-                now,
-                "dana",
-            )
-        };
-        assert_eq!(back(&show, 60_000).unwrap_err().0, Refusal::AutoWaits);
-        let show = cut(&show, "a", 7, 15_000).unwrap();
-        assert_eq!(back(&show, 29_999).unwrap_err().0, Refusal::AutoWaits);
-        let show = back(&show, 55_000).unwrap();
-        assert_eq!(show.program, shot("board"));
-        assert_eq!(show.auto.own, None);
-        assert_eq!(show.auto.last, Some(Note::Return { at_ms: 55_000 }));
-    }
-
-    #[test]
-    fn a_take_or_undo_by_hand_turns_auto_cut_off_and_says_so() {
-        let show = cut(&auto_on(shot("board")), "a", 7, 15_000).unwrap();
-        let taken = apply(&show, show.version, Move::Take, 20_000, "lee").unwrap();
-        assert_eq!(taken.auto.driver, None);
-        assert_eq!(
-            taken.auto.last,
-            Some(Note::Off {
-                reason: OffReason::Take,
-                by: "lee".into(),
-                at_ms: 20_000
-            })
-        );
+    fn a_take_or_undo_by_hand_keeps_auto_on_and_quiet() {
+        let show = cut(&auto_on(shot("board")), 7, true, 15_000).unwrap();
+        let mut ready = show.clone();
+        ready.preview = team(3);
+        let taken = apply(&ready, ready.version, Move::Take, 20_000, "lee").unwrap();
+        assert!(taken.auto.driver.is_some());
+        assert_eq!(taken.auto.own, None);
+        assert_eq!(taken.manual_at_ms, Some(20_000));
+        assert_eq!(taken.auto.shown_at(3), Some(20_000));
         let undone = apply(&show, show.version, Move::Undo, 20_000, "lee").unwrap();
         assert_eq!(undone.program, shot("board"));
-        assert!(matches!(
-            undone.auto.last,
-            Some(Note::Off {
-                reason: OffReason::Undo,
-                ..
-            })
-        ));
+        assert!(undone.auto.driver.is_some());
+        assert_eq!(cut(&undone, 8, true, 39_999), Err(Refusal::AutoWaits));
     }
 
     #[test]
-    fn auto_cut_stops_once_its_console_goes_unheard() {
-        let show = auto_on(shot("board"));
-        let (same, lapsed) = settle(&show, LAPSE_MS);
-        assert!(!lapsed);
-        assert_eq!(same, show);
-        let (show, lapsed) = settle(&show, LAPSE_MS + 1);
-        assert!(lapsed);
+    fn back_is_always_the_standings_and_a_page_is_no_cut() {
+        let mut show = auto_on(shot("board"));
+        show.program = standings(2);
+        let show = cut(&show, 7, true, 15_000).unwrap();
+        let back = apply(&show, show.version, Move::AutoReturn, 80_000, "dana").unwrap();
+        assert_eq!(back.program, standings(0));
+        assert_eq!(back.previous, Some(team(7)));
+        assert_eq!(back.on_air_at_ms, Some(80_000));
+        assert_eq!(back.auto.last, Some(Note::Return { at_ms: 80_000 }));
+        let again = apply(&back, back.version, Move::AutoReturn, 90_000, "dana");
+        assert_eq!(again.unwrap_err().0, Refusal::AutoWaits);
+        let paged = apply(&back, back.version, Move::AutoPage(1), 140_000, "dana").unwrap();
+        assert_eq!(paged.program, standings(1));
+        assert_eq!(paged.previous, Some(team(7)));
+        assert_eq!(paged.on_air_at_ms, Some(80_000));
+        assert_eq!(paged.auto.paged_at_ms, Some(140_000));
+        assert_eq!(Move::AutoPage(1).action(), "auto-page");
+        assert_eq!(Move::AutoReturn.action(), "auto-return");
+    }
+
+    #[test]
+    fn a_show_stored_while_a_console_drove_auto_still_reads() {
+        let show: Show = serde_json::from_value(json!({
+            "version": 3, "program": { "scene": "board", "params": {} },
+            "preview": { "scene": "board", "params": {} }, "previous": null,
+            "held": false, "pinned_run": null,
+            "auto": { "driver": { "console": "a", "by": "dana", "beat_at_ms": 5 },
+                      "returns_to": null, "own": null, "recent": [], "last": null },
+        }))
+        .unwrap();
         assert_eq!(
-            show.auto.last,
-            Some(Note::Off {
-                reason: OffReason::Lapsed,
+            show.auto.driver,
+            Some(Driver {
                 by: "dana".into(),
-                at_ms: LAPSE_MS
+                on_at_ms: 5
             })
         );
-        assert_eq!(
-            cut(&show, "a", 7, LAPSE_MS + 1),
-            Err(Refusal::AutoNotDriver)
-        );
     }
 
     #[test]
-    fn a_lapse_while_auto_cut_has_its_own_shot_on_air_goes_back() {
+    fn turning_auto_off_or_on_again_keeps_the_teams_it_showed() {
+        let show = cut(&auto_on(shot("board")), 7, true, 15_000).unwrap();
+        let off = apply(&show, show.version, Move::AutoOff, 20_000, "lee").unwrap();
+        assert_eq!(off.auto.shown_at(7), Some(15_000));
+        let on = apply(&off, off.version, Move::AutoOn, 21_000, "lee").unwrap();
+        assert_eq!(on.auto.shown_at(7), Some(15_000));
+        assert_eq!(on.auto.driver.as_ref().map(|d| d.on_at_ms), Some(21_000));
+    }
+
+    /// Auto on a high story of team 7, a first solve whose verdict came at
+    /// 10 s, cut to at 15 s.
+    fn on_a_high_story() -> Show {
         let show = auto_on(shot("board"));
-        let show = cut(&show, "a", 7, 15_000).unwrap();
-        let (show, lapsed) = settle(&show, 15_000 + LAPSE_MS);
-        assert!(lapsed);
-        assert_eq!(show.program, shot("board"));
-        assert_eq!(show.previous, Some(team(7)));
-        assert_eq!(show.on_air_at_ms, Some(LAPSE_MS));
-        assert_eq!(show.auto.own, None);
-        assert_eq!(show.auto.returns_to, None);
-    }
-
-    #[test]
-    fn a_lapse_leaves_a_shot_auto_cut_did_not_put_on_air() {
-        let show = auto_on(team(3));
-        let (show, lapsed) = settle(&show, LAPSE_MS + 1);
-        assert!(lapsed);
-        assert_eq!(show.program, team(3));
-        assert_eq!(show.on_air_at_ms, Some(0));
-    }
-
-    #[test]
-    fn the_repeat_rule_reads_the_team_from_the_shot() {
-        let show = auto_on(shot("board"));
-        let show = cut(&show, "a", 7, 15_000).unwrap();
-        let mut shot = team(7);
-        shot.params.insert("team".into(), json!("7"));
-        let again = apply(
+        apply(
             &show,
             show.version,
             Move::AutoCut {
-                console: "a".into(),
-                shot,
-                why: why(9),
+                shot: team(7),
+                why: Why::FirstSolve {
+                    team: 7,
+                    problem: "C".into(),
+                },
+                stakes: Stakes::High,
+                verdict_at_ms: Some(10_000),
                 screens: true,
             },
-            30_000,
+            15_000,
             "dana",
+        )
+        .unwrap()
+    }
+
+    fn take_replay(show: &Show, now: i64) -> Show {
+        let aired = show.aired.as_ref().unwrap();
+        let readied = apply(
+            show,
+            show.version,
+            Move::Preview(aired.replay()),
+            now,
+            "lee",
+        )
+        .unwrap();
+        apply(&readied, readied.version, Move::Take, now, "lee").unwrap()
+    }
+
+    fn end(show: &Show, at_ms: i64, now: i64) -> Result<Show, Refusal> {
+        let mv = Move::ReplayEnd {
+            at_ms,
+            unavailable: false,
+        };
+        apply(show, show.version, mv, now, "overlay").map_err(|(code, _)| code)
+    }
+
+    #[test]
+    fn a_high_story_made_by_a_verdict_is_noted_as_aired_and_others_are_not() {
+        let show = on_a_high_story();
+        assert_eq!(
+            show.aired,
+            Some(Aired {
+                team: 7,
+                verdict_at_ms: 10_000,
+                why: Why::FirstSolve {
+                    team: 7,
+                    problem: "C".into()
+                },
+                at_ms: 15_000,
+            })
         );
-        assert_eq!(again.map_err(|(code, _)| code), Err(Refusal::AutoWaits));
+        let replay = show.aired.as_ref().unwrap().replay();
+        assert_eq!(replay.scene, REPLAY);
+        assert_eq!(
+            Value::Object(replay.params),
+            json!({ "team": 7, "verdict_at_ms": 10_000 })
+        );
+        // No verdict time, or no high story: nothing to replay.
+        assert_eq!(
+            cut(&auto_on(shot("board")), 7, true, 15_000).unwrap().aired,
+            None
+        );
+        // By hand, a story is noted only when the shot shows its team.
+        let mut hand = Show {
+            program: team(8),
+            ..Show::default()
+        };
+        let why = Why::NewLeader { team: 7 };
+        note_aired(&mut hand, Some((why.clone(), 1_000)), 2_000);
+        assert_eq!(hand.aired, None);
+        hand.program = team(7);
+        note_aired(&mut hand, Some((why, 1_000)), 2_000);
+        assert_eq!(hand.aired.map(|a| (a.team, a.at_ms)), Some((7, 2_000)));
+    }
+
+    #[test]
+    fn a_replay_ends_back_on_what_it_replaced_as_it_was() {
+        let show = on_a_high_story();
+        let replaying = take_replay(&show, 20_000);
+        assert_eq!(replaying.program.scene, REPLAY);
+        assert_eq!(replaying.auto.own, None, "a replay is a move by hand");
+        assert_eq!(replaying.manual_at_ms, Some(20_000));
+        assert_eq!(
+            replaying.replay,
+            Some(Replaying {
+                at_ms: 20_000,
+                back: team(7),
+                back_on_air_at_ms: Some(15_000),
+                back_own: Some(team(7)),
+                back_own_stakes: Some(Stakes::High),
+            })
+        );
+        // The first overlay's end puts the story back, as Auto's own, on
+        // air since it first went up; the quiet still runs from the take.
+        let ended = end(&replaying, 20_000, 30_000).unwrap();
+        assert_eq!(ended.program, team(7));
+        assert_eq!(ended.on_air_at_ms, Some(15_000));
+        assert_eq!(ended.auto.own, Some(team(7)));
+        assert_eq!(ended.auto.own_stakes, Some(Stakes::High));
+        assert_eq!(ended.manual_at_ms, Some(20_000));
+        assert_eq!(ended.replay, None);
+        assert_eq!(ended.version, replaying.version + 1);
+        // The backup's end of the same replay finds it over.
+        assert_eq!(end(&ended, 20_000, 30_100), Err(Refusal::NoReplay));
+        // An end of another replay changes nothing.
+        assert_eq!(end(&replaying, 19_000, 30_000), Err(Refusal::NoReplay));
+        // A preview in between does not stop the overlay ending it.
+        let previewed = apply(
+            &replaying,
+            replaying.version,
+            Move::Preview(shot("stats")),
+            25_000,
+            "lee",
+        )
+        .unwrap();
+        assert_eq!(end(&previewed, 20_000, 30_000).unwrap().program, team(7));
+    }
+
+    #[test]
+    fn a_replay_no_overlay_ends_is_ended_by_the_clock() {
+        let replaying = take_replay(&on_a_high_story(), 20_000);
+        let (same, settled) = settle(&replaying, 20_000 + REPLAY_LONGEST_MS, Some(20_000));
+        assert_eq!(settled, Settled::default());
+        assert_eq!(same, replaying);
+        let (ended, settled) = settle(&replaying, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        assert!(settled.replay_ended && !settled.lapsed);
+        assert_eq!(ended.program, team(7));
+        assert_eq!(ended.on_air_at_ms, Some(15_000));
+        assert_eq!(ended.replay, None);
+        // Auto that went unheard meanwhile turns off too, and keeps no shot.
+        let (ended, settled) = settle(&replaying, 200_000, Some(20_000));
+        assert!(settled.replay_ended && settled.lapsed);
+        assert_eq!(ended.program, team(7));
+        assert_eq!(ended.auto.driver, None);
+        assert_eq!(ended.auto.own, None);
+    }
+
+    #[test]
+    fn undo_or_another_take_during_a_replay_ends_it_and_a_hold_does_not() {
+        let replaying = take_replay(&on_a_high_story(), 20_000);
+        let undone = apply(&replaying, replaying.version, Move::Undo, 22_000, "lee").unwrap();
+        assert_eq!(undone.program, team(7));
+        assert_eq!(undone.replay, None);
+        assert_eq!(undone.on_air_at_ms, Some(22_000));
+        let readied = apply(
+            &replaying,
+            replaying.version,
+            Move::Preview(shot("stats")),
+            21_000,
+            "lee",
+        )
+        .unwrap();
+        let taken = apply(&readied, readied.version, Move::Take, 22_000, "lee").unwrap();
+        assert_eq!(taken.program, shot("stats"));
+        assert_eq!(taken.replay, None);
+        assert_eq!(end(&taken, 20_000, 30_000), Err(Refusal::NoReplay));
+        assert_eq!(end(&undone, 20_000, 30_000), Err(Refusal::NoReplay));
+        // Holding the frame leaves the replay to end as it would, back on
+        // what it replaced, still held.
+        let held = apply(
+            &replaying,
+            replaying.version,
+            Move::Hold(true),
+            21_000,
+            "lee",
+        )
+        .unwrap();
+        assert_eq!(held.replay, replaying.replay);
+        let ended = end(&held, 20_000, 30_000).unwrap();
+        assert_eq!(
+            (ended.program, ended.held, ended.replay),
+            (team(7), true, None)
+        );
+        let (ended, settled) = settle(&held, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        assert!(settled.replay_ended);
+        assert_eq!(ended.program, team(7));
+    }
+
+    #[test]
+    fn a_replay_over_a_replay_gives_back_what_the_first_replaced() {
+        let first = take_replay(&on_a_high_story(), 20_000);
+        let again = apply(&first, first.version, Move::Take, 25_000, "lee").unwrap();
+        let replay = again.replay.clone().unwrap();
+        assert_eq!((replay.at_ms, replay.back), (25_000, team(7)));
+        assert_eq!(again.previous, Some(team(7)));
+        assert_eq!(end(&again, 25_000, 35_000).unwrap().program, team(7));
+    }
+
+    #[test]
+    fn a_replay_is_offered_for_two_minutes_only_when_it_can_play() {
+        let show = on_a_high_story();
+        let needs = ReplayNeeds {
+            results_held_at_ms: Some(5_000),
+            webcams_recorded: true,
+            cam_up_since_ms: Some(1_000),
+        };
+        let offer = replay_offer(&show, 15_000, &needs).unwrap();
+        assert_eq!((offer.team, offer.verdict_at_ms), (7, 10_000));
+        assert_eq!(offer.ready_in_ms, 10_000 + REPLAY_READY_MS - 15_000);
+        assert_eq!(offer.until_ms, 10_000 + REPLAY_OFFER_MS);
+        assert!(replays(&show.aired.as_ref().unwrap().replay(), &offer));
+        assert!(!replays(&team(7), &offer));
+        let ready = replay_offer(&show, 30_000, &needs).unwrap();
+        assert_eq!(ready.ready_in_ms, 0);
+        // Two minutes after the verdict, it is gone.
+        assert!(replay_offer(&show, 10_000 + REPLAY_OFFER_MS, &needs).is_ok());
+        assert_eq!(
+            replay_offer(&show, 10_001 + REPLAY_OFFER_MS, &needs),
+            Err(Unoffered::Expired)
+        );
+        // A verdict given while the results were held, even once they are
+        // out; no recording; a webcam that came up too late or is down.
+        for (needs, why) in [
+            (
+                ReplayNeeds {
+                    results_held_at_ms: Some(10_000),
+                    ..needs
+                },
+                Unoffered::ResultsHeld,
+            ),
+            (
+                ReplayNeeds {
+                    webcams_recorded: false,
+                    ..needs
+                },
+                Unoffered::NotRecorded,
+            ),
+            (
+                ReplayNeeds {
+                    cam_up_since_ms: Some(10_000 - REPLAY_BEFORE_MS + 1),
+                    ..needs
+                },
+                Unoffered::FeedDropped,
+            ),
+            (
+                ReplayNeeds {
+                    cam_up_since_ms: None,
+                    ..needs
+                },
+                Unoffered::FeedDropped,
+            ),
+        ] {
+            assert_eq!(replay_offer(&show, 15_000, &needs), Err(why), "{needs:?}");
+        }
+        // Results never held, a webcam up since just in time: offered.
+        let needs = ReplayNeeds {
+            results_held_at_ms: None,
+            cam_up_since_ms: Some(10_000 - REPLAY_BEFORE_MS),
+            ..needs
+        };
+        assert!(replay_offer(&show, 15_000, &needs).is_ok());
+        // Nothing aired, nothing offered.
+        assert_eq!(
+            replay_offer(&auto_on(shot("board")), 15_000, &needs),
+            Err(Unoffered::NoStory)
+        );
     }
 }

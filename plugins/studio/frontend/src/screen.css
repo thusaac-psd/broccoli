@@ -175,20 +175,60 @@
 }
 .bc-screen .board .rows {
   position: relative;
+  overflow: hidden;
+}
+/* Every place on the board, of which the window shows 13: the stripes
+   belong to the places, so rows slide over them. */
+.bc-screen .board .sheet {
+  position: absolute;
+  inset: 0 0 auto;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--bc-ink-2) 0 var(--bc-row),
+    var(--bc-ink) var(--bc-row) calc(2 * var(--bc-row))
+  );
 }
 .bc-screen .board .row {
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
-  background: var(--bc-ink);
-  transition: transform var(--bc-base) var(--bc-ease);
-}
-.bc-screen .board .row.odd {
-  background: var(--bc-ink-2);
+  transition:
+    scale var(--bc-base) var(--bc-ease),
+    box-shadow var(--bc-base) var(--bc-ease);
+  /* Each row is laid out on its own, so one entering the page as the
+     window travels costs only itself. */
+  contain: layout style;
 }
 .bc-screen .board .row.featured {
   background: var(--bc-ink-3);
+}
+/* The row climbing or falling more than one place: lifted over the rows it
+   passes, solid so none show through it, edged and glowing in the brand
+   colour so the eye finds it while the board runs past. */
+.bc-screen .board .row.flying {
+  z-index: 1;
+  background: var(--bc-ink-3);
+  scale: 1.02;
+  box-shadow:
+    0 0 0 2px var(--bc-brand),
+    0 0 32px 6px color-mix(in srgb, var(--bc-brand) 70%, transparent),
+    0 16px 36px rgb(0 0 0 / 0.6);
+}
+.bc-screen .board .row.flying::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  background: var(--bc-brand);
+}
+/* The place a flying row is passing, counted while it flies. */
+.bc-screen .board .rank[data-passing] {
+  font-size: 0;
+}
+.bc-screen .board .rank[data-passing]::after {
+  content: attr(data-passing);
+  font-size: var(--bc-size-m);
 }
 .bc-screen .board .row.featured::before {
   content: '';
@@ -201,6 +241,13 @@
   text-align: center;
   font-size: var(--bc-size-m);
   font-weight: var(--bc-weight-strong);
+  transition: color var(--bc-base) var(--bc-ease);
+}
+/* Where a row stands before its place is final: the row order already
+   shows it, so it is muted, and firms up when the place is announced. */
+.bc-screen .board .rank.so-far {
+  color: var(--bc-paper-3);
+  font-weight: var(--bc-weight);
 }
 .bc-screen .board .team {
   padding-left: var(--bc-2);
@@ -430,6 +477,22 @@
   background: var(--bc-pending);
   color: var(--bc-paper);
   padding: 0 var(--bc-1);
+}
+/* Over the top corner of a team's feed, in a focus or a split. */
+.bc-screen .working-corner {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+}
+/* A team at work on its screen: solid and squared like the freeze, in the
+   brand's colour so it never reads as a verdict. */
+.bc-screen .working {
+  align-self: center;
+  padding: 0 var(--bc-1);
+  background: var(--bc-working);
+  color: var(--bc-working-ink);
+  font-weight: var(--bc-weight-strong);
+  white-space: nowrap;
 }
 .bc-screen .tc .id .name,
 .bc-screen .tc .id .school span,
@@ -781,6 +844,50 @@
 }
 .bc-screen .focusbar .namebar {
   height: 56px;
+}
+/* Replay: the mark over the top left of the clip, inside the title-safe
+   area, flat, so the clip is never mistaken for live; and the strip under
+   the name bar saying what it replays and when. */
+.bc-screen .replay-mark {
+  position: absolute;
+  left: 96px;
+  top: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  padding: 0 var(--bc-3);
+  border-left: var(--bc-1) solid var(--bc-brand);
+  background: var(--bc-ink);
+  color: var(--bc-paper);
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  letter-spacing: 0.08em;
+}
+.bc-screen .replay-story {
+  position: absolute;
+  left: var(--bc-safe-x);
+  top: 840px;
+  width: 1280px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: var(--bc-3);
+  padding: 0 var(--bc-2);
+  background: var(--bc-ink-3);
+  font-size: var(--bc-size-m);
+}
+.bc-screen .replay-story .what {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .replay-story .when {
+  margin-left: auto;
+  color: var(--bc-paper-2);
+  font-feature-settings: var(--bc-figures);
+  white-space: nowrap;
 }
 
 /* Problem stats: 1280 wide where the board stands. */
@@ -1573,6 +1680,92 @@
   height: 24px;
   border-radius: 4px;
   background: var(--bc-slate-accent);
+}
+
+.bc-screen .bc-floor .desk {
+  position: absolute;
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  border: var(--bc-hairline) solid var(--bc-paper-2);
+  border-radius: 4px;
+  background: var(--bc-ink);
+  color: var(--bc-paper);
+  white-space: nowrap;
+}
+/* Deliveries, inside the seat along its bottom edge: a filled dot in the
+   problem's colour once the balloon is at the seat, a ring in it that
+   gently pulses while it is on its way. A thin light outline keeps a dark
+   colour visible on the dark seat, a dark one on a top-three seat. A feed
+   with no colour draws in paper. */
+.bc-screen .bc-floor .marks {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: max(var(--bc-mark), 12px);
+  pointer-events: none;
+}
+.bc-screen .bc-floor .marks i,
+.bc-screen .bc-floor .flight {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--bc-mark);
+  height: var(--bc-mark);
+  border-radius: 50%;
+  background: var(--bc-run, var(--bc-paper));
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
+}
+.bc-screen .bc-floor .marks i[data-state='out'] {
+  border: max(2px, calc(var(--bc-mark) * 0.18)) solid
+    var(--bc-run, var(--bc-paper));
+  background: transparent;
+  animation: bc-floor-pulse 1.6s ease-in-out infinite;
+}
+.bc-screen .bc-floor .seat[data-top] .marks i {
+  box-shadow: 0 0 0 1px rgb(18 11 38 / 0.8);
+}
+.bc-screen .bc-floor .marks em {
+  font-size: 12px;
+  font-style: normal;
+  font-weight: var(--bc-weight-strong);
+  line-height: 1;
+  color: var(--bc-paper-2);
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-floor .seat[data-top] .marks em {
+  color: inherit;
+}
+.bc-screen .bc-floor .flight {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+@keyframes bc-floor-pulse {
+  50% {
+    opacity: 0.4;
+    transform: scale(1.25);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bc-screen .bc-floor .marks i[data-state='out'] {
+    animation: none;
+  }
+}
+.bc-screen .bc-floor .legend i[data-run] {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bc-paper);
+}
+.bc-screen .bc-floor .legend i[data-run='out'] {
+  border: 4px solid var(--bc-paper);
+  background: transparent;
 }
 
 /* A clock in its units: each figure with its name beneath, flat, and a

@@ -144,3 +144,6 @@
 'config.balloons.balloons.hold_last_minutes.title' = '气球暂缓派送时长'
 'config.balloons.balloons.hold_last_minutes.description' = '此后通过的气球等比赛结束再派送，建议与封榜一致。默认 60，不足两小时的比赛不暂缓'
 'config.balloons.balloons.hold_last_minutes.unit' = '分钟'
+'balloons.apiError.DELIVERIES_HIDDEN' = '配送情况仅限直播密钥或本场比赛工作人员查看。'
+'balloons.apiError.NO_DELIVERIES' = '本场比赛未启用气球。'
+'balloons.feed.deliveries' = '气球'

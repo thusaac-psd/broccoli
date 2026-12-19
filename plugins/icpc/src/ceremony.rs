@@ -268,6 +268,14 @@ impl Ceremony {
             _ => None,
         };
 
+        // Where each team stands as revealed so far, ranked as the live
+        // board ranks.
+        let positions = crate::standings::ranks_by_score(
+            &order
+                .iter()
+                .map(|&team| (team, scores[team].clone()))
+                .collect(),
+        );
         let feed_rows = order
             .iter()
             .filter_map(|&team| {
@@ -284,6 +292,7 @@ impl Ceremony {
                         cells: cells[team].iter().map(|c| board_cell(c.as_ref())).collect(),
                         ..meta.clone()
                     },
+                    position: positions.get(&team).and_then(|&p| u32::try_from(p).ok()),
                     award: rank
                         .filter(|_| awaiting != Some(team))
                         .and_then(|r| pinned.medals.award(r)),
@@ -536,6 +545,42 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_row_stands_at_its_position_as_revealed_and_the_end_makes_it_its_rank() {
+        let c = ceremony();
+        let steps = &c.pinned.resolution.steps;
+        let mut spots = vec![Spot::Start];
+        for step in 0..steps.len() {
+            for beat in [Beat::Arm, Beat::Resolve, Beat::Finalize, Beat::Award] {
+                let spot = Spot::Beat { step, beat };
+                if spot.fits(steps) {
+                    spots.push(spot);
+                }
+            }
+        }
+        for spot in spots {
+            let feed = at(&c, spot);
+            let positions: Vec<u32> = feed
+                .rows
+                .iter()
+                .map(|r| r.position.expect("every row has a position"))
+                .collect();
+            // Down the board: one more than its place, or the place above
+            // it shares.
+            for (i, &p) in positions.iter().enumerate() {
+                let own = u32::try_from(i + 1).unwrap();
+                assert!(
+                    p == own || (i > 0 && p == positions[i - 1]),
+                    "{spot:?}: {positions:?}"
+                );
+            }
+        }
+        let end = at(&c, Spot::End);
+        for row in &end.rows {
+            assert_eq!(row.position, row.row.rank, "{}", row.row.user_id);
         }
     }
 

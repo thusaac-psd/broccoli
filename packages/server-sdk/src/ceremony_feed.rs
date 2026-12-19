@@ -34,6 +34,11 @@ pub struct CeremonyRow {
     /// place is final.
     #[serde(flatten)]
     pub row: BoardRow,
+    /// Where the row stands on the board as revealed so far, 1-based, rows
+    /// level by the contest's rules sharing it: a place the row order
+    /// already shows, not a final one. Absent for a row with no place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
     /// The award its final place earns, once the place is final.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub award: Option<Award>,
@@ -110,6 +115,7 @@ mod tests {
                     disqualified: false,
                     cells: vec![BoardCell::untried()],
                 },
+                position: Some(3),
                 award: Some(Award {
                     id: "third".into(),
                     tier: 3,
@@ -136,6 +142,7 @@ mod tests {
                     "solved": 0,
                     "penalty_minutes": 0,
                     "cells": [{ "status": "untried" }],
+                    "position": 3,
                     "award": { "id": "third", "tier": 3, "label_key": "plugin.award.third" },
                 }],
                 "focus": { "user_id": 7, "moment": "awarded" },

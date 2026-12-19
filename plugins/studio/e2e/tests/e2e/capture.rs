@@ -602,3 +602,157 @@ async fn a_machine_the_seat_plan_names_gets_its_team_when_it_enrols() {
     assert_eq!(team_of("lab-01"), "plan_alpha", "{}", res.text);
     assert_eq!(team_of("lab-03"), Value::Null, "{}", res.text);
 }
+
+#[tokio::test]
+async fn the_overlay_reads_which_teams_are_at_work_only_while_the_contest_measures_it() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("act_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let mut contestant = String::new();
+    for name in ["act_alpha", "act_beta", "act_gamma"] {
+        let token = app.create_authenticated_user(name, "pass1234").await;
+        app.register_for_contest(contest, &token).await;
+        contestant = token;
+    }
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest}/participants/seats"),
+            &json!({ "seats": [
+                { "username": "act_alpha", "machine": "lab-01" },
+                { "username": "act_beta", "machine": "lab-02" },
+                { "username": "act_gamma", "machine": "lab-03" },
+            ] }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": "http://10.0.0.5:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let code = res.body["code"].as_str().unwrap().to_string();
+    let view = res.body.clone();
+    let alpha = team(&view, "act_alpha");
+    let mut secrets = Vec::new();
+    for hostname in ["lab-01", "lab-02", "lab-03"] {
+        let res = app
+            .post_without_token(ENROL, &json!({ "code": code, "hostname": hostname }))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        secrets.push(res.body["secret"].as_str().unwrap().to_string());
+    }
+    // Alpha types, beta's screen is still, gamma's machine has no value.
+    let beats = || {
+        let (app, secrets) = (&app, secrets.clone());
+        async move {
+            for (secret, activity) in secrets.iter().zip([json!(2.5), json!(0.9), Value::Null]) {
+                let mut body = report();
+                body["activity"] = activity;
+                let res = app.post_without_token(&beat_route(secret), &body).await;
+                assert_eq!(res.status, 200, "{}", res.text);
+            }
+        }
+    };
+    let overlay = {
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/contests/{contest}/broadcast-keys"),
+                &json!({ "label": "obs", "scope": "overlay" }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+        res.body["key"].as_str().unwrap().to_string()
+    };
+    let working = || {
+        let (app, overlay) = (&app, overlay.clone());
+        async move {
+            let res = with_key(app, &studio(contest, "activity"), &overlay).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+
+    // Off: nothing reads, whatever a machine says.
+    beats().await;
+    assert_eq!(working().await, json!({ "working": [] }));
+
+    // On: only the team over the threshold, by id and nothing else.
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "activity": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    beats().await;
+    assert_eq!(working().await, json!({ "working": [alpha] }));
+    // Staff read it too; a contestant does not.
+    let res = app
+        .get_with_token(&studio(contest, "activity"), &admin)
+        .await;
+    assert_eq!(res.body, json!({ "working": [alpha] }), "{}", res.text);
+    let res = app
+        .get_with_token(&studio(contest, "activity"), &contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+
+    // A machine silent for 30 s: its last value is no value.
+    app.db
+        .execute_unprepared(
+            "DO $$ BEGIN EXECUTE format(\
+               'UPDATE %I.studio_capture_agent SET seen_at = now() - interval ''31 seconds'' \
+                WHERE hostname = ''lab-01''', \
+               (SELECT table_schema FROM information_schema.tables \
+                WHERE table_name = 'studio_capture_agent')); END $$",
+        )
+        .await
+        .unwrap();
+    assert_eq!(working().await, json!({ "working": [] }));
+    beats().await;
+    assert_eq!(working().await, json!({ "working": [alpha] }));
+
+    // Small copies off: the meter has nothing to read, so nothing reads.
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "thumbs": false }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(working().await, json!({ "working": [] }));
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "thumbs": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(working().await, json!({ "working": [alpha] }));
+
+    // Off again: nothing.
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "activity": false }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(working().await, json!({ "working": [] }));
+}

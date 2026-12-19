@@ -12,6 +12,7 @@ import {
 
 const view = (over: Partial<Recording> = {}): Recording => ({
   mode: 'both',
+  chosen: true,
   retention_days: 30,
   window_start_ms: 1_000,
   window_end_ms: 9_000,
@@ -20,7 +21,8 @@ const view = (over: Partial<Recording> = {}): Recording => ({
   recording_screens: true,
   stopped_for_space: false,
   machines: 200,
-  estimates: { webcams: 540e9, screens: 810e9, both: 1350e9 },
+  activity: false,
+  estimates: { replays: 16.5e9, webcams: 540e9, screens: 810e9, both: 1350e9 },
   disk: { free_bytes: 2e12, total_bytes: 4e12, recorded_bytes: 0 },
   relay_heard_secs_ago: 1,
   due_ms: null,
@@ -67,6 +69,9 @@ test('the state says why nothing is recorded', () => {
 test('an estimate is tight past four fifths of the free disk', () => {
   assert.equal(estimateOf(view(), 'off'), 0);
   assert.equal(estimateOf(view(), 'screens'), 810e9);
+  // Replays hold their last minutes: what is on disk at any one time.
+  assert.equal(estimateOf(view(), 'replays'), 16.5e9);
+  assert.equal(tight(view(), 'replays'), false);
   assert.equal(tight(view(), 'both'), false);
   assert.equal(
     tight(

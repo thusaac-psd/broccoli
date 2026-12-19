@@ -17,6 +17,11 @@ broccoli_server_sdk::refusal_codes! {
         InvalidView = "INVALID_VIEW",
         /// A runner moved a balloon while the contest does not use balloons.
         BalloonsOff = "BALLOONS_OFF",
+        /// The deliveries are read with an overlay, desk or director key, or
+        /// by the contest's staff.
+        DeliveriesHidden = "DELIVERIES_HIDDEN",
+        /// The contest does not use balloons, so it has no deliveries.
+        NoDeliveries = "NO_DELIVERIES",
     }
 }
 

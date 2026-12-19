@@ -12,12 +12,15 @@ import { contestClock } from '../clock.ts';
 import { readFloor } from '../slate/floor.ts';
 import { kitPictures, readKit } from '../slate/kit.ts';
 import type { SlateSource } from '../slate/SlateScene.tsx';
+import type { Served } from '../suggestions/suggestions.ts';
 import { Coalescer } from './coalesce.ts';
+import { type DeliveryReader, DeliveryReads } from './deliveries.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
-import { notUpdatingFor } from './stale.ts';
+import { notUpdatingFor, READ_TIMEOUT_MS } from './stale.ts';
 import type {
+  ActivityFeed,
   BoardFeed,
   CeremonyFeed,
   Crib,
@@ -37,13 +40,20 @@ export const POLL_MS = {
   runs: 2_000,
   contest: 15_000,
   crib: 15_000,
+  suggestions: 2_000,
   ceremony: 2_000,
   feeds: 15_000,
   kit: 15_000,
   floor: 60_000,
+  activity: 10_000,
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
+/**
+ * Reads whose change a key never hears of (the topic goes to staff alone):
+ * they keep their pace while the stream is up.
+ */
+const UNHEARD: ReadonlySet<Name> = new Set(['suggestions', 'activity']);
 
 /** How long arrivals gather before a screen redraws with them. */
 const PICTURE_DRAW_MS = 150;
@@ -75,6 +85,9 @@ export interface ScreenFeed {
   runs: Source<RunFeed>;
   /** The MC's crib, read only by a page that asks for it. */
   crib: Source<Crib>;
+  /** The director's suggestions, read only by a page that asks for them
+      (a desk key). */
+  suggestions: Source<Served>;
   /** The awards ceremony as revealed so far, from a contest plugin that
       serves one: a plugin that does not answers 404 (`ceremonyOffered`). */
   ceremony: Source<CeremonyFeed>;
@@ -84,6 +97,9 @@ export interface ScreenFeed {
   kit: Source<unknown>;
   /** Where each team sits, as the `floor` route answers it. */
   floor: Source<unknown>;
+  /** The teams at work on their screens, read only by a page that marks
+      them (`withActivity`). */
+  activity: Source<ActivityFeed>;
   live: LiveState;
   /** Why the feed reads on its own pace while not live. */
   liveReason: LiveReason | undefined;
@@ -95,7 +111,15 @@ export interface ScreenFeed {
   feedToken: FeedToken;
   /** Slates by version, and the broadcast pictures they draw. */
   slates: SlateSource;
+  /** Calls one of studio's contest routes (`replay/token`) with the key. */
+  studio: StudioCall;
 }
+
+/** Calls studio's route `path` under the contest, with the screen's key. */
+export type StudioCall = (
+  path: string,
+  init?: RequestInit,
+) => Promise<Response>;
 
 /** Hands out the page's current feed token (`FeedTokens`). */
 export type FeedToken = () => Promise<string | null>;
@@ -120,10 +144,12 @@ type Name =
   | 'board'
   | 'runs'
   | 'crib'
+  | 'suggestions'
   | 'ceremony'
   | 'feeds'
   | 'kit'
-  | 'floor';
+  | 'floor'
+  | 'activity';
 
 class ReadFailed {
   readonly status: number;
@@ -148,15 +174,26 @@ export function useScreenFeed(
   {
     withPictures = true,
     withCrib = false,
+    withSuggestions = false,
     staffShow = false,
+    withDeliveryFeeds = false,
+    withActivity = false,
     onVenue,
   }: {
     withPictures?: boolean;
     withCrib?: boolean;
+    /** Reads the director's suggestions too, which a desk key may. */
+    withSuggestions?: boolean;
     /** Reads the show as the signed-in staff member instead of with the
-        key: the desk's own part of it (who drives auto-cut, who moved last)
+        key: the desk's own part of it (who turned Auto on, who moved last)
         is served to staff alone. */
     staffShow?: boolean;
+    /** Keeps the contest's delivery feeds listed even while no floor map
+        reads one: the slate editor offers them. */
+    withDeliveryFeeds?: boolean;
+    /** Reads which teams are at work on their screens, for the mark on
+        team cards and split tiles. */
+    withActivity?: boolean;
     /** Called when the venue's screens or groups change: a venue screen
         listens on the same stream to learn what to show. */
     onVenue?: () => void;
@@ -168,17 +205,22 @@ export function useScreenFeed(
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
   const [feed, setFeed] = useState<
-    Omit<ScreenFeed, 'pictures' | 'teamRuns' | 'feedToken' | 'slates'>
+    Omit<
+      ScreenFeed,
+      'pictures' | 'teamRuns' | 'feedToken' | 'slates' | 'studio'
+    >
   >(() => ({
     contest: empty(),
     show: empty(),
     board: empty(),
     runs: empty(),
     crib: empty(),
+    suggestions: empty(),
     ceremony: empty(),
     feeds: empty(),
     kit: empty(),
     floor: empty(),
+    activity: empty(),
     live: 'polling',
     liveReason: 'connecting',
   }));
@@ -280,6 +322,37 @@ export function useScreenFeed(
   }, [artworkCache, kit]);
   const floorBody = feed.floor.data;
   const floor = useMemo(() => readFloor(floorBody), [floorBody]);
+  // Delivery feeds, read only for the floor maps drawn that ask for one.
+  const [reads, setReads] = useState<DeliveryReads | null>(null);
+  const [deliveryVersion, setDeliveryVersion] = useState(0);
+  useEffect(() => {
+    const next = new DeliveryReads({
+      lookupUrl: `${base}/contests/${contestId}/feeds?kind=deliveries`,
+      urlOf: (found) => `${base}/p/${found.plugin_id}${found.path}`,
+      fetch: (url) =>
+        fetchRef.current(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) }),
+      sleep,
+      onChange: () => setDeliveryVersion((v) => v + 1),
+      lookupAlways: withDeliveryFeeds,
+    });
+    setReads(next);
+    return () => next.close();
+  }, [base, contestId, withDeliveryFeeds]);
+  const want = useMemo(
+    () => (reads ? (plugin: string) => reads.want(plugin) : null),
+    [reads],
+  );
+  const deliveries = useMemo<DeliveryReader | null>(
+    () =>
+      reads && want
+        ? {
+            feeds: reads.feeds,
+            of: (plugin) => reads.of(plugin),
+            want,
+          }
+        : null,
+    [reads, want, deliveryVersion],
+  );
   const slates = useMemo<SlateSource>(() => {
     // One version of a slate never changes: each is read once.
     const versions = new Map<string, Promise<unknown>>();
@@ -304,8 +377,18 @@ export function useScreenFeed(
       want: (hashes) => artworkCache?.want(hashes),
       kit,
       floor,
+      deliveries,
     };
-  }, [keyedFetch, base, contestId, artwork, artworkCache, kit, floor]);
+  }, [
+    keyedFetch,
+    base,
+    contestId,
+    artwork,
+    artworkCache,
+    kit,
+    floor,
+    deliveries,
+  ]);
   const boardRows = feed.board.data?.rows;
   useEffect(() => {
     if (withPictures && cache && boardRows) {
@@ -326,12 +409,18 @@ export function useScreenFeed(
       crib: withCrib
         ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/crib`
         : null,
+      suggestions: withSuggestions
+        ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/suggestions`
+        : null,
       ceremony: contestType
         ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/ceremony`
         : null,
       feeds: `${base}/p/studio/api/plugins/studio/contests/${contestId}/feeds`,
       kit: `${base}/p/studio/api/plugins/studio/contests/${contestId}/kit`,
       floor: `${base}/p/studio/api/plugins/studio/contests/${contestId}/floor`,
+      activity: withActivity
+        ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/activity`
+        : null,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
       setFeed((current) => ({
@@ -346,9 +435,11 @@ export function useScreenFeed(
         if (!url) return;
         const startedAt = performance.now();
         try {
+          // A read that hangs is cut, so it fails and is asked again.
+          const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
           const response = await (name === 'show' && staffShow
-            ? apiFetch(url, { cache: 'no-store' })
-            : keyedFetch(url));
+            ? apiFetch(url, { cache: 'no-store', signal })
+            : keyedFetch(url, { signal }));
           if (!response.ok) throw new ReadFailed(response.status);
           const data: unknown = await response.json();
           update(name, (source) => ({
@@ -426,7 +517,10 @@ export function useScreenFeed(
       void (async () => {
         while (!controller.signal.aborted) {
           const live = connection.getState() === 'live';
-          await sleep(live ? LIVE_POLL_MS : POLL_MS[name], controller.signal);
+          await sleep(
+            live && !UNHEARD.has(name) ? LIVE_POLL_MS : POLL_MS[name],
+            controller.signal,
+          );
           // A plugin that serves no ceremony is not asked again.
           const absent =
             name === 'ceremony' && latest.current.ceremony.failed === 404;
@@ -446,7 +540,9 @@ export function useScreenFeed(
     contestType,
     keyedFetch,
     staffShow,
+    withActivity,
     withCrib,
+    withSuggestions,
     withVenue,
   ]);
 
@@ -476,9 +572,17 @@ export function useScreenFeed(
     );
     return () => tokens.get();
   }, [keyedFetch, base, contestId]);
+  const studio = useCallback<StudioCall>(
+    (path, init) =>
+      keyedFetch(
+        `${base}/p/studio/api/plugins/studio/contests/${contestId}/${path}`,
+        init,
+      ),
+    [keyedFetch, base, contestId],
+  );
   return useMemo(
-    () => ({ ...feed, pictures, teamRuns, feedToken, slates }),
-    [feed, pictures, teamRuns, feedToken, slates],
+    () => ({ ...feed, pictures, teamRuns, feedToken, slates, studio }),
+    [feed, pictures, teamRuns, feedToken, slates, studio],
   );
 }
 
@@ -513,7 +617,7 @@ export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
 
 /**
  * Where a team's screen would be drawn: on the `stream` (the program
- * overlay, the console's panes and auto-cut), or in the `hall` (a venue
+ * overlay and the console's panes), or in the `hall` (a venue
  * screen in contestants' sight).
  */
 export type ScreenSurface = 'stream' | 'hall';

@@ -263,6 +263,14 @@ struct Floor {
     cols: u16,
     aisles: Vec<u16>,
     grid: String,
+    /// The plugin whose delivery feed the map draws; empty for none.
+    #[serde(default)]
+    deliveries: String,
+    /// The desk's row and column, from 1; 0 for no desk.
+    #[serde(default)]
+    desk_row: u16,
+    #[serde(default)]
+    desk_col: u16,
 }
 
 /// What a block's props are checked as, by kind.
@@ -399,6 +407,17 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             }
             if floor.aisles.len() > 20 || floor.aisles.iter().any(|&a| a == 0 || a >= 60) {
                 return Err("floor: aisles follow columns 1 to 59, at most 20".into());
+            }
+            if floor.deliveries.len() > 64
+                || !floor
+                    .deliveries
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+            {
+                return Err("floor: deliveries names a plugin by its id".into());
+            }
+            if floor.desk_row > 60 || floor.desk_col > 60 {
+                return Err("floor: the desk is in rows and columns 1 to 60".into());
             }
             if floor.grid.len() > FLOOR_GRID_BYTES {
                 return Err(format!(
@@ -766,6 +785,21 @@ mod tests {
         let big = floor(json!({ "room": "", "rows": 0, "cols": 0, "aisles": [],
                                 "grid": "x".repeat(FLOOR_GRID_BYTES + 1) }));
         assert!(slate(big).unwrap_err().contains("bytes"));
+        let runs = floor(
+            json!({ "room": "Hall A", "rows": 0, "cols": 0, "aisles": [], "grid": "",
+                                 "deliveries": "venue-desk", "desk_row": 1, "desk_col": 12 }),
+        );
+        assert!(slate(runs).is_ok());
+        let path = floor(
+            json!({ "room": "", "rows": 0, "cols": 0, "aisles": [], "grid": "",
+                                 "deliveries": "../studio" }),
+        );
+        assert!(slate(path).unwrap_err().contains("deliveries"));
+        let far = floor(
+            json!({ "room": "", "rows": 0, "cols": 0, "aisles": [], "grid": "",
+                                "desk_row": 61 }),
+        );
+        assert!(slate(far).unwrap_err().contains("desk"));
         let mut stray = text_block("a", "Hi");
         stray["colour"] = json!("red");
         assert!(slate(json!([stray])).is_err());

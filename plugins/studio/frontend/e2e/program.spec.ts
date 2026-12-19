@@ -12,8 +12,10 @@ import {
 import { leaderLines, problemBars, scoreSpread } from '../src/slate/charts';
 import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
+  ACTIVITY,
   board,
   ceremony,
+  climbed,
   CUTOUT,
   DARK_CUTOUT,
   FEED,
@@ -45,6 +47,10 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const RELAY = 'http://relay.test:8889';
 
 /** Waits for the shot's way in to finish, so a screenshot shows it whole. */
+/** A `#rrggbb` colour as computed styles write it. */
+const hexToRgb = (hex: string) =>
+  `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
 const settled = (page: Page) =>
   page
     .locator('.bc-screen .scene')
@@ -62,12 +68,14 @@ async function open(
   failPictures = new Set<string>(),
   art: Record<string, Buffer> = {},
   dateFollowsClock = false,
+  translations: Record<string, Record<string, string>> = {},
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const unanswered = await mockApi(page, 'guest', {
     plugins: ['studio'],
     pluginRoutes: routes,
     dateFollowsClock,
+    translations,
   });
   const pictures = await servePictures(page, KEY, failPictures);
   // Broadcast pictures for slates, answered only with the key.
@@ -113,10 +121,12 @@ test.describe('program overlay', () => {
   }) => {
     const { unanswered, keyed, leaked } = await open(page);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(13);
-    await expect(screen.locator('.board .row').first()).toContainText(
-      '炸鸡块不加辣',
+    await expect(screen.locator('.board .row:not([aria-hidden])')).toHaveCount(
+      13,
     );
+    await expect(
+      screen.locator('.board .row:not([aria-hidden])').first(),
+    ).toContainText('炸鸡块不加辣');
     await expect(screen.locator('.ticker .item')).toHaveCount(8);
     // The rows fill the frame down to a 24 px gap over the bar.
     const board = await screen.locator('.board').boundingBox();
@@ -159,7 +169,9 @@ test.describe('program overlay', () => {
       ['GET', at(`${FEED}/runs`), () => ({ held_back: false, runs: [] })],
     ]);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(13);
+    await expect(screen.locator('.board .row:not([aria-hidden])')).toHaveCount(
+      13,
+    );
     await expect(screen.locator('.ticker')).toHaveCount(0);
   });
 
@@ -485,6 +497,83 @@ test.describe('program overlay', () => {
       .toBe(true);
   });
 
+  test('a team at work on its screen is marked 20 s after it starts and until 20 s after it stops', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const team = rows[3]!.user_id;
+    let working = [team, rows[5]!.user_id];
+    let shot = show('team', { team });
+    await serveRelay(page);
+    const { unanswered } = await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      ['GET', at(ACTIVITY), () => ({ working })],
+    ]);
+    const mark = page.locator('.bc-screen [data-testid="working-mark"]');
+    await expect(page.locator('.bc-screen .tc .name')).toBeVisible();
+    // Listed, but not yet for 20 s: no mark.
+    await page.clock.runFor(15_000);
+    await expect(mark).toHaveCount(0);
+    await page.clock.runFor(6_000);
+    await expect(mark).toHaveText('Working');
+    // Off the list: the mark stays 20 s more, then goes.
+    working = [];
+    await page.clock.runFor(12_000);
+    await expect(mark).toHaveText('Working');
+    await page.clock.runFor(20_000);
+    await expect(mark).toHaveCount(0);
+    // A split marks each team at work on its own plate.
+    working = [rows[0]!.user_id, rows[2]!.user_id];
+    shot = show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) });
+    await page.reload();
+    await expect(page.locator('.bc-screen .split .plate')).toHaveCount(4);
+    await page.clock.runFor(31_000);
+    const plates = page.locator('.bc-screen .split .slot');
+    await expect(plates.locator('[data-testid="working-mark"]')).toHaveCount(2);
+    for (const id of working) {
+      await expect(
+        page.locator(
+          `.bc-screen .split .slot[data-team="${id}"] [data-testid="working-mark"]`,
+        ),
+      ).toBeVisible();
+    }
+    expect(unanswered).toEqual([]);
+  });
+
+  test('no team is marked at work while screens are held, or with no list', async ({
+    page,
+  }) => {
+    const rows = board(true).rows;
+    const team = rows[0]!.user_id;
+    let reads = 0;
+    let held = true;
+    await serveRelay(page);
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      ['GET', at(`${FEED}/board`), () => board(held)],
+      [
+        'GET',
+        at(ACTIVITY),
+        () => {
+          reads += 1;
+          return { working: [team] };
+        },
+      ],
+    ]);
+    const mark = page.locator('.bc-screen [data-testid="working-mark"]');
+    await expect(page.locator('.bc-screen .tc .frozen')).toBeVisible();
+    await page.clock.runFor(60_000);
+    expect(reads).toBeGreaterThan(2);
+    await expect(mark).toHaveCount(0);
+    // Results open: the mark comes, as screens may go on air again.
+    held = false;
+    await page.clock.runFor(5_000);
+    await expect(page.locator('.bc-screen .tc .frozen')).toHaveCount(0);
+    await expect(mark).toBeVisible();
+  });
+
   test('a split can carry each team’s webcam in the corner of its screen, and drops it while results are held', async ({
     page,
   }) => {
@@ -720,7 +809,9 @@ test.describe('program overlay', () => {
     page,
   }) => {
     await open(page, [['GET', at(SHOW), () => show('team', { team: 99 })]]);
-    await expect(page.locator('.bc-screen .board .row')).toHaveCount(13);
+    await expect(
+      page.locator('.bc-screen .board .row:not([aria-hidden])'),
+    ).toHaveCount(13);
     await expect(page.locator('.bc-screen .tc')).toHaveCount(0);
   });
 
@@ -1197,6 +1288,423 @@ test.describe('program overlay', () => {
       expect(overlaps).toEqual([]);
       await settled(page);
       await page.screenshot({ path: info.outputPath(`floor-${locale}.png`) });
+    });
+  }
+
+  /** A venue's delivery feed, served by a plugin the map knows only from the
+      contest's feed lookup. */
+  const DESK_PLUGIN = 'venue-desk';
+  const DELIVERIES = `/p/${DESK_PLUGIN}/api/plugins/${DESK_PLUGIN}/contests/1/deliveries`;
+  const DESK_NAMES = {
+    en: { [`${DESK_PLUGIN}.feed.deliveries`]: 'Balloons' },
+    'zh-CN': { [`${DESK_PLUGIN}.feed.deliveries`]: '气球' },
+  };
+  const COLOURS = [
+    '#e53935',
+    '#fb8c00',
+    '#fdd835',
+    '#43a047',
+    '#1e88e5',
+    '#8e24aa',
+    '#f5f5f5',
+    '#ec407a',
+    '#00acc1',
+    '#6d4c41',
+    '#7cb342',
+    '#3949ab',
+    '#c0ca33',
+  ];
+  /** What the feed answers over `served`, as a busy hour looks: every
+      twenty-fourth team's first solved problem on its way (ten at 240
+      teams), every third team's next two at the seat, and every one of the
+      leader's at its seat; and two entries the board does not show solved,
+      which must not draw. `extra` adds entries, `version` names the list. */
+  function deliveriesOver(
+    served: ReturnType<typeof board>,
+    { version = 'v1', extra = [] as Record<string, unknown>[] } = {},
+  ) {
+    const list: Record<string, unknown>[] = [];
+    served.rows.forEach((row, i) => {
+      const solved = row.cells.flatMap((cell, j) =>
+        cell.status === 'solved' ? [j] : [],
+      );
+      const add = (j: number | undefined, state: string) => {
+        if (j === undefined) return;
+        list.push({
+          user_id: row.user_id,
+          problem_id: served.problems[j]!.id,
+          state,
+        });
+      };
+      if (i % 24 === 0) add(solved[0], 'out');
+      if (i === 0) solved.slice(1).forEach((j) => add(j, 'handed'));
+      else if (i % 3 === 0) solved.slice(1, 3).forEach((j) => add(j, 'handed'));
+      else if (i % 9 === 1) add(solved[1], 'handed');
+    });
+    const pending = served.rows.findIndex((row) =>
+      row.cells.some((cell) => cell.status === 'pending'),
+    );
+    const row = served.rows[pending]!;
+    const j = row.cells.findIndex((cell) => cell.status === 'pending');
+    list.push(
+      {
+        user_id: row.user_id,
+        problem_id: served.problems[j]!.id,
+        state: 'out',
+      },
+      { user_id: 99_999, problem_id: 100, state: 'out' },
+      ...extra,
+    );
+    const colors = Object.fromEntries(
+      served.problems.map((p, k) => [String(p.id), COLOURS[k]]),
+    );
+    return {
+      body: { version, colors, deliveries: list },
+      list,
+      colors,
+      frozen: { user_id: row.user_id, problem: served.problems[j]!.id },
+    };
+  }
+
+  /** The feed the floor map's tests serve: the lookup lists it, and its
+      answers come from `answer`, given the version the map holds. */
+  function deliveryRoutes(
+    answer: (held: string | null) => unknown,
+  ): [string, RegExp, (url: URL) => unknown][] {
+    return [
+      [
+        'GET',
+        /^\/contests\/1\/feeds$/,
+        () => [
+          {
+            plugin_id: DESK_PLUGIN,
+            kind: 'deliveries',
+            path: `/api/plugins/${DESK_PLUGIN}/contests/1/deliveries`,
+            label: `${DESK_PLUGIN}.feed.deliveries`,
+          },
+        ],
+      ],
+      [
+        'GET',
+        at(DELIVERIES),
+        (url: URL) => answer(url.searchParams.get('version')),
+      ],
+    ];
+  }
+
+  /** What a floor map draws for its deliveries, per seat: each mark's
+      key, state and box, the "+n" it counts, and the boxes of the seat, its
+      name and figure. */
+  async function drawnMarks(page: Page) {
+    return page.locator('.bc-floor .seat').evaluateAll((seats) =>
+      seats.flatMap((seat) => {
+        const marks = Array.from(
+          seat.querySelectorAll<HTMLElement>('.marks i'),
+        );
+        const more = seat.querySelector<HTMLElement>('.marks em');
+        if (marks.length === 0 && !more) return [];
+        const box = (el: Element | null) => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y, w: r.width, h: r.height };
+        };
+        return [
+          {
+            team: Number((seat as HTMLElement).dataset.team),
+            top: (seat as HTMLElement).dataset.top ?? null,
+            seat: box(seat)!,
+            name: box(seat.querySelector('.name')),
+            nameText: seat.querySelector('.name')?.textContent ?? '',
+            figure: box(seat.querySelector('.figure')),
+            marks: marks.map((m) => ({
+              key: m.dataset.run!,
+              state: m.dataset.state!,
+              box: box(m)!,
+              fill: getComputedStyle(m).backgroundColor,
+              ring: getComputedStyle(m).borderTopColor,
+            })),
+            more: more ? Number(more.dataset.more) : 0,
+            moreBox: box(more),
+          },
+        ];
+      }),
+    );
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`deliveries draw inside their seats on the floor map, only where the board shows a solve (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const frozen = board(true, { teams: 240 });
+      const first = deliveriesOver(frozen);
+      // A balloon sent out after the map is on air: the first of Hall A's
+      // teams with a solve that is neither on its way nor at the seat.
+      const hallA = new Set(
+        floor(240)
+          .places.filter((p) => p.room === 'Hall A')
+          .map((p) => p.user_id),
+      );
+      const listed = new Set(
+        first.list.map((d) => `${d.user_id}:${d.problem_id}`),
+      );
+      const sent = frozen.rows.flatMap((row) =>
+        hallA.has(row.user_id)
+          ? row.cells.flatMap((cell, j) =>
+              cell.status === 'solved' &&
+              !listed.has(`${row.user_id}:${frozen.problems[j]!.id}`)
+                ? [
+                    {
+                      user_id: row.user_id,
+                      problem_id: frozen.problems[j]!.id,
+                      state: 'out',
+                    },
+                  ]
+                : [],
+            )
+          : [],
+      )[3]!;
+      const second = deliveriesOver(frozen, { version: 'v2', extra: [sent] });
+      let served = first;
+      const asked: (string | null)[] = [];
+      const template = TEMPLATES.find((t) => t.id === 'floor')!;
+      const slate = instantiate(template, words(locale))!;
+      const map = slate.blocks.find((b) => b.kind === 'floor')!;
+      Object.assign(map.props, {
+        room: 'Hall A',
+        deliveries: DESK_PLUGIN,
+        desk_row: 1,
+        desk_col: 1,
+      });
+      const { keyed } = await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          ['GET', at(`${FEED}/board`), () => frozen],
+          ['GET', at(FLOOR), () => floor(240)],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'floor', version: 2, slate }),
+          ],
+          ...deliveryRoutes((held) => {
+            asked.push(held);
+            return held === served.body.version
+              ? { version: held }
+              : served.body;
+          }),
+        ],
+        PAGE,
+        new Set(),
+        {},
+        false,
+        DESK_NAMES,
+      );
+      const floorMap = page.locator('.bc-floor');
+      await expect(floorMap.locator('.room')).toHaveCount(1);
+      await expect(floorMap.locator('.desk')).toBeVisible();
+      const drawn = first.list.filter(
+        (d) =>
+          hallA.has(d.user_id as number) &&
+          !(
+            d.user_id === first.frozen.user_id &&
+            d.problem_id === first.frozen.problem
+          ) &&
+          d.user_id !== 99_999,
+      );
+      expect(drawn.length).toBeGreaterThan(20);
+      await expect(floorMap.locator('.marks').first()).toBeVisible();
+      // No lines: every mark sits in its seat.
+      await expect(floorMap.locator('svg, line')).toHaveCount(0);
+      const seats = await drawnMarks(page);
+      // Every delivery the board shows solved is a mark or counted in "+n".
+      expect(seats.reduce((sum, s) => sum + s.marks.length + s.more, 0)).toBe(
+        drawn.length,
+      );
+      // A cell the frozen board shows pending draws nothing, whatever the
+      // feed says.
+      expect(seats.flatMap((s) => s.marks.map((m) => m.key))).not.toContain(
+        `${first.frozen.user_id}:${first.frozen.problem}`,
+      );
+      for (const s of seats) {
+        for (const m of [...s.marks.map((m) => m.box), s.moreBox]) {
+          if (!m) continue;
+          // Inside the tile, along its bottom edge, under the name.
+          expect(m.x).toBeGreaterThanOrEqual(s.seat.x);
+          expect(m.x + m.w).toBeLessThanOrEqual(s.seat.x + s.seat.w + 0.5);
+          expect(m.y + m.h).toBeLessThanOrEqual(s.seat.y + s.seat.h);
+          expect(m.y).toBeGreaterThan(s.seat.y + s.seat.h / 2);
+          if (s.name)
+            expect(m.y).toBeGreaterThanOrEqual(s.name.y + s.name.h - 2);
+          if (s.figure) {
+            expect(m.y).toBeGreaterThanOrEqual(s.figure.y + s.figure.h - 2);
+          }
+        }
+        // Each mark in its problem's colour: filled at the seat, a ring on
+        // its way.
+        for (const m of s.marks) {
+          const problem = Number(m.key.split(':')[1]);
+          const colour = hexToRgb(first.colors[String(problem)]!);
+          if (m.state === 'handed') expect(m.fill).toBe(colour);
+          else {
+            expect(m.ring).toBe(colour);
+            expect(m.fill).toBe('rgba(0, 0, 0, 0)');
+          }
+        }
+      }
+      // The leader's eleven solves: as many as fit, then "+n"; its rank and
+      // count stay readable above them.
+      const leader = seats.find((s) => s.team === frozen.rows[0]!.user_id);
+      if (leader) {
+        expect(leader.top).toBe('1');
+        expect(leader.more).toBeGreaterThan(0);
+        expect(leader.figure).not.toBeNull();
+        expect(leader.figure!.h).toBeGreaterThan(0);
+      }
+      expect(seats.some((s) => s.top !== null)).toBe(true);
+      // The legend: a ring for on the way, a dot for at the seat, named by
+      // the feed's own label, and no colours to list.
+      const name = locale === 'en' ? 'Balloons' : '气球';
+      const legend = floorMap.locator('.legend');
+      await expect(legend.locator('i[data-run="out"]')).toBeVisible();
+      await expect(legend.locator('i[data-run="handed"]')).toBeVisible();
+      await expect(legend).toContainText(name);
+      // The feed is read with the screen's key, then with the version held.
+      expect(keyed.some((url) => url.includes('/deliveries'))).toBe(true);
+      await page.clock.runFor(6_000);
+      await expect.poll(() => asked.includes('v1')).toBe(true);
+      // Nothing has been sent out since the map went on air: no flight.
+      await expect(floorMap.locator('.flight')).toHaveCount(0);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`floor-deliveries-${locale}.png`),
+      });
+      // A balloon goes out: one dot travels from the desk to its ring, once.
+      // Each flight is recorded as it comes and goes, since the clock may
+      // run past its whole life before the check looks.
+      await floorMap.evaluate((map) => {
+        const seen: string[] = [];
+        (window as unknown as { flights: string[] }).flights = seen;
+        new MutationObserver((changes) => {
+          for (const change of changes) {
+            for (const node of Array.from(change.addedNodes)) {
+              const key = (node as HTMLElement).dataset?.flight;
+              if (key) seen.push(key);
+            }
+            for (const node of Array.from(change.removedNodes)) {
+              const key = (node as HTMLElement).dataset?.flight;
+              if (key) seen.push(`gone ${key}`);
+            }
+          }
+        }).observe(map, { childList: true, subtree: true });
+      });
+      const flights = () =>
+        page.evaluate(
+          () => (window as unknown as { flights: string[] }).flights,
+        );
+      served = second;
+      const key = `${sent.user_id}:${sent.problem_id}`;
+      await page.clock.runFor(5_000);
+      await expect.poll(flights).toContain(key);
+      const ring = floorMap.locator(`.marks i[data-run="${key}"]`);
+      await expect(ring).toHaveAttribute('data-state', 'out');
+      // It lands after its run and leaves the ring.
+      await page.clock.runFor(1_500);
+      await expect.poll(flights).toEqual([key, `gone ${key}`]);
+      await expect(floorMap.locator('.flight')).toHaveCount(0);
+      await expect(ring).toBeVisible();
+      // The next read changes nothing: no flight again.
+      await page.clock.runFor(5_000);
+      await expect
+        .poll(() => asked.filter((v) => v === 'v2').length)
+        .toBeGreaterThanOrEqual(1);
+      expect(await flights()).toEqual([key, `gone ${key}`]);
+    });
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`every room at 240 seats: deliveries draw inside the seats, and a feed that refuses draws nothing (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const frozen = board(true, { teams: 240 });
+      const { body, list } = deliveriesOver(frozen);
+      const template = TEMPLATES.find((t) => t.id === 'floor')!;
+      const slate = instantiate(template, words(locale))!;
+      const map = slate.blocks.find((b) => b.kind === 'floor')!;
+      Object.assign(map.props, {
+        deliveries: DESK_PLUGIN,
+        desk_row: 1,
+        desk_col: 1,
+      });
+      let refuse = false;
+      await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          ['GET', at(`${FEED}/board`), () => frozen],
+          ['GET', at(FLOOR), () => floor(240)],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'floor', version: 2, slate }),
+          ],
+          ...deliveryRoutes(() =>
+            refuse
+              ? new ErrorReply(403, {
+                  code: 'venue-desk.DELIVERIES_HIDDEN',
+                  message: '',
+                })
+              : body,
+          ),
+        ],
+        PAGE,
+        new Set(),
+        {},
+        false,
+        DESK_NAMES,
+      );
+      const floorMap = page.locator('.bc-floor');
+      await expect(floorMap.locator('.seat')).toHaveCount(240);
+      await expect(floorMap.locator('.room')).toHaveCount(3);
+      // A desk by row and column belongs to one room: with every room drawn
+      // there is none, and nothing travels.
+      await expect(floorMap.locator('.desk')).toHaveCount(0);
+      await expect(floorMap.locator('.marks i').first()).toBeVisible();
+      const seats = await drawnMarks(page);
+      const out = seats
+        .flatMap((s) => s.marks)
+        .filter((m) => m.state === 'out');
+      const handed = seats
+        .flatMap((s) => s.marks)
+        .filter((m) => m.state === 'handed');
+      // About ten on their way and about a hundred and fifty at the seat.
+      expect(out.length).toBe(list.filter((d) => d.state === 'out').length - 2);
+      expect(out.length).toBeGreaterThanOrEqual(9);
+      expect(
+        handed.length + seats.reduce((sum, s) => sum + s.more, 0),
+      ).toBeGreaterThanOrEqual(140);
+      // A seat's name stays readable with its marks on.
+      for (const s of seats) {
+        expect(s.nameText).not.toBe('');
+        for (const m of s.marks) {
+          if (s.name)
+            expect(m.box.y).toBeGreaterThanOrEqual(s.name.y + s.name.h - 2);
+        }
+      }
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`floor-deliveries-every-room-${locale}.png`),
+      });
+      // The feed refuses the key: its marks go on the next read, the map stays.
+      refuse = true;
+      await page.clock.runFor(6_000);
+      await expect(floorMap.locator('.marks')).toHaveCount(0);
+      await expect(floorMap.locator('.seat')).toHaveCount(240);
     });
   }
 
@@ -2394,8 +2902,11 @@ test.describe('program overlay', () => {
       `Problem ${label} opens`,
     );
     await expect(frame.locator('.stage')).toContainText(team.display_name);
-    // A team whose place is not final shows no rank.
-    await expect(frame.locator('.row.featured .rank')).toHaveText('');
+    // A team whose place is not final shows no rank, only where it stands
+    // so far, muted.
+    const rank = frame.locator('.row.featured .rank');
+    await expect(rank).toHaveText(String(team.position));
+    await expect(rank).toHaveClass(/\bso-far\b/);
   });
 
   test('an award fills the frame in its tier, named in the viewer’s language', async ({
@@ -2436,5 +2947,730 @@ test.describe('program overlay', () => {
     const frame = page.locator('.bc-screen[data-scene="ceremony"]');
     await expect(frame.locator('.board')).toBeVisible();
     await expect(frame.locator('.stage')).toHaveCount(0);
+  });
+});
+
+/** What a board's rows did, frame by frame, from its next move until
+    every row has landed. */
+interface Watched {
+  /** The window's top and bottom on screen. */
+  view: { top: number; bottom: number };
+  frames: {
+    /** Each row's top on screen, by team. */
+    tops: Record<string, number>;
+    /** Each row's top on the board's sheet, which the window runs over. */
+    onSheet: Record<string, number>;
+    flying: string | null;
+    passing: string | null;
+  }[];
+}
+
+/**
+ * Records the board's rows frame by frame through its next move, on a
+ * clock of its own: once the move starts, every move on the board is held
+ * and stepped a sixtieth of a second at a time, and each step is recorded
+ * once the page has drawn it. So the record is the same however busy the
+ * machine is: the board as it shows at 60 frames a second.
+ */
+function watchBoard(page: Page): Promise<Watched> {
+  return page.evaluate(async () => {
+    const STEP = 1000 / 60;
+    const ours = (a: Animation) =>
+      !(a instanceof CSSTransition) && !(a instanceof CSSAnimation);
+    const board = () =>
+      Array.from(document.querySelectorAll('.board .row, .board .sheet'));
+    const moves = () =>
+      board().flatMap((el) => el.getAnimations().filter(ours));
+    const drawn = () =>
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const rect = document
+      .querySelector('.board .rows')!
+      .getBoundingClientRect();
+    const watched: Watched = {
+      view: { top: rect.top, bottom: rect.bottom },
+      frames: [],
+    };
+    const begun = performance.now();
+    while (moves().length === 0) {
+      if (performance.now() - begun > 6000) return watched;
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    const record = () => {
+      const sheetTop = document
+        .querySelector('.board .sheet')!
+        .getBoundingClientRect().top;
+      const frame: Watched['frames'][number] = {
+        tops: {},
+        onSheet: {},
+        flying: null,
+        passing: null,
+      };
+      for (const row of Array.from(
+        document.querySelectorAll<HTMLElement>('.board .row'),
+      )) {
+        const name = row.querySelector('.team')!.textContent!;
+        const top = row.getBoundingClientRect().top;
+        frame.tops[name] = top;
+        frame.onSheet[name] = top - sheetTop;
+        if (row.classList.contains('flying')) {
+          frame.flying = name;
+          frame.passing =
+            row.querySelector<HTMLElement>('.rank')!.dataset.passing ?? null;
+        }
+      }
+      watched.frames.push(frame);
+    };
+    moves().forEach((a) => a.pause());
+    await drawn();
+    record();
+    // Until the board lands: a row the flier reaches starts its step a
+    // frame after, so the board is asked, not only the moves.
+    const flying = () => document.querySelector('.board .row.flying') !== null;
+    for (let k = 0; k < 600; k++) {
+      // Moves begun since the last step are held by the board itself, at
+      // the time it is held at.
+      for (const a of moves()) {
+        if (a.playState === 'running') a.pause();
+      }
+      const live = moves().filter((a) => {
+        const end = a.effect?.getComputedTiming().endTime;
+        return Number(a.currentTime ?? 0) < Number(end ?? 0);
+      });
+      if (live.length === 0 && !flying()) break;
+      for (const a of live) {
+        // A move held at its end is paused, not finished: one that reaches
+        // its end is let finish, as it would at its own pace.
+        const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
+        const next = Number(a.currentTime ?? 0) + STEP;
+        // Within a millisecond of its end it is let finish: sixtieths add
+        // up a hair short of a whole duration, and a move held that close
+        // to its end no longer counts as running, so it would never end.
+        if (next >= end - 1) a.finish();
+        else a.currentTime = next;
+      }
+      await drawn();
+      record();
+    }
+    return watched;
+  });
+}
+
+/** Waits for the board to land and its rows to set down. */
+async function landed(page: Page) {
+  await expect(page.locator('.board .row.flying')).toHaveCount(0);
+  await page
+    .locator('.board')
+    .evaluate((el) =>
+      Promise.all(
+        el.getAnimations({ subtree: true }).map((a) => a.finished),
+      ).then(() => {}),
+    );
+}
+
+/** Expects `row` to come to rest `place` places down the window. */
+async function expectAt(
+  page: Page,
+  row: ReturnType<Page['locator']>,
+  place: number,
+) {
+  await expect
+    .poll(async () => {
+      const top = (await page.locator('.board .rows').boundingBox())!.y;
+      return Math.round((await row.boundingBox())!.y - top);
+    })
+    .toBe(place * ROW);
+}
+
+/**
+ * The rule the board keeps: no row jumps. A row comes into the page and
+ * leaves it only out of view; on the sheet the window runs over, no row
+ * but a flier crossing the board moves half a place in a frame; and the
+ * window never shows more than two empty places (the place a flier has
+ * just left, and one a passed row is stepping into).
+ */
+function expectNoJumps(watched: Watched) {
+  const { view, frames } = watched;
+  expect(frames.length).toBeGreaterThan(10);
+  const inView = (top: number) => top > view.top - ROW && top < view.bottom;
+  for (let k = 1; k < frames.length; k++) {
+    const before = frames[k - 1]!.tops;
+    const now = frames[k]!.tops;
+    const flier = frames[k]!.flying;
+    for (const [name, top] of Object.entries(now)) {
+      const was = before[name];
+      if (was === undefined) {
+        expect(inView(top), `${name} came into the page in view`).toBe(false);
+      } else if (name !== flier && (inView(top) || inView(was))) {
+        const moved = frames[k]!.onSheet[name]! - frames[k - 1]!.onSheet[name]!;
+        expect(Math.abs(moved), `${name} jumped`).toBeLessThan(ROW / 2);
+      }
+    }
+    for (const [name, was] of Object.entries(before)) {
+      if (now[name] === undefined) {
+        expect(inView(was), `${name} left the page in view`).toBe(false);
+      }
+    }
+    const tops = Object.values(now);
+    const empty = Array.from(
+      { length: Math.round((view.bottom - view.top) / ROW) },
+      (_, i) => view.top + i * ROW + ROW / 2,
+    ).filter((mid) => !tops.some((top) => top <= mid && mid < top + ROW));
+    expect(empty.length, 'empty places in view').toBeLessThanOrEqual(2);
+  }
+}
+
+const ROW = 64;
+
+/** The board scene on page one, live, with its feed `rows` can change. */
+async function openBoard(page: Page, rows: () => unknown[], params = {}) {
+  const live = board(false);
+  await open(page, [
+    ['GET', at(SHOW), () => show('board', params)],
+    ['GET', at(`${FEED}/board`), () => ({ ...live, rows: rows() })],
+  ]);
+  await expect(page.locator('.board .row').first()).toBeVisible();
+  await settled(page);
+}
+
+test.describe('board motion', () => {
+  test('a team climbing on stage flies the whole way, the window travelling with it', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    const watching = watchBoard(page);
+    const rows = climbed(base.rows, 150, 2);
+    feed = {
+      ...base,
+      rows,
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // It is lifted the whole way and never leaves the window, which runs
+    // the board past it.
+    const flying = watched.frames.filter((f) => f.flying === team.display_name);
+    expect(flying.length).toBeGreaterThan(watched.frames.length / 2);
+    for (const f of flying) {
+      const y = f.tops[team.display_name]!;
+      expect(y).toBeGreaterThanOrEqual(watched.view.top - 1);
+      expect(y).toBeLessThanOrEqual(watched.view.bottom - ROW + 1);
+    }
+    // It lands third, among the rows the window settles on, no longer lifted.
+    const row = page.locator('.row.featured');
+    await expect(row).not.toHaveClass(/flying/);
+    await expect(row.locator('.num')).toHaveText(String(rows[2]!.solved));
+    await expectAt(page, row, 2);
+    // Only the window's rows stay in the page once it has landed.
+    expect(await page.locator('.board .row').count()).toBeLessThanOrEqual(20);
+  });
+
+  test('the ceremony shows where unplaced teams stand, muted, counts through them in a climb, and firms a place once final', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[40]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    const row = page.locator('.board .row.featured');
+    await expect(row).toContainText(team.display_name);
+    // An unplaced team shows where it stands, muted.
+    await expect(row.locator('.rank')).toHaveText(String(team.position));
+    await expect(row.locator('.rank')).toHaveClass(/\bso-far\b/);
+    const watching = watchBoard(page);
+    const rows = climbed(base.rows, 40, 30);
+    feed = {
+      ...base,
+      rows,
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // It counts down through the positions of the teams it passes.
+    const passed = [
+      ...new Set(watched.frames.map((f) => f.passing).filter(Boolean)),
+    ].map(Number);
+    expect(passed.length).toBeGreaterThan(3);
+    expect(passed).toEqual([...passed].sort((a, b) => b - a));
+    expect(passed.at(-1)).toBe(rows[30]!.position);
+    await expect(row.locator('.rank')).toHaveText(String(rows[30]!.position));
+    await expect(row.locator('.rank')).toHaveClass(/\bso-far\b/);
+    // The press that places it makes the number final.
+    feed = {
+      ...base,
+      rows: rows.map((r, i) => (i === 30 ? { ...r, rank: r.position } : r)),
+      focus: { user_id: team.user_id, moment: 'placed' },
+    };
+    await expect(row.locator('.rank')).not.toHaveClass(/\bso-far\b/);
+    await expect(row.locator('.rank')).toHaveText(String(rows[30]!.position));
+  });
+
+  test('a ceremony row that carries no position shows no number', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const bare = base.rows[5]!;
+    const rows = base.rows.map((r, i) => {
+      if (i !== 5) return r;
+      const { position: _, ...rest } = r;
+      return rest;
+    });
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => ({ ...base, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await expect(
+      page
+        .locator('.board .row', { hasText: bare.display_name })
+        .locator('.rank'),
+    ).toHaveText('');
+  });
+
+  test('a row climbing into the window slides in across its edge, its rank counting the places', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    await openBoard(page, () => rows);
+    const team = rows[39]!;
+    const watching = watchBoard(page);
+    rows = climbed(rows, 39, 4);
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // It counts down through the places it passes, ending on its own.
+    const passed = [
+      ...new Set(watched.frames.map((f) => f.passing).filter(Boolean)),
+    ].map(Number);
+    expect(passed.length).toBeGreaterThan(3);
+    expect(passed).toEqual([...passed].sort((a, b) => b - a));
+    expect(passed.at(-1)).toBe(5);
+    await expect(
+      page
+        .locator('.board .row', { hasText: team.display_name })
+        .locator('.rank'),
+    ).toHaveText('5');
+  });
+
+  test('a page turn scrolls the board, not cuts it', async ({ page }) => {
+    const rows = board(false).rows;
+    let params = { page: 0 };
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', params, params.page + 1)],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    const watching = watchBoard(page);
+    params = { page: 1 };
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // One board scrolled: the first page's last row is still in the page
+    // part of the way.
+    expect(
+      watched.frames.some((f) => f.tops[rows[12]!.display_name] !== undefined),
+    ).toBe(true);
+    await expect(page.locator('.board .row .team').first()).toBeVisible();
+  });
+
+  test('a climb past teams tied on rank counts the shared rank', async ({
+    page,
+  }) => {
+    // Places 6 to 9 share rank 6.
+    let rows = board(false).rows.map((row, i) =>
+      i >= 5 && i <= 8 ? { ...row, rank: 6 } : row,
+    );
+    await openBoard(page, () => rows);
+    const watching = watchBoard(page);
+    rows = climbed(rows, 11, 2);
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    const passed = watched.frames.map((f) => f.passing).filter(Boolean);
+    expect(passed).toContain('7');
+    expect(passed.filter((p) => p === '7').length).toBeGreaterThan(1);
+  });
+
+  test('a disqualified team passed by a climber steps aside and stays marked out', async ({
+    page,
+  }) => {
+    let rows = board(false).rows.map((row, i) =>
+      i === 6 ? { ...row, disqualified: true } : row,
+    );
+    const out = rows[6]!;
+    await openBoard(page, () => rows);
+    const watching = watchBoard(page);
+    rows = climbed(rows, 10, 3);
+    expectNoJumps(await watching);
+    await landed(page);
+    const row = page.locator('.board .row', { hasText: out.display_name });
+    await expect(row).toHaveClass(/\bout\b/);
+    await expectAt(page, row, 7);
+  });
+
+  test('the featured team at the top and at the foot of the board moves inside the window', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    let around = rows[1]!.user_id;
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', { around }, around)],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row.featured')).toBeVisible();
+    await settled(page);
+    // Second to first: the window stays at the top; the two swap.
+    let watching = watchBoard(page);
+    rows = climbed(rows, 1, 0);
+    expectNoJumps(await watching);
+    await landed(page);
+    const featured = page.locator('.board .row.featured');
+    await expectAt(page, featured, 0);
+    // The last team climbs five places: the window stays at the foot.
+    around = rows.at(-1)!.user_id;
+    await expect(featured).toContainText(rows.at(-1)!.display_name);
+    await landed(page);
+    watching = watchBoard(page);
+    rows = climbed(rows, rows.length - 1, rows.length - 6);
+    expectNoJumps(await watching);
+    await landed(page);
+    await expectAt(page, featured, 13 - 6);
+  });
+
+  test('a climb that comes while the window scrolls carries the scroll on', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    let params = { page: 0 };
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', params, params.page + 1)],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    // The window starts down to page two and is held a tenth of the way.
+    params = { page: 1 };
+    await page.locator('.board .sheet').evaluate(async (sheet) => {
+      while (sheet.getAnimations().length === 0) {
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      for (const a of sheet.getAnimations()) {
+        a.pause();
+        a.currentTime = Number(a.effect?.getComputedTiming().endTime) / 10;
+      }
+    });
+    // A team on page two climbs two places while the window is on its
+    // way, landing before the window does.
+    const team = rows[24]!;
+    rows = climbed(rows, 24, 22);
+    await expect(
+      page.locator('.board .row.flying', { hasText: team.display_name }),
+    ).toBeVisible();
+    const watched = await watchBoard(page);
+    expectNoJumps(watched);
+    await landed(page);
+    // The window reaches page two, the climber in it.
+    await expectAt(
+      page,
+      page.locator('.board .row', { hasText: team.display_name }),
+      9,
+    );
+  });
+
+  test('a board shorter than the window moves its rows in place', async ({
+    page,
+  }) => {
+    let rows = board(false, { teams: 8 }).rows;
+    const live = board(false, { teams: 8 });
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', { page: 0 })],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row')).toHaveCount(8);
+    await settled(page);
+    const team = rows[7]!;
+    const watching = watchBoard(page);
+    rows = climbed(rows, 7, 0);
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    expect(watched.frames.some((f) => f.flying === team.display_name)).toBe(
+      true,
+    );
+    const row = page.locator('.board .row', { hasText: team.display_name });
+    await expectAt(page, row, 0);
+    await expect(page.locator('.board .row')).toHaveCount(8);
+  });
+});
+
+test.describe('program overlay replay', () => {
+  test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+  test.skip(
+    ({ viewport }) => (viewport?.width ?? 0) < 1000,
+    'a 1920×1080 frame',
+  );
+
+  const PLAYBACK = 'http://relay.test:9996';
+  const REPLAY_TOKEN = 'rt_e2e_token';
+  const TOKEN = SHOW.replace(/\/show$/, '/replay/token');
+  const END = SHOW.replace(/\/show$/, '/replay/end');
+  const team = board(false).rows[3]!;
+  const path = `c1/u${team.user_id}/cam`;
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  /** A replay of `team` on air since `atMs`, its verdict at `verdictAtMs`. */
+  const replayShow = (verdictAtMs: number, atMs = NOW - 1_000) => ({
+    ...show('replay', { team: team.user_id, verdict_at_ms: verdictAtMs }, 7),
+    aired: {
+      team: team.user_id,
+      verdict_at_ms: verdictAtMs,
+      why: { key: 'first-solve', team: team.user_id, problem: 'C' },
+      at_ms: atMs - 1_000,
+    },
+    replay: { at_ms: atMs, back: { scene: 'board', params: {} } },
+  });
+
+  /** A second of the canvas the fake relay paints, as WebM: a real clip
+      the overlay plays to its end. */
+  const recordClip = (page: Page) =>
+    page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 180;
+      const paint = canvas.getContext('2d')!;
+      const stream = canvas.captureStream(25);
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const parts: Blob[] = [];
+      recorder.ondataavailable = (event) => parts.push(event.data);
+      const stopped = new Promise((done) => (recorder.onstop = done));
+      let hue = 0;
+      const timer = setInterval(() => {
+        hue = (hue + 9) % 360;
+        paint.fillStyle = `hsl(${hue} 70% 50%)`;
+        paint.fillRect(0, 0, 320, 180);
+      }, 40);
+      recorder.start();
+      await new Promise((done) => setTimeout(done, 1_000));
+      recorder.stop();
+      await stopped;
+      clearInterval(timer);
+      const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+      return Array.from(bytes);
+    });
+
+  /**
+   * The relay's playback server: lists `recorded` and serves `clip` for a
+   * request that shows the replay token as a bearer token, and records
+   * every request.
+   */
+  async function servePlayback(
+    page: Page,
+    recorded: { start: string; duration: number }[],
+    clip: number[] | null,
+  ) {
+    const asked: { url: URL; bearer: string | null }[] = [];
+    const cors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Authorization',
+    };
+    await page.route(`${PLAYBACK}/**`, (route, request) => {
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      const url = new URL(request.url());
+      const bearer = request.headers()['authorization'] ?? null;
+      asked.push({ url, bearer });
+      if (bearer !== `Bearer ${REPLAY_TOKEN}`) {
+        return route.fulfill({ status: 401, headers: cors });
+      }
+      if (url.pathname === '/list') {
+        return route.fulfill({ headers: cors, json: recorded });
+      }
+      if (url.pathname === '/get' && clip) {
+        return route.fulfill({
+          headers: { ...cors, 'Content-Type': 'video/mp4' },
+          body: Buffer.from(clip),
+        });
+      }
+      return route.fulfill({ status: 404, headers: cors });
+    });
+    return asked;
+  }
+
+  const routes = (verdictAtMs: number): MockRoute[] => [
+    ['GET', at(SHOW), () => replayShow(verdictAtMs)],
+    ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    [
+      'GET',
+      at(TOKEN),
+      () => ({
+        token: REPLAY_TOKEN,
+        expires_in_secs: 60,
+        base: PLAYBACK,
+        path,
+      }),
+    ],
+    ['POST', at(END), () => ({ ended: true })],
+  ];
+
+  test('plays the team’s webcam around the verdict under a REPLAY mark, then reports the end', async ({
+    page,
+  }) => {
+    const clip = await (async () => {
+      await page.goto('about:blank');
+      return recordClip(page);
+    })();
+    const verdict = NOW - 10_000;
+    const asked = await servePlayback(
+      page,
+      [{ start: iso(NOW - 60_000), duration: 60 }],
+      clip,
+    );
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    const { leaked, unanswered } = await open(page, routes(verdict));
+    const screen = page.locator('.bc-screen');
+    await expect(screen).toHaveAttribute('data-scene', 'replay');
+    await expect(screen.getByTestId('replay-mark')).toHaveText('REPLAY');
+    await expect(screen.locator('.focusbar .name')).toHaveText(
+      team.display_name,
+    );
+    const request = await ended;
+    expect(request.postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: false,
+    });
+    // The clip: from about 3 s before the verdict, 10 s long, of the team's
+    // webcam, asked with the replay token as a bearer token alone.
+    const get = asked.find((ask) => ask.url.pathname === '/get')!;
+    expect(get.url.searchParams.get('path')).toBe(path);
+    // The relay's list ends where the fixture says, while the page's
+    // server clock runs on from the read: the start lands up to a second
+    // early, never late.
+    const start = Date.parse(get.url.searchParams.get('start')!);
+    expect(start).toBeLessThanOrEqual(verdict - 3_000);
+    expect(start).toBeGreaterThan(verdict - 4_000);
+    expect(get.url.searchParams.get('duration')).toBe('10');
+    expect(asked.every((ask) => ask.bearer === `Bearer ${REPLAY_TOKEN}`)).toBe(
+      true,
+    );
+    expect(asked.every((ask) => !ask.url.href.includes(REPLAY_TOKEN))).toBe(
+      true,
+    );
+    expect(leaked).toEqual([]);
+    expect(unanswered).toEqual([]);
+  });
+
+  for (const [locale, mark, story] of [
+    ['en', 'REPLAY', 'First to solve C'],
+    ['zh-CN', '回放', 'C 题一血'],
+  ] as const) {
+    test(`waits for the end of the clip to be recorded, showing the team photo (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      // The verdict was 2 s ago: its clip ends 5 s from now.
+      const asked = await servePlayback(page, [], null);
+      const { unanswered } = await open(page, routes(NOW - 2_000));
+      const screen = page.locator('.bc-screen');
+      await expect(screen.getByTestId('replay-mark')).toHaveText(mark);
+      await expect(screen.getByTestId('replay-story')).toContainText(story);
+      // The card beside the clip draws no second picture of the team.
+      await expect(screen.locator('.tc .photo')).toHaveCount(0);
+      const clip = screen.getByTestId('replay-clip');
+      await expect(clip).toHaveAttribute('data-state', 'waiting');
+      await expect(clip.locator('.fallback img')).toBeVisible();
+      expect(asked).toEqual([]);
+      expect(unanswered).toEqual([]);
+      await settled(page);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: info.outputPath(`replay-${locale}.png`) });
+    });
+  }
+
+  test('a relay that does not answer makes the replay unavailable within seconds', async ({
+    page,
+  }) => {
+    // The playback server takes the request and never answers.
+    let listed = false;
+    await page.route(`${PLAYBACK}/**`, (route, request) => {
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'Authorization',
+          },
+        });
+      }
+      listed = true;
+      return new Promise<void>(() => {});
+    });
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    await open(page, routes(NOW - 10_000));
+    await expect.poll(() => listed).toBe(true);
+    await page.clock.runFor(3_500);
+    expect((await ended).postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: true,
+    });
+    await expect(page.getByTestId('replay-clip')).toHaveAttribute(
+      'data-state',
+      'failed',
+    );
+  });
+
+  test('a clip the relay did not record whole is reported unavailable, and the photo stays', async ({
+    page,
+  }) => {
+    // The webcam dropped inside the clip: two stretches around the verdict.
+    const verdict = NOW - 10_000;
+    await servePlayback(
+      page,
+      [
+        { start: iso(NOW - 60_000), duration: 49 },
+        { start: iso(NOW - 9_000), duration: 9 },
+      ],
+      null,
+    );
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    await open(page, routes(verdict));
+    expect((await ended).postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: true,
+    });
+    const clip = page.getByTestId('replay-clip');
+    await expect(clip).toHaveAttribute('data-state', 'failed');
+    await expect(clip.locator('.fallback img')).toBeVisible();
   });
 });

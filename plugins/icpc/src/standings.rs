@@ -222,13 +222,21 @@ pub fn shared_board_ranks(
         .into_iter()
         .map(|(uid, score)| (uid, score.finish()))
         .collect();
+    ranks_by_score(&scores)
+}
+
+/// Each key's rank among `scores` by [`Score`]: equal scores share a rank
+/// and the next rank skips past them, as every ICPC board ranks.
+pub fn ranks_by_score<K: Copy + Eq + std::hash::Hash>(
+    scores: &HashMap<K, Score>,
+) -> HashMap<K, usize> {
     let mut ordered: Vec<&Score> = scores.values().collect();
     ordered.sort();
     scores
         .iter()
-        .map(|(&user_id, score)| {
+        .map(|(&key, score)| {
             let better = ordered.partition_point(|other| *other < score);
-            (user_id, better + 1)
+            (key, better + 1)
         })
         .collect()
 }

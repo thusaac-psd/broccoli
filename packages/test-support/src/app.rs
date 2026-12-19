@@ -356,6 +356,14 @@ pub mod routes {
         format!("/api/v1/contests/{contest_id}/clarifications/answer")
     }
 
+    pub fn contest_clarification_judges(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/judges")
+    }
+
+    pub fn contest_problem_judges(contest_id: i32, problem_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/judges/{problem_id}")
+    }
+
     pub fn contest_clarification_templates(contest_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/clarifications/templates")
     }
@@ -823,6 +831,7 @@ impl TestApp {
             None => database.name().to_string(),
         };
         let mq = mq::Mq::lazy(&mq_url, &mq_namespace).expect("valid redis url");
+        let hold_rules = server::services::results_hold::HoldRules::default();
         let live = server::services::live_events::LiveEvents::new(
             Some(redis::Client::open(mq_url.as_str()).expect("valid redis url")),
             server::services::live_events::stream_key(&mq_namespace),
@@ -973,6 +982,7 @@ impl TestApp {
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
                 live: live.clone(),
+                hold_rules: hold_rules.clone(),
             },
             Some(test_metrics.clone()),
         )
@@ -1093,6 +1103,7 @@ impl TestApp {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            hold_rules,
             clarification_reads: Default::default(),
             import_jobs: Default::default(),
             live,
@@ -1102,12 +1113,7 @@ impl TestApp {
                 .worker_slots
                 .observe(&[worker_heartbeat(common::worker::Intake::Accepting)], 1);
         }
-        {
-            let reads = state.shared_reads.clone();
-            state.live.observe(move |signal| {
-                server::services::shared_reads::forget_on_live_signal(&reads, signal)
-            });
-        }
+        server::services::live_events::retire_on_live_signals(&state);
         let dispatcher = options.start_dispatcher.then(|| {
             server::dispatcher::Dispatcher::spawn(server::dispatcher::DispatcherDeps {
                 state: state.clone(),

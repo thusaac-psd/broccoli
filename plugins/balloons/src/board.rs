@@ -43,12 +43,23 @@ impl Window {
     /// holding solves from the last `hold_minutes` minutes of the contest's
     /// length on their clock: extra time is held too.
     pub fn of(time: &ContestTime, own: &ParticipantTime, hold_minutes: i32) -> Self {
+        Self::holding(time, own, hold_minutes, false)
+    }
+
+    /// [`Window::of`], with the hold standing past the contest's close when
+    /// `past_close`: as a board that keeps its freeze until a reveal.
+    fn holding(
+        time: &ContestTime,
+        own: &ParticipantTime,
+        hold_minutes: i32,
+        past_close: bool,
+    ) -> Self {
         let theirs = time.for_participant(own);
         Window {
             from_ms: theirs.clock.start_ms,
             until_ms: theirs.clock.end_at_ms(time.now_ms),
             hold_from_ms: hold_opens_ms(&theirs, time.clock.duration_ms(), hold_minutes)
-                .filter(|_| time.now_ms < time.closes_at_ms()),
+                .filter(|_| past_close || time.now_ms < time.closes_at_ms()),
         }
     }
 }
@@ -71,14 +82,30 @@ impl Windows {
         own_times: &HashMap<i32, ParticipantTime>,
         hold_minutes: i32,
     ) -> Self {
+        Self::holding(time, own_times, hold_minutes, false)
+    }
+
+    /// [`Windows::of`], with the hold standing past the contest's close when
+    /// `past_close`.
+    pub fn holding(
+        time: &ContestTime,
+        own_times: &HashMap<i32, ParticipantTime>,
+        hold_minutes: i32,
+        past_close: bool,
+    ) -> Self {
         let mut by_user: Vec<(i32, Window)> = own_times
             .iter()
-            .map(|(user_id, own)| (*user_id, Window::of(time, own, hold_minutes)))
+            .map(|(user_id, own)| {
+                (
+                    *user_id,
+                    Window::holding(time, own, hold_minutes, past_close),
+                )
+            })
             .collect();
         by_user.sort_by_key(|(user_id, _)| *user_id);
         Windows {
             settled_ms: time.settled_elapsed_ms(),
-            default: Window::of(time, &ParticipantTime::default(), hold_minutes),
+            default: Window::holding(time, &ParticipantTime::default(), hold_minutes, past_close),
             by_user,
         }
     }
@@ -127,6 +154,13 @@ pub fn hold_opens_ms(time: &ContestTime, duration_ms: i64, hold_minutes: i32) ->
 /// counts: one the host may still change (in flight, or a system error a
 /// retry may take back) earns nothing yet.
 pub fn solves() -> String {
+    solves_where("")
+}
+
+/// [`solves`], of only the submissions `extra` (an SQL condition on `s`,
+/// starting with `AND`) also admits: a read about a few teams reads only
+/// their submissions.
+fn solves_where(extra: &str) -> String {
     let standing = standing_result("s");
     let made = instant_ms_sql("s.created_at");
     let solved = instant_ms_sql("so.solved_at");
@@ -143,7 +177,7 @@ solves AS ( \
   JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = s.user_id \
   CROSS JOIN LATERAL (SELECT COALESCE($2::jsonb -> 'windows' -> cu.user_id::text, \
                                       $2::jsonb -> 'default') AS win) w \
-  WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} \
+  WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} {extra} \
     AND {made} >= (w.win->>'from_ms')::bigint \
     AND {made} < (w.win->>'until_ms')::bigint \
   ORDER BY s.user_id, s.problem_id, s.created_at, s.id \
@@ -202,6 +236,12 @@ impl ContestRow {
     /// The contest's [`Windows`] holding the last `hold_minutes` minutes.
     pub fn windows(&self, hold_minutes: i32) -> Windows {
         Windows::of(&self.time, &self.own_times, hold_minutes)
+    }
+
+    /// The contest's [`Windows`] holding the last `hold_minutes` minutes,
+    /// past its close too when `past_close`.
+    pub fn windows_holding(&self, hold_minutes: i32, past_close: bool) -> Windows {
+        Windows::holding(&self.time, &self.own_times, hold_minutes, past_close)
     }
 }
 
@@ -317,6 +357,9 @@ pub enum Scope {
     Delivered,
     /// Stored, but the solve no longer stands: to fetch back.
     Revoked,
+    /// What a broadcast's floor map shows: outside the hold window, the
+    /// solve standing, and either out with a runner or handed over.
+    Deliveries,
 }
 
 impl Scope {
@@ -331,6 +374,9 @@ impl Scope {
             Scope::Claimed => "e.user_id IS NOT NULL AND b.state = 'claimed'".into(),
             Scope::Delivered => "e.user_id IS NOT NULL AND b.state = 'delivered'".into(),
             Scope::Revoked => "e.user_id IS NULL".into(),
+            Scope::Deliveries => "e.user_id IS NOT NULL AND NOT e.held \
+                                  AND b.state IN ('claimed', 'delivered')"
+                .into(),
         }
     }
 }
@@ -371,6 +417,57 @@ pub fn balloons(
     host.db.query_with_args(&sql, &p.into_args())
 }
 
+/// A balloon a broadcast's floor map shows: out with a runner or at the
+/// seat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct DeliveryRow {
+    pub user_id: i32,
+    pub problem_id: i32,
+    /// At the seat; otherwise out with a runner.
+    pub delivered: bool,
+}
+
+/// The balloons of the contest in [`Scope::Deliveries`], with only what the
+/// feed sends, gathered into one row: a floor map reads every one, every few
+/// seconds, and one row of pairs crosses into the plugin far faster than a
+/// row a balloon.
+pub fn deliveries(
+    host: &Host,
+    contest_id: i32,
+    window: &Windows,
+) -> Result<Vec<DeliveryRow>, SdkError> {
+    #[derive(Deserialize)]
+    struct Gathered {
+        rows: Vec<(i32, i32, bool)>,
+    }
+    let mut p = Params::new();
+    p.bind(contest_id);
+    p.bind(window.json());
+    let solves = solves();
+    let condition = Scope::Deliveries.condition("");
+    let sql = format!(
+        "WITH {solves} \
+         SELECT COALESCE(json_agg(json_build_array(e.user_id, e.problem_id, \
+                  b.state = 'delivered')), '[]'::json) AS rows \
+         FROM eligible e \
+         JOIN balloon b ON b.contest_id = $1 \
+           AND b.user_id = e.user_id AND b.problem_id = e.problem_id \
+         WHERE {condition}"
+    );
+    let args = p.into_args();
+    let gathered: Option<Gathered> = host.db.query_one_with_args(&sql, &args)?;
+    Ok(gathered
+        .map(|g| g.rows)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(user_id, problem_id, delivered)| DeliveryRow {
+            user_id,
+            problem_id,
+            delivered,
+        })
+        .collect())
+}
+
 /// How many balloons of one kind, in the chosen room or not, for one problem
 /// or (`problem_id` `None`) for all of them, with how many teams they go to.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -387,18 +484,20 @@ pub struct CountRow {
 
 /// Every balloon of the contest counted by kind, room and problem, in one
 /// statement: the board's numbers without its rows. `room` `None` counts
-/// every room in.
+/// every room in. With `runner` `None` no balloon is anyone's own: what a
+/// runner carries counts as `out` or `fetch`, as everyone else sees it.
 pub fn counts(
     host: &Host,
     contest_id: i32,
     window: &Windows,
-    runner: i32,
+    runner: Option<i32>,
     room: Option<&str>,
 ) -> Result<Vec<CountRow>, SdkError> {
     let mut p = Params::new();
     p.bind(contest_id);
     p.bind(window.json());
-    let runner = p.bind(runner);
+    // A null parameter reaches Postgres as text; the cast keeps it a runner id.
+    let runner = format!("{}::int", p.bind(runner));
     let room = p.bind(room.map(str::to_string));
     let solves = solves();
     let sql = format!(
@@ -423,6 +522,37 @@ pub fn counts(
                 COUNT(*) AS balloons, COUNT(DISTINCT r.user_id) AS teams \
          FROM r LEFT JOIN contest_user cu ON cu.contest_id = $1 AND cu.user_id = r.user_id \
          GROUP BY GROUPING SETS ((1, 2, r.problem_id), (1, 2))"
+    );
+    host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// How many balloons `runner` carries, by problem: `mine` while their
+/// solve stands, `mine_revoked` once it no longer does. Reads only the
+/// submissions of the teams those balloons go to, so it costs a few rows
+/// whatever the contest's size.
+pub fn mine(
+    host: &Host,
+    contest_id: i32,
+    window: &Windows,
+    runner: i32,
+) -> Result<Vec<CountRow>, SdkError> {
+    let mut p = Params::new();
+    p.bind(contest_id);
+    p.bind(window.json());
+    let runner = p.bind(runner);
+    let solves = solves_where(&format!(
+        "AND s.user_id IN (SELECT user_id FROM balloon \
+           WHERE contest_id = $1 AND state = 'claimed' AND runner_id = {runner})"
+    ));
+    let sql = format!(
+        "WITH {solves} \
+         SELECT CASE WHEN e.user_id IS NULL THEN 'mine_revoked' ELSE 'mine' END AS kind, \
+                true AS in_room, b.problem_id, \
+                COUNT(*) AS balloons, COUNT(DISTINCT b.user_id) AS teams \
+         FROM balloon b \
+         LEFT JOIN eligible e ON e.user_id = b.user_id AND e.problem_id = b.problem_id \
+         WHERE b.contest_id = $1 AND b.state = 'claimed' AND b.runner_id = {runner} \
+         GROUP BY 1, b.problem_id"
     );
     host.db.query_with_args(&sql, &p.into_args())
 }

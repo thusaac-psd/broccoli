@@ -45,6 +45,22 @@ export function placeOf(row: BoardRow): number | undefined {
 }
 
 /**
+ * The number the board shows for `row`: its rank once it has a result, or,
+ * before its place is final, where it stands as revealed so far. None for a
+ * row with no result, a disqualified row, or a row that carries neither.
+ */
+export function standingOf(
+  row: BoardRow,
+): { place: number; final: boolean } | undefined {
+  const rank = placeOf(row);
+  if (rank !== undefined) return { place: rank, final: true };
+  if (!hasResult(row) || row.disqualified || row.position === undefined) {
+    return undefined;
+  }
+  return { place: row.position, final: false };
+}
+
+/**
  * The figures to show for `row`: its solved count and penalty minutes, or
  * its score, once it has a result; none before.
  */

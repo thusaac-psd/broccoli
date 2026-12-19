@@ -19,6 +19,22 @@ pub const READ_TOKEN_SECS: i64 = 600;
 /// seek after it asks for a new one.
 pub const PLAYBACK_TOKEN_SECS: i64 = 600;
 
+/// How long a replay token plays: the replay on air asks for its clip at
+/// once.
+pub const REPLAY_TOKEN_SECS: i64 = 60;
+
+/// The longest clip a replay token plays, in seconds.
+pub const REPLAY_MAX_SECS: f64 = 15.0;
+
+/// How far back a replay token's clip may start, in seconds, by the
+/// database's clock against the relay's: the replays recording keeps ten
+/// minutes, and a minute covers two machines' clocks apart.
+pub const REPLAY_BACK_SECS: i64 = 11 * 60;
+
+/// The viewer a replay is logged under among who opened which team's
+/// recordings.
+pub const REPLAY_VIEWER: &str = "replay";
+
 /// SQL for a new random secret: the hex digits of two random UUIDs.
 pub(crate) const NEW_SECRET_SQL: &str =
     "replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')";
@@ -114,6 +130,191 @@ pub fn issue_playback_token(
     Ok(token)
 }
 
+/// A new replay token for team `user_id`'s webcam recording in contest
+/// `contest_id`, valid for [`REPLAY_TOKEN_SECS`]: the relay lets it play at
+/// most [`REPLAY_MAX_SECS`] from the last [`REPLAY_BACK_SECS`], and nothing
+/// else (`allows`). Logged as a [`REPLAY_VIEWER`] playback.
+pub fn issue_replay_token(host: &Host, contest_id: i32, user_id: i32) -> Result<String, SdkError> {
+    host.db
+        .execute("DELETE FROM studio_feed_token WHERE expires_at < now()")?;
+    let token = new_secret(host)?;
+    host.db.execute_with_args(
+        &format!(
+            "INSERT INTO studio_feed_token (token_hash, contest_id, kind, user_id, expires_at) \
+             VALUES ({}, $2, 'replay', $3, now() + make_interval(secs => $4::double precision))",
+            hash_of(1)
+        ),
+        &[
+            Value::from(token.as_str()),
+            Value::from(contest_id),
+            Value::from(user_id),
+            Value::from(REPLAY_TOKEN_SECS),
+        ],
+    )?;
+    host.db.execute_with_args(
+        "INSERT INTO studio_playback_log (contest_id, user_id, viewer, issued_at) \
+         VALUES ($1, $2, $3, now())",
+        &[
+            Value::from(contest_id),
+            Value::from(user_id),
+            Value::from(REPLAY_VIEWER),
+        ],
+    )?;
+    Ok(token)
+}
+
+/// What a playback request asks for, from its query: a listing of the
+/// recording (`/list`, no start), or a clip from `start_ms` (epoch
+/// milliseconds, from the RFC 3339 time the relay's clock reads) for
+/// `duration` seconds (`/get`). None for a query that names one without the
+/// other, a start that is no RFC 3339 time, or a duration that is no number.
+#[derive(Debug, PartialEq)]
+pub enum PlaybackAsk {
+    List,
+    Clip { start_ms: i64, duration: f64 },
+}
+
+pub fn playback_ask(query: &str) -> Option<PlaybackAsk> {
+    let field = |name: &str| {
+        query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key == name).then(|| percent_decode(value))
+        })
+    };
+    match (field("start"), field("duration")) {
+        (None, None) => Some(PlaybackAsk::List),
+        (Some(Some(start)), Some(Some(duration))) => {
+            let duration: f64 = duration.trim_end_matches('s').parse().ok()?;
+            let start_ms = rfc3339_ms(&start)?;
+            Some(PlaybackAsk::Clip { start_ms, duration })
+        }
+        _ => None,
+    }
+}
+
+/// The RFC 3339 time `text` (`2026-12-18T20:00:01.5Z`, `...+08:00`) in
+/// epoch milliseconds; none for anything else, a day the month lacks
+/// included, so no such text reaches the database.
+pub fn rfc3339_ms(text: &str) -> Option<i64> {
+    let digits = |part: &str| -> Option<i64> {
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (date, rest) = text.split_once(['T', 't', ' '])?;
+    let mut ymd = date.split('-');
+    let (year, month, day) = (ymd.next()?, ymd.next()?, ymd.next()?);
+    if ymd.next().is_some() || year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return None;
+    }
+    let (year, month, day) = (digits(year)?, digits(month)?, digits(day)?);
+    let (clock, offset_ms) = if let Some(clock) = rest.strip_suffix(['Z', 'z']) {
+        (clock, 0)
+    } else {
+        let at = rest.rfind(['+', '-'])?;
+        let (clock, offset) = rest.split_at(at);
+        let (sign, offset) = offset.split_at(1);
+        let (hours, minutes) = offset.split_once(':')?;
+        if hours.len() != 2 || minutes.len() != 2 {
+            return None;
+        }
+        let (hours, minutes) = (digits(hours)?, digits(minutes)?);
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        let ms = (hours * 60 + minutes) * 60_000;
+        (clock, if sign == "-" { -ms } else { ms })
+    };
+    let (whole, fraction) = clock.split_once('.').unwrap_or((clock, ""));
+    let mut hms = whole.split(':');
+    let (hour, minute, second) = (hms.next()?, hms.next()?, hms.next()?);
+    if hms.next().is_some() || [hour, minute, second].iter().any(|part| part.len() != 2) {
+        return None;
+    }
+    let (hour, minute, second) = (digits(hour)?, digits(minute)?, digits(second)?);
+    let millis = match fraction {
+        "" if !clock.contains('.') => 0,
+        _ => {
+            let fraction = fraction.get(..fraction.len().min(3))?;
+            digits(fraction)? * 10_i64.pow(3 - fraction.len() as u32)
+        }
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in[(month - 1) as usize]
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    // Days from 1970-01-01 to the date, by the proleptic Gregorian calendar.
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
+    let of_era = y - era * 400;
+    let of_year = (153 * m + 2) / 5 + day - 1;
+    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    let days = era * 146_097 + of_cycle - 719_468;
+    Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis - offset_ms)
+}
+
+/// `text` with `%XX` escapes and `+` decoded; none when an escape is not
+/// one or the bytes are not UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Whether a replay token's playback asks within its limits: a listing of
+/// the team's webcam, or a clip of it no longer than [`REPLAY_MAX_SECS`].
+/// The clip's start is checked against [`REPLAY_BACK_SECS`] by the
+/// database, which reads the time.
+fn replay_asks_within(kind: &str, ask: &PlaybackAsk) -> bool {
+    kind == "cam"
+        && match ask {
+            PlaybackAsk::List => true,
+            PlaybackAsk::Clip { duration, .. } => *duration > 0.0 && *duration <= REPLAY_MAX_SECS,
+        }
+}
+
 /// How long after a relay's last report another relay starting for the
 /// same contest is refused, unless it takes over: the relay reports every
 /// 2 seconds, so a relay silent this long is gone.
@@ -182,6 +383,10 @@ pub struct FeedReport {
     pub readers: u32,
     /// Bytes received since it was published.
     pub bytes_received: u64,
+    /// How long it has been up without a break, in seconds by the relay's
+    /// clock; none from a relay older than replays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_secs: Option<f64>,
 }
 
 /// What the relay reports every 2 seconds.
@@ -286,7 +491,9 @@ pub fn record_report(
         .map_err(|e| SdkError::Other(format!("the relay report: {e}")))?;
     let addresses = Value::from(relay_urls(&report.addresses)).to_string();
     // Each feed keeps its bitrate since the last report, from the bytes it
-    // received in between, on the database clock. A feed published once
+    // received in between, on the database clock, and since when it has
+    // been up: the relay's word for how long, or else since the first
+    // report that found it up after one that did not. A feed published once
     // stays listed, as down, after the relay stops listing it: MediaMTX
     // forgets a path its publisher left, and a restarted relay never knew
     // it, yet staff must still see that it went down.
@@ -299,12 +506,21 @@ pub fn record_report(
                    CASE WHEN o.v IS NOT NULL AND f.relay_seen_at < now() \
                          AND (n.v->>'bytes_received')::numeric >= (o.v->>'bytes_received')::numeric \
                    THEN round(((n.v->>'bytes_received')::numeric - (o.v->>'bytes_received')::numeric) \
-                              * 8 / 1000 / extract(epoch FROM now() - f.relay_seen_at)) END) AS feed \
+                              * 8 / 1000 / extract(epoch FROM now() - f.relay_seen_at)) END, \
+                   'up_since_ms', CASE WHEN (n.v->>'ready')::boolean THEN \
+                     CASE WHEN n.v->>'ready_secs' IS NOT NULL \
+                          THEN round(extract(epoch FROM now()) * 1000 \
+                                     - (n.v->>'ready_secs')::float8 * 1000)::bigint \
+                          WHEN (o.v->>'ready')::boolean AND o.v->>'up_since_ms' IS NOT NULL \
+                          THEN (o.v->>'up_since_ms')::bigint \
+                          ELSE round(extract(epoch FROM now()) * 1000)::bigint END \
+                   END) AS feed \
                  FROM jsonb_array_elements($2::jsonb) n(v) \
                  LEFT JOIN jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
                    ON o.v->>'path' = n.v->>'path' \
                  UNION ALL \
-                 SELECT o.v || jsonb_build_object('ready', false, 'readers', 0, 'kbps', NULL) \
+                 SELECT o.v || jsonb_build_object('ready', false, 'readers', 0, 'kbps', NULL, \
+                                                  'up_since_ms', NULL) \
                  FROM jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
                  WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) n(v) \
                                    WHERE n.v->>'path' = o.v->>'path') \
@@ -469,6 +685,10 @@ pub struct StoredFeed {
     pub readers: u32,
     #[serde(default)]
     pub kbps: Option<u64>,
+    /// Since when it has been up without a break, epoch milliseconds on
+    /// the server's clock, while it is up.
+    #[serde(default)]
+    pub up_since_ms: Option<i64>,
 }
 
 /// Contest `contest_id`'s teams with their feeds as `feeds` last reported
@@ -644,7 +864,9 @@ pub fn feed_path(path: &str) -> Option<FeedPath<'_>> {
 /// playback token for that team, or a publish by the capture agent assigned
 /// the path's team (`capture::may_publish`). A feed token never publishes
 /// or plays back, a playback token reads nothing live, and a capture token
-/// never reads; every other action is refused.
+/// never reads; every other action is refused. A replay token plays one
+/// team's webcam only, a clip of at most [`REPLAY_MAX_SECS`] starting in the
+/// last [`REPLAY_BACK_SECS`] (`issue_replay_token`).
 pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, SdkError> {
     if !matches!(request.action.as_str(), "read" | "publish" | "playback") {
         return Ok(false);
@@ -670,11 +892,11 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
             None => Ok(false),
         };
     }
-    // A read token reads any team live; a cams token only their webcams;
-    // a playback token one team's recordings.
-    let (kinds, user_id) = if request.action == "playback" {
-        (["playback", "playback"], Value::from(path.user_id))
-    } else if path.kind.starts_with("cam") {
+    if request.action == "playback" {
+        return playback_allowed(host, secret, token, request, &path);
+    }
+    // A read token reads any team live; a cams token only their webcams.
+    let (kinds, user_id) = if path.kind.starts_with("cam") {
         (["read", "cams"], Value::Null)
     } else {
         (["read", "read"], Value::Null)
@@ -704,6 +926,58 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
 #[derive(Deserialize)]
 struct RelayContest {
     contest_id: i32,
+}
+
+#[derive(Deserialize)]
+struct PlaybackToken {
+    kind: String,
+    /// For a clip: whether its start is within the last
+    /// [`REPLAY_BACK_SECS`] by the database's clock.
+    recent: Option<bool>,
+}
+
+/// A playback of team `path`'s recordings: a playback token for the team
+/// plays any of them; a replay token only within its limits.
+fn playback_allowed(
+    host: &Host,
+    secret: &str,
+    token: &str,
+    request: &AuthRequest,
+    path: &FeedPath<'_>,
+) -> Result<bool, SdkError> {
+    let ask = playback_ask(&request.query);
+    let start = match &ask {
+        Some(PlaybackAsk::Clip { start_ms, .. }) => Value::from(*start_ms),
+        _ => Value::Null,
+    };
+    let found: Option<PlaybackToken> = host.db.query_one_with_args(
+        &format!(
+            "SELECT t.kind, \
+               $5::bigint >= extract(epoch FROM now()) * 1000 - $6::bigint * 1000 AS recent \
+             FROM studio_feed f \
+             JOIN studio_feed_token t ON t.contest_id = f.contest_id \
+             WHERE f.relay_secret_hash = {} AND f.contest_id = $3 \
+               AND t.token_hash = {} AND t.kind IN ('playback', 'replay') \
+               AND t.expires_at > now() AND t.user_id = $4",
+            hash_of(1),
+            hash_of(2)
+        ),
+        &[
+            Value::from(secret),
+            Value::from(token),
+            Value::from(path.contest_id),
+            Value::from(path.user_id),
+            start,
+            Value::from(REPLAY_BACK_SECS),
+        ],
+    )?;
+    Ok(match (found, ask) {
+        (None, _) => false,
+        (Some(t), _) if t.kind == "playback" => true,
+        (Some(_), Some(PlaybackAsk::List)) => path.kind == "cam",
+        (Some(t), Some(ask)) => replay_asks_within(path.kind, &ask) && t.recent == Some(true),
+        (Some(_), None) => false,
+    })
 }
 
 /// Where the relay asks its sign-in check, under the server's address. The
@@ -797,6 +1071,7 @@ mod tests {
             ready,
             readers: 0,
             bytes_received: 0,
+            ready_secs: None,
         };
         let feeds = [
             feed("c7/u3/cam", true),
@@ -862,6 +1137,88 @@ mod tests {
     }
 
     #[test]
+    fn a_playback_asks_for_a_listing_or_a_clip() {
+        assert_eq!(playback_ask("path=c1%2Fu2%2Fcam"), Some(PlaybackAsk::List));
+        assert_eq!(
+            playback_ask("path=c1/u2/cam&start=2026-12-18T20%3A00%3A01.5Z&duration=10&format=fmp4"),
+            Some(PlaybackAsk::Clip {
+                start_ms: 1_797_624_001_500,
+                duration: 10.0
+            })
+        );
+        assert_eq!(
+            playback_ask("start=2026-12-18T20:00:00%2B08:00&duration=9.5s"),
+            Some(PlaybackAsk::Clip {
+                start_ms: 1_797_624_000_000 - 8 * 3_600_000,
+                duration: 9.5
+            })
+        );
+        // One without the other, a duration that is no number, a broken
+        // escape: nothing.
+        assert_eq!(playback_ask("start=2026-12-18T20:00:00Z"), None);
+        assert_eq!(playback_ask("duration=10"), None);
+        assert_eq!(playback_ask("start=x&duration=ten"), None);
+        assert_eq!(playback_ask("start=%ZZ&duration=10"), None);
+        // A start that is no time asks for nothing the database would read.
+        assert_eq!(playback_ask("start=yesterday&duration=10"), None);
+        assert_eq!(playback_ask("start=2026-02-30T20:00:00Z&duration=10"), None);
+    }
+
+    #[test]
+    fn an_rfc_3339_time_reads_as_epoch_milliseconds_and_nothing_else_does() {
+        assert_eq!(rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(rfc3339_ms("2026-12-18T20:00:00Z"), Some(1_797_624_000_000));
+        assert_eq!(
+            rfc3339_ms("2026-12-18T20:00:00.25Z"),
+            Some(1_797_624_000_250)
+        );
+        assert_eq!(
+            rfc3339_ms("2026-12-18T20:00:00.123456789Z"),
+            Some(1_797_624_000_123)
+        );
+        assert_eq!(
+            rfc3339_ms("2026-12-19T04:00:00+08:00"),
+            Some(1_797_624_000_000)
+        );
+        assert_eq!(
+            rfc3339_ms("2026-12-18T15:30:00-04:30"),
+            Some(1_797_624_000_000)
+        );
+        assert_eq!(rfc3339_ms("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
+        for odd in [
+            "",
+            "now",
+            "2026-12-18",
+            "2026-12-18T20:00:00",
+            "2025-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-12-18T24:00:00Z",
+            "2026-12-18T20:60:00Z",
+            "2026-12-18T20:00:00.Z",
+            "2026-12-18T20:00:00+8:00",
+            "26-12-18T20:00:00Z",
+            "2026-12-18T20:00:00Z'; DROP TABLE x; --",
+        ] {
+            assert_eq!(rfc3339_ms(odd), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_replay_token_plays_a_short_clip_of_a_webcam_only() {
+        let clip = |duration: f64| PlaybackAsk::Clip {
+            start_ms: 1_797_624_000_000,
+            duration,
+        };
+        assert!(replay_asks_within("cam", &PlaybackAsk::List));
+        assert!(replay_asks_within("cam", &clip(10.0)));
+        assert!(replay_asks_within("cam", &clip(REPLAY_MAX_SECS)));
+        assert!(!replay_asks_within("cam", &clip(15.5)));
+        assert!(!replay_asks_within("cam", &clip(0.0)));
+        assert!(!replay_asks_within("screen", &clip(10.0)));
+        assert!(!replay_asks_within("screen", &PlaybackAsk::List));
+    }
+
+    #[test]
     fn a_feed_path_names_a_contest_a_team_and_a_feed_kind() {
         assert_eq!(
             feed_path("c12/u345/cam"),
@@ -914,6 +1271,7 @@ mod tests {
             ready,
             readers: 1,
             kbps,
+            up_since_ms: None,
         }
     }
 

@@ -2,11 +2,12 @@
 //! to the WASM ABI.
 
 use broccoli_server_sdk::prelude::*;
-use broccoli_server_sdk::types::BroadcastScope;
 use broccoli_server_sdk::types::host_io::LiveAudience;
+use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::auto;
 use crate::capture::{self, AgentReport, AssignRefused, Assignment, EnrolRefused};
 use crate::crib;
 use crate::danmaku;
@@ -21,6 +22,7 @@ use crate::show::{self, Move, Shot};
 use crate::slate::{self, Slate};
 use crate::slates::{self, Refused};
 use crate::store::{self, Mover, Stored};
+use crate::suggestions::{self, Post, Taken};
 use crate::venue::{self, Item, Plan};
 use crate::venues;
 
@@ -77,12 +79,103 @@ fn contest_id(req: &PluginHttpRequest) -> Result<i32, ApiError> {
 /// The show as a viewer reads it: who moved it last for staff only.
 fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError> {
     let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
+    // When each team was last on air is Auto's own, one entry a team: no
+    // reader needs it, and every read would carry it.
+    if let Some(auto) = value.get_mut("auto").and_then(|auto| auto.as_object_mut()) {
+        auto.remove("shown");
+    }
     if !staff && let Some(object) = value.as_object_mut() {
         object.remove("changed_by");
-        // Who drives auto-cut, and from which console, is the desk's.
+        // Who turned Auto on is the desk's.
         object.remove("auto");
     }
     Ok(value)
+}
+
+/// What a replay of `team` needs that the show does not hold: when the
+/// results were last held, whether the relay records webcams now and said
+/// so lately, and since when the team's webcam has been up.
+fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayNeeds, ApiError> {
+    #[derive(Deserialize)]
+    struct Row {
+        results_held_at_ms: Option<i64>,
+        cam_up_since_ms: Option<i64>,
+    }
+    let row: Option<Row> = host.db.query_one_with_args(
+        "SELECT (SELECT (extract(epoch FROM s.results_held_at) * 1000)::bigint \
+                 FROM studio_suggestion s WHERE s.contest_id = $1) AS results_held_at_ms, \
+                (SELECT (e.v->>'up_since_ms')::bigint \
+                 FROM studio_feed f, jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) e(v) \
+                 WHERE f.contest_id = $1 AND e.v->>'path' = $2 \
+                   AND (e.v->>'ready')::boolean LIMIT 1) AS cam_up_since_ms",
+        &[
+            serde_json::Value::from(contest_id),
+            serde_json::Value::from(format!("c{contest_id}/u{team}/cam")),
+        ],
+    )?;
+    let recording = recording::read(host, contest_id)?;
+    let heard = recording
+        .relay_heard_secs_ago
+        .is_some_and(|secs| secs <= suggestions::RELAY_FRESH_SECS);
+    Ok(show::ReplayNeeds {
+        results_held_at_ms: row.as_ref().and_then(|row| row.results_held_at_ms),
+        webcams_recorded: recording.recording_webcams && heard,
+        cam_up_since_ms: row.and_then(|row| row.cam_up_since_ms),
+    })
+}
+
+/// The replay contest `contest_id`'s show offers now, or why it offers none.
+fn replay_offer(
+    host: &Host,
+    contest_id: i32,
+    stored: &Stored,
+) -> Result<Result<show::Offer, show::Unoffered>, ApiError> {
+    let Some(aired) = &stored.show.aired else {
+        return Ok(Err(show::Unoffered::NoStory));
+    };
+    // Past its offer, nothing more is read.
+    if stored.now_ms - aired.verdict_at_ms > show::REPLAY_OFFER_MS {
+        return Ok(Err(show::Unoffered::Expired));
+    }
+    let needs = replay_needs(host, contest_id, aired.team)?;
+    Ok(show::replay_offer(&stored.show, stored.now_ms, &needs))
+}
+
+/// The show as `staff` or a key reads it, with the replay it offers for
+/// staff.
+fn show_reply(
+    host: &Host,
+    contest_id: i32,
+    stored: Stored,
+    staff: bool,
+) -> Result<serde_json::Value, ApiError> {
+    let offer = if staff {
+        Some(replay_offer(host, contest_id, &stored)?)
+    } else {
+        None
+    };
+    let mut value = show_body(stored, staff)?;
+    if let Some(offer) = offer
+        && let Some(object) = value.as_object_mut()
+    {
+        let json = |v: serde_json::Result<serde_json::Value>| {
+            v.map_err(|e| ApiError::internal(e.to_string()))
+        };
+        object.insert(
+            "replay_offer".into(),
+            json(serde_json::to_value(offer.as_ref().ok()))?,
+        );
+        object.insert(
+            "replay_unoffered".into(),
+            json(serde_json::to_value(offer.as_ref().err()))?,
+        );
+    }
+    Ok(value)
+}
+
+/// No replay can be played: the refusal.
+fn no_replay(message: &str) -> ApiError {
+    PluginHttpResponse::refuse(409, Refusal::NoReplay, message).into()
 }
 
 /// The show, for a broadcast key or the contest's staff only. Preview and
@@ -92,13 +185,14 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     let (mut stored, lapsed) = store::read(host, info.id)?;
-    // This read found auto-cut's console gone: stop it for good and tell
+    // This read found the clock moved the show (a replay past its length,
+    // or Auto's suggestions gone for a minute): write it for good and tell
     // every page, so each console says so without asking again.
-    if lapsed && store::stop_lapsed(host, info.id)? {
+    if lapsed && store::settle_now(host, info.id)? {
         stored = store::read(host, info.id)?.0;
         announce(host, info.id, ON_AIR_TOPIC);
     }
-    ok(show_body(stored, staff)?)
+    ok(show_reply(host, info.id, stored, staff)?)
 }
 
 /// Tells the contest's pages `topic` changed. The change stands whether or
@@ -262,6 +356,17 @@ fn moved(
     expected: i64,
     mv: Move,
 ) -> Result<PluginHttpResponse, ApiError> {
+    moved_then(host, req, expected, mv, |_, _| {})
+}
+
+/// [`moved`], with `then` making its part of the move on the show after it.
+fn moved_then(
+    host: &Host,
+    req: &PluginHttpRequest,
+    expected: i64,
+    mv: Move,
+    then: impl FnOnce(&mut show::Show, i64),
+) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = contest_id(req)?;
     let mv_kind = if matches!(mv, Move::Preview(_)) {
         MoveKind::Preview
@@ -274,7 +379,9 @@ fn moved(
         name,
     };
     let decided = store::make_move(host, contest_id, &mv.clone(), by, |current, now_ms| {
-        show::apply(current, expected, mv, now_ms, name)
+        let mut next = show::apply(current, expected, mv, now_ms, name)?;
+        then(&mut next, now_ms);
+        Ok(next)
     })?;
     let stored = decided.map_err(|(code, message)| {
         let status = if matches!(
@@ -312,7 +419,7 @@ fn moved(
             .log
             .info(&format!("Could not announce the show's move: {error}"));
     }
-    ok(show_body(stored, true)?)
+    ok(show_reply(host, contest_id, stored, true)?)
 }
 
 /// Readies a shot. A slate is readied at its latest version, which the
@@ -345,12 +452,44 @@ pub fn handle_preview(
             .params
             .insert("version".into(), stored.version.into());
     }
+    if body.shot.scene == show::REPLAY {
+        let contest_id = contest_id(req)?;
+        let (stored, _) = store::read(host, contest_id)?;
+        replay_offer(host, contest_id, &stored)?
+            .ok()
+            .filter(|offer| show::replays(&body.shot, offer))
+            .ok_or_else(|| no_replay("That replay is not offered now"))?;
+        // Readied as the server writes it, with nothing else in it.
+        body.shot = stored.show.aired.map_or(body.shot, |aired| aired.replay());
+    }
     moved(host, req, body.version, Move::Preview(body.shot))
 }
 
+/// Takes preview to air. A replay is taken only while it is offered; a
+/// shot taken from the director's suggestions for a high story made by a
+/// verdict is noted, so the console offers to replay it.
 pub fn handle_take(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let body: Versioned = parse_body(req)?;
-    moved(host, req, body.version, Move::Take)
+    let contest_id = contest_id(req)?;
+    let (stored, _) = store::read(host, contest_id)?;
+    let preview = &stored.show.preview;
+    if preview.scene == show::REPLAY {
+        replay_offer(host, contest_id, &stored)?
+            .ok()
+            .filter(|offer| show::replays(preview, offer))
+            .ok_or_else(|| no_replay("That replay can no longer be played"))?;
+        return moved(host, req, body.version, Move::Take);
+    }
+    let served = suggestions::read(host, contest_id, |_, _| true)?;
+    let story = served
+        .list
+        .iter()
+        .filter(|each| each.stakes == broccoli_studio_engine::Stakes::High)
+        .find(|each| auto::on_air(&each.shot, preview))
+        .and_then(|each| Some((each.reason.clone(), each.verdict_at_ms?)));
+    moved_then(host, req, body.version, Move::Take, |next, now_ms| {
+        show::note_aired(next, story, now_ms)
+    })
 }
 
 pub fn handle_undo(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
@@ -369,50 +508,21 @@ pub fn handle_pin(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResp
 }
 
 #[derive(Deserialize)]
-struct AutoOnRequest {
-    version: i64,
-    console: String,
-}
-
-#[derive(Deserialize)]
 struct AutoPauseRequest {
     version: i64,
     paused: bool,
 }
 
-#[derive(Deserialize)]
-struct AutoCutRequest {
-    version: i64,
-    console: String,
-    shot: Shot,
-    why: show::Why,
-    screens: bool,
-}
-
-#[derive(Deserialize)]
-struct ConsoleRequest {
-    #[serde(default)]
-    version: i64,
-    console: String,
-}
-
-/// Turns auto-cut on, driven by the console that asks.
+/// Turns Auto on, from any console.
 pub fn handle_auto_on(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    let body: AutoOnRequest = parse_body(req)?;
-    moved(
-        host,
-        req,
-        body.version,
-        Move::AutoOn {
-            console: body.console,
-        },
-    )
+    let body: Versioned = parse_body(req)?;
+    moved(host, req, body.version, Move::AutoOn)
 }
 
-/// Turns auto-cut off, from any console.
+/// Turns Auto off, from any console.
 pub fn handle_auto_off(
     host: &Host,
     req: &PluginHttpRequest,
@@ -421,65 +531,13 @@ pub fn handle_auto_off(
     moved(host, req, body.version, Move::AutoOff)
 }
 
-/// Keeps the shot on air, or lets auto-cut go on.
+/// Pins the shot on air, or lets Auto go on.
 pub fn handle_auto_pause(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let body: AutoPauseRequest = parse_body(req)?;
     moved(host, req, body.version, Move::AutoPause(body.paused))
-}
-
-/// The driving console's cut, checked against auto-cut's rules.
-pub fn handle_auto_cut(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: AutoCutRequest = parse_body(req)?;
-    // The console reads the board, which says whether results are held;
-    // staff letting screens on air while they are is the studio's own word.
-    let screens = body.screens || feeds::read(host, contest_id(req)?)?.screens_while_held;
-    moved(
-        host,
-        req,
-        body.version,
-        Move::AutoCut {
-            console: body.console,
-            shot: body.shot,
-            why: body.why,
-            screens,
-        },
-    )
-}
-
-/// The driving console goes back to the shot auto-cut cut away from.
-pub fn handle_auto_return(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: ConsoleRequest = parse_body(req)?;
-    moved(
-        host,
-        req,
-        body.version,
-        Move::AutoReturn {
-            console: body.console,
-        },
-    )
-}
-
-/// The driving console is still there: answers whether it still drives.
-pub fn handle_auto_beat(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: ConsoleRequest = parse_body(req)?;
-    let contest_id = contest_id(req)?;
-    let kept = store::beat(host, contest_id, &body.console)?;
-    if kept.lapsed {
-        announce(host, contest_id, ON_AIR_TOPIC);
-    }
-    ok(serde_json::json!({ "driving": kept.driving }))
 }
 
 pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
@@ -496,8 +554,8 @@ pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResp
 /// The most moves, and the most playbacks, one log export carries.
 pub const EXPORT_MAX: i64 = 50_000;
 
-/// The whole log for its export: every move on the show and every opening
-/// of a team's recordings, oldest first. `truncated` says a list stopped at
+/// The whole log for its export: every move on the show, every opening of a
+/// team's recordings and every suggestion shown and gone, oldest first. `truncated` says a list stopped at
 /// [`EXPORT_MAX`].
 pub fn handle_log_export(
     host: &Host,
@@ -506,13 +564,16 @@ pub fn handle_log_export(
     let contest_id = contest_id(req)?;
     let mut moves = store::export_log(host, contest_id, EXPORT_MAX + 1)?;
     let mut playbacks = recording::export_playbacks(host, contest_id, EXPORT_MAX + 1)?;
+    let mut suggestions = suggestions::export_log(host, contest_id, EXPORT_MAX + 1)?;
     let max = EXPORT_MAX as usize;
-    let truncated = moves.len() > max || playbacks.len() > max;
+    let truncated = moves.len() > max || playbacks.len() > max || suggestions.len() > max;
     moves.truncate(max);
     playbacks.truncate(max);
+    suggestions.truncate(max);
     ok(serde_json::json!({
         "moves": moves,
         "playbacks": playbacks,
+        "suggestions": suggestions,
         "truncated": truncated,
     }))
 }
@@ -522,7 +583,49 @@ pub fn handle_log_export(
 pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, _) = broadcast_reader(req)?;
     let feeds = feeds::read(host, info.id)?;
-    ok(serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?)
+    let mut body = serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?;
+    // Whether the contest's results are public now, and how its type holds
+    // them while it runs, so the setup page can say when they stay held.
+    let results = info.results_held.unwrap_or(ResultsHeld::Unknown);
+    body["results"] =
+        serde_json::to_value(results).map_err(|e| ApiError::internal(e.to_string()))?;
+    body["hold"] = serde_json::Value::from(hold_while_running(info.results_hold));
+    // Whether the contest has started: before it, the run feed is hidden.
+    body["started"] = serde_json::Value::from(info.phase.has_started());
+    body["ended"] = serde_json::Value::from(info.phase.has_ended());
+    ok(body)
+}
+
+/// The teams at work on their screens now, for an overlay or desk key or
+/// the contest's staff: their ids alone, never a value. Empty while the
+/// contest does not measure screen activity. The overlay marks a team only
+/// once it has stayed here a while, and only while screens may go on air.
+pub fn handle_activity(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let (info, _) = broadcast_reader(req)?;
+    let working = capture::working(host, info.id)?;
+    ok(serde_json::json!({ "working": working }))
+}
+
+/// How a contest type's rule holds results while the contest runs, as the
+/// setup page names it: `always`, `until_end`, `until_reveal` (from the
+/// start, through the end until staff reveal them), `late` (only a last
+/// stretch, which the board shows as a freeze), `never`, or `unknown` with
+/// no rule.
+fn hold_while_running(rule: Option<ResultsHold>) -> &'static str {
+    match rule {
+        None => "unknown",
+        Some(ResultsHold::Never) => "never",
+        Some(ResultsHold::Always) => "always",
+        Some(ResultsHold::UntilEnd) => "until_end",
+        Some(ResultsHold::LastMinutes { minutes, .. }) if minutes <= 0 => "never",
+        Some(ResultsHold::LastMinutes {
+            opened_ms: Some(0), ..
+        }) => "until_reveal",
+        Some(ResultsHold::LastMinutes { .. }) => "late",
+    }
 }
 
 /// Sets where the overlays play team feeds from; announces `studio.feeds`.
@@ -598,7 +701,7 @@ pub fn handle_feed_token(
         return Err(PluginHttpResponse::refuse(
             403,
             Refusal::DirectorKey,
-            "A director key proposes shots and plays no feed",
+            "A Suggestions key proposes shots and plays no feed",
         )
         .into());
     }
@@ -769,11 +872,12 @@ pub fn handle_capture_revoke(
 struct Switch {
     paused: Option<bool>,
     thumbs: Option<bool>,
+    activity: Option<bool>,
 }
 
 /// Pauses capture on every machine, or resumes it, and turns the small
-/// copies for the feed wall on or off: each machine follows within one
-/// beat.
+/// copies for the feed wall and the screen activity meter on or off: each
+/// machine follows within one beat.
 pub fn handle_capture_switch(
     host: &Host,
     req: &PluginHttpRequest,
@@ -785,6 +889,9 @@ pub fn handle_capture_switch(
     }
     if let Some(thumbs) = switch.thumbs {
         capture::set_thumbs(host, contest_id, thumbs, by(req))?;
+    }
+    if let Some(activity) = switch.activity {
+        capture::set_activity(host, contest_id, activity, by(req))?;
     }
     json(&capture::read(host, contest_id)?)
 }
@@ -1022,6 +1129,87 @@ pub fn handle_playback(
         "cam": format!("c{contest_id}/u{user_id}/cam"),
         "screen": format!("c{contest_id}/u{user_id}/screen"),
     }))
+}
+
+/// A replay token for the team of the replay on air, or else in preview,
+/// for an overlay key or the contest's staff, and where to play it from.
+/// Logged among who opened which team's recordings.
+pub fn handle_replay_token(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let (info, staff) = broadcast_reader(req)?;
+    if !staff && info.broadcast != Some(BroadcastScope::Overlay) {
+        return Err(no_replay("Only an overlay key plays a replay"));
+    }
+    let (stored, _) = store::read(host, info.id)?;
+    let show = &stored.show;
+    let team = [&show.program, &show.preview]
+        .into_iter()
+        .find(|shot| shot.scene == show::REPLAY)
+        .and_then(|shot| shot.params.get("team"))
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|team| i32::try_from(team).ok())
+        .ok_or_else(|| no_replay("No replay is on air or in preview"))?;
+    let Some(base) = feeds::read(host, info.id)?
+        .relay_url
+        .as_deref()
+        .and_then(relay::playback_base)
+    else {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::NoRelay,
+            "Set the relay's address first",
+        )
+        .into());
+    };
+    let token = relay::issue_replay_token(host, info.id, team)?;
+    ok(serde_json::json!({
+        "token": token,
+        "expires_in_secs": relay::REPLAY_TOKEN_SECS,
+        "base": base,
+        "path": format!("c{}/u{team}/cam", info.id),
+    }))
+}
+
+#[derive(Deserialize)]
+struct ReplayEndRequest {
+    /// When the replay went on air: its name in the show (`replay.at_ms`).
+    at_ms: i64,
+    /// The overlay could not play it.
+    #[serde(default)]
+    unavailable: bool,
+}
+
+/// An overlay reports the replay it played has ended, or that it could not
+/// play it: what the replay replaced goes back on air. Of the overlays that
+/// report one replay (the main OBS and its backup), the first ends it and
+/// the rest are told it already ended.
+pub fn handle_replay_end(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    if info.broadcast != Some(BroadcastScope::Overlay) {
+        return Err(no_replay("Only an overlay key ends a replay"));
+    }
+    let body: ReplayEndRequest = parse_body(req)?;
+    let mv = Move::ReplayEnd {
+        at_ms: body.at_ms,
+        unavailable: body.unavailable,
+    };
+    let by = Mover {
+        user_id: None,
+        name: "overlay",
+    };
+    let made = store::make_move(host, info.id, &mv.clone(), by, |current, now_ms| {
+        show::apply(current, current.version, mv, now_ms, "overlay")
+    })?;
+    let ended = made.is_ok();
+    if ended {
+        announce(host, info.id, ON_AIR_TOPIC);
+    }
+    ok(serde_json::json!({ "ended": ended }))
 }
 
 fn no_such_slate() -> ApiError {
@@ -1679,5 +1867,281 @@ fn announce_to_staff(host: &Host, contest_id: i32, topic: &str) {
         let _ = host
             .log
             .info(&format!("Could not announce the change: {error}"));
+    }
+}
+
+/// Whether teams' screens may go on air, given whether a console or the
+/// director's list asks for them: only while the contest's results are
+/// known to be public (the route asks the host, `results_held`), or while
+/// staff let screens on air though results are held. The caller's word
+/// only chooses the webcam over the screen; it never puts a screen on air.
+fn screens_on_air(
+    host: &Host,
+    req: &PluginHttpRequest,
+    contest_id: i32,
+) -> Result<impl Fn(bool) -> bool + use<>, ApiError> {
+    let open = req
+        .contest
+        .as_ref()
+        .and_then(|contest| contest.results_held)
+        .is_some_and(|held| held.is_open());
+    let while_held = feeds::read(host, contest_id)?.screens_while_held;
+    Ok(move |asked| screens_allowed(asked, open, while_held))
+}
+
+/// [`screens_on_air`]'s rule: staff's word stands; otherwise the asker's,
+/// only while results are public.
+fn screens_allowed(asked: bool, results_open: bool, while_held: bool) -> bool {
+    while_held || (asked && results_open)
+}
+
+/// Studio's own reading of which teams may go on air now, by team and
+/// whether screens are asked for: the relay's latest report, when a relay
+/// is set, and the machines ([`suggestions::showable`]), with screens as
+/// [`screens_on_air`] allows them.
+fn showable_now(
+    host: &Host,
+    req: &PluginHttpRequest,
+    contest_id: i32,
+) -> Result<impl Fn(i32, bool) -> bool + use<>, ApiError> {
+    let settings = feeds::read(host, contest_id)?;
+    let relay = match settings.relay_url {
+        Some(_) => Some(relay::read_relay_status(host, contest_id)?),
+        None => None,
+    };
+    let capture = capture::read(host, contest_id)?;
+    let screens_on = screens_on_air(host, req, contest_id)?;
+    Ok(move |team, screens| {
+        suggestions::showable(team, relay.as_ref(), Some(&capture), screens_on(screens))
+    })
+}
+
+/// The live topic a change of the director's suggestions announces to
+/// staff: `studio.suggestions`.
+pub const SUGGESTIONS_TOPIC: &str = "suggestions";
+
+/// A director key posts its ranked list. The host takes only a director key
+/// here, within the route's size and rate limits; nothing in the list is
+/// trusted either: it is checked for its shape and the contest's own teams.
+pub fn handle_post_suggestions(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    if info.broadcast != Some(BroadcastScope::Director) {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::NotDirector,
+            "Suggestions are posted with a Suggestions key",
+        )
+        .into());
+    }
+    // Each refusal is counted, and told in the platform log at most once a
+    // `REFUSAL_LOG_SECS`: the program that posts reads only its 400.
+    let invalid = |message: String| -> ApiError {
+        match suggestions::note_refusal(host, info.id) {
+            Ok(Some(held)) => {
+                let _ = host
+                    .log
+                    .info(&suggestions::refusal_line(info.id, &message, held));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = host.log.info(&format!(
+                    "Could not count a refused suggestions post: {error}"
+                ));
+            }
+        }
+        PluginHttpResponse::refuse(400, Refusal::InvalidSuggestions, message).into()
+    };
+    let value = req
+        .body
+        .clone()
+        .ok_or_else(|| invalid("Missing request body".into()))?;
+    let post: Post = serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
+    let roster = suggestions::contest_roster(host, info.id)?;
+    suggestions::check(&post, &roster).map_err(invalid)?;
+    #[derive(Deserialize)]
+    struct Now {
+        now_ms: i64,
+    }
+    let now: Option<Now> = host.db.query_one_with_args(
+        "SELECT (extract(epoch FROM now()) * 1000)::bigint AS now_ms",
+        &[] as &[serde_json::Value],
+    )?;
+    let now_ms = now.map_or(0, |now| now.now_ms);
+    suggestions::check_verdicts(&post, now_ms).map_err(invalid)?;
+    // A post after Auto went a minute unheard finds it off, and leaves it
+    // off: the off is settled before this post counts as heard.
+    if store::settle_now(host, info.id)? {
+        announce(host, info.id, ON_AIR_TOPIC);
+    }
+    let Taken { version, changed } = suggestions::store(host, info.id, &post)?;
+    let results_open = info.results_held.is_some_and(|held| held.is_open());
+    if !results_open {
+        suggestions::note_held(host, info.id)?;
+    }
+    if changed
+        && let Err(error) = host
+            .live
+            .publish(info.id, SUGGESTIONS_TOPIC, LiveAudience::Staff)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the suggestions: {error}"));
+    }
+    let auto = run_auto(host, req, info.id, roster.teams.len(), post.screens)?;
+    ok(serde_json::json!({ "version": version, "changed": changed, "auto": auto }))
+}
+
+/// Runs Auto on contest `contest_id`'s show, of `teams` teams, with
+/// `screens` the engine's word on whether screens may go on air, as the
+/// director's list now stands: reads the show and the served list, decides
+/// one move by Auto's rules (`auto::step`) and makes it only if the show is
+/// still at the version it read. Answers the move's log name, if it made
+/// one. The list is served to Auto as to every reader: what has expired,
+/// what studio's own reading says cannot go on air and what was told are
+/// gone before Auto sees it.
+fn run_auto(
+    host: &Host,
+    req: &PluginHttpRequest,
+    contest_id: i32,
+    teams: usize,
+    screens: bool,
+) -> Result<Option<&'static str>, ApiError> {
+    let (stored, _) = store::read(host, contest_id)?;
+    let Some(driver) = stored.show.auto.driver.clone() else {
+        return Ok(None);
+    };
+    let showable = showable_now(host, req, contest_id)?;
+    let served = suggestions::read(host, contest_id, showable)?;
+    if served.stale {
+        return Ok(None);
+    }
+    let now_ms = stored.now_ms;
+    let Some(mut mv) = auto::step(&stored.show, &served.list, auto::pages(teams), now_ms) else {
+        return Ok(None);
+    };
+    if let Move::AutoCut {
+        screens: screens_on,
+        ..
+    } = &mut mv
+    {
+        *screens_on = screens_on_air(host, req, contest_id)?(screens);
+    }
+    let action = mv.action();
+    let decided = stored.show.version;
+    let by = Mover {
+        user_id: None,
+        name: &driver.by,
+    };
+    let made = store::make_move(host, contest_id, &mv.clone(), by, |current, now_ms| {
+        auto::made(current, decided, mv, now_ms, &driver.by).ok_or(())
+    })?;
+    if made.is_err() {
+        return Ok(None);
+    }
+    announce(host, contest_id, ON_AIR_TOPIC);
+    Ok(Some(action))
+}
+
+/// The director's suggestions, for the contest's staff: none once stale,
+/// and only those whose team may go on air now.
+pub fn handle_suggestions(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    let reader = match info.broadcast {
+        Some(BroadcastScope::Desk) => true,
+        Some(_) => false,
+        None => req.is_staff(),
+    };
+    if !reader {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::SuggestionsHidden,
+            "Suggestions are read by the contest's staff and the desk",
+        )
+        .into());
+    }
+    // Staff and the desk get one list, served by one function.
+    let showable = showable_now(host, req, info.id)?;
+    let served = suggestions::read(host, info.id, showable)?;
+    ok(serde_json::to_value(&served).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use broccoli_server_sdk::types::ResultsHold;
+
+    use super::{hold_while_running, screens_allowed, show_body};
+    use crate::show::{Recent, Show};
+    use crate::store::Stored;
+
+    /// Staff read Auto's state but not the teams it showed; a key reads
+    /// neither.
+    #[test]
+    fn the_show_body_carries_no_list_of_teams_shown() {
+        let mut show = Show::default();
+        show.auto.shown = vec![Recent { team: 7, at_ms: 1 }];
+        let stored = Stored {
+            show,
+            changed_at_ms: None,
+            changed_by: Some("dana".into()),
+            heard_at_ms: None,
+            now_ms: 0,
+        };
+        let staff = show_body(stored.clone(), true).unwrap();
+        assert!(staff["auto"].get("shown").is_none(), "{staff}");
+        assert!(staff["auto"].get("paused").is_some(), "{staff}");
+        let key = show_body(stored, false).unwrap();
+        assert!(key.get("auto").is_none(), "{key}");
+        assert!(key.get("changed_by").is_none(), "{key}");
+    }
+
+    /// Each rule names how it holds results while the contest runs; a
+    /// window opened at the start holds the whole contest.
+    #[test]
+    fn a_rule_names_how_it_holds_results_while_the_contest_runs() {
+        let last = |minutes, opened_ms| ResultsHold::LastMinutes {
+            minutes,
+            revealed: false,
+            opened_ms,
+        };
+        for (rule, named) in [
+            (None, "unknown"),
+            (Some(ResultsHold::Never), "never"),
+            (Some(ResultsHold::Always), "always"),
+            (Some(ResultsHold::UntilEnd), "until_end"),
+            (Some(last(60, None)), "late"),
+            (Some(last(60, Some(240 * 60_000))), "late"),
+            (Some(last(60, Some(0))), "until_reveal"),
+            (Some(last(0, Some(0))), "never"),
+        ] {
+            assert_eq!(hold_while_running(rule), named, "{rule:?}");
+        }
+    }
+
+    /// A screen goes on air only while results are public and the caller
+    /// asks for it, or while staff let screens on air though results are
+    /// held; held or unknown results (not open) never let one on.
+    #[test]
+    fn a_screen_goes_on_air_only_while_results_are_public_or_staff_let_it() {
+        for (asked, open, while_held, on_air) in [
+            (true, true, false, true),
+            (false, true, false, false),
+            (true, false, false, false),
+            (false, false, false, false),
+            (true, false, true, true),
+            (false, false, true, true),
+            (false, true, true, true),
+        ] {
+            assert_eq!(
+                screens_allowed(asked, open, while_held),
+                on_air,
+                "asked {asked}, open {open}, while held {while_held}"
+            );
+        }
     }
 }

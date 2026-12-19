@@ -1,15 +1,23 @@
 import type { ReactNode } from 'react';
 
-import { contestClock, contestLength } from './clock.ts';
+import { contestClock, contestLength, elapsedAtMs } from './clock.ts';
 import type {
+  Aired,
   BoardFeed,
   CeremonyFeed,
   FeedSettings,
   RunFeed,
   ScreenContest,
 } from './feed/types.ts';
-import type { FeedToken, Pictures, TeamRuns } from './feed/use-screen-feed.ts';
+import type {
+  FeedToken,
+  Pictures,
+  StudioCall,
+  TeamRuns,
+} from './feed/use-screen-feed.ts';
 import { feedUrl } from './feed/whep.ts';
+import { ReplayClip } from './replay/ReplayClip.tsx';
+import { ReplayStory } from './replay/ReplayStory.tsx';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
 import {
@@ -19,6 +27,7 @@ import {
   HoldFrame,
   LowerThird,
   PausedCard,
+  ReplayMark,
 } from './scenes/Cards.tsx';
 import { Ceremony } from './scenes/Ceremony.tsx';
 import {
@@ -29,7 +38,7 @@ import {
   Split,
 } from './scenes/Feeds.tsx';
 import { Stats } from './scenes/Stats.tsx';
-import { TeamCard, teamOf } from './scenes/TeamCard.tsx';
+import { TeamCard, teamOf, WorkingMark } from './scenes/TeamCard.tsx';
 import { Ticker } from './scenes/Ticker.tsx';
 import type { SceneShot } from './shot.ts';
 import { SlateScene, type SlateSource } from './slate/SlateScene.tsx';
@@ -69,6 +78,15 @@ interface Props {
   /** This frame plays sound: the program overlay's alone, so a slate's
       test tone is heard on air and stops when the slate leaves it. */
   audible?: boolean;
+  /** Plays the replay on air: the program overlay's alone. Elsewhere a
+      replay draws the team's photo in the clip's place. */
+  replay?: { atMs: number; call: StudioCall } | null;
+  /** The last high story on air: what a replay of it says it shows. */
+  aired?: Aired | null;
+  /** The teams to mark as at work on their screens (`useWorkingMarks`):
+      marked over the top corner of a team focus's feed and of each split
+      panel, only while screens may go on air. */
+  working?: ReadonlySet<number>;
 }
 
 /** How long a danmaku stays on air once taken. Pinned to the server's
@@ -101,7 +119,12 @@ export function ShotFrame({
   slates,
   chatSince,
   audible = false,
+  replay = null,
+  aired = null,
+  working,
 }: Props) {
+  // Held screens hold the mark too: it says what a screen shows.
+  const marked = screens ? working : undefined;
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
     relay ? feedUrl(relay, contest.id, row.user_id, kind) : null;
@@ -162,6 +185,14 @@ export function ShotFrame({
                 slot={FOCUS}
                 fallback={fallback}
               />
+              {marked?.has(row.user_id) ? (
+                <div
+                  className="working-corner"
+                  style={{ left: FOCUS.x + 8, top: FOCUS.y + 8 }}
+                >
+                  <WorkingMark />
+                </div>
+              ) : null}
               <div className="focusbar">
                 <NameBar row={row} held={board.held_back} />
               </div>
@@ -207,6 +238,7 @@ export function ShotFrame({
               address={address}
               token={feedToken}
               pictures={pictures}
+              working={marked}
             />
           ) : null}
           {bar}
@@ -287,6 +319,76 @@ export function ShotFrame({
         desk()
       );
       break;
+    case 'replay': {
+      // The team's webcam around the verdict in the big slot, named, with
+      // the team card beside it; a team the public board does not list
+      // keeps the desk up.
+      const row =
+        board && shot.team !== undefined ? teamOf(board, shot.team) : null;
+      if (!board || !row) {
+        scene = desk();
+        break;
+      }
+      const fallback = <FeedFallback row={row} pictures={pictures} />;
+      scene = (
+        <>
+          {replay && shot.verdictAt !== undefined ? (
+            <ReplayClip
+              key={replay.atMs}
+              atMs={replay.atMs}
+              verdictAtMs={shot.verdictAt}
+              now={now}
+              call={replay.call}
+              slot={FOCUS}
+              fallback={fallback}
+            />
+          ) : (
+            <div
+              className="feed"
+              data-state="none"
+              style={{
+                left: FOCUS.x,
+                top: FOCUS.y,
+                width: FOCUS.w,
+                height: FOCUS.h,
+              }}
+            >
+              <div className="fallback">{fallback}</div>
+            </div>
+          )}
+          <div className="focusbar">
+            <NameBar row={row} held={board.held_back} />
+          </div>
+          <ReplayStory
+            why={
+              aired &&
+              aired.team === shot.team &&
+              aired.verdict_at_ms === shot.verdictAt
+                ? aired.why
+                : null
+            }
+            elapsedMs={
+              shot.verdictAt === undefined
+                ? null
+                : elapsedAtMs(contest, now, shot.verdictAt)
+            }
+          />
+          <ReplayMark />
+          <TeamCard
+            board={board}
+            row={row}
+            runs={runs}
+            pictures={pictures}
+            teamRuns={teamRuns}
+            lengthSeconds={contestLength(contest)}
+            held={held}
+            bare
+          />
+          {bar}
+        </>
+      );
+      break;
+    }
     case 'blank':
       scene = null;
       break;
@@ -302,12 +404,21 @@ export function ShotFrame({
   return (
     <div className="bc-screen" data-scene={shot.scene}>
       {/* A new shot enters; the same shot with new data does not. */}
-      <div className="scene" key={shotName(shot)}>
+      <div className="scene" key={sceneKey(shot)}>
         {scene}
       </div>
       {chat ? <ChatLine name={chat.name} text={chat.text} /> : null}
     </div>
   );
+}
+
+/**
+ * Which shots are one scene on screen: the board is one, whatever its page
+ * or the team it centres on, so a page turn scrolls the board rather than
+ * cutting to a new one.
+ */
+function sceneKey(shot: SceneShot): string {
+  return shot.scene === 'board' ? 'board' : shotName(shot);
 }
 
 /** A shot as the studio's list of sources shows it: `first-solve:C`. */

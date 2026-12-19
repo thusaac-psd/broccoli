@@ -1,9 +1,17 @@
 import {
+  expect,
+  mockApi,
   type MockRoute,
+  NOW,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { liveViewChecks } from '../../../../packages/web/e2e/live';
+import {
+  countReads,
+  liveViewChecks,
+  serveLiveStream,
+  settleLive,
+} from '../../../../packages/web/e2e/live';
 
 // The studio's views that hear the show read again when the stream says it
 // changed, and poll while it is down. What moves with heartbeats (sources,
@@ -59,6 +67,38 @@ test.describe('the director console', () => {
       pollsWithinMs: 10_000,
     },
   ]);
+
+  // The director's heartbeats change nothing and are announced to no one,
+  // yet how long ago one came is what says Auto is live: the console keeps
+  // reading the suggestions every 2 s while the stream is live.
+  test('reads the suggestions at a steady pace while the stream is live', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: NOW });
+    await serveLiveStream(page);
+    await mockApi(page, 'admin', {
+      ...consolePage,
+      pluginRoutes: [
+        ...consolePage.pluginRoutes,
+        [
+          'GET',
+          /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
+          () => ({ version: 1, stale: false, heard_ms_ago: 0, list: [] }),
+        ],
+      ],
+    });
+    const reads = countReads(
+      page,
+      /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
+    );
+    await page.goto('/contests/1/studio');
+    await settleLive(page);
+    const before = reads();
+    for (let second = 0; second < 10; second++) {
+      await page.clock.runFor(1_000);
+    }
+    await expect.poll(() => reads() - before).toBeGreaterThanOrEqual(4);
+  });
 });
 
 liveViewChecks([
@@ -75,3 +115,34 @@ liveViewChecks([
     pollsWithinMs: 15_000,
   },
 ]);
+
+// The MC's tablet reads the director's suggestions with its desk key, which
+// hears no change of them (the topic goes to staff alone): it keeps reading
+// them every 2 s while the stream is live.
+test('the MC tablet reads the suggestions at a steady pace while the stream is live', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await serveLiveStream(page);
+  await mockApi(page, 'guest', {
+    plugins: ['studio'],
+    pluginRoutes: [
+      [
+        'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
+        () => ({ version: 1, stale: false, heard_ms_ago: 0, list: [] }),
+      ],
+    ],
+  });
+  const reads = countReads(
+    page,
+    /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
+  );
+  await page.goto('/screen/contests/1/mc#key=bk_mc_live');
+  await settleLive(page);
+  const before = reads();
+  for (let second = 0; second < 10; second++) {
+    await page.clock.runFor(1_000);
+  }
+  await expect.poll(() => reads() - before).toBeGreaterThanOrEqual(4);
+});

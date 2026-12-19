@@ -64,6 +64,12 @@ pub struct LivePublishInput {
     pub audience: LiveAudience,
 }
 
+/// `live_hold_changed` input: the contest whose results hold rule changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldChangedInput {
+    pub contest_id: i32,
+}
+
 /// `store_get` input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreGetInput {

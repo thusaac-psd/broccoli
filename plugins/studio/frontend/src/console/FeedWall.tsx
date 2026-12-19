@@ -130,13 +130,12 @@ export const FeedWall = memo(function FeedWall({
   const setQuery = onQuery;
 
   const relayState = useQueryState(useRelayStatus(contestId));
+  const relay = relayState.status === 'data' ? relayState.data : null;
   const relayTeams = useMemo(() => {
     const teams = new Map<number, RelayTeam>();
-    if (relayState.status === 'data') {
-      for (const team of relayState.data.teams) teams.set(team.user_id, team);
-    }
+    for (const team of relay?.teams ?? []) teams.set(team.user_id, team);
     return teams;
-  }, [relayState]);
+  }, [relay]);
   const captureState = useQueryState(
     useLiveQuery<Capture>({
       queryKey: ['studio', String(contestId), 'capture'],
@@ -165,6 +164,9 @@ export const FeedWall = memo(function FeedWall({
       }),
     [filter, inPreview, onAir, query, relayTeams, rows, school, suggested],
   );
+  // The tiles on the wall, which the effects below follow: a poll that
+  // leaves them as they were changes none of them.
+  const tileKey = shown.map((row) => row.user_id).join(',');
   const schoolNames = useMemo(() => schools(rows), [rows]);
 
   // Which tiles are on screen, by team.
@@ -202,7 +204,7 @@ export const FeedWall = memo(function FeedWall({
       clearTimeout(settle);
       observer.disconnect();
     };
-  }, [shown]);
+  }, [tileKey]);
 
   // Beside the standings, the team picked there comes into view here.
   useEffect(() => {
@@ -210,7 +212,7 @@ export const FeedWall = memo(function FeedWall({
     const list = listRef.current;
     const tile = list?.querySelector<HTMLElement>(`[data-team="${inPreview}"]`);
     if (list && tile) scrollWithin(list, tile);
-  }, [beside, inPreview, shown]);
+  }, [beside, inPreview, tileKey]);
 
   // Fewer tiles play while the console's own frames run long. The first
   // window after the wall opens lays out every tile, and a hidden tab draws

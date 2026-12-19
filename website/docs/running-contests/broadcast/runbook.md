@@ -45,15 +45,43 @@ not use, such as team feeds or danmaku.
 4. Once every machine shows up in the list, choose **Revoke** on the code. A
    code left working during the contest lets anyone holding it enrol a machine.
 
+### Screen activity
+
+**Screen activity**, under **Team machines**, is off by default. Turned on,
+each machine counts how much its screen changes, as one number every few
+seconds, read off the small copy it already sends for the feed wall. The
+program overlay then marks a team **Working** over the corner of its feed once
+it has been at work for 20 seconds, and keeps the mark for 20 seconds after it
+stops. The mark shows only while screens may go on air, so it is gone while
+the freeze holds screens back. Nothing else uses the number, and nothing of
+the screen is kept: no picture, no keystroke, no history.
+
+- It needs **Small copies for the feed wall** on.
+- Switching it restarts every machine's capture, as the small copies' switch
+  does. Set it before the contest.
+- Contestants are told: the notice atop the contest's pages and the desktop
+  notice on each machine both say the screen's amount of change is counted.
+- It adds well under 1% of one core to capture. Check it on one lab machine
+  before turning it on for a contest (see the tech check).
+- Machines measure under Xorg on Linux, and on Windows. Windows is checked
+  in CI on Windows; not yet on a lab machine, so check one in the tech check
+  before turning it on for a contest whose team machines run Windows. A Mac
+  sends no number, and a team with no number is never marked.
+
 ### Media relay
 
 1. Under **Broadcast keys**, choose **New relay key**, then run the install
-   command it shows on the relay machine. The relay starts at boot and restarts
-   by itself.
+   command it shows on the relay machine and paste the two keys it asks for.
+   The relay starts at boot, restarts by itself and runs the suggestions.
+   Install it from the same release as the server, and update the two
+   together: a server older than its relay refuses the relay's suggestions.
 2. Under **Team feeds**, set the **Media relay address**, or choose the address
    the relay reports.
-3. Under **Recording**, turn recording on if you want it. The relay records from
-   half an hour before the start to half an hour after the end.
+3. Under **Recording**, choose what the relay keeps, from half an hour before
+   the start to half an hour after the end. **Replays only**, the default once
+   a relay is set, keeps the last 10 minutes of webcams for replays on air.
+   **Full** keeps webcams, screens or both for the days you choose. **Off**
+   keeps nothing.
 
 ### Broadcast machine
 
@@ -74,6 +102,11 @@ Open the screen address from **Venue screens** on each projector or TV, full
 screen. Each screen shows a code. Enter it under **Pair a screen**, give the
 screen a name and a group, and check that the name appears on that screen.
 
+A floor map on a venue screen shows the seats but no balloons. Balloons serves
+its deliveries only to overlay, desk and director keys and to the contest's
+staff, since everyone in the hall can see a venue screen. The map draws no
+marks there and shows no error.
+
 ## The tech check
 
 Run it with the teams at their machines, before the contest starts.
@@ -84,8 +117,18 @@ Run it with the teams at their machines, before the contest starts.
 - [ ] **Team feeds** shows no warning that the relay checks no feed tokens. That
       warning means the relay has not connected with its key yet.
 - [ ] **Preflight** in Broadcast setup shows no red checks.
+- [ ] With **Screen activity** on, on one lab machine: capture uses under 1%
+      of a core more than with it off (`top`, the agent's `ffmpeg`); an idle
+      desktop with a blinking cursor and a clock gets no **Working** mark; a
+      minute of typing gets one.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
+- [ ] On the broadcast machine, with OBS streaming or recording, put the
+      **Ceremony** scene on air for a rehearsal contest and reveal a team that
+      climbs from near the foot of the board to the top. The climb runs
+      smoothly, and in OBS's **Stats** dock (**Docks → Stats**), **Frames missed
+      due to rendering lag** does not rise. If the board stutters, report it
+      before the contest: a slower climb fixes it.
 - [ ] On each slate, a line that belongs before the start (such as "Starting
       soon") has **Shown: Until the contest starts** in the slate editor, so it
       leaves at the start.
@@ -122,8 +165,10 @@ Run it with the teams at their machines, before the contest starts.
 | A team's machine is **Silent** or **Not capturing** | Open its details under **Team machines** for the reason. A Wayland desktop needs an Xorg sign-in; a machine without a webcam shows **Screen only** and **No webcam found**. The feed shows the team photo until it is back. |
 | Every feed shows team photos                        | Check the relay machine is up and that **Team feeds** has its address. The relay restarts by itself.                                                                                                                        |
 | **Recording stopped: disk full**                    | Free space on the relay or delete recordings. Live feeds keep running.                                                                                                                                                      |
+| Operations shows **Too many suggestions**           | The relay is newer than the server. Update the server to the relay's version.                                                                                                                                               |
 | The console header says "No live connection"        | The live stream failed, so the console reads the show every second instead. The overlays keep what they last read. Check the director machine's network.                                                                    |
 | The console header says "Live updates off"          | The server has live updates turned off, and the console reads the show every second. Nothing is wrong.                                                                                                                      |
+| The console header says **This console** in red     | The console has had no answer from the server for a few seconds, so what it shows may be old. Check the director machine's network.                                                                                         |
 | An overlay in OBS is silent                         | See [Overlay health](./director-console.md#overlay-health). Refresh its browser source.                                                                                                                                     |
 | A venue screen shows **Server unreachable**         | It holds its last frame and reconnects by itself. Check that screen's network.                                                                                                                                              |
 | A venue screen shows **Lost its key**               | Forget it under **Venue screens** and pair it again.                                                                                                                                                                        |
@@ -135,4 +180,5 @@ Run it with the teams at their machines, before the contest starts.
 
 - Revoke the broadcast keys you no longer need.
 - Turn danmaku off, which deletes the danmaku kept.
-- Recordings are deleted on the date shown under **Recording**.
+- Full recordings are deleted on the date shown under **Recording**. Replays
+  keep only their last 10 minutes.

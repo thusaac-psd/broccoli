@@ -23,10 +23,23 @@ mode = "notify"
 # instead of declaring `contest`, since a runner is not contest staff and the
 # contest may be private. Runners find a contest in the host's contest list,
 # which shows `contest:assist` every open contest.
+# The board names no runner, so every runner of one room shares one answer,
+# computed at most once a second: at a freeze release, when every runner's
+# page reads it at once, that is one computation instead of one a page. A
+# runner's own move forgets it on the server that took the move.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/balloons/contests/{contest_id}/board"
 handler = "api_board"
+permission = "contest:assist"
+shared = { max_age_ms = 1000, query = ["room"] }
+
+# What the caller carries: the board's only part that is theirs, never shared,
+# so their own claim shows at once.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/balloons/contests/{contest_id}/mine"
+handler = "api_mine"
 permission = "contest:assist"
 
 [[server.routes]]
@@ -82,6 +95,23 @@ method = "POST"
 path = "/api/plugins/balloons/contests/{contest_id}/colors"
 handler = "api_set_colors"
 permission = "contest:manage"
+
+# What runners carry and just handed over, for a broadcast's floor map: an
+# overlay, desk or director key, or the contest's staff (the handler checks).
+# Declared `spectator` so a broadcast key reaches it, and `results_held` so
+# it leaves out the solves the board still holds back.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/balloons/contests/{contest_id}/deliveries"
+handler = "api_deliveries"
+access = "spectator"
+contest = "{contest_id}"
+results_held = true
+
+[[server.feeds]]
+kind = "deliveries"
+route = "/api/plugins/balloons/contests/{contest_id}/deliveries"
+label = "balloons.feed.deliveries"
 
 # -- Configuration --
 [config.balloons]

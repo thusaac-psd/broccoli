@@ -25,6 +25,7 @@ OUTPUT_DIRS=(plugins packages/server/tests)
 INPUTS=(
   plugins
   packages/server/tests/fixtures
+  packages/server/tests/fixtures_results_hold
   packages/server/tests/fixtures_timer_negative
   packages/server-sdk
   packages/broccoli-types

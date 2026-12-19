@@ -21,8 +21,9 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::devices::{Desktop, Devices, Input};
-use crate::notice::{self, Told};
+use crate::activity::{self, Blame, Meter};
+use crate::devices::{Devices, Input};
+use crate::notice::{self, Telling, Told};
 use crate::relay::{Refusal, Refused};
 
 /// The file in the state directory that holds the enrolment.
@@ -137,11 +138,15 @@ pub struct Orders {
     /// team is off air, since the feed blips.
     #[serde(default)]
     pub respawn: Vec<String>,
+    /// Whether the contest measures screen activity: the screen's small
+    /// copy also goes through the meter, and the beat carries its value.
+    #[serde(default)]
+    pub activity: bool,
     pub beat_secs: u32,
 }
 
 /// What the agent reports with each beat.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Report {
     pub cameras: Vec<String>,
     pub screen: bool,
@@ -158,6 +163,15 @@ pub struct Report {
     /// The feeds, `cam` or `screen`, whose lost small copy it gave up
     /// bringing back.
     pub copy_lost: Vec<String>,
+    /// It cannot measure screen activity: its ffmpeg lacks the meter's
+    /// filters, or the screen's ffmpeg kept stopping at once with the meter
+    /// and now runs without it.
+    pub no_meter: bool,
+    /// How much the screen changes against its own last 10 minutes, from 0
+    /// to [`activity::CLAMP`]: none while the contest does not measure it,
+    /// the screen or its small copy is not sent, the first minute fills
+    /// the baseline, or steady motion such as a video is held.
+    pub activity: Option<f64>,
 }
 
 /// The two feeds a machine sends.
@@ -192,6 +206,14 @@ pub struct CaptureOptions {
     /// Whether `ffmpeg` has the tee muxer the small copies need; without
     /// it the feeds go alone.
     pub tee: bool,
+    /// Whether `ffmpeg` has the filters the activity meter runs; without
+    /// them the screen goes without the meter.
+    pub meter: bool,
+    /// Whether ffmpeg runs at the lowest CPU and I/O priority, so the
+    /// contestant's work comes first. The agent always does; a test on a
+    /// machine its other tests keep busy does not, so the feeds it checks
+    /// are not starved.
+    pub lowest_priority: bool,
     pub devices: Box<dyn Devices>,
 }
 
@@ -308,6 +330,30 @@ pub fn has_tee(muxers: &str) -> bool {
     listed(muxers, "tee")
 }
 
+/// The filters the activity meter runs ([`activity::METER_FILTER`]).
+const METER_FILTERS: [&str; 5] = [
+    "extractplanes",
+    "tblend",
+    "signalstats",
+    "metadata",
+    "nullsink",
+];
+
+/// Whether a `-filters` listing has every filter the activity meter runs.
+pub fn has_meter(filters: &str) -> bool {
+    METER_FILTERS.iter().all(|name| listed(filters, name))
+}
+
+/// Whether the ffmpeg at `path` can run the activity meter. One that cannot
+/// be asked counts as without it.
+pub fn ffmpeg_meter(path: &Path) -> bool {
+    std::process::Command::new(path)
+        .args(["-hide_banner", "-filters"])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|out| has_meter(&String::from_utf8_lossy(&out.stdout)))
+}
+
 /// Whether the ffmpeg at `path` has the tee muxer. One that cannot be asked
 /// counts as without it; [`ffmpeg_problem`] says why it cannot run.
 pub fn ffmpeg_tee(path: &Path) -> bool {
@@ -356,7 +402,17 @@ pub fn ffmpeg_problem(path: &Path) -> Option<String> {
 /// little delay, on one thread. With a `thumb`, the same capture is also
 /// encoded small and sent to its own address; that copy failing never stops
 /// the feed itself.
-pub fn output_args(encode: &Encode, url: &str, thumb: Option<(&Encode, &str)>) -> Vec<String> {
+/// The arguments that encode and publish a capture to `url`, with its small
+/// copy to `thumb`'s path if any. With `meter`, the small copy also goes
+/// through the activity meter ([`activity::METER_FILTER`]), which prints one
+/// line a frame on standard output; without it the graph has no meter at
+/// all. The meter needs the small copy, so with no `thumb` it is not run.
+pub fn output_args(
+    encode: &Encode,
+    url: &str,
+    thumb: Option<(&Encode, &str)>,
+    meter: bool,
+) -> Vec<String> {
     let common = [
         "-an",
         "-c:v",
@@ -384,11 +440,20 @@ pub fn output_args(encode: &Encode, url: &str, thumb: Option<(&Encode, &str)>) -
     };
     let mut args = vec![
         "-filter_complex".to_string(),
-        format!(
-            "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{}[small]",
-            filter(encode),
-            filter(small)
-        ),
+        if meter {
+            format!(
+                "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{},split=2[small][m];[m]{}",
+                filter(encode),
+                filter(small),
+                activity::METER_FILTER
+            )
+        } else {
+            format!(
+                "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{}[small]",
+                filter(encode),
+                filter(small)
+            )
+        },
         "-map".to_string(),
         "[main]".to_string(),
         "-map".to_string(),
@@ -485,6 +550,9 @@ struct Want {
     path: String,
     /// The small copy for the feed wall: how it is encoded and its path.
     thumb: Option<(Encode, String)>,
+    /// The orders ask for the activity meter; the feed runs it unless it
+    /// is blamed for the feed stopping at once ([`Blame`]).
+    meter: bool,
 }
 
 /// One feed and the ffmpeg that sends it.
@@ -502,6 +570,11 @@ struct Feed {
     retry_at: Instant,
     error: Arc<Mutex<Option<String>>>,
     copy: CopyRetry,
+    /// The screen's activity meter while the feed measures it.
+    meter: Arc<Mutex<Meter>>,
+    /// Whether the meter is to blame for the screen stopping at once, and
+    /// so whether it runs: the feed still goes when it is.
+    blame: Blame,
 }
 
 impl Feed {
@@ -519,11 +592,27 @@ impl Feed {
             retry_at: now,
             error: Arc::new(Mutex::new(None)),
             copy: CopyRetry::default(),
+            meter: Arc::new(Mutex::new(Meter::default())),
+            blame: Blame::default(),
         }
     }
 
     fn running(&self) -> bool {
         self.child.is_some()
+    }
+
+    /// The activity value to report: only while the feed runs and measures.
+    fn activity(&self) -> Option<f64> {
+        if !self.running() || !self.metering() {
+            return None;
+        }
+        let value = self.meter.lock().ok()?.value()?;
+        Some((value * 100.0).round() / 100.0)
+    }
+
+    /// Whether the feed's ffmpeg runs the meter: wanted, and not blamed.
+    fn metering(&self) -> bool {
+        self.want.as_ref().is_some_and(|want| want.meter) && self.blame.runs_meter()
     }
 
     fn last_error(&self) -> Option<String> {
@@ -543,12 +632,15 @@ impl Feed {
     }
 }
 
-/// Starts ffmpeg for `want`, publishing with `token`, at low priority.
+/// Starts ffmpeg for `want`, publishing with `token`, at the lowest
+/// priority with `lowest_priority`.
 fn spawn(
     ffmpeg: &Path,
     want: &Want,
     token: &str,
     error: Arc<Mutex<Option<String>>>,
+    meter: Option<Arc<Mutex<Meter>>>,
+    lowest_priority: bool,
 ) -> anyhow::Result<Child> {
     let url = publish_url(&want.base, &want.path, token);
     let thumb = want
@@ -563,16 +655,34 @@ fn spawn(
             &want.encode,
             &url,
             thumb.as_ref().map(|(encode, url)| (*encode, url.as_str())),
+            meter.is_some(),
         ))
         .envs(want.input.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(if meter.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    low_priority(&mut command);
+    priority(&mut command, lowest_priority);
     let mut child = command
         .spawn()
         .with_context(|| format!("starting {}", ffmpeg.display()))?;
+    if let Some((stdout, meter)) = child.stdout.take().zip(meter) {
+        if let Ok(mut meter) = meter.lock() {
+            meter.restarted();
+        }
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Ok(mut meter) = meter.lock() {
+                    meter.line(&line);
+                }
+            }
+        });
+    }
     if let Some(stderr) = child.stderr.take() {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
@@ -591,10 +701,13 @@ fn spawn(
     Ok(child)
 }
 
-/// The contestant's work comes first: ffmpeg runs at the lowest CPU
-/// priority and, on Linux, the idle I/O class.
+/// With `lowest`, the contestant's work comes first: ffmpeg runs at the
+/// lowest CPU priority and, on Linux, the idle I/O class.
 #[cfg(unix)]
-fn low_priority(command: &mut Command) {
+fn priority(command: &mut Command, lowest: bool) {
+    if !lowest {
+        return;
+    }
     // SAFETY: between fork and exec only async-signal-safe calls run, and
     // these two system calls are.
     unsafe {
@@ -617,14 +730,19 @@ fn low_priority(command: &mut Command) {
 }
 
 #[cfg(windows)]
-fn low_priority(command: &mut Command) {
+fn priority(command: &mut Command, lowest: bool) {
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW);
+    let class = if lowest {
+        BELOW_NORMAL_PRIORITY_CLASS
+    } else {
+        0
+    };
+    command.creation_flags(class | CREATE_NO_WINDOW);
 }
 
 #[cfg(not(any(unix, windows)))]
-fn low_priority(_command: &mut Command) {}
+fn priority(_command: &mut Command, _lowest: bool) {}
 
 /// The wait before restarting a feed that has stopped `stops` times in a row.
 fn restart_wait(stops: usize) -> Duration {
@@ -660,7 +778,7 @@ pub async fn run(
     let mut next_beat = Instant::now();
     let mut supervise = tokio::time::interval(SUPERVISE_EVERY);
     // The desktop last told that capture is on.
-    let mut told: Option<Desktop> = None;
+    let mut told: Option<Telling> = None;
     info!(
         contest = enrolment.contest_id,
         "the capture agent is running"
@@ -685,6 +803,18 @@ pub async fn run(
                 feed.stops = 0;
                 feed.set_error(None);
             }
+            // A screen that runs healthy without the meter it was suspected
+            // of stopping tries it once more; one that runs healthy with it
+            // clears it.
+            if feed.running()
+                && feed.want.as_ref().is_some_and(|want| want.meter)
+                && now.duration_since(feed.started) >= HEALTHY_AFTER
+                && feed.blame.healthy()
+            {
+                info!("the screen runs without the activity meter; trying it again");
+                feed.stop().await;
+                feed.retry_at = now;
+            }
             let exited = match feed.child.as_mut().map(Child::try_wait) {
                 Some(Ok(Some(status))) => Some(status.to_string()),
                 Some(Err(e)) => Some(e.to_string()),
@@ -706,6 +836,20 @@ pub async fn run(
                 if feed.kind == Kind::Cam && feed.quick_stops >= 2 && !feed.plain {
                     info!("the webcam refused the size asked for; taking it as it comes");
                     feed.plain = true;
+                }
+                if feed.want.as_ref().is_some_and(|want| want.meter)
+                    && feed.blame.stopped(ran < REFUSED_WITHIN)
+                {
+                    if feed.blame.runs_meter() {
+                        info!(
+                            "the screen stops at once without the activity meter too; it goes back on"
+                        );
+                    } else {
+                        warn!(
+                            "the screen's ffmpeg stops at once with the activity meter; sending it without"
+                        );
+                        feed.meter = Arc::new(Mutex::new(Meter::default()));
+                    }
                 }
                 restarts += 1;
                 let wait = restart_wait(feed.stops);
@@ -744,6 +888,8 @@ pub async fn run(
                     .filter(|feed| feed.copy.gave_up)
                     .map(|feed| feed.kind.key().to_owned())
                     .collect(),
+                activity: feeds[1].activity(),
+                no_meter: !options.meter || feeds[1].blame.proven(),
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -782,24 +928,37 @@ pub async fn run(
                                 .thumb
                                 .zip(orders.cam_thumb_path.clone())
                                 .filter(|_| options.tee),
+                            meter: false,
                         });
                     let screen_want = publish
                         .as_ref()
                         .zip(orders.screen_path.clone())
                         .zip(screen.ok())
-                        .map(|(((base, _), path), input)| Want {
-                            input,
-                            encode: orders.screen,
-                            base: base.clone(),
-                            path,
-                            thumb: orders
+                        .map(|(((base, _), path), input)| {
+                            let thumb = orders
                                 .thumb
                                 .zip(orders.screen_thumb_path.clone())
-                                .filter(|_| options.tee),
+                                .filter(|_| options.tee);
+                            Want {
+                                input,
+                                encode: orders.screen,
+                                base: base.clone(),
+                                path,
+                                meter: orders.activity && thumb.is_some() && options.meter,
+                                thumb,
+                            }
                         });
                     for (feed, want) in feeds.iter_mut().zip([cam_want, screen_want]) {
                         if feed.want != want {
                             feed.stop().await;
+                            // A meter turned off keeps nothing of what it
+                            // measured.
+                            if !want.as_ref().is_some_and(|want| want.meter) {
+                                feed.meter = Arc::new(Mutex::new(Meter::default()));
+                            }
+                            // New orders: what the meter was blamed for
+                            // under the old ones counts no longer.
+                            feed.blame = Blame::default();
                             feed.want = want;
                             feed.stops = 0;
                             feed.set_error(None);
@@ -837,12 +996,21 @@ pub async fn run(
                         info!(idle, "capturing nothing now");
                     }
                     let sending = feeds.iter().any(|feed| feed.want.is_some());
+                    // What the orders ask for, not whether the meter runs
+                    // this moment, so a meter dropped and retried tells
+                    // nothing new.
+                    let measuring = feeds
+                        .iter()
+                        .any(|feed| feed.want.as_ref().is_some_and(|want| want.meter));
                     let desktop = sending.then(|| options.devices.desktop()).flatten();
                     if let Some((desktop, what)) =
-                        notice::next(told.as_ref(), sending, desktop.as_ref())
+                        notice::next(told.as_ref(), sending, measuring, desktop.as_ref())
                     {
                         options.devices.tell(&desktop, what);
-                        told = (what == Told::Capturing).then_some(desktop);
+                        told = (what != Told::Stopped).then(|| Telling {
+                            desktop,
+                            measuring: what == Told::Measuring,
+                        });
                     }
                 }
                 Beat::Unknown(why) => {
@@ -865,7 +1033,15 @@ pub async fn run(
             let (Some(want), Some(token)) = (&feed.want, &token) else {
                 continue;
             };
-            match spawn(&options.ffmpeg, want, token, feed.error.clone()) {
+            let meter = feed.metering().then(|| feed.meter.clone());
+            match spawn(
+                &options.ffmpeg,
+                want,
+                token,
+                feed.error.clone(),
+                meter,
+                options.lowest_priority,
+            ) {
                 Ok(child) => {
                     info!(
                         feed = feed.kind.name(),
@@ -886,9 +1062,9 @@ pub async fn run(
 }
 
 /// Tells the desktop told that capture is on, if any, that it ended.
-fn tell_stopped(devices: &dyn Devices, told: Option<Desktop>) {
-    if let Some(desktop) = told {
-        devices.tell(&desktop, Told::Stopped);
+fn tell_stopped(devices: &dyn Devices, told: Option<Telling>) {
+    if let Some(told) = told {
+        devices.tell(&told.desktop, Told::Stopped);
     }
 }
 
@@ -963,7 +1139,13 @@ mod tests {
 
     #[test]
     fn a_feed_is_low_delay_h264_on_one_thread_over_rtsp() {
-        let args = output_args(&WEBCAM, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam", None).join(" ");
+        let args = output_args(
+            &WEBCAM,
+            "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam",
+            None,
+            false,
+        )
+        .join(" ");
         for part in [
             "scale=1280:720:force_original_aspect_ratio=decrease",
             "fps=30",
@@ -993,6 +1175,7 @@ mod tests {
             &WEBCAM,
             "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam",
             Some((&small, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam-thumb")),
+            false,
         );
         let joined = args.join(" ");
         for part in [
@@ -1017,6 +1200,56 @@ mod tests {
                     .to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn the_meter_rides_on_the_small_copy_and_is_absent_when_off() {
+        let small = Encode {
+            width: 320,
+            height: 180,
+            fps: 2,
+            kbps: 60,
+            keyframe_secs: 1,
+        };
+        let thumb = Some((&small, "rtsp://agent:t@10.0.0.5:8554/c1/u2/screen-thumb"));
+        let url = "rtsp://agent:t@10.0.0.5:8554/c1/u2/screen";
+        let off = output_args(&WEBCAM, url, thumb, false);
+        let on = output_args(&WEBCAM, url, thumb, true);
+        assert_eq!(
+            off[1],
+            "[0:v]split=2[feed][thumb];\
+             [feed]fps=30,scale=1280:720:force_original_aspect_ratio=decrease,\
+             pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p[main];\
+             [thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,\
+             pad=320:180:(ow-iw)/2:(oh-ih)/2,format=yuv420p[small]",
+            "off, the graph is the one shipped without a meter"
+        );
+        assert!(!off.join(" ").contains("signalstats"));
+        assert_eq!(
+            on[1],
+            "[0:v]split=2[feed][thumb];\
+             [feed]fps=30,scale=1280:720:force_original_aspect_ratio=decrease,\
+             pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p[main];\
+             [thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,\
+             pad=320:180:(ow-iw)/2:(oh-ih)/2,format=yuv420p,split=2[small][m];\
+             [m]extractplanes=y,tblend=all_mode=difference,signalstats,\
+             metadata=print:key=lavfi.signalstats.YAVG:file=pipe\\\\:1:direct=1,nullsink"
+        );
+        assert_eq!(off[2..], on[2..], "the rest is the same");
+        assert_eq!(
+            output_args(&WEBCAM, url, None, true),
+            output_args(&WEBCAM, url, None, false),
+            "no small copy, no meter"
+        );
+    }
+
+    #[test]
+    fn the_meter_needs_each_of_its_filters() {
+        let all = " ... extractplanes     V->N       Extract planes\n T.. metadata          V->V       Manipulate\n .S. signalstats       V->V       Generate\n TSC tblend            V->V       Blend\n ... nullsink          V->|       Nothing\n";
+        assert!(has_meter(all));
+        let without = all.replace("signalstats", "showinfo");
+        assert!(!has_meter(&without));
+        assert!(!has_meter(""));
     }
 
     #[test]
@@ -1096,5 +1329,157 @@ mod tests {
         // A studio that asks for no small copies sends none.
         assert_eq!(orders.thumb, None);
         assert_eq!(orders.cam_thumb_path, None);
+    }
+
+    /// The meter's lines reach the agent through its own spawn path while
+    /// ffmpeg runs, not when it exits: a pipe that buffers would hold them
+    /// until its buffer fills. On Windows the screen is the agent's own
+    /// `gdigrab` input; elsewhere a generated picture stands in. The
+    /// desktop it reads may be still, so only the form of each value is
+    /// checked, never its level. Needs `FFMPEG` and `MEDIAMTX`.
+    #[tokio::test]
+    #[ignore = "needs ffmpeg and MediaMTX: FFMPEG=... MEDIAMTX=... cargo test -- --ignored"]
+    async fn the_meter_reads_ffmpegs_lines_through_the_agents_pipe_as_they_come() {
+        let ffmpeg = PathBuf::from(std::env::var_os("FFMPEG").expect("FFMPEG names ffmpeg"));
+        let mediamtx =
+            PathBuf::from(std::env::var_os("MEDIAMTX").expect("MEDIAMTX names MediaMTX"));
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free port")
+            .port();
+        let dir = std::env::temp_dir().join(format!("broccoli-meter-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("mediamtx.yml");
+        std::fs::write(
+            &config,
+            format!(
+                "logLevel: error\nrtspAddress: 127.0.0.1:{port}\nrtspTransports: [tcp]\n\
+                 rtmp: no\nhls: no\nwebrtc: no\nsrt: no\napi: no\n\
+                 authInternalUsers:\n- user: any\n  permissions:\n  - action: publish\n\
+                 paths:\n  all_others:\n"
+            ),
+        )
+        .unwrap();
+        let mut relay = Command::new(&mediamtx)
+            .arg(&config)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("MediaMTX starts");
+        let started = Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "MediaMTX listens"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        let encode = Encode {
+            width: 1280,
+            height: 720,
+            fps: 15,
+            kbps: 1500,
+            keyframe_secs: 2,
+        };
+        let small = Encode {
+            width: 320,
+            height: 180,
+            fps: 2,
+            kbps: 150,
+            keyframe_secs: 2,
+        };
+        #[cfg(windows)]
+        let input = {
+            let devices = crate::devices::MachineDevices {
+                ffmpeg: ffmpeg.clone(),
+            };
+            devices.screen(&encode).expect("the screen input")
+        };
+        #[cfg(not(windows))]
+        let input = Input {
+            args: ["-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=15"]
+                .map(String::from)
+                .to_vec(),
+            env: Vec::new(),
+        };
+        let want = Want {
+            input,
+            encode,
+            base: format!("rtsp://127.0.0.1:{port}"),
+            path: "screen".into(),
+            thumb: Some((small, "screen-small".into())),
+            meter: true,
+        };
+        let error = Arc::new(Mutex::new(None));
+        let meter = Arc::new(Mutex::new(Meter::default()));
+        let mut child = spawn(
+            &ffmpeg,
+            &want,
+            "token",
+            error.clone(),
+            Some(meter.clone()),
+            false,
+        )
+        .expect("ffmpeg starts");
+
+        // Two frames a second: six lines in well under the time a buffered
+        // pipe would hold them, and ffmpeg still running when they arrive.
+        let started = Instant::now();
+        let read = loop {
+            let read = meter.lock().unwrap().read.clone();
+            if read.len() >= 6 {
+                break read;
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!(
+                    "ffmpeg exited ({status}) after {} meter lines: {:?}",
+                    read.len(),
+                    error.lock().unwrap()
+                );
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "six meter lines within 10 s while ffmpeg runs, got {}: {:?}",
+                read.len(),
+                error.lock().unwrap()
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(child.try_wait().unwrap().is_none(), "ffmpeg still runs");
+        let waited = started.elapsed();
+        child.kill().await.unwrap();
+        relay.kill().await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        for (t, difference) in &read {
+            assert!(t.is_finite() && *t >= 0.0, "a frame time {t} in {read:?}");
+            assert!(
+                difference.is_finite() && *difference >= 0.0,
+                "a mean difference {difference} in {read:?}"
+            );
+        }
+        assert!(
+            read.windows(2).all(|pair| pair[1].0 > pair[0].0),
+            "frame times go forward: {read:?}"
+        );
+        eprintln!("six meter lines after {waited:?}: {read:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ffmpeg_runs_at_the_lowest_priority_only_when_asked() {
+        // SAFETY: getpriority only reads this process's niceness.
+        let ours = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        for (lowest, niceness) in [(true, 19), (false, ours)] {
+            let mut command = Command::new("nice");
+            command.stdout(Stdio::piped());
+            priority(&mut command, lowest);
+            let out = command.output().await.expect("nice runs");
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                niceness.to_string(),
+                "lowest: {lowest}"
+            );
+        }
     }
 }

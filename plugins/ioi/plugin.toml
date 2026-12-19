@@ -128,6 +128,10 @@ function = "decide_visibility"
 # rules, so the host never asks it about one.
 decides = ["submission"]
 
+[[server.queries]]
+topic = "results_hold"
+function = "results_hold"
+
 [translations]
 en = "i18n/en.toml"
 zh-CN = "i18n/zh-CN.toml"

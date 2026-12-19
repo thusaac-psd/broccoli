@@ -33,6 +33,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "broccoli-studio-engine"
+version = "0.1.0"
+dependencies = [
+ "broccoli-server-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "broccoli-types"
 version = "0.1.1"
 dependencies = [
@@ -343,6 +352,7 @@ name = "studio-plugin"
 version = "0.1.0"
 dependencies = [
  "broccoli-server-sdk",
+ "broccoli-studio-engine",
  "extism-pdk",
  "serde",
  "serde_json",

@@ -15,6 +15,7 @@ extern "ExtismHost" {
     pub fn store_delete(input: String);
     pub fn config_set(input: String);
     pub fn live_publish(input: String);
+    pub fn live_hold_changed(input: String);
 }
 
 // ---------------------------------------------------------------------------

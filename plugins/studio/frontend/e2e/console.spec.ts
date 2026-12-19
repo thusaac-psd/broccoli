@@ -31,7 +31,7 @@ import { serveRelay } from './relay';
 // health.
 
 const KEY = 'bk_console_e2e';
-/** The runs feed with 今天也要AC's first solve of C, a top moment. */
+/** The runs feed with 今天也要AC's first solve of C. */
 function firstSolveOfC() {
   const feed = runs(false);
   feed.runs[1] = {
@@ -46,6 +46,24 @@ function firstSolveOfC() {
   };
   return feed;
 }
+
+/** The engine's suggestion of 今天也要AC's first solve of C. */
+const FIRST_SOLVE_OF_C = {
+  id: 'first-solve:C',
+  shot: { scene: 'first-solve', params: { problem: 'C' } },
+  reason: { key: 'first-solve', team: 1003, problem: 'C' },
+  stakes: 'high',
+  expires_at_seconds: 99_999,
+};
+
+/** The engine's suggestion of a team card, at normal stakes. */
+const NEW_LEADER = {
+  id: 'new-leader:1001',
+  shot: { scene: 'team', params: { team: 1001 } },
+  reason: { key: 'new-leader', team: 1001 },
+  stakes: 'normal',
+  expires_at_seconds: 99_999,
+};
 
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
@@ -69,23 +87,32 @@ class FakeShow {
     notices: string[];
   } = { lower_thirds: [], notices: [] };
   auto: {
-    driver: { console: string; by: string; beat_at_ms: number } | null;
+    driver: { by: string; on_at_ms: number } | null;
     paused: boolean;
-    returns_to: Shot | null;
     own: Shot | null;
-    recent: { team: number; at_ms: number }[];
     last: Record<string, unknown> | null;
-  } = {
-    driver: null,
-    paused: false,
-    returns_to: null,
-    own: null,
-    recent: [],
-    last: null,
-  };
-  /** Epoch milliseconds program last changed by auto-cut. */
+  } = { driver: null, paused: false, own: null, last: null };
+  /**
+   * The engine's list as studio serves it: posted half a second ago and
+   * empty unless a check fills it; `heard_ms_ago` null before any post.
+   */
+  suggestions: {
+    heard_ms_ago: number | null;
+    stale: boolean;
+    list: unknown[];
+  } = { heard_ms_ago: 500, stale: false, list: [] };
+  /** Epoch milliseconds program last changed by Auto. */
   onAirAt: number | null = null;
-  /** The auto-cut moves the console sent, with their bodies. */
+  /** The replay the server offers, if any, or why none. */
+  replayOffer: {
+    team: number;
+    verdict_at_ms: number;
+    why: Record<string, unknown>;
+    ready_in_ms: number;
+    until_ms: number;
+  } | null = null;
+  replayUnoffered: string | null = null;
+  /** The Auto switches the console sent, with their bodies. */
   autoMoves: { action: string; body: Record<string, unknown> }[] = [];
 
   body() {
@@ -99,6 +126,17 @@ class FakeShow {
       auto: this.auto,
       on_air_at_ms: this.onAirAt,
       manual_at_ms: null,
+      replay_offer: this.replayOffer,
+      replay_unoffered: this.replayOffer ? null : this.replayUnoffered,
+      // The story offered is the last one on air.
+      aired: this.replayOffer
+        ? {
+            team: this.replayOffer.team,
+            verdict_at_ms: this.replayOffer.verdict_at_ms,
+            why: this.replayOffer.why,
+            at_ms: NOW - 1_000,
+          }
+        : null,
     };
   }
 }
@@ -197,9 +235,18 @@ async function open(
         /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log$/,
         () => ({ entries: [] }),
       ],
+      [
+        'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
+        () => ({
+          version: 1,
+          engine: 'director@0.1.0',
+          ...state.suggestions,
+        }),
+      ],
     ],
   });
-  // The server serves who drives auto-cut and who moved last to staff
+  // The server serves who drives Auto and who moved last to staff
   // alone: a read of the show with a broadcast key gets neither.
   await page.route(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/show$/,
@@ -274,20 +321,16 @@ async function open(
       return route.fulfill({ json: state.body() });
     },
   );
-  // Auto-cut's moves: the fake takes every one on the current show, so the
-  // check sees what the console asks; the server's rules are the server's
-  // own tests. A move on an older show is refused, as the server does.
+  // Auto's switches: the fake takes every one on the current show. Auto's
+  // cuts are the server's, made as suggestions are posted; a check makes
+  // one by changing the fake's show. A move on an older show is refused,
+  // as the server does.
   await page.route(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/auto\/(on|off|pause|cut|return|beat)$/,
     (route, request) => {
       const action = new URL(request.url()).pathname.split('/').pop()!;
       const body = request.postDataJSON() as Record<string, unknown>;
       state.autoMoves.push({ action, body });
-      if (action === 'beat') {
-        return route.fulfill({
-          json: { driving: state.auto.driver?.console === body.console },
-        });
-      }
       if (body.version !== state.version) {
         return route.fulfill({
           status: 409,
@@ -298,11 +341,7 @@ async function open(
       if (action === 'on') {
         state.auto = {
           ...state.auto,
-          driver: {
-            console: body.console as string,
-            by: 'admin',
-            beat_at_ms: 0,
-          },
+          driver: { by: 'admin', on_at_ms: Date.now() },
           paused: false,
         };
       }
@@ -321,17 +360,6 @@ async function open(
       }
       if (action === 'pause') {
         state.auto = { ...state.auto, paused: body.paused as boolean };
-      }
-      if (action === 'cut') {
-        state.previous = state.program;
-        state.program = body.shot as Shot;
-        state.onAirAt = Date.now();
-        state.auto = {
-          ...state.auto,
-          own: state.program,
-          returns_to: state.previous,
-          last: { kind: 'cut', why: body.why, at_ms: Date.now() },
-        };
       }
       return route.fulfill({ json: state.body() });
     },
@@ -377,11 +405,15 @@ test.describe('director console', () => {
     page,
   }) => {
     const { unanswered, keyed } = await open(page);
-    await expect(pane(page, 'program').locator('.board .row')).toHaveCount(13);
-    await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(13);
+    await expect(
+      pane(page, 'program').locator('.board .row:not([aria-hidden])'),
+    ).toHaveCount(13);
+    await expect(
+      pane(page, 'preview').locator('.board .row:not([aria-hidden])'),
+    ).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
     // The show is the desk's own, read as staff: a keyed read would leave
-    // out who drives auto-cut.
+    // out who drives Auto.
     expect(keyed.some((url) => url.endsWith('/show'))).toBe(false);
     expect(
       await page.evaluate(() => localStorage.getItem('studio.console.key.1')),
@@ -586,7 +618,7 @@ test.describe('director console', () => {
     // that is not heard, so press until it is (picking a scene twice is
     // picking it once).
     await expect(async () => {
-      await page.keyboard.press('8');
+      await page.keyboard.press('Shift+8');
       await expect(
         page.locator('[role="radio"][data-scene="hold"]'),
       ).toHaveAttribute('aria-checked', 'true', { timeout: 1_000 });
@@ -603,6 +635,159 @@ test.describe('director console', () => {
     await page.keyboard.press('h');
     await expect(pane(page, 'program')).toContainText('Frame held');
     expect(state.held).toBe(true);
+  });
+
+  const RELAY_ROUTE: MockRoute = [
+    'GET',
+    at(FEEDS),
+    () => ({ relay_url: 'http://relay.test:8889', tokens_enforced: true }),
+  ];
+  /** Waits for the frames' way in to finish, so a screenshot shows them
+      whole. */
+  const settled = (page: Page) =>
+    page.evaluate(() =>
+      Promise.all(
+        Array.from(document.querySelectorAll('.bc-screen .scene')).flatMap(
+          (el) => el.getAnimations().map((a) => a.finished),
+        ),
+      ).then(() => document.fonts.ready),
+    );
+
+  for (const [locale, words] of [
+    [
+      'en',
+      {
+        label: 'Replay',
+        wait: 'Ready in 5 s',
+        ready: 'Ready to play',
+        onAir: 'On air',
+        monitor: 'Replay ready in 5 s',
+      },
+    ],
+    [
+      'zh-CN',
+      {
+        label: '回放',
+        wait: '5 秒后可播',
+        ready: '可以播放',
+        onAir: '播出中',
+        monitor: '回放 5 秒后开始',
+      },
+    ],
+  ] as const) {
+    test(`offers the replay of the last story on air, counts down to it, and R readies it (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const state = new FakeShow();
+      const team = board(false).rows[2]!;
+      // The verdict was 3 s ago: the clip's end is recorded in 5 s.
+      state.replayOffer = {
+        team: team.user_id,
+        verdict_at_ms: NOW - 3_000,
+        why: { key: 'first-solve', team: team.user_id, problem: 'C' },
+        ready_in_ms: 5_000,
+        until_ms: NOW + 117_000,
+      };
+      await open(page, { state, routes: [RELAY_ROUTE] });
+      const offer = page.getByTestId('replay-offer');
+      await expect(offer).toContainText(words.label);
+      await expect(offer).toContainText(team.display_name);
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.wait,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`replay-wait-${locale}.png`),
+      });
+      await expect(async () => {
+        await page.keyboard.press('r');
+        await expect(
+          pane(page, 'preview').locator('.bc-screen'),
+        ).toHaveAttribute('data-scene', 'replay', { timeout: 1_000 });
+      }).toPass();
+      // Preview draws the team photo where the clip plays, under the mark.
+      await expect(
+        pane(page, 'preview').getByTestId('replay-mark'),
+      ).toBeVisible();
+      await page.keyboard.press('Space');
+      await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
+        'data-scene',
+        'replay',
+      );
+      expect(state.program).toEqual({
+        scene: 'replay',
+        params: { team: team.user_id, verdict_at_ms: NOW - 3_000 },
+      });
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.onAir,
+      );
+      // Program says the overlay waits for the clip, until it plays.
+      await expect(page.getByTestId('replay-waiting')).toHaveText(
+        words.monitor,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`replay-on-air-${locale}.png`),
+      });
+    });
+
+    test(`a replay whose clip is recorded says it is ready (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const state = new FakeShow();
+      const team = board(false).rows[2]!;
+      state.replayOffer = {
+        team: team.user_id,
+        verdict_at_ms: NOW - 20_000,
+        why: { key: 'new-leader', team: team.user_id },
+        ready_in_ms: 0,
+        until_ms: NOW + 100_000,
+      };
+      await open(page, { state, routes: [RELAY_ROUTE] });
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.ready,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`replay-ready-${locale}.png`),
+      });
+    });
+  }
+
+  test('says why no replay is offered, and R readies nothing', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.replayUnoffered = 'feed-dropped';
+    await open(page, { state, routes: [RELAY_ROUTE] });
+    const none = page.getByTestId('replay-unoffered');
+    await expect(none).toContainText('Team webcam dropped around the verdict');
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('replay-offer')).toHaveCount(0);
+    await expect(pane(page, 'preview').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'board',
+    );
+    state.replayUnoffered = 'no-story';
+    state.version += 1;
+    await expect(none).toContainText('No big story on air yet');
+  });
+
+  test('says nothing of replays without a relay', async ({ page }) => {
+    const state = new FakeShow();
+    state.replayUnoffered = 'not-recorded';
+    await open(page, { state });
+    await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'board',
+    );
+    await expect(page.getByTestId('replay-unoffered')).toHaveCount(0);
   });
 
   test('a first solve the public board does not show yet is flagged', async ({
@@ -633,17 +818,19 @@ test.describe('director console', () => {
     await expect(pane(page, 'preview').locator('.board')).toBeVisible();
   });
 
-  test('suggests the moments worth a cut, and one click readies it in preview', async ({
+  test('lists the engine’s suggestions with why in a sentence, and one click readies it in preview', async ({
     page,
   }) => {
-    const { state } = await open(page, {
-      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
-    });
-    const list = page.getByRole('list', { name: 'Moments' });
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C, NEW_LEADER];
+    await open(page, { state });
+    const list = page.getByRole('list', { name: 'Suggestions' });
     const first = list.getByRole('button').first();
     await expect(first).toContainText('今天也要AC solves C first');
-    // Each suggestion names the shot it readies.
+    // Each suggestion names the shot it readies and its number key.
     await expect(first).toContainText('First solve');
+    await expect(first.locator('kbd')).toHaveText('1');
+    await expect(list.locator('li[data-stakes="high"]')).toHaveCount(1);
     await first.click();
     await expect
       .poll(() => state.preview)
@@ -652,66 +839,155 @@ test.describe('director console', () => {
     expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
-  test('M readies the top moment in preview, but never while typing', async ({
+  test('a solve names its misses only from the fourth on, and a team at work names no result', async ({
     page,
   }) => {
-    const { state } = await open(page, {
-      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    const solve = (team: number, misses: number) => ({
+      id: `solve:${team}:B`,
+      shot: { scene: 'team', params: { team } },
+      reason: { key: 'solve', team, problem: 'B', misses },
+      stakes: 'high',
+      expires_at_seconds: 99_999,
     });
-    const list = page.getByRole('list', { name: 'Moments' });
-    await expect(list.getByRole('button').first()).toContainText(
-      '今天也要AC solves C first',
+    const state = new FakeShow();
+    state.suggestions.list = [
+      solve(1003, 4),
+      solve(1001, 3),
+      {
+        id: 'working:1002:A:600',
+        shot: { scene: 'team', params: { team: 1002 } },
+        reason: { key: 'working', team: 1002, problem: 'A' },
+        stakes: 'filler',
+        expires_at_seconds: 99_999,
+      },
+    ];
+    await open(page, { state });
+    const rows = page
+      .getByRole('list', { name: 'Suggestions' })
+      .getByRole('button');
+    await expect(rows.nth(0)).toContainText(
+      '今天也要AC solves B after 4 misses',
     );
-    // The team search takes the focus: an M typed there stays in it.
+    await expect(rows.nth(1)).toContainText('solves B');
+    await expect(rows.nth(1)).not.toContainText('misses');
+    await expect(rows.nth(2)).toContainText(/ is working on A/);
+  });
+
+  test('a team suggestion says its feed plays the webcam alone while screens may not go on air', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [NEW_LEADER];
+    await open(page, {
+      state,
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true)],
+        [
+          'GET',
+          at(FEEDS),
+          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
+        ],
+      ],
+    });
+    const row = page
+      .getByRole('list', { name: 'Suggestions' })
+      .getByRole('button')
+      .first();
+    await expect(row).toContainText('Team card, webcam only');
+  });
+
+  test('1 to 5 ready that suggestion in preview, Space takes it, and never while typing', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C, NEW_LEADER];
+    await open(page, { state });
+    const list = page.getByRole('list', { name: 'Suggestions' });
+    await expect(list.getByRole('button')).toHaveCount(2);
+    // The team search takes the focus: a 2 typed there stays in it.
     await page.keyboard.press('/');
     await page.clock.runFor(10);
-    await page.keyboard.type('m');
-    await expect(page.locator('input:focus')).toHaveValue('m');
+    await page.keyboard.type('2');
+    await expect(page.locator('input:focus')).toHaveValue('2');
     expect(state.preview).toEqual({ scene: 'board', params: {} });
     await page.locator('body').click({ position: { x: 5, y: 5 } });
 
-    await page.keyboard.press('m');
+    await page.keyboard.press('2');
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'team', params: { team: 1001 } });
+    // No third suggestion: 3 does nothing.
+    await page.keyboard.press('3');
+    await page.keyboard.press('1');
     await expect
       .poll(() => state.preview)
       .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
     expect(state.moves.map((move) => move.action)).not.toContain('take');
+    await page.keyboard.press('Space');
+    await expect.poll(() => state.program.scene).toBe('first-solve');
   });
 
-  test('the moments dim while the board is not updating, until it is', async ({
+  test('without the engine it says suggestions are not running and links to setup', async ({
     page,
   }) => {
+    const state = new FakeShow();
+    state.suggestions.heard_ms_ago = null;
+    await open(page, { state });
+    const off = page.getByTestId('suggestions-off');
+    await expect(off).toContainText('Suggestions are not running');
+    await expect(off.getByRole('link')).toHaveAttribute(
+      'href',
+      /\/contests\/1\/studio\/setup/,
+    );
+    await expect(page.getByTestId('suggestions')).toHaveCount(0);
+  });
+
+  test('a list that stops arriving says so on its own timer, and comes back with the next post', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
     let down = false;
     await open(page, {
-      routes: [
-        ['GET', at(`${FEED}/runs`), firstSolveOfC],
-        [
-          'GET',
-          at(`${FEED}/board`),
-          () =>
-            down
-              ? new ErrorReply(503, {
-                  code: 'DATABASE_UNAVAILABLE',
-                  message: 'down',
-                })
-              : board(false),
-        ],
-      ],
+      state,
+      before: (p) =>
+        p.route(/\/contests\/1\/suggestions$/, (route) =>
+          down
+            ? route.fulfill({
+                status: 503,
+                json: { code: 'DATABASE_UNAVAILABLE', message: 'down' },
+              })
+            : route.fallback(),
+        ),
     });
-    const list = page.getByRole('list', { name: 'Moments' });
-    await expect(list.getByRole('button').first()).toContainText(
-      '今天也要AC solves C first',
-    );
-    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+    const list = page.getByRole('list', { name: 'Suggestions' });
+    await expect(list.getByRole('button')).toHaveCount(1);
+    await expect(page.getByTestId('suggestions-stopped')).toHaveCount(0);
 
+    // Reads fail: the page counts on from the last answer it read.
     down = true;
-    await page.clock.runFor(20_000);
-    await expect(page.getByTestId('moments-stale')).toBeVisible();
-    await expect(list).toHaveAttribute('data-stale', 'true');
+    await page.clock.runFor(10_000);
+    await expect(page.getByTestId('suggestions-stopped')).toBeVisible();
+    await expect(page.getByTestId('suggestions')).toHaveCount(0);
 
+    // Failed reads back off, so the next one may be a while.
     down = false;
-    await page.clock.runFor(20_000);
-    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
-    await expect(list).not.toHaveAttribute('data-stale');
+    await page.clock.runFor(30_000);
+    await expect(list.getByRole('button')).toHaveCount(1);
+    await expect(page.getByTestId('suggestions-stopped')).toHaveCount(0);
+
+    // The server says the engine went quiet: stopped at once.
+    state.suggestions = { heard_ms_ago: 9_000, stale: true, list: [] };
+    await page.clock.runFor(5_000);
+    await expect(page.getByTestId('suggestions-stopped')).toContainText(
+      'Suggestions stopped updating',
+    );
+    // Past a minute it says about how many minutes, not a count of seconds.
+    state.suggestions = { heard_ms_ago: 125_000, stale: true, list: [] };
+    await page.clock.runFor(5_000);
+    await expect(page.getByTestId('suggestions-stopped')).toContainText(
+      'Suggestions stopped updating about 2 min ago.',
+    );
   });
 
   test('each slate is a card that draws it, one press readies it, and one on air with a later save offers to update it', async ({
@@ -817,9 +1093,10 @@ test.describe('director console', () => {
     const table = page.getByTestId('standings');
     const visibleRows = () =>
       table.locator('tbody tr').evaluateAll((rows) => {
-        const list = rows[0]!
-          .closest('.overflow-auto')!
-          .getBoundingClientRect();
+        // Before the board's first answer there are no rows to count.
+        const scroller = rows[0]?.closest('.overflow-auto');
+        if (!scroller) return 0;
+        const list = scroller.getBoundingClientRect();
         return rows.filter((row) => {
           const box = row.getBoundingClientRect();
           return box.top >= list.top && box.bottom <= list.bottom;
@@ -883,7 +1160,9 @@ test.describe('director console', () => {
     await pager.getByRole('button', { name: 'Next page' }).click();
     await expect(pager).toContainText('On the board: 14–26 of');
     await expect(
-      pane(page, 'preview').locator('.board .row .rank').first(),
+      pane(page, 'preview')
+        .locator('.board .row:not([aria-hidden]) .rank')
+        .first(),
     ).toHaveText('14');
     // The rows on the board are the ones marked in the standings.
     await expect(standings.locator('tbody tr.bg-emerald-500\\/10')).toHaveCount(
@@ -1350,103 +1629,103 @@ test('the log downloads as one CSV of moves and openings of recordings, oldest f
   await expect(page.getByTestId('log-export-said')).toHaveCount(0);
 });
 
-test.describe('auto-cut', () => {
+test.describe('Auto', () => {
   test.skip(
     ({ viewport }) => (viewport?.width ?? 0) < 1000,
     'a desk at laptop width',
   );
 
-  test('once on, it cuts straight to program, leaves preview alone, and says why', async ({
+  test('the server cuts once it is on; the console says why, and Pin and Undo are at hand', async ({
     page,
   }) => {
-    const { state } = await open(page, {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
+    await open(page, {
+      state,
       routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
     await page.getByTestId('auto-cut').click();
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'On, driven here',
+      'On, turned on by admin',
     );
-    const console = state.autoMoves.find((m) => m.action === 'on')!.body
-      .console;
-    expect(console).toMatch(/^[0-9a-f]{24}$/);
-    await expect
-      .poll(() => state.autoMoves.find((m) => m.action === 'cut')?.body)
-      .toMatchObject({
-        console,
-        shot: { scene: 'first-solve', params: { problem: 'C' } },
-        why: { kind: 'first-solve', name: '今天也要AC', problem: 'C' },
-        screens: true,
-      });
-    expect(state.preview).toEqual({ scene: 'board', params: {} });
+    expect(state.autoMoves.find((m) => m.action === 'on')!.body).toEqual({
+      version: 1,
+    });
+    // The next post of the suggestions makes the cut, on the server.
+    state.previous = state.program;
+    state.program = { scene: 'first-solve', params: { problem: 'C' } };
+    state.onAirAt = Date.now();
+    state.version += 1;
+    state.auto = {
+      ...state.auto,
+      own: state.program,
+      last: {
+        kind: 'cut',
+        why: { key: 'first-solve', team: 1003, problem: 'C' },
+        at_ms: Date.now(),
+      },
+    };
     const banner = page.getByTestId('auto-banner');
-    await expect(banner).toContainText('Auto-cut: 今天也要AC solves C first');
+    await expect(banner).toContainText('Auto: 今天也要AC solves C first');
     await expect(pane(page, 'program')).toContainText('今天也要AC');
+    expect(state.preview).toEqual({ scene: 'board', params: {} });
 
-    // Keep this shot holds auto-cut on it; Undo puts back what it replaced.
+    // Pin this shot holds it; Undo puts back what it replaced.
     await banner.getByTestId('auto-keep').click();
     await expect
       .poll(() => state.autoMoves.find((m) => m.action === 'pause')?.body)
       .toMatchObject({ paused: true });
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'Keeping this shot',
+      'Pinned to this shot',
     );
     await banner.getByTestId('auto-undo').click();
     await expect.poll(() => state.program.scene).toBe('board');
-  });
-
-  test('while results are held, its cuts say screens may not go on air', async ({
-    page,
-  }) => {
-    const { state } = await open(page, {
-      routes: [
-        ['GET', at(`${FEED}/board`), () => board(true)],
-        ['GET', at(`${FEED}/runs`), firstSolveOfC],
-      ],
-    });
-    await page.getByTestId('auto-cut').click();
-    await expect
-      .poll(() => state.autoMoves.find((m) => m.action === 'cut')?.body)
-      .toMatchObject({ screens: false });
+    // The console sends switches only: never a cut, a return or a beat.
+    expect(
+      state.autoMoves.filter((m) => !['on', 'pause'].includes(m.action)),
+    ).toEqual([]);
   });
 
   test('Esc turns it off, but never from a text field', async ({ page }) => {
     const { state } = await open(page);
     await page.getByTestId('auto-cut').click();
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'On, driven here',
+      'On, turned on by admin',
     );
     await page.keyboard.press('/');
     await page.keyboard.press('Escape');
     await page.getByTestId('auto-cut-state').click();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('auto-banner')).toContainText(
-      'Auto-cut off: admin turned it off',
+      'Auto off: admin turned it off',
     );
     expect(state.autoMoves.filter((m) => m.action === 'off')).toHaveLength(1);
     await expect(page.getByTestId('auto-cut-state')).toHaveText('Off');
   });
 
-  test('a console that does not drive it never cuts, and every console says when the driver went away', async ({
+  test('every console says when Auto waits for suggestions, and when it went off for want of them', async ({
     page,
   }) => {
     const state = new FakeShow();
-    state.auto.driver = { console: 'other', by: 'lee', beat_at_ms: 0 };
-    await open(page, {
-      state,
-      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
-    });
+    state.auto.driver = { by: 'lee', on_at_ms: Date.now() - 600_000 };
+    await open(page, { state });
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'On, driven by lee on another console',
+      'On, turned on by lee',
     );
-    // The show is read again while auto-cut is on; this console never cuts.
+    state.suggestions = { heard_ms_ago: 10_000, stale: true, list: [] };
+    await expect(page.getByTestId('auto-cut-state')).toHaveText(
+      'Waiting for suggestions',
+    );
+    state.version += 1;
     state.auto = {
       ...state.auto,
       driver: null,
       last: { kind: 'off', reason: 'lapsed', by: 'lee', at_ms: Date.now() },
     };
     await expect(page.getByTestId('auto-banner')).toContainText(
-      'Auto-cut off: the console driving it stopped answering',
+      'Auto off: no suggestions for a minute',
     );
+    await expect(page.getByTestId('auto-cut-state')).toHaveText('Off');
     expect(state.autoMoves).toEqual([]);
   });
 });
@@ -1551,8 +1830,25 @@ test.describe('feed wall', () => {
     const live = await playing.count();
     expect(live).toBeGreaterThan(0);
     expect(live).toBeLessThan(48);
-    // Screen and webcam copies, never a full feed.
-    await expect.poll(() => offers().length).toBeGreaterThanOrEqual(live * 2);
+    // Every tile playing asks for its screen and webcam copies, never a full
+    // feed. Which tiles play is read again each time: on a loaded machine
+    // the console's own stutter guard may lower the cap meanwhile.
+    await expect
+      .poll(async () => {
+        const teams = await playing.evaluateAll((tiles) =>
+          tiles.map((tile) => (tile as HTMLElement).dataset.team),
+        );
+        const asked = new Set(offers().map((offer) => offer.path));
+        return (
+          teams.length > 0 &&
+          teams.every(
+            (team) =>
+              asked.has(`/c1/u${team}/screen-thumb/whep`) &&
+              asked.has(`/c1/u${team}/cam-thumb/whep`),
+          )
+        );
+      })
+      .toBe(true);
     const paths = offers().map((offer) => offer.path);
     expect(
       paths.every((path) => /\/c1\/u\d+\/(screen|cam)-thumb\/whep$/.test(path)),
@@ -1588,28 +1884,80 @@ test.describe('feed wall', () => {
     await expect(
       wall(page).locator('li[data-state="live"]').first(),
     ).toBeVisible();
-    // Down to the middle and on to the end within a few frames.
-    const passed = await wall(page)
-      .locator('ul')
-      .evaluate(async (list) => {
-        const frames = () =>
-          new Promise((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(done)),
-          );
-        list.scrollTop = list.scrollHeight / 2;
-        await frames();
+    // The page's timers hold while the list scrolls, so the wall's settle
+    // wait cannot lapse between the two scrolls however slow the machine.
+    await page.clock.pauseAt(NOW + 1_000);
+    // Each scroll is waited out by the intersection answer the wall reads
+    // too, and every tile that turns live meanwhile is noted.
+    const list = wall(page).locator('ul');
+    const scroll = (to: 'middle' | 'end') =>
+      list.evaluate(async (list, to) => {
+        type Watch = {
+          next: () => Promise<void>;
+          wentLive: Set<string>;
+          stop: () => void;
+        };
+        const host = window as unknown as { wallWatch?: Watch };
+        if (!host.wallWatch) {
+          let answered = () => {};
+          const watcher = new IntersectionObserver(() => answered(), {
+            root: list,
+          });
+          const wentLive = new Set<string>();
+          const states = new MutationObserver((changes) => {
+            for (const change of changes) {
+              const tile = change.target as HTMLElement;
+              if (tile.dataset.state === 'live' && tile.dataset.team)
+                wentLive.add(tile.dataset.team);
+            }
+          });
+          states.observe(list, {
+            subtree: true,
+            attributeFilter: ['data-state'],
+          });
+          const first = new Promise<void>((done) => {
+            answered = done;
+          });
+          for (const tile of Array.from(list.querySelectorAll('[data-team]')))
+            watcher.observe(tile);
+          await first;
+          host.wallWatch = {
+            next: () =>
+              new Promise<void>((done) => {
+                answered = done;
+              }),
+            wentLive,
+            stop: () => {
+              watcher.disconnect();
+              states.disconnect();
+            },
+          };
+        }
+        const watch = host.wallWatch;
+        const answer = watch.next();
+        list.scrollTop =
+          to === 'middle' ? list.scrollHeight / 2 : list.scrollHeight;
+        await answer;
         const box = list.getBoundingClientRect();
-        const teams = Array.from(
+        const onScreen = Array.from(
           list.querySelectorAll<HTMLElement>('[data-team]'),
         )
           .filter((tile) => {
             const at = tile.getBoundingClientRect();
             return at.bottom > box.top && at.top < box.bottom;
           })
-          .map((tile) => tile.dataset.team);
-        list.scrollTop = list.scrollHeight;
-        return teams;
-      });
+          .map((tile) => tile.dataset.team!);
+        if (to === 'end') watch.stop();
+        return { onScreen, wentLive: [...watch.wentLive] };
+      }, to);
+    const { onScreen: passed } = await scroll('middle');
+    // Animation frames run while the timers hold, so the wall renders what
+    // the middle scroll left it.
+    await page.clock.runFor(100);
+    const { wentLive } = await scroll('end');
+    expect(wentLive.filter((team) => passed.includes(team))).toEqual([]);
+    await page.clock.runFor(1_000);
+    await page.clock.resume();
     expect(passed.length).toBeGreaterThan(0);
     await expect(tile(page, 1199)).toHaveAttribute('data-state', 'live');
     await expect
@@ -1729,7 +2077,10 @@ test.describe('feed wall', () => {
   test('a suggested team’s tile says why it is worth a cut', async ({
     page,
   }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
     await openWall(page, {
+      state,
       extra: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
     await expect(tile(page, 1003).getByTestId('wall-reason')).toHaveText(
@@ -1835,6 +2186,40 @@ test.describe('feed wall', () => {
     await expect(line).toHaveAttribute('data-live-reason', 'down');
     await expect(line).toHaveText('No live connection, reading every 1 s');
     await expect(line).toHaveClass(/text-amber-700/);
+  });
+
+  test('reads the server stops answering are told in red, and clear once it answers', async ({
+    page,
+  }) => {
+    await open(page, {
+      before: (p) =>
+        p.route(/\/api\/v1\/contests\/1\/events$/, (route) =>
+          route.fulfill({
+            status: 500,
+            json: { code: 'INTERNAL', message: 'down' },
+          }),
+        ),
+    });
+    await expect(page.getByTestId('console-stale')).toHaveCount(0);
+    let failing = true;
+    await page.route(
+      /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/show$/,
+      (route, request) =>
+        failing && request.method() === 'GET'
+          ? route.fulfill({
+              status: 503,
+              json: { code: 'DATABASE_UNAVAILABLE', message: 'down' },
+            })
+          : route.fallback(),
+    );
+    const stale = page.getByTestId('console-stale');
+    await expect(stale).toContainText('This console', { timeout: 15_000 });
+    await expect(stale).toContainText(
+      /Not updating for \d+ s: check this computer’s network/,
+    );
+    await expect(stale).toHaveAttribute('data-tone', 'alarm');
+    failing = false;
+    await expect(stale).toHaveCount(0);
   });
 
   test('without a relay, the console shows only the standings', async ({

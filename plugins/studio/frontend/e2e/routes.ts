@@ -3,6 +3,7 @@
 // its `pluginRoutes`, which answer first.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
 import {
+  ACTIVITY,
   board,
   CAPTURE,
   ceremony,
@@ -28,7 +29,20 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 export const ROUTES: MockRoute[] = [
   ['GET', at(SHOW), () => show('board')],
-  ['GET', at(FEEDS), () => ({ relay_url: null, tokens_enforced: false })],
+  [
+    'GET',
+    at(FEEDS),
+    () => ({
+      relay_url: null,
+      tokens_enforced: false,
+      screens_while_held: false,
+      results: 'open',
+      hold: 'never',
+      started: true,
+      ended: false,
+    }),
+  ],
+  ['GET', at(ACTIVITY), () => ({ working: [] })],
   ['GET', at(SLATES), () => ({ slates: [], max: 100 })],
   ['GET', at(LOG), () => ({ entries: [] })],
   ['GET', at(KIT), () => ({ version: 0, kit: { sponsors: [], tone: 'dark' } })],
@@ -41,6 +55,7 @@ export const ROUTES: MockRoute[] = [
       code_expires_in_secs: null,
       paused: false,
       thumbs: true,
+      activity: false,
       started: false,
       guessing: false,
       agents: [],
@@ -52,7 +67,12 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     at(NOTICE),
-    () => ({ capture: false, mode: 'off', retention_days: 30 }),
+    () => ({
+      capture: false,
+      mode: 'off',
+      retention_days: 30,
+      activity: false,
+    }),
   ],
   [
     'GET',

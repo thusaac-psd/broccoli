@@ -1107,6 +1107,12 @@ impl E2eTestApp {
             std::time::Duration::from_secs(30),
             &server::database::app_session(&app_config.database),
         );
+        // A plugin's first query on a fresh stack can take longer than a
+        // request waits on a loaded machine; these tests check what a
+        // contest type answers, and the server's own tests the deadline.
+        let hold_rules = server::services::results_hold::HoldRules::answering_within(
+            std::time::Duration::from_secs(10),
+        );
         let live = server::services::live_events::LiveEvents::new(
             Some(redis::Client::open(redis_url.as_str()).expect("redis client")),
             server::services::live_events::stream_key(&operation_queue),
@@ -1138,6 +1144,7 @@ impl E2eTestApp {
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
                 live: live.clone(),
+                hold_rules: hold_rules.clone(),
             },
             None,
         )
@@ -1181,18 +1188,14 @@ impl E2eTestApp {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            hold_rules,
             clarification_reads: Default::default(),
             import_jobs: Default::default(),
             live,
         });
 
         let mut result_consumer_handle_opt = None;
-        {
-            let reads = state.shared_reads.clone();
-            state.live.observe(move |signal| {
-                server::services::shared_reads::forget_on_live_signal(&reads, signal)
-            });
-        }
+        server::services::live_events::retire_on_live_signals(&state);
         let mut claim_cancel_opt = None;
         let mut claim_handle_opt = None;
         let mut worker_handles = Vec::new();

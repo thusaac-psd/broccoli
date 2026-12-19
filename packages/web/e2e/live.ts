@@ -17,7 +17,8 @@ export interface LiveChange {
 
 /**
  * Serves the tab's live stream (`GET /events`) from inside the page, held
- * open for as long as the page wants it, where the API mock can only answer
+ * open for as long as the page wants it (a page's own stream, or a broadcast
+ * key's stream of one contest), where the API mock can only answer
  * once and close. It opens with `ready` for the contests asked, beats every
  * 15 s as the server does, and tells each change `sendLiveChange` names.
  * Without it, or after `takeLiveDown`, the mock answers that live updates
@@ -69,14 +70,18 @@ export async function serveLiveStream(page: Page): Promise<void> {
             : input.url,
         location.href,
       );
-      if (live.down || !/\/api\/v1\/events$/.test(url.pathname)) {
+      // A page's own stream, or a broadcast key's stream of one contest.
+      const keyed = /\/api\/v1\/contests\/(\d+)\/events$/.exec(url.pathname);
+      if (live.down || (!keyed && !/\/api\/v1\/events$/.test(url.pathname))) {
         return send(input, init);
       }
       live.opened += 1;
-      const contests = (url.searchParams.get('contests') ?? '')
-        .split(',')
-        .filter(Boolean)
-        .map(Number);
+      const contests = keyed
+        ? [Number(keyed[1])]
+        : (url.searchParams.get('contests') ?? '')
+            .split(',')
+            .filter(Boolean)
+            .map(Number);
       const body = new ReadableStream<Uint8Array>({
         start(stream) {
           open.add(stream);
@@ -169,22 +174,46 @@ export async function settleLive(page: Page, quietMs = 5_000) {
 }
 
 /**
+ * How far the SDK spreads a live read past its delay (`LIVE_SPREAD_MS`)
+ * unless a view sets its own `spreadMs`.
+ */
+export const LIVE_SPREAD_MS = 2_000;
+
+/**
  * The proof every live view gives: while the stream is live, the view reads
- * nothing in `quietMs`, then reads again within it once `change` is told.
+ * nothing in `quietMs`, then reads again once `change` is told, by
+ * `readWithinMs` of page time. A read the page made in that time is counted
+ * even when its request reaches the test after the clock stopped; a read
+ * the page never makes fails the check.
  */
 export async function expectReadOnChange(
   page: Page,
   reads: () => number,
   change: LiveChange,
   quietMs = 5_000,
+  readWithinMs = quietMs,
 ) {
   await settleLive(page, quietMs);
   const before = reads();
   await runClockSettled(page, quietMs, 1_000);
   expect(reads(), 'a live view reads nothing unasked').toBe(before);
   await sendLiveChange(page, change);
-  await runClockSettled(page, quietMs, 1_000);
-  expect(reads(), 'a change the view hears reads it again').toBe(before + 1);
+  await runClockSettled(page, readWithinMs, 1_000);
+  // The clock stands still here, so nothing new is scheduled while this
+  // waits: only a read already made can arrive.
+  await expect
+    .poll(reads, { message: 'a change the view hears reads it again' })
+    .toBe(before + 1);
+}
+
+/**
+ * The page time within which `view` reads a change: its delay, its spread
+ * as the page's `Math.random` draws it, and one clock step for the read to
+ * start; never less than `quietMs`.
+ */
+export function readWithinMs(view: LiveView): number {
+  const spread = (view.spreadMs ?? LIVE_SPREAD_MS) * (view.random ?? 1);
+  return Math.max(view.quietMs ?? 5_000, (view.delayMs ?? 0) + spread + 1_000);
 }
 
 /**
@@ -219,6 +248,10 @@ export interface LiveView {
   show?: (page: Page) => Promise<void>;
   /** How long it stays quiet, and how soon it reads a change (5 s). */
   quietMs?: number;
+  /** The `minDelayMs` its live read waits before it reads (0). */
+  delayMs?: number;
+  /** The `spreadMs` its live read sets (the SDK's `LIVE_SPREAD_MS`). */
+  spreadMs?: number;
   change: LiveChange;
   /** How long its own poll may take while the stream is down. */
   pollsWithinMs: number;
@@ -264,7 +297,13 @@ export function liveViewChecks(views: readonly LiveView[]) {
       page,
     }) => {
       const reads = await openLiveView(page, view, false);
-      await expectReadOnChange(page, reads, view.change, view.quietMs);
+      await expectReadOnChange(
+        page,
+        reads,
+        view.change,
+        view.quietMs,
+        readWithinMs(view),
+      );
     });
 
     test(`${view.name} still polls once the stream is down`, async ({

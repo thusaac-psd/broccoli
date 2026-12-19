@@ -44,6 +44,8 @@ const VIEWS: LiveView[] = [
     path: '/contests/1/QA',
     reads: /^\/contests\/1\/clarifications$/,
     change: { topic: 'clarifications', contest: 1 },
+    // PUBLIC_THREADS_TURNOVER_MS: it waits out the server's shared copy.
+    delayMs: 2_500,
     pollsWithinMs: 10_000,
   },
   {

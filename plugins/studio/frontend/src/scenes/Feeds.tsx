@@ -7,6 +7,7 @@ import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import { type FeedKind, type FeedState, playWhep } from '../feed/whep.ts';
 import { insetOf, type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
 import { hasResult, placeOf } from '../standing.ts';
+import { WorkingMark } from './TeamCard.tsx';
 
 /** A team feed's address, or null where no relay is set. */
 export type FeedAddress = (row: BoardRow, kind: FeedKind) => string | null;
@@ -126,6 +127,7 @@ export function Split({
   token,
   pictures,
   withCam = false,
+  working,
 }: {
   board: BoardFeed;
   teams: number[];
@@ -137,6 +139,9 @@ export function Split({
   pictures: Pictures;
   /** Each screen carries its team's webcam in its corner. */
   withCam?: boolean;
+  /** The teams at work on their screens, marked in the top corner of
+      their panels, where the plate's names keep their room. */
+  working?: ReadonlySet<number>;
 }) {
   const cells = splitSlots(teams.length);
   const size = cells.length === 4 ? 4 : 8;
@@ -173,6 +178,14 @@ export function Split({
               slot={video}
               fallback={<FeedFallback row={row} pictures={pictures} />}
             />
+            {working?.has(row.user_id) ? (
+              <div
+                className="working-corner"
+                style={{ left: video.x + 8, top: video.y + 8 }}
+              >
+                <WorkingMark />
+              </div>
+            ) : null}
             {withCam && kind === 'screen' ? (
               <Feed
                 key="cam"

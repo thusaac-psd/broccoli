@@ -18,10 +18,14 @@ import {
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
-import { MomentList, useMomentDetail } from '../moments/MomentList.tsx';
-import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import {
+  SuggestionList,
+  useReasonText,
+  useSuggestionDetail,
+} from '../suggestions/SuggestionList.tsx';
+import { suggestionsState } from '../suggestions/suggestions.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
 import {
   type ProblemCrib,
@@ -31,11 +35,11 @@ import {
   sameSubject,
   type Subject,
   subjectOf,
-  subjectOfMoment,
+  subjectOfSuggestion,
   subjectOnAir,
 } from './model.ts';
 
-const TABS = ['teams', 'problems', 'moments'] as const;
+const TABS = ['teams', 'problems', 'suggestions'] as const;
 type Tab = (typeof TABS)[number];
 
 /** Runs of a team the crib lists: the latest, enough to talk about. */
@@ -57,7 +61,10 @@ export function McScreen() {
   const contestId = Number(/\/contests\/(\d+)\//.exec(pathname)?.[1]);
   const params = useMemo(() => screenParams(), []);
   const key = screenKey(params);
-  const feed = useScreenFeed(contestId, key, { withCrib: true });
+  const feed = useScreenFeed(contestId, key, {
+    withCrib: true,
+    withSuggestions: true,
+  });
   const now = useServerNow(1000);
   // When the page opened, for reads never answered: the page renders every
   // second with the clock, so the age below stays current.
@@ -76,6 +83,13 @@ export function McScreen() {
     program?.scene === 'ceremony' && feed.ceremony.data
       ? stageLine(feed.ceremony.data)
       : null;
+  // A replay on air: the MC says what it shows, the story it replays.
+  const aired = feed.show.data?.aired;
+  const replaying =
+    program?.scene === 'replay' && aired && program.params.team === aired.team
+      ? aired
+      : null;
+  const why = useReasonText(feed.board.data);
   const next = subjectOf(preview);
   const [chosen, setChosen] = useState<Subject>(null);
   const [follow, setFollow] = useState(true);
@@ -103,13 +117,15 @@ export function McScreen() {
     ? contestClock(contest, now, board?.holds_from_seconds)
     : null;
 
-  const talkingPoints = useMoments(
-    board,
-    feed.runs.data,
-    clock && clock.state !== 'before' ? clock.elapsedMs / 1000 : null,
+  // Counted on the page's own timer from its last good read: a key hears
+  // no change of the list, so the page reads it at a steady pace, and a
+  // list that stops arriving shows as stopped even while reads fail.
+  const suggestions = suggestionsState(
+    feed.suggestions.data,
+    feed.suggestions.okAt ?? 0,
+    performance.now(),
   );
-
-  const momentDetail = useMomentDetail(board);
+  const suggestionDetail = useSuggestionDetail(board);
 
   const open = (subject: Subject) => {
     setChosen(subject);
@@ -136,6 +152,15 @@ export function McScreen() {
         <OnAirCell label={t('studio.mc.next')} shot={preview} tone="next" />
         <ClockCell clock={clock} heldBack={board?.held_back ?? false} />
       </header>
+      {replaying ? (
+        <p
+          data-testid="mc-replay"
+          className="border-b bg-muted/40 px-4 py-2 text-base"
+        >
+          <span className="text-muted-foreground">{t('studio.mc.replay')}</span>{' '}
+          <span className="font-semibold">{why(replaying.why)}</span>
+        </p>
+      ) : null}
       {onStage ? (
         <p
           data-testid="mc-stage"
@@ -187,18 +212,18 @@ export function McScreen() {
               </button>
             ))}
           </div>
-          {tab === 'moments' ? (
+          {tab === 'suggestions' ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-2">
-              <MomentList
-                moments={talkingPoints}
-                label={t('studio.mc.moments')}
-                pickLabel={(what) => t('studio.mc.openMoment', { what })}
-                onPick={(moment) => {
-                  const subject = subjectOfMoment(moment);
+              <SuggestionList
+                state={suggestions}
+                board={board}
+                setupHref={null}
+                pickLabel={(what) => t('studio.mc.openSuggestion', { what })}
+                onPick={(suggestion) => {
+                  const subject = subjectOfSuggestion(suggestion);
                   if (subject) open(subject);
                 }}
-                detail={momentDetail}
-                className="border-0"
+                detail={suggestionDetail}
               />
             </div>
           ) : tab === 'teams' ? (

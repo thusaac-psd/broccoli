@@ -14,6 +14,7 @@ export const SCENES = [
   'hold',
   'ceremony',
   'slate',
+  'replay',
 ] as const;
 export type Scene = (typeof SCENES)[number];
 
@@ -26,8 +27,11 @@ export interface SceneShot {
   page?: number;
   /** board: the user the rows centre on, highlighted. */
   around?: number;
-  /** team: the team's user id. */
+  /** team, replay: the team's user id. */
   team?: number;
+  /** replay: when the verdict it replays was given, epoch milliseconds on
+      the server's clock (the server stamps it). */
+  verdictAt?: number;
   /** team: the big slot plays the webcam rather than the screen. split:
       each slot plays the webcam, or (`both`) the screen with the webcam
       in its corner. */
@@ -80,6 +84,7 @@ export function resolveShot(
     page: whole(p.page),
     around: whole(p.around),
     team: whole(p.team),
+    verdictAt: program.scene === 'replay' ? whole(p.verdict_at_ms) : undefined,
     view:
       p.view === 'cam'
         ? 'cam'

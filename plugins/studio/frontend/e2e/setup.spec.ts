@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import {
+  ErrorReply,
   expect,
   mockApi,
   type MockRoute,
@@ -8,6 +9,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
+import type { BroadcastScope } from '../src/console/api';
 import {
   board,
   CAPTURE,
@@ -53,7 +55,7 @@ const key = (
   id: number,
   label: string,
   revoked = false,
-  scope: 'overlay' | 'desk' | 'relay' = 'overlay',
+  scope: BroadcastScope = 'overlay',
 ) => ({
   id,
   label,
@@ -78,6 +80,16 @@ const source = (health: string, release = 'studio@0.1.0') => ({
   first_seen_at: '2026-06-01T09:00:00Z',
   last_seen_at: '2026-06-01T10:00:00Z',
 });
+
+const SUGGESTIONS = '/p/studio/api/plugins/studio/contests/1/suggestions';
+// The director posting: an empty list, heard a moment ago.
+const DIRECTOR_LIVE = {
+  version: 1,
+  stale: false,
+  heard_ms_ago: 400,
+  engine: 'director@0.1.0',
+  list: [],
+};
 
 async function open(
   page: Page,
@@ -116,6 +128,7 @@ async function open(
       ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
       ['GET', at(SHOW), () => show(onAir)],
       ['GET', at(`${FEED}/board`), () => board(true)],
+      ['GET', at(SUGGESTIONS), () => DIRECTOR_LIVE],
     ],
   });
   await before?.(page);
@@ -155,7 +168,8 @@ test.describe('broadcast setup', () => {
       'data-state',
       'ok',
     );
-    await expect(page.locator('[data-check][data-state="ok"]')).toHaveCount(8);
+    await expect(check(page, 'director')).toHaveAttribute('data-state', 'ok');
+    await expect(page.locator('[data-check][data-state="ok"]')).toHaveCount(9);
   });
 
   test('warns of an overlay on an older release and flags a silent one', async ({
@@ -167,6 +181,38 @@ test.describe('broadcast setup', () => {
     });
     await expect(check(page, 'release')).toHaveAttribute('data-state', 'warn');
     await expect(check(page, 'release')).toContainText('Refresh its browser');
+  });
+
+  test('says when the contest holds its results until it ends', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({
+            relay_url: null,
+            tokens_enforced: false,
+            screens_while_held: false,
+            results: 'open',
+            hold: 'until_end',
+            started: true,
+            ended: false,
+          }),
+        ],
+      ],
+    });
+    await expect(check(page, 'results')).toHaveAttribute('data-state', 'warn');
+    await expect(check(page, 'results')).toContainText(
+      'This contest holds its results until it ends, so the broadcast keeps team screens off until then.',
+    );
+    await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
+      'data-state',
+      'warn',
+    );
   });
 
   test('makes a key for OBS with its addresses and a scene collection', async ({
@@ -541,6 +587,7 @@ test.describe('broadcast setup', () => {
   test('makes a relay key with the command that installs the relay as a service', async ({
     page,
   }) => {
+    const scopes: string[] = [];
     await open(page, {
       routes: [
         [
@@ -551,9 +598,18 @@ test.describe('broadcast setup', () => {
             broadcast_key: key(6, 'Media relay', false, 'relay'),
           }),
         ],
+        ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
       ],
     });
     await page.getByRole('tab', { name: 'Team feeds' }).click();
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        request.url().endsWith('/contests/1/broadcast-keys')
+      ) {
+        scopes.push((request.postDataJSON() as { scope: string }).scope);
+      }
+    });
     const made = page.waitForRequest(
       (request) =>
         request.method() === 'POST' &&
@@ -574,10 +630,107 @@ test.describe('broadcast setup', () => {
     await expect(
       dialog.getByRole('textbox', { name: 'Relay key' }),
     ).toHaveValue('bk_relay_e2e');
+    // The relay runs the suggestions: its install takes their key too.
+    expect(scopes).toEqual(['relay', 'director']);
+    await expect(
+      dialog.getByRole('textbox', { name: 'Suggestions key' }),
+    ).toHaveValue('bk_relay_e2e');
+    // With a relay set, there is no separate suggestions key to make.
+    await expect(
+      page.getByRole('button', { name: 'Key for suggestions' }),
+    ).toHaveCount(0);
     await expect(
       dialog.getByRole('textbox', { name: 'Remove the relay later' }),
     ).toHaveValue('sudo ./broccoli-feeds relay uninstall --contest 1');
     await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
+  });
+
+  test('makes the relay and suggestions keys as a pair, revoking the relay key when its partner fails', async ({
+    page,
+  }) => {
+    let made = 0;
+    const revoked: string[] = [];
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => {
+            made += 1;
+            return made === 1
+              ? {
+                  key: 'bk_relay_e2e',
+                  broadcast_key: key(6, 'Media relay', false, 'relay'),
+                }
+              : new ErrorReply(500, { code: 'INTERNAL', message: 'down' });
+          },
+        ],
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys\/6\/revoke$/,
+          (url) => {
+            revoked.push(url.pathname);
+            return {};
+          },
+        ],
+        ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
+      ],
+    });
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    await page.getByRole('button', { name: 'New relay key' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    // No half-made pair: the relay key is revoked, and nothing is shown as made.
+    await expect
+      .poll(() => revoked)
+      .toEqual(['/api/v1/contests/1/broadcast-keys/6/revoke']);
+    await expect(page.getByRole('textbox', { name: 'Relay key' })).toHaveCount(
+      0,
+    );
+  });
+
+  test('makes a suggestions key with the command that installs the director', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => ({
+            key: 'bk_director_e2e',
+            broadcast_key: key(7, 'Suggestions', false, 'director'),
+          }),
+        ],
+        // A site with no relay makes the suggestions key on its own.
+        ['GET', at(FEEDS), () => ({ relay_url: null })],
+      ],
+    });
+    const made = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        request.url().endsWith('/contests/1/broadcast-keys'),
+    );
+    await page.getByRole('button', { name: 'Key for suggestions' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    expect((await made).postDataJSON()).toEqual({
+      label: 'Suggestions',
+      scope: 'director',
+    });
+    const dialog = page.getByRole('dialog');
+    await expect(
+      dialog.getByRole('textbox', { name: 'Install suggestions' }),
+    ).toHaveValue(
+      /^sudo \.\/broccoli-feeds director install --server http:\/\/\S+ --contest 1$/,
+    );
+    await expect(
+      dialog.getByRole('textbox', { name: 'Suggestions key' }),
+    ).toHaveValue('bk_director_e2e');
+    await expect(
+      dialog.getByRole('textbox', { name: 'Remove suggestions later' }),
+    ).toHaveValue('sudo ./broccoli-feeds director uninstall --contest 1');
+    await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
+    await expect(dialog.getByTestId('director-commands')).toBeVisible();
   });
 
   test('makes a key for the MC tablet with its address and QR code only', async ({
@@ -715,6 +868,61 @@ test.describe('broadcast setup', () => {
     await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
       'data-state',
       'fail',
+    );
+  });
+
+  test('reads the run feed hidden before the start as fine, and a 403 after it as a failure', async ({
+    page,
+  }) => {
+    const feeds = (started: boolean) => ({
+      relay_url: null,
+      tokens_enforced: false,
+      screens_while_held: false,
+      results: 'open',
+      hold: 'never',
+      started,
+      ended: false,
+    });
+    const hidden = (p: Page) =>
+      p.route(/\/contests\/1\/runs(\?.*)?$/, (route) =>
+        route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }),
+      );
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [['GET', at(FEEDS), () => feeds(false)]],
+      before: hidden,
+    });
+    await expect(check(page, 'runFeed')).toHaveAttribute('data-state', 'ok');
+    await expect(check(page, 'runFeed')).toContainText(
+      'Hidden until the contest starts, as it should be.',
+    );
+
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [['GET', at(FEEDS), () => feeds(true)]],
+      before: hidden,
+    });
+    await expect(check(page, 'runFeed')).toHaveAttribute('data-state', 'fail');
+    await expect(check(page, 'runFeed')).toContainText('status 403');
+  });
+
+  test('says when the director has never posted', async ({ page }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [
+        [
+          'GET',
+          at(SUGGESTIONS),
+          () => ({ ...DIRECTOR_LIVE, version: 0, heard_ms_ago: null }),
+        ],
+      ],
+    });
+    await expect(check(page, 'director')).toHaveAttribute('data-state', 'warn');
+    await expect(check(page, 'director')).toContainText(
+      'The director is not posting.',
     );
   });
 
@@ -1234,6 +1442,59 @@ test.describe('team machines', () => {
     ]);
   });
 
+  test('turns screen activity on and off, and only with the small copies', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture());
+    const activity = page.getByTestId('capture-activity');
+    await expect(activity).not.toBeChecked();
+    await expect(
+      page.getByText(
+        'Each machine counts how much its screen changes, as one number every few seconds, so the broadcast can show which teams are at work. It keeps no picture or keystroke.',
+      ),
+    ).toBeVisible();
+    // It restarts every feed, as the small copies' switch does: it asks.
+    await activity.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Restart every team’s capture?');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(activity).not.toBeChecked();
+    await activity.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(activity).toBeChecked();
+    // Without the small copies there is nothing to count: the switch
+    // shows off, cannot be used, and says why.
+    await page.getByTestId('capture-thumbs').click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(activity).not.toBeChecked();
+    await expect(activity).toBeDisabled();
+    await expect(
+      page.getByText(
+        'Needs the small copies for the feed wall: the count is taken from them.',
+      ),
+    ).toBeVisible();
+    await page.getByTestId('capture-thumbs').click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(activity).toBeChecked();
+    await activity.click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(activity).not.toBeChecked();
+    expect(writes.map((w) => w.body)).toEqual([
+      { activity: true },
+      { thumbs: false },
+      { thumbs: true },
+      { activity: false },
+    ]);
+  });
+
+  test('names screen activity plainly in Chinese', async ({ page }) => {
+    await machines(page, capture(), 'zh-CN');
+    await expect(page.getByTestId('machines')).toContainText('屏幕活跃度');
+    await expect(page.getByTestId('machines')).toContainText(
+      '每台机器统计屏幕画面的变化程度，每隔几秒记一个数值，便于直播显示哪些队伍正在忙碌。不保存任何画面或按键。',
+    );
+  });
+
   test('assigns machines from the seat plan and names those not enrolled', async ({
     page,
   }) => {
@@ -1292,6 +1553,7 @@ test.describe('recording', () => {
                 : {
                     ...current,
                     mode: body.mode as string,
+                    chosen: true,
                     retention_days: body.retention_days as number,
                   };
             return route.fulfill({ json: current });
@@ -1310,11 +1572,17 @@ test.describe('recording', () => {
   }) => {
     const { writes, unanswered } = await recordingTab(page, recording());
     await expect(page.getByTestId('recording-state')).toHaveText('Off');
-    await expect(page.getByTestId('estimate-both')).toHaveText('About 1.4 TB');
+    await expect(page.getByTestId('estimate-replays')).toHaveText(
+      'About 16.5 GB',
+    );
     // Machines capture, so the notice says the feeds go live.
     await expect(page.getByTestId('recording-notice')).toHaveValue(
       'Your webcam and screen are shown on the contest broadcast. They are not recorded.',
     );
+    // Keeping feeds for days is chosen, then which feeds.
+    await expect(page.getByTestId('estimate-both')).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Full' }).click();
+    await expect(page.getByTestId('estimate-both')).toHaveText('About 1.4 TB');
     await page.getByRole('radio', { name: /Webcams and screens/ }).click();
     await expect(page.getByTestId('recording-estimate')).toContainText(
       'About 1.4 TB over the window for 200 machines, against 3.2 TB free',
@@ -1344,6 +1612,61 @@ test.describe('recording', () => {
     expect(unanswered).toEqual([]);
   });
 
+  test('keeps replays by default once a relay is set, says so, and saves it as chosen', async ({
+    page,
+  }) => {
+    const { writes, unanswered } = await recordingTab(
+      page,
+      recording({ mode: 'replays', chosen: false, recording_webcams: true }),
+    );
+    await expect(page.getByTestId('recording-state')).toHaveText('Recording');
+    await expect(
+      page.getByRole('radio', {
+        name: /Replays only \(last 10 minutes of webcams\)/,
+      }),
+    ).toBeChecked();
+    await expect(page.getByTestId('recording-default')).toContainText(
+      'Replays only is the default once a relay is set.',
+    );
+    await expect(page.getByTestId('recording-estimate')).toContainText(
+      'About 16.5 GB at any one time for 200 machines',
+    );
+    // No days to keep: replays keep minutes.
+    await expect(page.getByLabel('Keep for')).toHaveCount(0);
+    await expect(page.getByTestId('recording-notice')).toHaveValue(
+      'Your webcam and screen are shown on the contest broadcast. The last 10 minutes of your webcam are kept so the broadcast can replay a moment, then deleted. Nothing else is recorded.',
+    );
+    // Saving the default as it is makes it the staff's choice, with no
+    // terabytes to confirm.
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect
+      .poll(() => writes)
+      .toEqual([
+        {
+          method: 'PUT',
+          path: '',
+          body: { mode: 'replays', retention_days: 30 },
+        },
+      ]);
+    await expect(page.getByTestId('recording-default')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(unanswered).toEqual([]);
+  });
+
+  test('reads replays only in Chinese', async ({ page }) => {
+    await recordingTab(
+      page,
+      recording({ mode: 'replays', chosen: false }),
+      'zh-CN',
+    );
+    await expect(
+      page.getByRole('radio', { name: /仅回放（摄像头最近 10 分钟）/ }),
+    ).toBeChecked();
+    await expect(page.getByTestId('recording-default')).toContainText(
+      '填写中继地址后默认为“仅回放”',
+    );
+  });
+
   test('warns when the estimate does not fit the relay', async ({ page }) => {
     await recordingTab(
       page,
@@ -1351,6 +1674,7 @@ test.describe('recording', () => {
         disk: { free_bytes: 1e12, total_bytes: 4e12, recorded_bytes: 0 },
       }),
     );
+    await page.getByRole('radio', { name: 'Full' }).click();
     await page.getByRole('radio', { name: /Webcams and screens/ }).click();
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('dialog')).toContainText(
@@ -1446,6 +1770,67 @@ test.describe('recording', () => {
     await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
   });
 
+  for (const [locale, text] of [
+    [
+      'en',
+      'Your webcam and screen are shown on the contest broadcast. The last 10 minutes of your webcam are kept so the broadcast can replay a moment, then deleted. Nothing else is recorded.',
+    ],
+    [
+      'zh-CN',
+      '你的摄像头和屏幕画面会出现在比赛直播中。摄像头最近 10 分钟的画面会暂存，供直播回放精彩瞬间，随后即被删除，其他内容不录制。',
+    ],
+  ] as const) {
+    test(`tells contestants what replays keep by default (${locale})`, async ({
+      page,
+    }) => {
+      // Once a relay is set and staff chose nothing, the server answers
+      // replays, whatever retention the row holds.
+      await open(page, {
+        locale,
+        routes: [
+          [
+            'GET',
+            at(NOTICE),
+            () => ({ capture: true, mode: 'replays', retention_days: 30 }),
+          ],
+        ],
+      });
+      await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
+    });
+  }
+
+  for (const [locale, text] of [
+    [
+      'en',
+      'Your webcam and screen are shown on the contest broadcast. They are not recorded. The capture program also counts how much your screen changes, as one number every few seconds. The broadcast uses it to mark your team as working while your team is on air. It keeps no picture or keystroke for this.',
+    ],
+    [
+      'zh-CN',
+      '你的摄像头和屏幕画面会出现在比赛直播中，但不会录制。采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值。你的队伍出现在直播中时，直播会据此标注队伍“忙碌中”。这项统计不保存任何画面或按键。',
+    ],
+  ] as const) {
+    test(`tells contestants their screen's changes are counted (${locale})`, async ({
+      page,
+    }) => {
+      await open(page, {
+        locale,
+        routes: [
+          [
+            'GET',
+            at(NOTICE),
+            () => ({
+              capture: true,
+              mode: 'off',
+              retention_days: 30,
+              activity: true,
+            }),
+          ],
+        ],
+      });
+      await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
+    });
+  }
+
   test('tells staff nothing on the contest pages', async ({ page }) => {
     await open(page, { routes: [['GET', at(NOTICE), () => null]] });
     await expect(page.getByTestId('studio-setup')).toBeVisible();
@@ -1468,6 +1853,14 @@ test.describe('recording', () => {
         viewer: 'admin',
         at_ms: NOW - 3_600_000,
       },
+      // A replay on air is logged under `replay`, not a person.
+      {
+        user_id: 7,
+        username: 'tsinghua_1',
+        display_name: 'Tsinghua University: Three Body Problem',
+        viewer: 'replay',
+        at_ms: NOW - 7_200_000,
+      },
     ];
     await recordingTab(page, recording());
     await expect(page.getByTestId('recording')).toContainText(
@@ -1476,7 +1869,7 @@ test.describe('recording', () => {
     for (const locale of ['en', 'zh-CN']) {
       await recordingTab(page, recording({ playbacks }), locale);
       const opened = page.getByTestId('recording-opened').getByRole('listitem');
-      await expect(opened).toHaveCount(2);
+      await expect(opened).toHaveCount(3);
       await expect(opened.first()).toContainText(
         locale === 'en'
           ? 'judge_li opened Tsinghua University: Three Body Problem'
@@ -1486,6 +1879,11 @@ test.describe('recording', () => {
         locale === 'en'
           ? 'admin opened a removed team'
           : 'admin 查看了 已删除的队伍',
+      );
+      await expect(opened.nth(2)).toContainText(
+        locale === 'en'
+          ? 'A replay on air opened Tsinghua University: Three Body Problem'
+          : '直播回放 查看了 Tsinghua University: Three Body Problem',
       );
     }
   });

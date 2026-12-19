@@ -43,10 +43,12 @@ mod entry {
     http_entry!(api_teams => handlers::handle_teams);
     http_entry!(api_lines => handlers::handle_lines);
     http_entry!(api_summary => handlers::handle_summary);
+    http_entry!(api_mine => handlers::handle_mine);
     http_entry!(api_claim => handlers::handle_claim);
     http_entry!(api_release => handlers::handle_release);
     http_entry!(api_deliver => handlers::handle_deliver);
     http_entry!(api_undeliver => handlers::handle_undeliver);
     http_entry!(api_retrieved => handlers::handle_retrieved);
     http_entry!(api_set_colors => handlers::handle_set_colors);
+    http_entry!(api_deliveries => handlers::handle_deliveries);
 }
