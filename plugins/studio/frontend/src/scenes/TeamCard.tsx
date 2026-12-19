@@ -5,6 +5,7 @@ import { boardCell, MINUS, runLook } from '../cells.ts';
 import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
 import type { Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
 import { useTeamRuns } from '../feed/use-team-runs.ts';
+import { Swap, useKept } from '../motion.tsx';
 import { hasResult, placeOf } from '../standing.ts';
 import { freezeAt, timelineMarks } from '../timeline.ts';
 
@@ -97,6 +98,7 @@ export function TeamCard({
     (run) => run.user_id === row.user_id,
   );
   const recent = mine.slice(0, fit);
+  const kept = useKept(recent, (run) => run.id);
   const heldBack = history?.held_back ?? false;
   const marks = timelineMarks(mine, heldBack, lengthSeconds);
   const freeze = freezeAt(board.holds_from_seconds, lengthSeconds);
@@ -112,7 +114,9 @@ export function TeamCard({
         {placeOf(row) !== undefined ? (
           <div className="rank">
             <div className="lbl">{t('studio.screen.board.rank')}</div>
-            <div className="v">{placeOf(row)}</div>
+            <div className="v">
+              <Swap value={placeOf(row)} />
+            </div>
           </div>
         ) : null}
         <div className="txt">
@@ -129,16 +133,24 @@ export function TeamCard({
           <div className="score">
             {!hasResult(row) ? null : scored ? (
               <span>
-                {t('studio.screen.board.score')} <b>{row.score}</b>
+                {t('studio.screen.board.score')}{' '}
+                <b>
+                  <Swap value={row.score} />
+                </b>
               </span>
             ) : (
               <>
                 <span>
-                  {t('studio.screen.board.solved')} <b>{row.solved ?? 0}</b>
+                  {t('studio.screen.board.solved')}{' '}
+                  <b>
+                    <Swap value={row.solved ?? 0} />
+                  </b>
                 </span>
                 <span>
                   {t('studio.screen.board.penalty')}{' '}
-                  <b>{row.penalty_minutes ?? 0}</b>
+                  <b>
+                    <Swap value={row.penalty_minutes ?? 0} />
+                  </b>
                 </span>
               </>
             )}
@@ -162,11 +174,9 @@ export function TeamCard({
                 {problem.label}
                 {before !== null ? <i>{MINUS + before}</i> : null}
               </div>
-              {look ? (
-                <div className={`cell ${look.kind}`}>{look.sign}</div>
-              ) : (
-                <div className="cell none" />
-              )}
+              <div className={`cell ${look ? look.kind : 'none'}`}>
+                <Swap value={look?.sign} />
+              </div>
             </div>
           );
         })}
@@ -189,20 +199,31 @@ export function TeamCard({
           </div>
         </div>
       ) : null}
-      {recent.length > 0 ? (
+      {kept.length > 0 ? (
         <div className="runs">
           <div className="head">{t('studio.screen.team.runs')}</div>
-          {recent.map((run) => {
+          {kept.map(({ item: run, arrived, leaving, gone }) => {
             const look = runLook(run, heldBack);
             return (
-              <div key={run.id} className="item">
+              <div
+                key={run.id}
+                className={`item${leaving ? ' out' : arrived ? ' new' : ''}`}
+                aria-hidden={leaving || undefined}
+                onAnimationEnd={(event) => {
+                  if (leaving && event.target === event.currentTarget) gone();
+                }}
+              >
                 <div className={`cell ${look.kind}`}>{run.label}</div>
                 <div
                   className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
                 >
-                  {look.score !== undefined
-                    ? t('studio.screen.run.scored', { score: look.score })
-                    : t(`studio.screen.run.${look.says}`)}
+                  <Swap
+                    value={
+                      look.score !== undefined
+                        ? t('studio.screen.run.scored', { score: look.score })
+                        : t(`studio.screen.run.${look.says}`)
+                    }
+                  />
                 </div>
                 <div className="at">
                   {t('studio.screen.team.minute', {

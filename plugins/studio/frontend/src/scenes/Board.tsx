@@ -1,5 +1,6 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  type CSSProperties,
   memo,
   useCallback,
   useEffect,
@@ -11,6 +12,7 @@ import {
 
 import { BOARD_ROWS, boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
+import { Swap } from '../motion.tsx';
 import { figuresOf, isScored, standingOf } from '../standing.ts';
 import {
   FLIGHT_EASING,
@@ -625,15 +627,21 @@ const Line = memo(function Line({
       aria-hidden={offView || undefined}
     >
       <div className={standing && !standing.final ? 'rank so-far' : 'rank'}>
-        {standing?.place ?? ''}
+        <Swap value={standing?.place} />
       </div>
       <div className="team">{row.display_name}</div>
       {scored ? (
-        <div className="num">{figures.score ?? ''}</div>
+        <div className="num">
+          <Swap value={figures.score} />
+        </div>
       ) : (
         <>
-          <div className="num">{figures.solved ?? ''}</div>
-          <div className="pen">{figures.penalty ?? ''}</div>
+          <div className="num">
+            <Swap value={figures.solved} />
+          </div>
+          <div className="pen">
+            <Swap value={figures.penalty} />
+          </div>
         </>
       )}
       {row.cells.map((cell, j) => {
@@ -645,12 +653,17 @@ const Line = memo(function Line({
             className={['cell', look.kind, armed === j ? 'armed' : ''].join(
               ' ',
             )}
+            style={{ '--bc-cell': j } as CSSProperties}
           >
-            {look.sign}
+            <Swap value={look.sign} />
             {lit.split(' ').includes(key) ? <i className="flash" /> : null}
           </div>
         ) : (
-          <div key={key} />
+          <div
+            key={key}
+            className="gap"
+            style={{ '--bc-cell': j } as CSSProperties}
+          />
         );
       })}
     </div>

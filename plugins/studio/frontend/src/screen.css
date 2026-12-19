@@ -29,10 +29,49 @@
   position: absolute;
   background: var(--bc-ink);
 }
-.bc-screen .scene {
+/* A scene, and each layer over the scenes (the bar, a danmaku line): one
+   coming in plays its way in as the one it replaces plays its way out. */
+.bc-screen .scene,
+.bc-screen .layer {
   position: absolute;
   inset: 0;
-  animation: bc-enter var(--bc-base) var(--bc-ease) both;
+  pointer-events: none;
+}
+.bc-screen .scene.in,
+.bc-screen .layer.in {
+  animation: bc-enter var(--bc-scene) var(--bc-ease-io) both;
+}
+.bc-screen .scene.out,
+.bc-screen .layer.out {
+  animation: bc-leave var(--bc-scene) var(--bc-ease-io) both;
+}
+/* A panel that changes its make-up in place (the bar when the freeze
+   starts, a notice comes or the contest ends): the old dissolves into the
+   new where it stands. */
+.bc-screen .fade {
+  position: absolute;
+  inset: 0;
+}
+.bc-screen .fade.in {
+  animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both;
+}
+.bc-screen .fade.out {
+  animation: bc-fade-out var(--bc-base) var(--bc-ease-io) both;
+}
+/* A value that changes on air, text or a number: the old one leaves
+   upwards as the new one comes up into its place. */
+.bc-screen .swap {
+  display: inline-grid;
+  vertical-align: top;
+}
+.bc-screen .swap > .face {
+  grid-area: 1 / 1;
+}
+.bc-screen .swap > .face.in {
+  animation: bc-swap-in var(--bc-base) var(--bc-ease-io) both;
+}
+.bc-screen .swap > .face.out {
+  animation: bc-swap-out var(--bc-base) var(--bc-ease-io) both;
 }
 
 /* Bottom bar */
@@ -41,9 +80,11 @@
   right: var(--bc-safe-x);
   bottom: var(--bc-safe-y);
   height: var(--bc-bar);
+  white-space: nowrap;
+}
+.bc-screen .bar > .fade {
   display: flex;
   align-items: stretch;
-  white-space: nowrap;
 }
 .bc-screen .bar .brand {
   background: var(--bc-brand);
@@ -125,9 +166,9 @@
   display: inline-block;
   white-space: nowrap;
 }
-/* Stands at the start, scrolls to the end, stands, then starts over. */
+/* Stands at the start, scrolls to the end, stands, then scrolls back. */
 .bc-screen .bar .news .line.moving {
-  animation: bc-scroll var(--bc-scroll-s) linear infinite;
+  animation: bc-scroll var(--bc-scroll-s) var(--bc-ease-io) infinite alternate;
 }
 @keyframes bc-scroll {
   0%,
@@ -280,6 +321,28 @@
   overflow: hidden;
   white-space: nowrap;
 }
+/* A cell's colour never changes in one frame: a result fills it in. */
+.bc-screen .cell,
+.bc-screen .board .row > .gap {
+  transition:
+    background-color var(--bc-base) var(--bc-ease-io),
+    color var(--bc-base) var(--bc-ease-io),
+    outline-color var(--bc-base) var(--bc-ease-io);
+}
+/* Results that land on the featured row together fill in one cell after
+   another, left to right. */
+.bc-screen .board .row.featured > :is(.cell, .gap) {
+  transition-delay: calc(var(--bc-cell) * var(--bc-cell-gap));
+}
+.bc-screen .board .row.featured > .cell .face {
+  animation-delay: calc(var(--bc-cell) * var(--bc-cell-gap));
+}
+.bc-screen .board .row > .gap {
+  height: 48px;
+  margin: 0 2px;
+  border-radius: var(--bc-radius);
+  background-color: transparent;
+}
 .bc-screen .cell.ok {
   background: var(--bc-solved);
 }
@@ -332,8 +395,19 @@
   padding: 0 var(--bc-2);
   border-top: var(--bc-hairline) solid var(--bc-ink-2);
 }
-.bc-screen .ticker .item.new {
-  animation: bc-enter var(--bc-fast) var(--bc-ease) both;
+/* A run that arrives opens its row as the rows below make way; one that
+   leaves closes its row. */
+.bc-screen :is(.ticker, .tc .runs) .item {
+  overflow: hidden;
+}
+.bc-screen :is(.ticker, .tc .runs) .item.new {
+  animation: bc-open var(--bc-base) var(--bc-ease-io) both;
+}
+.bc-screen :is(.ticker, .tc .runs) .item.out {
+  animation: bc-close var(--bc-base) var(--bc-ease-io) both;
+}
+.bc-screen :is(.ticker, .tc .runs) .item .what {
+  transition: color var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .ticker .item .cell {
   margin: 0;
@@ -483,6 +557,14 @@
   z-index: 2;
   display: flex;
 }
+/* Something small that comes and goes over a scene, a mark on a feed:
+   it fades in and out where it stands. */
+.bc-screen .pop.in {
+  animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both;
+}
+.bc-screen .pop.out {
+  animation: bc-fade-out var(--bc-base) var(--bc-ease-io) both;
+}
 /* A team at work on its screen: solid and squared like the freeze, in the
    brand's colour so it never reads as a verdict. */
 .bc-screen .working {
@@ -584,6 +666,7 @@
   opacity: 0.35;
 }
 .bc-screen .tc .timeline .mark {
+  animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both;
   position: absolute;
   top: 4px;
   width: 6px;
@@ -715,13 +798,14 @@
   grid-area: rank;
   display: grid;
   place-items: center;
-  background: var(--bc-brand);
+  background-color: var(--bc-brand);
   font-size: var(--bc-size-l);
   font-weight: var(--bc-weight-strong);
+  transition: background-color var(--bc-base) var(--bc-ease-io);
 }
 /* A team with no place yet has no rank to show: no box either. */
-.bc-screen .split .plate .rank:empty {
-  background: none;
+.bc-screen .split .plate .rank:not(:has(.face.in)) {
+  background-color: transparent;
 }
 .bc-screen .split .plate .logo {
   grid-area: logo;
@@ -962,6 +1046,7 @@
 .bc-screen .stats .share i {
   display: block;
   height: 100%;
+  transition: width var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .stats .share .ok {
   background: var(--bc-solved);
@@ -986,6 +1071,18 @@
 .bc-screen .stats.dense .first .who,
 .bc-screen .stats.dense .num {
   font-size: var(--bc-size-s);
+}
+.bc-screen .stats .first > .swap {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.bc-screen .stats .first .face {
+  min-width: 0;
+  display: flex;
+  gap: var(--bc-2);
+  align-items: baseline;
 }
 .bc-screen .stats .first .who {
   min-width: 0;
@@ -1018,7 +1115,6 @@
   width: max-content;
   max-width: 100%;
   min-width: 0;
-  animation: bc-enter var(--bc-fast) var(--bc-ease) both;
 }
 .bc-screen .l3 .n {
   font-size: var(--bc-size-l);
@@ -1045,7 +1141,6 @@
   box-sizing: border-box;
   padding: var(--bc-2) var(--bc-3);
   border-left: 8px solid var(--bc-paper-3);
-  animation: bc-enter var(--bc-fast) var(--bc-ease) both;
 }
 .bc-screen .chat .from {
   display: flex;
@@ -1140,9 +1235,12 @@
 /* The ceremony: the cell about to open is outlined; beside the board, what
    the last press showed. An award is the show's one big moment: its card
    enters over the ceremony's time, its place block last. */
-.bc-screen .cell.armed {
-  outline: 4px solid var(--bc-paper);
+.bc-screen .cell {
+  outline: 4px solid transparent;
   outline-offset: -4px;
+}
+.bc-screen .cell.armed {
+  outline-color: var(--bc-paper);
 }
 .bc-screen .stage {
   left: 1376px;
@@ -1153,6 +1251,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--bc-1);
+  transition: border-left-color var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .stage .kicker {
   color: var(--bc-paper-2);
@@ -1293,6 +1392,60 @@
   to {
     opacity: 1;
     transform: none;
+  }
+}
+@keyframes bc-leave {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes bc-open {
+  from {
+    height: 0;
+    opacity: 0;
+    border-top-width: 0;
+  }
+}
+@keyframes bc-close {
+  to {
+    height: 0;
+    opacity: 0;
+    border-top-width: 0;
+  }
+}
+@keyframes bc-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes bc-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes bc-swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes bc-swap-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.5em);
   }
 }
 @keyframes bc-flash {
@@ -1636,6 +1789,10 @@
   background: var(--bc-seat);
   color: var(--bc-seat-ink);
   line-height: 1.2;
+  transition:
+    background-color var(--bc-base) var(--bc-ease-io),
+    color var(--bc-base) var(--bc-ease-io),
+    padding-bottom var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .bc-floor .seat[data-top] {
   background: var(--bc-slate-accent);
@@ -1719,11 +1876,20 @@
   background: var(--bc-run, var(--bc-paper));
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
 }
+/* A mark comes in over a fade, and fills in when its balloon lands. */
+.bc-screen .bc-floor .marks i {
+  border: 0 solid var(--bc-run, var(--bc-paper));
+  animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both;
+  transition:
+    background-color var(--bc-base) var(--bc-ease-io),
+    border-width var(--bc-base) var(--bc-ease-io);
+}
 .bc-screen .bc-floor .marks i[data-state='out'] {
-  border: max(2px, calc(var(--bc-mark) * 0.18)) solid
-    var(--bc-run, var(--bc-paper));
-  background: transparent;
-  animation: bc-floor-pulse 1.6s ease-in-out infinite;
+  border-width: max(2px, calc(var(--bc-mark) * 0.18));
+  background-color: transparent;
+  animation:
+    bc-fade-in var(--bc-base) var(--bc-ease-io) both,
+    bc-floor-pulse 1.6s ease-in-out var(--bc-base) infinite;
 }
 .bc-screen .bc-floor .seat[data-top] .marks i {
   box-shadow: 0 0 0 1px rgb(18 11 38 / 0.8);

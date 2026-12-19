@@ -5,6 +5,7 @@ import { boardCell } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import { type FeedKind, type FeedState, playWhep } from '../feed/whep.ts';
+import { Faces, Swap } from '../motion.tsx';
 import { insetOf, type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
 import { hasResult, placeOf } from '../standing.ts';
 import { WorkingMark } from './TeamCard.tsx';
@@ -178,14 +179,13 @@ export function Split({
               slot={video}
               fallback={<FeedFallback row={row} pictures={pictures} />}
             />
-            {working?.has(row.user_id) ? (
-              <div
-                className="working-corner"
-                style={{ left: video.x + 8, top: video.y + 8 }}
-              >
-                <WorkingMark />
-              </div>
-            ) : null}
+            <Faces
+              id={working?.has(row.user_id) ? 'working' : null}
+              className="working-corner pop"
+              style={{ left: video.x + 8, top: video.y + 8 }}
+            >
+              <WorkingMark />
+            </Faces>
             {withCam && kind === 'screen' ? (
               <Feed
                 key="cam"
@@ -222,7 +222,9 @@ function Plate({
   const school = row.organization?.trim() || row.short_name?.trim();
   return (
     <div className="plate" style={place(cell)}>
-      <div className="rank">{placeOf(row) ?? ''}</div>
+      <div className="rank">
+        <Swap value={placeOf(row)} />
+      </div>
       <div className="logo">{logo ? <img src={logo} alt="" /> : null}</div>
       <div className="name">{row.display_name}</div>
       <div className="meta">
@@ -232,11 +234,17 @@ function Plate({
             <span className="frozen">{t('studio.screen.board.held')}</span>
           ) : null}
           {!hasResult(row) ? null : row.score !== undefined ? (
-            <b>{row.score}</b>
+            <b>
+              <Swap value={row.score} />
+            </b>
           ) : (
             <>
-              <b>{row.solved ?? 0}</b>
-              <span className="pen">{row.penalty_minutes ?? 0}</span>
+              <b>
+                <Swap value={row.solved ?? 0} />
+              </b>
+              <span className="pen">
+                <Swap value={row.penalty_minutes ?? 0} />
+              </span>
             </>
           )}
         </span>

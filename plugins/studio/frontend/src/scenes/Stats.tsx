@@ -1,6 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 
 import type { BoardFeed } from '../feed/types.ts';
+import { Swap } from '../motion.tsx';
 import { problemStats } from '../stats.ts';
 
 /** The height the table's rows share: the frame less its head and the bar. */
@@ -76,8 +77,12 @@ export function Stats({
           <div className="lbl">
             <span className="cell">{line.label}</span>
           </div>
-          <div className="num">{line.solved}</div>
-          <div className="num dim">{line.tried}</div>
+          <div className="num">
+            <Swap value={line.solved} />
+          </div>
+          <div className="num dim">
+            <Swap value={line.tried} />
+          </div>
           <div className="share">
             <i
               className="ok"
@@ -97,24 +102,35 @@ export function Stats({
             />
           </div>
           <div className="first">
-            {line.first ? (
-              <>
-                <span className="who">{line.first.row.display_name}</span>
-                {line.first.minute !== undefined ? (
-                  <span className="at">
-                    {t('studio.screen.team.minute', {
-                      minute: line.first.minute,
-                    })}
-                  </span>
-                ) : null}
-              </>
-            ) : line.solved === 0 ? (
-              <span className="none">
-                {ended
-                  ? t('studio.screen.stats.neverSolved')
-                  : t('studio.screen.stats.unsolved')}
-              </span>
-            ) : null}
+            <Swap
+              value={
+                line.first
+                  ? [
+                      line.first.row.display_name,
+                      line.first.minute !== undefined
+                        ? t('studio.screen.team.minute', {
+                            minute: line.first.minute,
+                          })
+                        : '',
+                    ].join('\n')
+                  : line.solved === 0
+                    ? ended
+                      ? t('studio.screen.stats.neverSolved')
+                      : t('studio.screen.stats.unsolved')
+                    : null
+              }
+              render={(text) => {
+                const [who, at] = text.split('\n');
+                return line.first ? (
+                  <>
+                    <span className="who">{who}</span>
+                    {at ? <span className="at">{at}</span> : null}
+                  </>
+                ) : (
+                  <span className="none">{text}</span>
+                );
+              }}
+            />
           </div>
         </div>
       ))}

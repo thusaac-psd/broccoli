@@ -90,8 +90,13 @@
      an OBS machine with it on would silently change the show. The console
      and the MC page, which people look at for hours, do. */
   --bc-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Slow in and out: a fade or a swap, which an abrupt first frame would
+     show as a pop. */
+  --bc-ease-io: cubic-bezier(0.4, 0, 0.2, 1);
   --bc-fast: 200ms; /* a ticker entry, a lower third's text */
   --bc-base: 300ms; /* a row moving, a panel entering or leaving */
+  --bc-scene: 450ms; /* a cut: one scene out as the next comes in */
+  --bc-cell-gap: 60ms; /* results landing together: one cell after the next */
   --bc-flash: 900ms; /* a solve: the cell lights once and settles */
   --bc-ceremony: 1200ms; /* a medal moment, the ceremony only */
 }

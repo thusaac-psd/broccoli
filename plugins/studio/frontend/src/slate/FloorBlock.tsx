@@ -2,6 +2,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { feedName } from '../feed/deliveries.ts';
+import { Swap } from '../motion.tsx';
 import { hasResult, podium } from '../standing.ts';
 import { scored } from './charts.ts';
 import {
@@ -324,10 +325,16 @@ export function FloorBlock({
                     paddingBottom: own ? markRoom : undefined,
                   }}
                 >
-                  {top !== undefined ? <b className="rank">{top}</b> : null}
+                  {top !== undefined ? (
+                    <b className="rank">
+                      <Swap value={top} />
+                    </b>
+                  ) : null}
                   <span className="name">{fittedName(seat, ems)}</span>
                   {figureShown ? (
-                    <span className="figure">{figure}</span>
+                    <span className="figure">
+                      <Swap value={figure} />
+                    </span>
                   ) : null}
                   {own ? (
                     <span className="marks" aria-hidden="true">

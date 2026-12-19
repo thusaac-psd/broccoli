@@ -51,12 +51,16 @@ const RELAY = 'http://relay.test:8889';
 const hexToRgb = (hex: string) =>
   `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
+/** Waits out every running animation on air, so a leaving scene has gone. */
 const settled = (page: Page) =>
-  page
-    .locator('.bc-screen .scene')
-    .evaluate((el) =>
-      Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {}),
-    );
+  page.locator('.bc-screen').evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    ).then(() => {}),
+  );
 
 const serveRelay = (page: Page, refuse?: number) =>
   serveFakeRelay(page, RELAY, KEY, refuse);
@@ -861,11 +865,11 @@ test.describe('program overlay', () => {
       true,
     );
     const k = page.locator('.bc-screen .stats .row').nth(10);
-    await expect(k.locator('.none')).toHaveText('Not solved yet');
+    await expect(k.locator('.face.in .none')).toHaveText('Not solved yet');
     // Five hours after the start, which was an hour before NOW.
     await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
     await page.clock.runFor(1_500);
-    await expect(k.locator('.none')).toHaveText('Nobody solved it');
+    await expect(k.locator('.face.in .none')).toHaveText('Nobody solved it');
   });
 
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
@@ -1675,6 +1679,8 @@ test.describe('program overlay', () => {
       // there is none, and nothing travels.
       await expect(floorMap.locator('.desk')).toHaveCount(0);
       await expect(floorMap.locator('.marks i').first()).toBeVisible();
+      // Marks fade in as their seats make room: measured once they have.
+      await settled(page);
       const seats = await drawnMarks(page);
       const out = seats
         .flatMap((s) => s.marks)
@@ -2329,13 +2335,17 @@ test.describe('program overlay', () => {
       await page.clock.setFixedTime(start + 5 * 60 * 60_000 + 60_000);
       await page.clock.runFor(1_500);
       const over = locale === 'en' ? 'The contest is over' : '比赛已结束';
-      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      await expect(
+        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+      ).toBeVisible();
       // So does a count to the start, once the contest is over too.
       style = { mode: 'to_start', style: 'digits' };
       version = 5;
       await page.clock.runFor(1_500);
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);
-      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      await expect(
+        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+      ).toBeVisible();
       style = {
         mode: 'to_end',
         style: 'units',
@@ -2855,7 +2865,9 @@ test.describe('program overlay', () => {
     const stats = await screen.locator('.stats').boundingBox();
     expect(stats!.y + stats!.height).toBeLessThanOrEqual(bar!.y);
     // A notice longer than the bar scrolls rather than being cut.
-    await expect(screen.locator('.bar .news .line')).toHaveClass(/moving/);
+    await expect(screen.locator('.bar .fade.in .news .line')).toHaveClass(
+      /moving/,
+    );
 
     shot = show('paused', {
       reason:
@@ -3131,6 +3143,81 @@ async function openBoard(page: Page, rows: () => unknown[], params = {}) {
   await expect(page.locator('.board .row').first()).toBeVisible();
   await settled(page);
 }
+
+test.describe('on-air motion', () => {
+  /** Holds every animation on air halfway, and reads each face's opacity. */
+  const halfway = (page: Page, selector: string) =>
+    page.locator('.bc-screen').evaluate(async (screen, faces) => {
+      for (const a of screen.getAnimations({ subtree: true })) {
+        a.pause();
+        const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
+        if (Number.isFinite(end)) a.currentTime = end / 2;
+      }
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)),
+      );
+      return Array.from(screen.querySelectorAll(faces)).map((el) => ({
+        out: el.classList.contains('out'),
+        opacity: Number(getComputedStyle(el).opacity),
+      }));
+    }, selector);
+
+  test('a cut plays the scene on air out as the next plays in, never a frame of neither', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let shot = show('board');
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    await settled(page);
+    shot = show('stats', {});
+    await expect(page.locator('.bc-screen .scene.out')).toHaveCount(1);
+    const faces = await halfway(page, '.bc-screen > .scene');
+    expect(faces).toHaveLength(2);
+    for (const face of faces) {
+      expect(face.opacity).toBeGreaterThan(0.05);
+      expect(face.opacity).toBeLessThan(0.95);
+    }
+    await page.locator('.bc-screen').evaluate((screen) => {
+      for (const a of screen.getAnimations({ subtree: true })) a.play();
+    });
+    await settled(page);
+    await expect(page.locator('.bc-screen .scene')).toHaveCount(1);
+    await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
+  });
+
+  test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const penalty = page
+      .locator('.bc-screen .board .row')
+      .first()
+      .locator('.pen');
+    await expect(penalty).toHaveText(String(rows[0]!.penalty_minutes));
+    await settled(page);
+    rows = rows.map((row, i) =>
+      i === 0
+        ? { ...row, penalty_minutes: (row.penalty_minutes ?? 0) + 20 }
+        : row,
+    );
+    await expect(penalty.locator('.face.out')).toHaveCount(1);
+    const faces = await halfway(page, '.board .row:first-child .pen .face');
+    expect(faces.map((face) => face.out)).toEqual([true, false]);
+    for (const face of faces) {
+      expect(face.opacity).toBeGreaterThan(0.05);
+      expect(face.opacity).toBeLessThan(0.95);
+    }
+  });
+});
 
 test.describe('board motion', () => {
   test('a team climbing on stage flies the whole way, the window travelling with it', async ({

@@ -1,9 +1,10 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { runLook } from '../cells.ts';
 import { onScreen, type QueueEntry } from '../feed/queue.ts';
 import type { BoardFeed, BoardRow, FeedRun, RunFeed } from '../feed/types.ts';
+import { Swap, useKept } from '../motion.tsx';
 
 /**
  * The runs on the ticker (`feed/queue.ts`), moved on once a second. A held
@@ -57,36 +58,41 @@ export function Ticker({
 }) {
   const { t } = useTranslation();
   const runs = useRunQueue(feed, now, held, pinned);
+  const kept = useKept(runs, (entry) => entry.run.id);
   const rows = useMemo(
     () => new Map((board?.rows ?? []).map((row) => [row.user_id, row])),
     [board],
   );
-  // A run that arrives slides in; the first list on screen does not.
-  const known = useRef<Set<number> | null>(null);
-  const fresh = known.current;
-  useEffect(() => {
-    known.current = new Set(runs.map((entry) => entry.run.id));
-  }, [runs]);
   // No runs yet, as before the start: no panel, rather than a bare head.
-  if (runs.length === 0) return null;
+  if (kept.length === 0) return null;
   return (
     <div className="panel ticker">
       <div className="head">
-        {feed.held_back
-          ? t('studio.screen.ticker.held')
-          : t('studio.screen.ticker.latest')}
+        <Swap
+          value={
+            feed.held_back
+              ? t('studio.screen.ticker.held')
+              : t('studio.screen.ticker.latest')
+          }
+        />
       </div>
-      {runs.map(({ run }) => {
+      {kept.map(({ item: { run }, arrived, leaving, gone }) => {
         const look = runLook(run, feed.held_back);
         const row = rows.get(run.user_id);
         return (
           <div
             key={run.id}
-            className={`item${fresh && !fresh.has(run.id) ? ' new' : ''}${
-              run.id === pinned ? ' pinned' : ''
-            }`}
+            className={`item${
+              leaving ? ' out' : arrived ? ' new' : ''
+            }${run.id === pinned ? ' pinned' : ''}`}
+            aria-hidden={leaving || undefined}
+            onAnimationEnd={(event) => {
+              if (leaving && event.target === event.currentTarget) gone();
+            }}
           >
-            <div className="rank">{row?.rank ?? ''}</div>
+            <div className="rank">
+              <Swap value={row?.rank} />
+            </div>
             <div className={`cell ${look.kind}`}>{run.label}</div>
             <div className="who">
               <span className="name">{teamName(run, row)}</span>
@@ -94,17 +100,29 @@ export function Ticker({
                 <span
                   className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
                 >
-                  {look.score !== undefined
-                    ? t('studio.screen.run.scored', { score: look.score })
-                    : t(`studio.screen.run.${look.says}`)}
+                  <Swap
+                    value={
+                      look.score !== undefined
+                        ? t('studio.screen.run.scored', { score: look.score })
+                        : t(`studio.screen.run.${look.says}`)
+                    }
+                  />
                 </span>
                 {row?.score !== undefined ? (
                   <span className="count">
-                    {t('studio.screen.ticker.points', { count: row.score })}
+                    <Swap
+                      value={t('studio.screen.ticker.points', {
+                        count: row.score,
+                      })}
+                    />
                   </span>
                 ) : row?.solved !== undefined ? (
                   <span className="count">
-                    {t('studio.screen.ticker.solved', { count: row.solved })}
+                    <Swap
+                      value={t('studio.screen.ticker.solved', {
+                        count: row.solved,
+                      })}
+                    />
                   </span>
                 ) : null}
               </span>

@@ -1,0 +1,196 @@
+import {
+  type AnimationEvent,
+  type CSSProperties,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+
+/** A face that left: the last it showed, playing its way out. */
+interface Leaving {
+  id: string;
+  node: ReactNode;
+  style?: CSSProperties;
+}
+
+/**
+ * Something on air that is one thing at a time, `id` naming which: when it
+ * changes, the face it showed stays in the page and plays its way out (the
+ * `out` class) while the new one plays its way in (`in`), so nothing on air
+ * appears, changes or goes in one frame. A leaving face goes once its own
+ * way-out animation ends, on the animation's clock, never a timer's. `id`
+ * null shows nothing, once the last face has left.
+ */
+export function Faces({
+  id,
+  children,
+  className,
+  as: Tag = 'div',
+  style,
+}: {
+  id: string | null;
+  children: ReactNode;
+  className: string;
+  as?: 'div' | 'span';
+  style?: CSSProperties;
+}) {
+  const shown = useRef<{
+    id: string | null;
+    node: ReactNode;
+    style?: CSSProperties;
+  }>({ id, node: children, style });
+  const [leaving, setLeaving] = useState<Leaving[]>([]);
+  const [showing, setShowing] = useState(id);
+  if (showing !== id) {
+    // A change of face: the last one leaves in this same render, so no
+    // frame shows neither. A face coming back while it leaves comes back
+    // in, from where it is.
+    const last = shown.current;
+    setShowing(id);
+    setLeaving((faces) => [
+      ...faces.filter((face) => face.id !== id && face.id !== last.id),
+      ...(last.id !== null && last.id !== id
+        ? [{ id: last.id, node: last.node, style: last.style }]
+        : []),
+    ]);
+  }
+  useLayoutEffect(() => {
+    shown.current = { id, node: children, style };
+  });
+  const gone = (face: Leaving) => (event: AnimationEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return;
+    setLeaving((faces) => faces.filter((other) => other !== face));
+  };
+  // One keyed list, so a face that starts to leave keeps its element and
+  // everything in it (its state, its sound) rather than starting again.
+  const faces = leaving
+    .filter((face) => face.id !== id)
+    .map((face) => (
+      <Tag
+        key={face.id}
+        className={`${className} out`}
+        style={face.style}
+        aria-hidden
+        onAnimationEnd={gone(face)}
+      >
+        {face.node}
+      </Tag>
+    ));
+  if (id !== null) {
+    faces.push(
+      <Tag key={id} className={`${className} in`} style={style}>
+        {children}
+      </Tag>,
+    );
+  }
+  return <>{faces}</>;
+}
+
+/**
+ * A value on air, text or a number, that never changes in one frame: the
+ * old value plays its way out as the new one plays its way in, in the same
+ * place (`.swap`, laid out so the two overlap).
+ */
+export function Swap({
+  value,
+  className = '',
+  render,
+}: {
+  value: string | number | null | undefined;
+  className?: string;
+  /** Draws the value, when it is more than its text. */
+  render?: (text: string) => ReactNode;
+}) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return (
+    <span className={`swap ${className}`.trim()}>
+      <Faces id={text === '' ? null : text} className="face" as="span">
+        {render ? render(text) : text}
+      </Faces>
+    </span>
+  );
+}
+
+/** An entry of a list on air, or one that left it and is playing its way
+    out where it stood. */
+export interface Kept<T> {
+  item: T;
+  key: string | number;
+  /** It came into the list after the list's first showing: it plays its
+      way in. */
+  arrived: boolean;
+  leaving: boolean;
+  /** Called once its way out has played: it leaves the page. */
+  gone: () => void;
+}
+
+interface Left<T> {
+  item: T;
+  key: string | number;
+  /** The entry it followed when it left, or null at the top. */
+  after: string | number | null;
+}
+
+/**
+ * A list on air whose entries never vanish in one frame: one that leaves
+ * the list stays where it stood, marked `leaving`, until its way out has
+ * played and it calls `gone`. One that comes back while it leaves is the
+ * list's again.
+ */
+export function useKept<T>(
+  items: T[],
+  keyOf: (item: T) => string | number,
+): Kept<T>[] {
+  const now = items.map((item) => ({ item, key: keyOf(item) }));
+  const keys = new Set(now.map((entry) => entry.key));
+  const last = useRef(now);
+  // The entries of the list's first showing, there from the start; one
+  // that leaves is no longer one of them.
+  const first = useRef(new Set(keys));
+  const [leaving, setLeaving] = useState<Left<T>[]>([]);
+  // Entries gone from the list since the last render start leaving in this
+  // same render, so no frame shows the list without them.
+  const fresh: Left<T>[] = [];
+  last.current.forEach((entry, i) => {
+    if (keys.has(entry.key)) return;
+    if (leaving.some((other) => other.key === entry.key)) return;
+    fresh.push({ ...entry, after: i > 0 ? last.current[i - 1]!.key : null });
+  });
+  const back = leaving.some((entry) => keys.has(entry.key));
+  if (fresh.length > 0 || back) {
+    setLeaving((was) => [
+      ...was.filter((entry) => !keys.has(entry.key)),
+      ...fresh,
+    ]);
+  }
+  useLayoutEffect(() => {
+    last.current = now;
+    for (const key of first.current) {
+      if (!keys.has(key)) first.current.delete(key);
+    }
+  });
+  const out: Kept<T>[] = now.map(({ item, key }) => ({
+    item,
+    key,
+    arrived: !first.current.has(key),
+    leaving: false,
+    gone: () => {},
+  }));
+  for (const entry of [...leaving, ...fresh]) {
+    if (out.some((other) => other.key === entry.key)) continue;
+    const at =
+      entry.after === null
+        ? -1
+        : out.findIndex((other) => other.key === entry.after);
+    out.splice(at + 1, 0, {
+      item: entry.item,
+      key: entry.key,
+      arrived: false,
+      leaving: true,
+      gone: () =>
+        setLeaving((was) => was.filter((other) => other.key !== entry.key)),
+    });
+  }
+  return out;
+}
