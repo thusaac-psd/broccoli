@@ -24,7 +24,8 @@ sidebar_position: 5
       "display_name": "Team Ana",
       "solved": 1,
       "penalty_minutes": 41,
-      "cells": [{ "status": "pending", "pending": 1 }]
+      "cells": [{ "status": "pending", "pending": 1 }],
+      "position": 2
     },
     {
       "rank": 3,
@@ -34,6 +35,7 @@ sidebar_position: 5
       "solved": 1,
       "penalty_minutes": 60,
       "cells": [{ "status": "solved", "solved_minute": 40 }],
+      "position": 3,
       "award": { "id": "bronze", "tier": 3, "label_key": "icpc.ceremony.award.bronze" }
     }
   ],
@@ -48,6 +50,7 @@ sidebar_position: 5
 | `problems` | 数组         | 按榜单顺序排列的题目，与榜单数据源相同。                                                     |
 | `rows`     | 数组         | 参与颁奖的所有队伍，按当前名次排列。每行是一行榜单数据，另加 `award`。                       |
 | `rank`     | 整数，可选   | 队伍的最终名次。名次确定前省略。                                                             |
+| `position` | 整数，可选   | 按目前已揭晓的结果，队伍在榜单上的位置（从 1 开始）；按赛制成绩相同的队伍位置相同，与实时榜单的排名方式一致。颁奖开始前是它在榜单上的位置。没有位置的队伍省略。 |
 | `award`    | 对象，可选   | 最终名次获得的奖项，宣布后提供：`id`、`tier`（1 为最高）和 `label_key`（插件的奖项名称翻译键）。 |
 | `focus`    | 对象，可选   | 上一次操作针对的队伍：`user_id`、`moment`，揭晓某道题时还有 `problem`（在 `problems` 中的下标）。 |
 

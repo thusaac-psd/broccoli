@@ -2902,8 +2902,11 @@ test.describe('program overlay', () => {
       `Problem ${label} opens`,
     );
     await expect(frame.locator('.stage')).toContainText(team.display_name);
-    // A team whose place is not final shows no rank.
-    await expect(frame.locator('.row.featured .rank')).toHaveText('');
+    // A team whose place is not final shows no rank, only where it stands
+    // so far, muted.
+    const rank = frame.locator('.row.featured .rank');
+    await expect(rank).toHaveText(String(team.position));
+    await expect(rank).toHaveClass(/\bso-far\b/);
   });
 
   test('an award fills the frame in its tier, named in the viewer’s language', async ({
@@ -3039,7 +3042,10 @@ function watchBoard(page: Page): Promise<Watched> {
         // its end is let finish, as it would at its own pace.
         const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
         const next = Number(a.currentTime ?? 0) + STEP;
-        if (next >= end) a.finish();
+        // Within a millisecond of its end it is let finish: sixtieths add
+        // up a hair short of a whole duration, and a move held that close
+        // to its end no longer counts as running, so it would never end.
+        if (next >= end - 1) a.finish();
         else a.currentTime = next;
       }
       await drawn();
@@ -3169,6 +3175,75 @@ test.describe('board motion', () => {
     await expectAt(page, row, 2);
     // Only the window's rows stay in the page once it has landed.
     expect(await page.locator('.board .row').count()).toBeLessThanOrEqual(20);
+  });
+
+  test('the ceremony shows where unplaced teams stand, muted, counts through them in a climb, and firms a place once final', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[40]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    const row = page.locator('.board .row.featured');
+    await expect(row).toContainText(team.display_name);
+    // An unplaced team shows where it stands, muted.
+    await expect(row.locator('.rank')).toHaveText(String(team.position));
+    await expect(row.locator('.rank')).toHaveClass(/\bso-far\b/);
+    const watching = watchBoard(page);
+    const rows = climbed(base.rows, 40, 30);
+    feed = {
+      ...base,
+      rows,
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // It counts down through the positions of the teams it passes.
+    const passed = [
+      ...new Set(watched.frames.map((f) => f.passing).filter(Boolean)),
+    ].map(Number);
+    expect(passed.length).toBeGreaterThan(3);
+    expect(passed).toEqual([...passed].sort((a, b) => b - a));
+    expect(passed.at(-1)).toBe(rows[30]!.position);
+    await expect(row.locator('.rank')).toHaveText(String(rows[30]!.position));
+    await expect(row.locator('.rank')).toHaveClass(/\bso-far\b/);
+    // The press that places it makes the number final.
+    feed = {
+      ...base,
+      rows: rows.map((r, i) => (i === 30 ? { ...r, rank: r.position } : r)),
+      focus: { user_id: team.user_id, moment: 'placed' },
+    };
+    await expect(row.locator('.rank')).not.toHaveClass(/\bso-far\b/);
+    await expect(row.locator('.rank')).toHaveText(String(rows[30]!.position));
+  });
+
+  test('a ceremony row that carries no position shows no number', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const bare = base.rows[5]!;
+    const rows = base.rows.map((r, i) => {
+      if (i !== 5) return r;
+      const { position: _, ...rest } = r;
+      return rest;
+    });
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => ({ ...base, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await expect(
+      page
+        .locator('.board .row', { hasText: bare.display_name })
+        .locator('.rank'),
+    ).toHaveText('');
   });
 
   test('a row climbing into the window slides in across its edge, its rank counting the places', async ({

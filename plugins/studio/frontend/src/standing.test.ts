@@ -9,6 +9,7 @@ import {
   isScored,
   placeOf,
   podium,
+  standingOf,
 } from './standing.ts';
 
 const row = (extra: Partial<BoardRow>): BoardRow => ({
@@ -120,4 +121,30 @@ test('a team without a result has no place and no figures', () => {
   const scored = row({ rank: 2, score: 35 });
   assert.equal(placeOf(scored), 2);
   assert.equal(figuresOf(scored).score, 35);
+});
+
+test('a final rank shows as final; before it, where the row stands so far', () => {
+  assert.deepEqual(standingOf(row({ solved: 4, rank: 3, position: 3 })), {
+    place: 3,
+    final: true,
+  });
+  assert.deepEqual(standingOf(row({ solved: 4, position: 5 })), {
+    place: 5,
+    final: false,
+  });
+  // Scored contests stand the same way.
+  assert.deepEqual(standingOf(row({ score: 250, position: 2 })), {
+    place: 2,
+    final: false,
+  });
+});
+
+test('a row with no result, disqualified, or carrying no position shows no number', () => {
+  assert.equal(standingOf(row({ solved: 0, position: 9 })), undefined);
+  assert.equal(
+    standingOf(row({ solved: 2, position: 4, disqualified: true })),
+    undefined,
+  );
+  // A live board's row with a result but no rank is not guessed at.
+  assert.equal(standingOf(row({ solved: 2 })), undefined);
 });

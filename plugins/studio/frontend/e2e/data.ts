@@ -366,8 +366,11 @@ export function ceremony({
   const frozen = board(true);
   const rows = frozen.rows.map((row, i) => {
     const final = i >= frozen.rows.length - placed;
+    // Every row stands somewhere; only a placed row's rank is final.
     const { rank, ...rest } = row;
-    return final ? { ...rest, rank } : rest;
+    return final
+      ? { ...rest, rank, position: rank }
+      : { ...rest, position: rank };
   });
   return {
     started,
@@ -585,12 +588,13 @@ export function recording(over: Record<string, unknown> = {}) {
 /**
  * `rows` with the row at `from` moved to `to` by the result that moved it:
  * it takes the figures and cells of the row it lands above, a minute ahead
- * of it, and its rank where that row has one; the rows it passes each drop
- * one place.
+ * of it, and its rank and position where that row has them; the rows it
+ * passes each drop one place.
  */
 export function climbed<
   T extends {
     rank?: number;
+    position?: number;
     solved?: number;
     penalty_minutes?: number;
     cells: unknown[];
@@ -605,10 +609,15 @@ export function climbed<
     penalty_minutes: (below.penalty_minutes ?? 1) - 1,
     cells: below.cells,
     ...(below.rank !== undefined ? { rank: below.rank } : {}),
+    ...(below.position !== undefined ? { position: below.position } : {}),
   });
   return next.map((r, i) =>
-    i > to && i <= from && r.rank !== undefined
-      ? { ...r, rank: r.rank + 1 }
+    i > to && i <= from
+      ? {
+          ...r,
+          ...(r.rank !== undefined ? { rank: r.rank + 1 } : {}),
+          ...(r.position !== undefined ? { position: r.position + 1 } : {}),
+        }
       : r,
   );
 }

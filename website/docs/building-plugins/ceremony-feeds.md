@@ -27,7 +27,8 @@ presenter reveals it on stage. The shape is
       "display_name": "Team Ana",
       "solved": 1,
       "penalty_minutes": 41,
-      "cells": [{ "status": "pending", "pending": 1 }]
+      "cells": [{ "status": "pending", "pending": 1 }],
+      "position": 2
     },
     {
       "rank": 3,
@@ -37,6 +38,7 @@ presenter reveals it on stage. The shape is
       "solved": 1,
       "penalty_minutes": 60,
       "cells": [{ "status": "solved", "solved_minute": 40 }],
+      "position": 3,
       "award": { "id": "bronze", "tier": 3, "label_key": "icpc.ceremony.award.bronze" }
     }
   ],
@@ -51,6 +53,7 @@ presenter reveals it on stage. The shape is
 | `problems` | array           | The problems in board order, as in a board feed.                                                           |
 | `rows`     | array           | Every team taking part, in the order the board stands at now. Each is a board feed row, plus `award`.      |
 | `rank`     | integer, optional | The team's final place. Left out until its place is final.                                               |
+| `position` | integer, optional | Where the team stands on the board as revealed so far, 1-based, teams level by your contest's rules sharing it, as your live board ranks them. Before the start, its place on the board. Left out for a team with no place. |
 | `award`    | object, optional | The award the final place earns, once it is announced: `id`, `tier` (1 is the highest) and `label_key`, the plugin's translation key for its name. |
 | `focus`    | object, optional | The team the last press was about: `user_id`, `moment` and, for a cell, `problem` (its index in `problems`). |
 
