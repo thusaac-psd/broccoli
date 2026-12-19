@@ -1107,7 +1107,12 @@ impl E2eTestApp {
             std::time::Duration::from_secs(30),
             &server::database::app_session(&app_config.database),
         );
-        let hold_rules = server::services::results_hold::HoldRules::default();
+        // A plugin's first query on a fresh stack can take longer than a
+        // request waits on a loaded machine; these tests check what a
+        // contest type answers, and the server's own tests the deadline.
+        let hold_rules = server::services::results_hold::HoldRules::answering_within(
+            std::time::Duration::from_secs(10),
+        );
         let live = server::services::live_events::LiveEvents::new(
             Some(redis::Client::open(redis_url.as_str()).expect("redis client")),
             server::services::live_events::stream_key(&operation_queue),

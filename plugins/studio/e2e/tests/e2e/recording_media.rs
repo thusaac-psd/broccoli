@@ -150,6 +150,9 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
             devices: Box::new(Generated),
             tee: true,
             meter: true,
+            // Beside the suite's other tests, ffmpeg at the lowest priority
+            // starves and the feeds never come up.
+            lowest_priority: false,
         },
         enrolment,
         halt.clone(),
@@ -462,6 +465,9 @@ async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothin
             devices: Box::new(Generated),
             tee: true,
             meter: true,
+            // Beside the suite's other tests, ffmpeg at the lowest priority
+            // starves and the feeds never come up.
+            lowest_priority: false,
         },
         enrolment,
         halt.clone(),

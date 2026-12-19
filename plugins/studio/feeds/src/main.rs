@@ -755,6 +755,7 @@ async fn capture_run(agent: Agent, server: Option<String>) -> ExitCode {
     let options = capture::CaptureOptions {
         tee,
         meter,
+        lowest_priority: true,
         dir: agent.dir,
         devices: Box::new(MachineDevices {
             ffmpeg: ffmpeg.clone(),
