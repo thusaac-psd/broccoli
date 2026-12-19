@@ -7,6 +7,7 @@ import {
   type MockRoute,
   NOW,
   type Page,
+  runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
 import {
@@ -2023,6 +2024,64 @@ test.describe('feed wall', () => {
       .evaluate((list) => (list.scrollTop = 0));
     await tile(page, 1003).getByRole('button').first().click();
     await expect(standings.locator('tr[data-team="1003"]')).toBeInViewport();
+  });
+
+  test('side by side, a refresh of the board leaves a wall the director scrolled where it is', async ({
+    page,
+  }) => {
+    // Every read of the board differs, as a contest's does: two teams at
+    // its foot trade places each time, so the wall's tiles are reordered.
+    let reads = 0;
+    const { state } = await openWall(page, {
+      extra: [
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () => {
+            const feed = board(false);
+            reads += 1;
+            feed.rows[199]!.penalty_minutes = 9_000 + reads;
+            if (reads % 2 === 1) {
+              const [a, b] = [feed.rows[198]!, feed.rows[199]!];
+              feed.rows[198] = { ...b, rank: a.rank };
+              feed.rows[199] = { ...a, rank: b.rank };
+            }
+            return feed;
+          },
+        ],
+      ],
+    });
+    await page
+      .getByTestId('lower-switch')
+      .getByRole('radio', { name: 'Side by side' })
+      .click();
+    const team = board(false).rows[149]!;
+    await page
+      .getByTestId('standings')
+      .locator(`tr[data-team="${team.user_id}"]`)
+      .click();
+    await expect.poll(() => state.preview.params.team).toBe(team.user_id);
+    await expect(tile(page, team.user_id)).toBeInViewport();
+    const list = wall(page).locator('ul');
+    await list.evaluate((el) => (el.scrollTop = 0));
+    // Two more boards are read and drawn; the wall stays at the top.
+    const before = reads;
+    await runClockUntil(
+      page,
+      async () => expect(reads).toBeGreaterThan(before + 1),
+      { stepMs: 2_000 },
+    );
+    // The board drawn is one read after the scroll: its marked team's time
+    // is the count of the read it came from.
+    const time = page
+      .getByTestId('standings')
+      .locator(`tr[data-team="${board(false).rows[199]!.user_id}"] td`)
+      .nth(3);
+    await expect
+      .poll(async () => Number(await time.textContent()))
+      .toBeGreaterThan(9_000 + before + 1);
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(tile(page, 1001)).toBeInViewport();
   });
 
   test('the wall keeps its filter and the search while the standings are shown instead', async ({
