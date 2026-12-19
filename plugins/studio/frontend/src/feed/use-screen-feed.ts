@@ -20,6 +20,7 @@ import { PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
 import { notUpdatingFor, READ_TIMEOUT_MS } from './stale.ts';
 import type {
+  ActivityFeed,
   BoardFeed,
   CeremonyFeed,
   Crib,
@@ -44,6 +45,7 @@ export const POLL_MS = {
   feeds: 15_000,
   kit: 15_000,
   floor: 60_000,
+  activity: 10_000,
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
@@ -51,7 +53,7 @@ const LIVE_POLL_MS = 15_000;
  * Reads whose change a key never hears of (the topic goes to staff alone):
  * they keep their pace while the stream is up.
  */
-const UNHEARD: ReadonlySet<Name> = new Set(['suggestions']);
+const UNHEARD: ReadonlySet<Name> = new Set(['suggestions', 'activity']);
 
 /** How long arrivals gather before a screen redraws with them. */
 const PICTURE_DRAW_MS = 150;
@@ -95,6 +97,9 @@ export interface ScreenFeed {
   kit: Source<unknown>;
   /** Where each team sits, as the `floor` route answers it. */
   floor: Source<unknown>;
+  /** The teams at work on their screens, read only by a page that marks
+      them (`withActivity`). */
+  activity: Source<ActivityFeed>;
   live: LiveState;
   /** Why the feed reads on its own pace while not live. */
   liveReason: LiveReason | undefined;
@@ -143,7 +148,8 @@ type Name =
   | 'ceremony'
   | 'feeds'
   | 'kit'
-  | 'floor';
+  | 'floor'
+  | 'activity';
 
 class ReadFailed {
   readonly status: number;
@@ -171,6 +177,7 @@ export function useScreenFeed(
     withSuggestions = false,
     staffShow = false,
     withDeliveryFeeds = false,
+    withActivity = false,
     onVenue,
   }: {
     withPictures?: boolean;
@@ -184,6 +191,9 @@ export function useScreenFeed(
     /** Keeps the contest's delivery feeds listed even while no floor map
         reads one: the slate editor offers them. */
     withDeliveryFeeds?: boolean;
+    /** Reads which teams are at work on their screens, for the mark on
+        team cards and split tiles. */
+    withActivity?: boolean;
     /** Called when the venue's screens or groups change: a venue screen
         listens on the same stream to learn what to show. */
     onVenue?: () => void;
@@ -210,6 +220,7 @@ export function useScreenFeed(
     feeds: empty(),
     kit: empty(),
     floor: empty(),
+    activity: empty(),
     live: 'polling',
     liveReason: 'connecting',
   }));
@@ -407,6 +418,9 @@ export function useScreenFeed(
       feeds: `${base}/p/studio/api/plugins/studio/contests/${contestId}/feeds`,
       kit: `${base}/p/studio/api/plugins/studio/contests/${contestId}/kit`,
       floor: `${base}/p/studio/api/plugins/studio/contests/${contestId}/floor`,
+      activity: withActivity
+        ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/activity`
+        : null,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
       setFeed((current) => ({
@@ -526,6 +540,7 @@ export function useScreenFeed(
     contestType,
     keyedFetch,
     staffShow,
+    withActivity,
     withCrib,
     withSuggestions,
     withVenue,

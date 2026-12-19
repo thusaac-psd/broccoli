@@ -56,6 +56,7 @@ import {
   screensOnAir,
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
+import { useWorkingMarks } from '../feed/working.ts';
 import { readyInMs } from '../replay/clip.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
@@ -219,7 +220,13 @@ function Desk({
   const errorMessage = useErrorMessage();
   // The board and runs are read with the key, as the overlays read them;
   // the show is the desk's own, read as staff.
-  const feed = useScreenFeed(contestId, consoleKey, { staffShow: true });
+  const feed = useScreenFeed(contestId, consoleKey, {
+    staffShow: true,
+    withActivity: true,
+  });
+  // The same marks the program overlay draws, so preview and program show
+  // what goes on air.
+  const working = useWorkingMarks(feed.activity);
   // The ceremony is offered only where the contest's plugin serves it.
   const offersCeremony = ceremonyOffered(feed) === true;
   const scenes = useMemo(
@@ -772,6 +779,7 @@ function Desk({
               label={t('studio.console.preview')}
               tone="preview"
               aired={show?.aired ?? null}
+              working={working}
               shot={previewShown}
               contest={contest}
               board={feed.board.data}
@@ -820,6 +828,7 @@ function Desk({
               tone="program"
               chatSince={show?.on_air_at_ms ?? null}
               aired={show?.aired ?? null}
+              working={working}
               shot={program}
               contest={contest}
               board={onAir.board}

@@ -431,6 +431,22 @@
   color: var(--bc-paper);
   padding: 0 var(--bc-1);
 }
+/* Over the top corner of a team's feed, in a focus or a split. */
+.bc-screen .working-corner {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+}
+/* A team at work on its screen: solid and squared like the freeze, in the
+   brand's colour so it never reads as a verdict. */
+.bc-screen .working {
+  align-self: center;
+  padding: 0 var(--bc-1);
+  background: var(--bc-working);
+  color: var(--bc-working-ink);
+  font-weight: var(--bc-weight-strong);
+  white-space: nowrap;
+}
 .bc-screen .tc .id .name,
 .bc-screen .tc .id .school span,
 .bc-screen .tc .id .members {

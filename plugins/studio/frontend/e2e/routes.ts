@@ -3,6 +3,7 @@
 // its `pluginRoutes`, which answer first.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
 import {
+  ACTIVITY,
   board,
   CAPTURE,
   ceremony,
@@ -41,6 +42,7 @@ export const ROUTES: MockRoute[] = [
       ended: false,
     }),
   ],
+  ['GET', at(ACTIVITY), () => ({ working: [] })],
   ['GET', at(SLATES), () => ({ slates: [], max: 100 })],
   ['GET', at(LOG), () => ({ entries: [] })],
   ['GET', at(KIT), () => ({ version: 0, kit: { sponsors: [], tone: 'dark' } })],
@@ -53,6 +55,7 @@ export const ROUTES: MockRoute[] = [
       code_expires_in_secs: null,
       paused: false,
       thumbs: true,
+      activity: false,
       started: false,
       guessing: false,
       agents: [],
@@ -64,7 +67,12 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     at(NOTICE),
-    () => ({ capture: false, mode: 'off', retention_days: 30 }),
+    () => ({
+      capture: false,
+      mode: 'off',
+      retention_days: 30,
+      activity: false,
+    }),
   ],
   [
     'GET',

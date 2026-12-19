@@ -1,4 +1,5 @@
 import type { RecordingMode } from '../feed/types.ts';
+import { REPLAY_KEEP_MINUTES } from './recording.ts';
 
 /**
  * The translation key of the line contestants are told, or null when the
@@ -31,4 +32,29 @@ export function noticeKey(notice: {
     default:
       return notice.mode satisfies never;
   }
+}
+
+/**
+ * The line contestants are told, or '' when there is none: the recording
+ * line, followed, when the machines count how much each screen changes,
+ * by the sentence that says so.
+ */
+export function noticeText(
+  t: (key: string, params?: Record<string, string | number>) => string,
+  notice: {
+    capture: boolean;
+    mode: RecordingMode;
+    retention_days: number;
+    activity: boolean;
+  },
+): string {
+  const key = noticeKey(notice);
+  if (!key) return '';
+  const text = t(key, {
+    days: notice.retention_days,
+    minutes: REPLAY_KEEP_MINUTES,
+  });
+  return notice.activity && notice.capture
+    ? t('studio.notice.withActivity', { notice: text })
+    : text;
 }

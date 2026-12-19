@@ -1442,6 +1442,59 @@ test.describe('team machines', () => {
     ]);
   });
 
+  test('turns screen activity on and off, and only with the small copies', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture());
+    const activity = page.getByTestId('capture-activity');
+    await expect(activity).not.toBeChecked();
+    await expect(
+      page.getByText(
+        'Each machine counts how much its screen changes, as one number every few seconds, so the broadcast can show which teams are at work. It keeps no picture or keystroke.',
+      ),
+    ).toBeVisible();
+    // It restarts every feed, as the small copies' switch does: it asks.
+    await activity.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Restart every team’s capture?');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(activity).not.toBeChecked();
+    await activity.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(activity).toBeChecked();
+    // Without the small copies there is nothing to count: the switch
+    // shows off, cannot be used, and says why.
+    await page.getByTestId('capture-thumbs').click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(activity).not.toBeChecked();
+    await expect(activity).toBeDisabled();
+    await expect(
+      page.getByText(
+        'Needs the small copies for the feed wall: the count is taken from them.',
+      ),
+    ).toBeVisible();
+    await page.getByTestId('capture-thumbs').click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(activity).toBeChecked();
+    await activity.click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(activity).not.toBeChecked();
+    expect(writes.map((w) => w.body)).toEqual([
+      { activity: true },
+      { thumbs: false },
+      { thumbs: true },
+      { activity: false },
+    ]);
+  });
+
+  test('names screen activity plainly in Chinese', async ({ page }) => {
+    await machines(page, capture(), 'zh-CN');
+    await expect(page.getByTestId('machines')).toContainText('屏幕活跃度');
+    await expect(page.getByTestId('machines')).toContainText(
+      '每台机器统计屏幕画面的变化程度，每隔几秒记一个数值，便于直播显示哪些队伍正在忙碌。不保存任何画面或按键。',
+    );
+  });
+
   test('assigns machines from the seat plan and names those not enrolled', async ({
     page,
   }) => {
@@ -1739,6 +1792,38 @@ test.describe('recording', () => {
             'GET',
             at(NOTICE),
             () => ({ capture: true, mode: 'replays', retention_days: 30 }),
+          ],
+        ],
+      });
+      await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
+    });
+  }
+
+  for (const [locale, text] of [
+    [
+      'en',
+      'Your webcam and screen are shown on the contest broadcast. They are not recorded. The capture program also counts how much your screen changes, as one number every few seconds. The broadcast uses it to mark your team as working while your team is on air. It keeps no picture or keystroke for this.',
+    ],
+    [
+      'zh-CN',
+      '你的摄像头和屏幕画面会出现在比赛直播中，但不会录制。采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值。你的队伍出现在直播中时，直播会据此标注队伍“忙碌中”。这项统计不保存任何画面或按键。',
+    ],
+  ] as const) {
+    test(`tells contestants their screen's changes are counted (${locale})`, async ({
+      page,
+    }) => {
+      await open(page, {
+        locale,
+        routes: [
+          [
+            'GET',
+            at(NOTICE),
+            () => ({
+              capture: true,
+              mode: 'off',
+              retention_days: 30,
+              activity: true,
+            }),
           ],
         ],
       });

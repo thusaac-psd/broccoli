@@ -8,8 +8,7 @@ import { Video, X } from 'lucide-react';
 import { useState } from 'react';
 
 import type { RecordingNotice as Notice } from '../feed/types.ts';
-import { noticeKey } from './notice.ts';
-import { REPLAY_KEEP_MINUTES } from './recording.ts';
+import { noticeText } from './notice.ts';
 
 /** How often the notice is read again: staff change it before a contest. */
 const NOTICE_STALE_MS = 60_000;
@@ -28,7 +27,8 @@ const dismissedText = (contestId: number) => {
 /**
  * A line atop the contest's pages that tells whoever takes part that their
  * machine's webcam and screen go to the broadcast, and what is recorded and
- * for how long. It closes until what it says changes. A contest that
+ * for how long, and, when the machines count it, how much the screen
+ * changes. It closes until what it says changes. A contest that
  * neither captures nor records shows nothing, and so does every page for
  * staff and anyone not registered: staff read it on the Recording tab.
  */
@@ -54,12 +54,8 @@ function NoticeLine({ contestId }: { contestId: number }) {
   // The line adds to the page; a page whose notice cannot be read still
   // shows its own content and its own failures, so nothing shows here.
   if (state.status !== 'data' || state.data === null) return null;
-  const key = noticeKey(state.data);
-  if (!key) return null;
-  const text = t(key, {
-    days: state.data.retention_days,
-    minutes: REPLAY_KEEP_MINUTES,
-  });
+  const text = noticeText(t, state.data);
+  if (!text) return null;
   if (dismissed === text) return null;
   const dismiss = () => {
     try {

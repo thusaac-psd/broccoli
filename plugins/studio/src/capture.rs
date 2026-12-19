@@ -1034,6 +1034,49 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
     })
 }
 
+/// Screen activity over this reads as a team at work: the screen changes
+/// this much more than over its own last 10 minutes.
+pub const ACTIVITY_THRESHOLD: f64 = 1.1;
+
+#[derive(Debug, Deserialize)]
+struct Measuring {
+    user_id: i32,
+    activity: Option<f64>,
+}
+
+/// The teams of contest `contest_id` at work on their screens now, by
+/// [`working_of`]; none while the contest does not measure screen activity
+/// or sends no small copies.
+pub fn working(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
+    let rows: Vec<Measuring> = host.db.query_with_args(
+        "SELECT a.user_id, (a.report->>'activity')::float8 AS activity \
+         FROM studio_capture_agent a \
+         JOIN studio_capture c ON c.contest_id = a.contest_id \
+         WHERE a.contest_id = $1 AND c.activity AND c.thumbs \
+           AND a.user_id IS NOT NULL AND NOT a.stopped AND a.reenrolled_at IS NULL \
+           AND a.seen_at > now() - make_interval(secs => $2::float8) \
+           AND jsonb_typeof(a.report->'activity') = 'number'",
+        &[Value::from(contest_id), Value::from(SILENT_SECS)],
+    )?;
+    Ok(working_of(
+        rows.into_iter().map(|row| (row.user_id, row.activity)),
+    ))
+}
+
+/// The teams, in order, with a machine whose fresh value is over
+/// [`ACTIVITY_THRESHOLD`]. A machine with no value counts for nothing,
+/// never as zero, and neither does a value that is not a number.
+pub fn working_of(values: impl IntoIterator<Item = (i32, Option<f64>)>) -> Vec<i32> {
+    let mut teams: Vec<i32> = values
+        .into_iter()
+        .filter(|(_, value)| value.is_some_and(|v| v.is_finite() && v > ACTIVITY_THRESHOLD))
+        .map(|(team, _)| team)
+        .collect();
+    teams.sort_unstable();
+    teams.dedup();
+    teams
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1289,5 +1332,24 @@ mod tests {
         assert_eq!(activity(Some(-1.0)), Some(0.0));
         assert_eq!(activity(Some(f64::NAN)), None);
         assert_eq!(activity(None), None);
+    }
+
+    #[test]
+    fn a_team_is_at_work_only_over_the_threshold_on_some_machine() {
+        assert_eq!(
+            working_of([
+                (12, Some(0.4)),
+                (12, Some(1.8)),
+                (11, Some(2.5)),
+                (13, Some(ACTIVITY_THRESHOLD)),
+                (14, None),
+                (15, Some(f64::NAN)),
+                (16, Some(f64::INFINITY)),
+                (17, Some(0.0)),
+                (11, Some(9.0)),
+            ]),
+            vec![11, 12]
+        );
+        assert!(working_of([]).is_empty());
     }
 }

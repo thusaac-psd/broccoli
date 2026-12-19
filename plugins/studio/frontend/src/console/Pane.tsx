@@ -47,6 +47,8 @@ interface Props {
   chatSince?: number | null;
   /** The last high story on air: what a replay of it says it shows. */
   aired?: Aired | null;
+  /** The teams marked as at work on their screens, as on air. */
+  working?: ReadonlySet<number>;
 }
 
 /**
@@ -74,6 +76,7 @@ export function Pane({
   flags,
   chatSince,
   aired = null,
+  working,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const scale = useFrameScale(box);
@@ -139,6 +142,7 @@ export function Pane({
               slates={slates}
               chatSince={tone === 'program' ? (chatSince ?? null) : undefined}
               aired={aired}
+              working={working}
             />
           </div>
         ) : null}

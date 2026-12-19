@@ -151,6 +151,9 @@ export function useStudioApi(contestId: number) {
         send<Capture>('PUT', `${base}/capture`, { paused }),
       setCaptureThumbs: (thumbs: boolean) =>
         send<Capture>('PUT', `${base}/capture`, { thumbs }),
+      /** Machines count how much each screen changes, or stop. */
+      setCaptureActivity: (activity: boolean) =>
+        send<Capture>('PUT', `${base}/capture`, { activity }),
       /** Gives a machine a team, or none, and stops or starts it alone. */
       assignMachine: (
         machineId: number,

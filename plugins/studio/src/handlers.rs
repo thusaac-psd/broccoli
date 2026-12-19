@@ -596,6 +596,19 @@ pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     ok(body)
 }
 
+/// The teams at work on their screens now, for an overlay or desk key or
+/// the contest's staff: their ids alone, never a value. Empty while the
+/// contest does not measure screen activity. The overlay marks a team only
+/// once it has stayed here a while, and only while screens may go on air.
+pub fn handle_activity(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let (info, _) = broadcast_reader(req)?;
+    let working = capture::working(host, info.id)?;
+    ok(serde_json::json!({ "working": working }))
+}
+
 /// How a contest type's rule holds results while the contest runs, as the
 /// setup page names it: `always`, `until_end`, `until_reveal` (from the
 /// start, through the end until staff reveal them), `late` (only a last

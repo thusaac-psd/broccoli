@@ -409,6 +409,9 @@ pub struct RecordingView {
     pub stopped_for_space: bool,
     /// Machines assigned a team and not stopped.
     pub machines: i64,
+    /// Those machines also count how much each screen changes, so the
+    /// notice says so ([`Notice::activity`]).
+    pub activity: bool,
     /// What the window takes on disk under each mode, for those machines.
     pub estimates: Estimates,
     /// The relay's disk as last reported; none before a relay reported.
@@ -501,6 +504,16 @@ struct Heard {
     secs: Option<f64>,
 }
 
+/// Whether contest `contest_id`'s machines count how much each screen
+/// changes: screen activity and the small copies it reads are both on.
+fn measured(host: &Host, contest_id: i32) -> Result<bool, SdkError> {
+    let row: Option<Measured> = host.db.query_one_with_args(
+        "SELECT activity AND thumbs AS measured FROM studio_capture WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(row.is_some_and(|row| row.measured))
+}
+
 /// Contest `contest_id`'s recording, for the setup page.
 pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
     let row = row(host, contest_id)?;
@@ -550,6 +563,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
             && !recording_webcams
             && !recording_screens,
         machines,
+        activity: machines > 0 && measured(host, contest_id)?,
         estimates: Estimates {
             replays: estimate_bytes(Mode::Replays, machines, secs),
             webcams: estimate_bytes(Mode::Webcams, machines, secs),
@@ -575,6 +589,15 @@ pub struct Notice {
     pub capture: bool,
     pub mode: Mode,
     pub retention_days: i32,
+    /// The machines also count how much each screen changes: the contest
+    /// captures, measures screen activity, and sends the small copies the
+    /// meter reads.
+    pub activity: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Measured {
+    measured: bool,
 }
 
 /// The notice for contest `contest_id`'s contestants.
@@ -585,10 +608,12 @@ pub fn notice(host: &Host, contest_id: i32) -> Result<Notice, SdkError> {
          WHERE contest_id = $1 AND user_id IS NOT NULL AND NOT stopped",
         &[Value::from(contest_id)],
     )?;
+    let capture = machines.is_some_and(|c| c.n > 0);
     Ok(Notice {
-        capture: machines.is_some_and(|c| c.n > 0),
+        capture,
         mode: mode_of(host, contest_id, &row)?,
         retention_days: row.retention_days,
+        activity: capture && measured(host, contest_id)?,
     })
 }
 

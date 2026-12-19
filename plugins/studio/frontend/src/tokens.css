@@ -56,6 +56,10 @@
   --bc-rejected: #b8382f;
   --bc-pending: #2f6db5; /* frozen: submitted, result hidden */
   --bc-judging: var(--bc-ink-3);
+  /* A team at work on its screen: the brand's solid box, apart from every
+     verdict, and as clear over a light editor as over a dark one. */
+  --bc-working: var(--bc-brand);
+  --bc-working-ink: var(--bc-paper);
 
   /* Medal lines on the board. */
   --bc-gold: #d4a72c;

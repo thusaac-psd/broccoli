@@ -200,6 +200,12 @@ export interface FeedSettings {
   ended: boolean;
 }
 
+/** The teams at work on their screens now (`studio`'s `activity` route):
+    empty while the contest does not measure screen activity. */
+export interface ActivityFeed {
+  working: number[];
+}
+
 /** How one team feed stands on the relay. */
 export interface RelayFeed {
   /** `down`: published once and not now; `never`: not since the relay
@@ -309,6 +315,13 @@ export interface MachineReport {
   no_tee: boolean;
   /** The feeds whose lost small copy it gave up bringing back. */
   copy_lost: ('cam' | 'screen')[];
+  /** It cannot count how much its screen changes. */
+  no_meter: boolean;
+  /**
+   * How much its screen changes against its own last 10 minutes, 0 to 10;
+   * null when it has no value.
+   */
+  activity: number | null;
 }
 
 /** A contestant machine enrolled to capture its team. */
@@ -349,6 +362,11 @@ export interface Capture {
   paused: boolean;
   /** Machines also send the small copies the console's feed wall plays. */
   thumbs: boolean;
+  /**
+   * Machines count how much each screen changes, off the small copies:
+   * only while `thumbs` is on too.
+   */
+  activity: boolean;
   /** The contest has started, so a live code should be revoked. */
   started: boolean;
   /** Many wrong enrolment codes came in the last minute. */
@@ -428,6 +446,8 @@ export interface Recording {
   stopped_for_space: boolean;
   /** Machines assigned a team and not stopped. */
   machines: number;
+  /** Those machines also count how much each screen changes. */
+  activity: boolean;
   /** What each mode takes over the window, in bytes; replays at any one
       time, since they keep only the last minutes. */
   estimates: {
@@ -475,4 +495,6 @@ export interface RecordingNotice {
   capture: boolean;
   mode: RecordingMode;
   retention_days: number;
+  /** The machines also count how much each screen changes. */
+  activity: boolean;
 }
