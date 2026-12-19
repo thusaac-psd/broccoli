@@ -5,9 +5,12 @@ import {
   FLIGHT_MAX_MS,
   FLIGHT_MIN_MS,
   flightMs,
+  MAX_FRAME_PX,
   plan,
+  ROW_PX,
   STEP_MS,
   timeAt,
+  wayAt,
 } from './flight.ts';
 
 test('a move takes longer the further it goes, within its bounds', () => {
@@ -19,7 +22,24 @@ test('a move takes longer the further it goes, within its bounds', () => {
     assert.ok(flightMs(places) > previous, `${places} places`);
     previous = flightMs(places);
   }
-  assert.equal(flightMs(200), FLIGHT_MAX_MS);
+  assert.equal(flightMs(30), FLIGHT_MAX_MS);
+});
+
+test('no frame of a move, however far, carries the board further than the eye follows', () => {
+  for (const places of [1, 2, 5, 12, 30, 31, 60, 148, 199, 500]) {
+    const ms = flightMs(places);
+    const frames = Math.ceil((ms * 60) / 1000);
+    let worst = 0;
+    for (let f = 1; f <= frames; f += 1) {
+      const step =
+        (wayAt(Math.min(1, (f * 1000) / 60 / ms)) -
+          wayAt(((f - 1) * 1000) / 60 / ms)) *
+        places *
+        ROW_PX;
+      worst = Math.max(worst, step);
+    }
+    assert.ok(worst <= MAX_FRAME_PX, `${places} places: ${worst} px a frame`);
+  }
 });
 
 test('the eased row reaches halfway at half time and its ends at its ends', () => {

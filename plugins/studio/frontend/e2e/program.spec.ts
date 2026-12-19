@@ -3136,6 +3136,8 @@ test.describe('board motion', () => {
   test('a team climbing on stage flies the whole way, the window travelling with it', async ({
     page,
   }) => {
+    // Every frame of a climb up 148 places is stepped and read.
+    test.setTimeout(120_000);
     const base = ceremony({ placed: 20 });
     const team = base.rows[150]!;
     let feed: object = {

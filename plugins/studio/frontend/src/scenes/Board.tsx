@@ -17,11 +17,11 @@ import {
   flightMs,
   type Move,
   plan,
+  ROW_PX,
   STEP_MS,
   wayAt,
 } from './flight.ts';
 
-const ROW_PX = 64;
 /** The board's width less its fixed columns: what the team name and the
     cells share. */
 const SHARED_PX = 1280 - 88 - 88;

@@ -2,25 +2,40 @@
 // unit-tests: a row never jumps, it flies to its new place, and the rows it
 // passes step aside as it reaches them.
 
+/** A board row's height: one place. */
+export const ROW_PX = 64;
+
 /** The shortest move, one place. */
 export const FLIGHT_MIN_MS = 600;
-/** The longest move, however far: a climb from the foot of a 200-team board
-    still lands in two seconds. */
+/** The longest a move takes by its distance alone; a move further than
+    that lands in it allows only takes as long as [`MAX_FRAME_PX`] needs. */
 export const FLIGHT_MAX_MS = 2000;
+/** The most a move carries the board in one frame at 60 fps, at its fastest:
+    half a row. Further, and the rows, alike in their lines and columns,
+    look to stand still or run backwards while only their text flickers. */
+export const MAX_FRAME_PX = ROW_PX / 2;
 /** A row stepping one place aside as a flying row passes it. */
 export const STEP_MS = 300;
 
-/** Slow out, slow in: a row lifts off, travels, and settles. */
-export const FLIGHT_EASE: [number, number, number, number] = [0.65, 0, 0.35, 1];
+/** Slow out, slow in: a row lifts off, travels, and settles, at its
+    fastest under one and a half times its mean speed, so a long climb
+    stays within [`MAX_FRAME_PX`] without taking long. */
+export const FLIGHT_EASE: [number, number, number, number] = [0.3, 0, 0.7, 1];
 
-export const FLIGHT_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
+export const FLIGHT_EASING = 'cubic-bezier(0.3, 0, 0.7, 1)';
 
 /** How long a move of `places` takes: longer the further, never longer than
-    [`FLIGHT_MAX_MS`]. */
+    [`FLIGHT_MAX_MS`] unless its fastest frame would go past
+    [`MAX_FRAME_PX`]. */
 export function flightMs(places: number): number {
   const far = Math.abs(places);
   if (far === 0) return 0;
-  return Math.min(FLIGHT_MAX_MS, FLIGHT_MIN_MS + 400 * Math.sqrt(far - 1));
+  const byWay = Math.min(
+    FLIGHT_MAX_MS,
+    FLIGHT_MIN_MS + 400 * Math.sqrt(far - 1),
+  );
+  const bySpeed = ((far * ROW_PX * PEAK_SPEED) / MAX_FRAME_PX) * (1000 / 60);
+  return Math.max(byWay, bySpeed);
 }
 
 /** The cubic Bézier through (0,0), (x1,y1), (x2,y2), (1,1) at `t`. */
@@ -65,6 +80,16 @@ export function wayAt(
   }
   return bezier((lo + hi) / 2, y1, y2);
 }
+
+/** How fast [`FLIGHT_EASE`] moves at its fastest, against its mean speed. */
+const PEAK_SPEED = (() => {
+  const steps = 2000;
+  let peak = 0;
+  for (let i = 0; i < steps; i += 1) {
+    peak = Math.max(peak, (wayAt((i + 1) / steps) - wayAt(i / steps)) * steps);
+  }
+  return peak;
+})();
 
 /** One row's move: from one place to another, after a delay. */
 export interface Move {
