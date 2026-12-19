@@ -38,7 +38,7 @@ import {
   Split,
 } from './scenes/Feeds.tsx';
 import { Stats } from './scenes/Stats.tsx';
-import { TeamCard, teamOf } from './scenes/TeamCard.tsx';
+import { TeamCard, teamOf, WorkingMark } from './scenes/TeamCard.tsx';
 import { Ticker } from './scenes/Ticker.tsx';
 import type { SceneShot } from './shot.ts';
 import { SlateScene, type SlateSource } from './slate/SlateScene.tsx';
@@ -83,6 +83,10 @@ interface Props {
   replay?: { atMs: number; call: StudioCall } | null;
   /** The last high story on air: what a replay of it says it shows. */
   aired?: Aired | null;
+  /** The teams to mark as at work on their screens (`useWorkingMarks`):
+      marked over the top corner of a team focus's feed and of each split
+      panel, only while screens may go on air. */
+  working?: ReadonlySet<number>;
 }
 
 /** How long a danmaku stays on air once taken. Pinned to the server's
@@ -117,7 +121,10 @@ export function ShotFrame({
   audible = false,
   replay = null,
   aired = null,
+  working,
 }: Props) {
+  // Held screens hold the mark too: it says what a screen shows.
+  const marked = screens ? working : undefined;
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
     relay ? feedUrl(relay, contest.id, row.user_id, kind) : null;
@@ -178,6 +185,14 @@ export function ShotFrame({
                 slot={FOCUS}
                 fallback={fallback}
               />
+              {marked?.has(row.user_id) ? (
+                <div
+                  className="working-corner"
+                  style={{ left: FOCUS.x + 8, top: FOCUS.y + 8 }}
+                >
+                  <WorkingMark />
+                </div>
+              ) : null}
               <div className="focusbar">
                 <NameBar row={row} held={board.held_back} />
               </div>
@@ -223,6 +238,7 @@ export function ShotFrame({
               address={address}
               token={feedToken}
               pictures={pictures}
+              working={marked}
             />
           ) : null}
           {bar}

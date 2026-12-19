@@ -91,6 +91,12 @@ export function TeamMachines({ contestId }: { contestId: number }) {
                   thumbs={capture.thumbs}
                   started={capture.started}
                 />
+                <ScreenActivity
+                  contestId={contestId}
+                  activity={capture.activity}
+                  thumbs={capture.thumbs}
+                  started={capture.started}
+                />
                 <InstallAgent />
               </div>
             </div>
@@ -364,11 +370,38 @@ function PauseAll({
   );
 }
 
-/** Whether machines send the small copies the console's feed wall plays. */
 /**
- * The small copies' switch. A change restarts every machine's capture, so
- * each feed drops for a moment, the one on air included: once the contest
- * has started or a team feed is being watched, it asks first.
+ * Asks before a switch that restarts every machine's capture, so each feed
+ * drops for a moment, the one on air included: once the contest has
+ * started or a team feed is being watched. Answers the asking function,
+ * which runs `change(on)` once confirmed, and the dialog to render.
+ */
+function useRestartConfirm(contestId: number, started: boolean) {
+  const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const relayState = useQueryState(useRelayStatus(contestId));
+  const watched =
+    relayState.status === 'data' &&
+    relayState.data.teams.some(
+      (team) => team.cam.readers > 0 || team.screen.readers > 0,
+    );
+  const ask = (on: boolean, change: (on: boolean) => void) =>
+    started || watched
+      ? confirm({
+          title: t('studio.setup.machines.thumbsConfirmTitle'),
+          description: t('studio.setup.machines.thumbsConfirmBody'),
+          confirmLabel: on
+            ? t('studio.setup.machines.thumbsConfirmOn')
+            : t('studio.setup.machines.thumbsConfirmOff'),
+          onConfirm: () => change(on),
+        })
+      : change(on);
+  return [ask, confirmDialog] as const;
+}
+
+/**
+ * The small copies' switch: whether machines send the small copies the
+ * console's feed wall plays. A change restarts every machine's capture.
  */
 function WallCopies({
   contestId,
@@ -381,13 +414,7 @@ function WallCopies({
   started: boolean;
 }) {
   const { t } = useTranslation();
-  const [confirm, confirmDialog] = useConfirmDialog();
-  const relayState = useQueryState(useRelayStatus(contestId));
-  const watched =
-    relayState.status === 'data' &&
-    relayState.data.teams.some(
-      (team) => team.cam.readers > 0 || team.screen.readers > 0,
-    );
+  const [ask, confirmDialog] = useRestartConfirm(contestId, started);
   const errorMessage = useErrorMessage();
   const studio = useStudioApi(contestId);
   const setCapture = useSetCapture(contestId);
@@ -405,18 +432,7 @@ function WallCopies({
           id={id}
           checked={thumbs}
           disabled={change.isPending}
-          onCheckedChange={(on) =>
-            started || watched
-              ? confirm({
-                  title: t('studio.setup.machines.thumbsConfirmTitle'),
-                  description: t('studio.setup.machines.thumbsConfirmBody'),
-                  confirmLabel: on
-                    ? t('studio.setup.machines.thumbsConfirmOn')
-                    : t('studio.setup.machines.thumbsConfirmOff'),
-                  onConfirm: () => change.mutate(on),
-                })
-              : change.mutate(on)
-          }
+          onCheckedChange={(on) => ask(on, change.mutate)}
           data-testid="capture-thumbs"
         />
         <Label htmlFor={id} className="text-sm font-semibold">
@@ -428,6 +444,60 @@ function WallCopies({
           ? t('studio.setup.machines.thumbsOn')
           : t('studio.setup.machines.thumbsOff')}{' '}
         {t('studio.setup.machines.thumbsRestart')}
+      </p>
+      {confirmDialog}
+    </div>
+  );
+}
+
+/**
+ * The screen activity switch: whether machines count how much each screen
+ * changes, read off the small copies. With the small copies off it cannot
+ * count, so it is off and says why. A change restarts every machine's
+ * capture, as the small copies' switch does.
+ */
+function ScreenActivity({
+  contestId,
+  activity,
+  thumbs,
+  started,
+}: {
+  contestId: number;
+  activity: boolean;
+  thumbs: boolean;
+  /** The contest has started. */
+  started: boolean;
+}) {
+  const { t } = useTranslation();
+  const [ask, confirmDialog] = useRestartConfirm(contestId, started);
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const id = useId();
+  const change = useMutation({
+    mutationFn: studio.setCaptureActivity,
+    onSuccess: setCapture,
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.machines.failed'))),
+  });
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={activity && thumbs}
+          disabled={!thumbs || change.isPending}
+          onCheckedChange={(on) => ask(on, change.mutate)}
+          data-testid="capture-activity"
+        />
+        <Label htmlFor={id} className="text-sm font-semibold">
+          {t('studio.setup.machines.activity')}
+        </Label>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {thumbs
+          ? t('studio.setup.machines.activityHint')
+          : t('studio.setup.machines.activityNeedsCopies')}
       </p>
       {confirmDialog}
     </div>

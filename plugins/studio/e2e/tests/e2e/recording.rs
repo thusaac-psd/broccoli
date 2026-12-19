@@ -136,7 +136,7 @@ async fn recording_is_off_until_staff_turn_it_on_and_follows_the_window_and_the_
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
         res.body,
-        json!({ "capture": false, "mode": "off", "retention_days": 30 })
+        json!({ "capture": false, "mode": "off", "retention_days": 30, "activity": false })
     );
     for reader in [&outsider, &admin] {
         let res = app.get_with_token(&notice, reader).await;

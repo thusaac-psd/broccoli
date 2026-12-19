@@ -322,10 +322,25 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         }
     };
     assert_eq!(report().await["activity"], Value::Null);
+    // The team's notice says the screen's changes are counted only while
+    // the switch is on.
+    let notice = || {
+        let (app, team_token) = (&app, team_token.clone());
+        async move {
+            let res = app
+                .get_with_token(&studio(contest, "recording/notice"), &team_token)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            assert_eq!(res.body["capture"], true, "{}", res.text);
+            res.body["activity"].clone()
+        }
+    };
+    assert_eq!(notice().await, false);
     // On, the screen's small copy also goes through the meter; a value
     // comes once a minute of baseline is in, which takes longer than the
     // relay's checks wait.
     switch(true).await;
+    assert_eq!(notice().await, true);
     let started = tokio::time::Instant::now();
     let value = loop {
         if let Some(value) = report().await["activity"].as_f64() {
@@ -337,9 +352,13 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     };
-    // The test pattern moves the same every frame: it reads as its own
-    // baseline.
-    assert!((0.8..=1.2).contains(&value), "{value}");
+    // The test pattern moves about the same every frame: it reads as its
+    // own baseline. Unloaded, its 10 s level stays within 0.92 to 1.04 of
+    // its median over 15 minutes. On a loaded runner ffmpeg's fps filter
+    // repeats a frame it missed (a difference of 0) and the next carries two
+    // frames' change, so the level strays further: 1.22 with the suite's
+    // other tests running beside it. Typing reads 2.5 and more.
+    assert!((0.7..=1.5).contains(&value), "{value}");
     for kind in ["screen", "screen-thumb"] {
         let path = format!("c{contest}/u{user}/{kind}");
         until(&format!("{path} is up with the meter on"), || {
@@ -349,6 +368,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
     }
     // Off again, the value goes with the next beat.
     switch(false).await;
+    assert_eq!(notice().await, false);
     until("the beat carries no activity once it is off", || async {
         report().await["activity"].is_null()
     })

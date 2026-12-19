@@ -21,6 +21,7 @@ const view = (over: Partial<Recording> = {}): Recording => ({
   recording_screens: true,
   stopped_for_space: false,
   machines: 200,
+  activity: false,
   estimates: { replays: 16.5e9, webcams: 540e9, screens: 810e9, both: 1350e9 },
   disk: { free_bytes: 2e12, total_bytes: 4e12, recorded_bytes: 0 },
   relay_heard_secs_ago: 1,

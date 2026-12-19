@@ -29,7 +29,7 @@ import type {
   Recording,
   RecordingMode,
 } from '../feed/types.ts';
-import { noticeKey } from './notice.ts';
+import { noticeText } from './notice.ts';
 import {
   estimateOf,
   formatBytes,
@@ -419,10 +419,12 @@ function Notice({ view }: { view: Recording }) {
   const { t } = useTranslation();
   const id = useId();
   const [copied, setCopied] = useState(false);
-  const key = noticeKey({ capture: view.machines > 0, mode: view.mode });
-  const text = key
-    ? t(key, { days: view.retention_days, minutes: REPLAY_KEEP_MINUTES })
-    : '';
+  const text = noticeText(t, {
+    capture: view.machines > 0,
+    mode: view.mode,
+    retention_days: view.retention_days,
+    activity: view.activity,
+  });
   const copy = () => {
     const field = document.getElementById(id) as HTMLTextAreaElement | null;
     field?.select();

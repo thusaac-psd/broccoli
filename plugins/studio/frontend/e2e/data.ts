@@ -16,6 +16,7 @@ export const KIT = SHOW.replace(/\/show$/, '/kit');
 export const FLOOR = SHOW.replace(/\/show$/, '/floor');
 /** Where team feeds play from: no relay unless a check sets one. */
 export const FEEDS = SHOW.replace(/\/show$/, '/feeds');
+export const ACTIVITY = SHOW.replace(/\/show$/, '/activity');
 /** The feed token the mocked studio hands a screen for the relay. */
 export const FEED_TOKEN = 'ft_e2e_token';
 
@@ -461,6 +462,8 @@ export function capture({
     version: '0.1.0',
     no_tee: false,
     copy_lost: [],
+    no_meter: false,
+    activity: null,
   });
   const agents = teams.map((team, i) => {
     const hostname =
@@ -507,6 +510,7 @@ export function capture({
     code_expires_in_secs: code ? 86_000 : null,
     paused,
     thumbs: true,
+    activity: false,
     started: true,
     guessing,
     agents,
@@ -553,6 +557,7 @@ export function recording(over: Record<string, unknown> = {}) {
     recording_screens: false,
     stopped_for_space: false,
     machines: 200,
+    activity: false,
     estimates: {
       // The last 10 minutes and one segment.
       replays: (perHour(1_000) * 660) / 3600,

@@ -287,6 +287,16 @@ results_held = true
 handler = "api_feeds"
 access = "spectator"
 
+# The teams at work on their screens, for the overlay's mark. Declared
+# `spectator` so a broadcast key reaches it; the handler answers only a key
+# or the contest's staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/activity"
+contest = "{contest_id}"
+handler = "api_activity"
+access = "spectator"
+
 # Sets the relay address; announces `studio.feeds`.
 [[server.routes]]
 method = "PUT"

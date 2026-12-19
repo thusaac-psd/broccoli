@@ -12,6 +12,7 @@ import {
 import { leaderLines, problemBars, scoreSpread } from '../src/slate/charts';
 import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
+  ACTIVITY,
   board,
   ceremony,
   CUTOUT,
@@ -489,6 +490,83 @@ test.describe('program overlay', () => {
     await expect
       .poll(() => offers.some((offer) => offer.path.endsWith('/screen/whep')))
       .toBe(true);
+  });
+
+  test('a team at work on its screen is marked 20 s after it starts and until 20 s after it stops', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const team = rows[3]!.user_id;
+    let working = [team, rows[5]!.user_id];
+    let shot = show('team', { team });
+    await serveRelay(page);
+    const { unanswered } = await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      ['GET', at(ACTIVITY), () => ({ working })],
+    ]);
+    const mark = page.locator('.bc-screen [data-testid="working-mark"]');
+    await expect(page.locator('.bc-screen .tc .name')).toBeVisible();
+    // Listed, but not yet for 20 s: no mark.
+    await page.clock.runFor(15_000);
+    await expect(mark).toHaveCount(0);
+    await page.clock.runFor(6_000);
+    await expect(mark).toHaveText('Working');
+    // Off the list: the mark stays 20 s more, then goes.
+    working = [];
+    await page.clock.runFor(12_000);
+    await expect(mark).toHaveText('Working');
+    await page.clock.runFor(20_000);
+    await expect(mark).toHaveCount(0);
+    // A split marks each team at work on its own plate.
+    working = [rows[0]!.user_id, rows[2]!.user_id];
+    shot = show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) });
+    await page.reload();
+    await expect(page.locator('.bc-screen .split .plate')).toHaveCount(4);
+    await page.clock.runFor(31_000);
+    const plates = page.locator('.bc-screen .split .slot');
+    await expect(plates.locator('[data-testid="working-mark"]')).toHaveCount(2);
+    for (const id of working) {
+      await expect(
+        page.locator(
+          `.bc-screen .split .slot[data-team="${id}"] [data-testid="working-mark"]`,
+        ),
+      ).toBeVisible();
+    }
+    expect(unanswered).toEqual([]);
+  });
+
+  test('no team is marked at work while screens are held, or with no list', async ({
+    page,
+  }) => {
+    const rows = board(true).rows;
+    const team = rows[0]!.user_id;
+    let reads = 0;
+    let held = true;
+    await serveRelay(page);
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      ['GET', at(`${FEED}/board`), () => board(held)],
+      [
+        'GET',
+        at(ACTIVITY),
+        () => {
+          reads += 1;
+          return { working: [team] };
+        },
+      ],
+    ]);
+    const mark = page.locator('.bc-screen [data-testid="working-mark"]');
+    await expect(page.locator('.bc-screen .tc .frozen')).toBeVisible();
+    await page.clock.runFor(60_000);
+    expect(reads).toBeGreaterThan(2);
+    await expect(mark).toHaveCount(0);
+    // Results open: the mark comes, as screens may go on air again.
+    held = false;
+    await page.clock.runFor(5_000);
+    await expect(page.locator('.bc-screen .tc .frozen')).toHaveCount(0);
+    await expect(mark).toBeVisible();
   });
 
   test('a split can carry each team’s webcam in the corner of its screen, and drops it while results are held', async ({

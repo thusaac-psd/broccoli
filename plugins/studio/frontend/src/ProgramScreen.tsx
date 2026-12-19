@@ -9,6 +9,7 @@ import {
   screensOnAir,
   useScreenFeed,
 } from './feed/use-screen-feed.ts';
+import { useWorkingMarks } from './feed/working.ts';
 import { useFontsReady } from './fonts.ts';
 import { useHeartbeat } from './heartbeat.ts';
 import { useRelayReach } from './relay-reach.ts';
@@ -32,7 +33,8 @@ export function ProgramScreen() {
   const contestId = Number(/\/contests\/(\d+)\//.exec(pathname)?.[1]);
   const params = useMemo(() => screenParams(), []);
   const key = screenKey(params);
-  const feed = useScreenFeed(contestId, key);
+  const feed = useScreenFeed(contestId, key, { withActivity: true });
+  const working = useWorkingMarks(feed.activity);
   const now = useServerNow(250);
   const fontsReady = useFontsReady();
 
@@ -123,6 +125,7 @@ export function ProgramScreen() {
       chatSince={feed.show.data?.on_air_at_ms ?? null}
       replay={replayAt === null ? null : { atMs: replayAt, call: feed.studio }}
       aired={feed.show.data?.aired ?? null}
+      working={working}
     />
   );
 }

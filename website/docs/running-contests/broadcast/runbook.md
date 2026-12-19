@@ -45,6 +45,27 @@ not use, such as team feeds or danmaku.
 4. Once every machine shows up in the list, choose **Revoke** on the code. A
    code left working during the contest lets anyone holding it enrol a machine.
 
+### Screen activity
+
+**Screen activity**, under **Team machines**, is off by default. Turned on,
+each machine counts how much its screen changes, as one number every few
+seconds, read off the small copy it already sends for the feed wall. The
+program overlay then marks a team **Working** over the corner of its feed once
+it has been at work for 20 seconds, and keeps the mark for 20 seconds after it
+stops. The mark shows only while screens may go on air, so it is gone while
+the freeze holds screens back. Nothing else uses the number, and nothing of
+the screen is kept: no picture, no keystroke, no history.
+
+- It needs **Small copies for the feed wall** on.
+- Switching it restarts every machine's capture, as the small copies' switch
+  does. Set it before the contest.
+- Contestants are told: the notice atop the contest's pages and the desktop
+  notice on each machine both say the screen's amount of change is counted.
+- It adds well under 1% of one core to capture. Check it on one lab machine
+  before turning it on for a contest (see the tech check).
+- Machines read under Xorg and on Windows. A Mac sends no number, and a team
+  with no number is never marked.
+
 ### Media relay
 
 1. Under **Broadcast keys**, choose **New relay key**, then run the install
@@ -94,6 +115,10 @@ Run it with the teams at their machines, before the contest starts.
 - [ ] **Team feeds** shows no warning that the relay checks no feed tokens. That
       warning means the relay has not connected with its key yet.
 - [ ] **Preflight** in Broadcast setup shows no red checks.
+- [ ] With **Screen activity** on, on one lab machine: capture uses under 1%
+      of a core more than with it off (`top`, the agent's `ffmpeg`); an idle
+      desktop with a blinking cursor and a clock gets no **Working** mark; a
+      minute of typing gets one.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
 - [ ] On each slate, a line that belongs before the start (such as "Starting

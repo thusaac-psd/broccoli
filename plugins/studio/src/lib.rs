@@ -89,6 +89,7 @@ mod entry {
     http_entry!(api_save_recording => handlers::handle_save_recording);
     http_entry!(api_delete_recordings => handlers::handle_delete_recordings);
     http_entry!(api_recording_notice => handlers::handle_recording_notice);
+    http_entry!(api_activity => handlers::handle_activity);
     http_entry!(api_playback => handlers::handle_playback);
     http_entry!(api_replay_token => handlers::handle_replay_token);
     http_entry!(api_replay_end => handlers::handle_replay_end);

@@ -217,3 +217,14 @@ export function TeamCard({
     </div>
   );
 }
+
+/** The mark of a team at work on its screen, drawn over the top corner of
+    its feed: solid and squared, as the freeze's. */
+export function WorkingMark() {
+  const { t } = useTranslation();
+  return (
+    <span className="working" data-testid="working-mark">
+      {t('studio.screen.team.working')}
+    </span>
+  );
+}

@@ -22,8 +22,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::activity::{self, Blame, Meter};
-use crate::devices::{Desktop, Devices, Input};
-use crate::notice::{self, Told};
+use crate::devices::{Devices, Input};
+use crate::notice::{self, Telling, Told};
 use crate::relay::{Refusal, Refused};
 
 /// The file in the state directory that holds the enrolment.
@@ -763,7 +763,7 @@ pub async fn run(
     let mut next_beat = Instant::now();
     let mut supervise = tokio::time::interval(SUPERVISE_EVERY);
     // The desktop last told that capture is on.
-    let mut told: Option<Desktop> = None;
+    let mut told: Option<Telling> = None;
     info!(
         contest = enrolment.contest_id,
         "the capture agent is running"
@@ -981,12 +981,21 @@ pub async fn run(
                         info!(idle, "capturing nothing now");
                     }
                     let sending = feeds.iter().any(|feed| feed.want.is_some());
+                    // What the orders ask for, not whether the meter runs
+                    // this moment, so a meter dropped and retried tells
+                    // nothing new.
+                    let measuring = feeds
+                        .iter()
+                        .any(|feed| feed.want.as_ref().is_some_and(|want| want.meter));
                     let desktop = sending.then(|| options.devices.desktop()).flatten();
                     if let Some((desktop, what)) =
-                        notice::next(told.as_ref(), sending, desktop.as_ref())
+                        notice::next(told.as_ref(), sending, measuring, desktop.as_ref())
                     {
                         options.devices.tell(&desktop, what);
-                        told = (what == Told::Capturing).then_some(desktop);
+                        told = (what != Told::Stopped).then(|| Telling {
+                            desktop,
+                            measuring: what == Told::Measuring,
+                        });
                     }
                 }
                 Beat::Unknown(why) => {
@@ -1031,9 +1040,9 @@ pub async fn run(
 }
 
 /// Tells the desktop told that capture is on, if any, that it ended.
-fn tell_stopped(devices: &dyn Devices, told: Option<Desktop>) {
-    if let Some(desktop) = told {
-        devices.tell(&desktop, Told::Stopped);
+fn tell_stopped(devices: &dyn Devices, told: Option<Telling>) {
+    if let Some(told) = told {
+        devices.tell(&told.desktop, Told::Stopped);
     }
 }
 
