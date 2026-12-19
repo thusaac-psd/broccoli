@@ -5565,18 +5565,18 @@ export interface components {
       kind: string;
       /**
        * @description The key, in the plugin's own translations, of the feed's name.
-       * @example balloons.feed.deliveries
+       * @example venue-desk.feed.deliveries
        */
       label: string;
       /**
        * @description The route that serves it, for this contest, as the plugin proxy
        *     serves the plugin's routes. It keeps its own access rule.
-       * @example /api/plugins/balloons/contests/7/deliveries
+       * @example /api/plugins/venue-desk/contests/7/deliveries
        */
       path: string;
       /**
        * @description The plugin that serves it.
-       * @example balloons
+       * @example venue-desk
        */
       plugin_id: string;
     };
