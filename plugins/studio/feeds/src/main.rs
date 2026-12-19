@@ -748,8 +748,13 @@ async fn capture_run(agent: Agent, server: Option<String>) -> ExitCode {
     if !tee {
         warn!("this ffmpeg has no tee muxer: the feeds go out without their small copies");
     }
+    let meter = capture::ffmpeg_meter(&ffmpeg);
+    if !meter {
+        warn!("this ffmpeg lacks the activity meter's filters: it measures no screen activity");
+    }
     let options = capture::CaptureOptions {
         tee,
+        meter,
         dir: agent.dir,
         devices: Box::new(MachineDevices {
             ffmpeg: ffmpeg.clone(),

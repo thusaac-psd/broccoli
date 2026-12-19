@@ -167,6 +167,9 @@ pub struct AgentReport {
     /// The feeds, `cam` or `screen`, whose lost small copy it gave up
     /// bringing back: restarting the feed did not.
     pub copy_lost: Vec<String>,
+    /// It cannot measure screen activity: its ffmpeg lacks the meter's
+    /// filters, or the meter kept its screen feed from starting.
+    pub no_meter: bool,
     /// How much the screen changes against its own last 10 minutes, from 0
     /// to [`ACTIVITY_MAX`]; none when the agent has no value. Only the
     /// latest is kept.
@@ -213,6 +216,7 @@ impl AgentReport {
                 .filter(|kind| kind == "cam" || kind == "screen")
                 .take(2)
                 .collect(),
+            no_meter: self.no_meter,
             activity: self
                 .activity
                 .filter(|value| value.is_finite())

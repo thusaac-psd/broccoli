@@ -175,18 +175,20 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         }
     };
 
-    let run_agent = |halt: CancellationToken| {
+    let run_agent_with = |halt: CancellationToken, ffmpeg: PathBuf| {
         tokio::spawn(capture::run(
             CaptureOptions {
                 dir: dir.join("agent"),
-                ffmpeg: ffmpeg.clone(),
+                ffmpeg,
                 devices: Box::new(Generated),
                 tee: true,
+                meter: true,
             },
             enrolment.clone(),
             halt,
         ))
     };
+    let run_agent = |halt: CancellationToken| run_agent_with(halt, ffmpeg.clone());
     let halt = CancellationToken::new();
     let agent = run_agent(halt.clone());
 
@@ -351,6 +353,40 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         report().await["activity"].is_null()
     })
     .await;
+
+    // An ffmpeg that refuses the meter's graph still sends the screen: after
+    // two stops at once the agent sends it without the meter, and says so.
+    halt.cancel();
+    agent.await.unwrap().unwrap();
+    let refusing = dir.join("ffmpeg-without-meter");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        &refusing,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *signalstats*) echo 'No such filter: signalstats' >&2; exit 1;; esac\nexec {} \"$@\"\n",
+            ffmpeg.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&refusing, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    switch(true).await;
+    let halt = CancellationToken::new();
+    let agent = run_agent_with(halt.clone(), refusing);
+    until("the screen goes without the meter", || async {
+        let report = report().await;
+        report["no_meter"] == true && report["screen_running"] == true
+    })
+    .await;
+    let path = format!("c{contest}/u{user}/screen");
+    until(&format!("{path} is up without the meter"), || {
+        on_relay(&path)
+    })
+    .await;
+    assert_eq!(report().await["activity"], Value::Null);
+    switch(false).await;
 
     // Forgotten, the agent stops for good: no retry brings it back.
     let res = app

@@ -163,6 +163,10 @@ pub struct Report {
     /// The feeds, `cam` or `screen`, whose lost small copy it gave up
     /// bringing back.
     pub copy_lost: Vec<String>,
+    /// It cannot measure screen activity: its ffmpeg lacks the meter's
+    /// filters, or the screen's ffmpeg kept stopping at once with the meter
+    /// and now runs without it.
+    pub no_meter: bool,
     /// How much the screen changes against its own last 10 minutes, from 0
     /// to [`activity::CLAMP`]: none while the contest does not measure it,
     /// the screen or its small copy is not sent, the first minute fills
@@ -202,6 +206,9 @@ pub struct CaptureOptions {
     /// Whether `ffmpeg` has the tee muxer the small copies need; without
     /// it the feeds go alone.
     pub tee: bool,
+    /// Whether `ffmpeg` has the filters the activity meter runs; without
+    /// them the screen goes without the meter.
+    pub meter: bool,
     pub devices: Box<dyn Devices>,
 }
 
@@ -316,6 +323,30 @@ pub fn ffmpeg_lacks(encoders: &str, muxers: &str) -> Vec<&'static str> {
 /// small copy from one capture.
 pub fn has_tee(muxers: &str) -> bool {
     listed(muxers, "tee")
+}
+
+/// The filters the activity meter runs ([`activity::METER_FILTER`]).
+const METER_FILTERS: [&str; 5] = [
+    "extractplanes",
+    "tblend",
+    "signalstats",
+    "metadata",
+    "nullsink",
+];
+
+/// Whether a `-filters` listing has every filter the activity meter runs.
+pub fn has_meter(filters: &str) -> bool {
+    METER_FILTERS.iter().all(|name| listed(filters, name))
+}
+
+/// Whether the ffmpeg at `path` can run the activity meter. One that cannot
+/// be asked counts as without it.
+pub fn ffmpeg_meter(path: &Path) -> bool {
+    std::process::Command::new(path)
+        .args(["-hide_banner", "-filters"])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|out| has_meter(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// Whether the ffmpeg at `path` has the tee muxer. One that cannot be asked
@@ -535,6 +566,9 @@ struct Feed {
     copy: CopyRetry,
     /// The screen's activity meter while the feed measures it.
     meter: Arc<Mutex<Meter>>,
+    /// The screen's ffmpeg stopped at once twice with the meter: it runs
+    /// without it from then on, so the feed still goes.
+    meter_failed: bool,
 }
 
 impl Feed {
@@ -553,6 +587,7 @@ impl Feed {
             error: Arc::new(Mutex::new(None)),
             copy: CopyRetry::default(),
             meter: Arc::new(Mutex::new(Meter::default())),
+            meter_failed: false,
         }
     }
 
@@ -769,6 +804,16 @@ pub async fn run(
                     info!("the webcam refused the size asked for; taking it as it comes");
                     feed.plain = true;
                 }
+                if let Some(want) = feed.want.as_mut().filter(|want| want.meter)
+                    && feed.quick_stops >= 2
+                {
+                    warn!(
+                        "the screen's ffmpeg stops at once with the activity meter; sending it without"
+                    );
+                    want.meter = false;
+                    feed.meter_failed = true;
+                    feed.meter = Arc::new(Mutex::new(Meter::default()));
+                }
                 restarts += 1;
                 let wait = restart_wait(feed.stops);
                 warn!(feed = feed.kind.name(), %status, ?wait, "the feed stopped; starting it again");
@@ -807,6 +852,7 @@ pub async fn run(
                     .map(|feed| feed.kind.key().to_owned())
                     .collect(),
                 activity: feeds[1].activity(),
+                no_meter: !options.meter || feeds[1].meter_failed,
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -861,7 +907,10 @@ pub async fn run(
                                 encode: orders.screen,
                                 base: base.clone(),
                                 path,
-                                meter: orders.activity && thumb.is_some(),
+                                meter: orders.activity
+                                    && thumb.is_some()
+                                    && options.meter
+                                    && !feeds[1].meter_failed,
                                 thumb,
                             }
                         });
@@ -1144,6 +1193,15 @@ mod tests {
             output_args(&WEBCAM, url, None, false),
             "no small copy, no meter"
         );
+    }
+
+    #[test]
+    fn the_meter_needs_each_of_its_filters() {
+        let all = " ... extractplanes     V->N       Extract planes\n T.. metadata          V->V       Manipulate\n .S. signalstats       V->V       Generate\n TSC tblend            V->V       Blend\n ... nullsink          V->|       Nothing\n";
+        assert!(has_meter(all));
+        let without = all.replace("signalstats", "showinfo");
+        assert!(!has_meter(&without));
+        assert!(!has_meter(""));
     }
 
     #[test]
