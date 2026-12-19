@@ -193,9 +193,7 @@
   left: 0;
   right: 0;
   top: 0;
-  transition:
-    scale var(--bc-base) var(--bc-ease),
-    box-shadow var(--bc-base) var(--bc-ease);
+  transition: box-shadow var(--bc-base) var(--bc-ease);
   /* Each row is laid out on its own, so one entering the page as the
      window travels costs only itself. */
   contain: layout style;
@@ -205,11 +203,12 @@
 }
 /* The row climbing or falling more than one place: lifted over the rows it
    passes, solid so none show through it, edged and glowing in the brand
-   colour so the eye finds it while the board runs past. */
+   colour so the eye finds it while the board runs past. Never scaled: a
+   scale applies to the row's whole move down the sheet, so it would show
+   the row hundreds of pixels from its place. */
 .bc-screen .board .row.flying {
   z-index: 1;
   background: var(--bc-ink-3);
-  scale: 1.02;
   box-shadow:
     0 0 0 2px var(--bc-brand),
     0 0 32px 6px color-mix(in srgb, var(--bc-brand) 70%, transparent),

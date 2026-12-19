@@ -3359,6 +3359,58 @@ test.describe('board motion', () => {
     await expectAt(page, featured, 13 - 6);
   });
 
+  test('a flying row shows where its move has it, however far down the board', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    const around = rows.at(-1)!.user_id;
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', { around })],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row.featured')).toBeVisible();
+    await settled(page);
+    rows = climbed(rows, rows.length - 1, rows.length - 6);
+    // Held a third of the way, lifted: the row shows on the sheet where
+    // its move has it, not scaled away from it by its depth on the sheet.
+    const off = await page.evaluate(async () => {
+      const flier = () =>
+        document.querySelector<HTMLElement>('.board .row.flying');
+      while (!flier() || flier()!.getAnimations().length === 0) {
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      const row = flier()!;
+      const moves = Array.from(
+        document.querySelectorAll('.board .row, .board .sheet'),
+      ).flatMap((el) => el.getAnimations());
+      for (const a of moves) {
+        a.pause();
+        const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
+        a.currentTime = end / 3;
+      }
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)),
+      );
+      const style = getComputedStyle(row);
+      const moved =
+        style.transform === 'none'
+          ? 0
+          : new DOMMatrixReadOnly(style.transform).m42;
+      const held =
+        style.translate === 'none'
+          ? 0
+          : parseFloat(style.translate.split(' ')[1] ?? '0');
+      const sheet = document.querySelector('.board .sheet')!;
+      const shown =
+        row.getBoundingClientRect().top +
+        row.getBoundingClientRect().height / 2 -
+        sheet.getBoundingClientRect().top;
+      return shown - (moved + held + row.offsetHeight / 2);
+    });
+    expect(Math.abs(off)).toBeLessThan(1);
+  });
+
   test('a climb that comes while the window scrolls carries the scroll on', async ({
     page,
   }) => {
