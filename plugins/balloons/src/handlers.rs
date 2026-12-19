@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use broccoli_server_sdk::delivery_feed::{Delivery, DeliveryFeed, DeliveryState};
+use broccoli_server_sdk::delivery_feed::{Delivery, DeliveryFeed, DeliveryState, VERSION_PARAM};
 use broccoli_server_sdk::prelude::*;
 use broccoli_server_sdk::types::host_io::LiveAudience;
 use broccoli_server_sdk::types::{BroadcastScope, ResultsHold};
@@ -789,58 +789,70 @@ fn whole_minutes(ms: i64) -> i32 {
     i32::try_from((ms + 59_999) / 60_000).unwrap_or(i32::MAX)
 }
 
-/// The minutes of the contest's end that its board holds back now, by the
-/// contest type's rule, for a contest `duration_ms` long: `None` when what
-/// the board shows is not known, or nothing may be shown at all. While a
-/// hold is open, it reaches back to where it opened, so an end moved later
-/// never shows what it held.
-pub fn board_hold_minutes(rule: Option<ResultsHold>, duration_ms: i64) -> Option<i32> {
+/// What a contest's board holds back now, by the contest type's rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardHold {
+    /// The minutes of the contest's end it holds.
+    pub minutes: i32,
+    /// It keeps holding them after the contest closes, until staff reveal
+    /// the results.
+    pub past_close: bool,
+}
+
+/// What the board holds back now, by the contest type's rule, for a contest
+/// `duration_ms` long: `None` when what the board shows is not known, or
+/// nothing may be shown at all. While a hold is open, it reaches back to
+/// where it opened, so an end moved later never shows what it held.
+pub fn board_hold(rule: Option<ResultsHold>, duration_ms: i64) -> Option<BoardHold> {
     let whole = whole_minutes(duration_ms);
+    let hold = |minutes, past_close| {
+        Some(BoardHold {
+            minutes,
+            past_close,
+        })
+    };
     match rule? {
-        ResultsHold::Never => Some(0),
+        ResultsHold::Never => hold(0, false),
         ResultsHold::Always => None,
-        // `Windows` hold nothing once the contest is over.
-        ResultsHold::UntilEnd => Some(whole),
-        ResultsHold::LastMinutes { revealed: true, .. } => Some(0),
+        // Held until the end, then public.
+        ResultsHold::UntilEnd => hold(whole, false),
+        ResultsHold::LastMinutes { revealed: true, .. } => hold(0, false),
         ResultsHold::LastMinutes {
             minutes, opened_ms, ..
         } => {
             let since_opened = opened_ms.map_or(0, |at| whole_minutes((duration_ms - at).max(0)));
-            Some(minutes.max(since_opened))
+            hold(minutes.max(since_opened), true)
         }
     }
 }
 
-/// The feed of `rows` (read in [`board::Scope::Deliveries`]), each in its
-/// problem's color.
-pub fn deliveries_of(rows: &[BalloonRow], problems: &[board::ProblemRow]) -> DeliveryFeed {
-    let color: HashMap<i32, &str> = problems
+/// The feed of `rows` (read in [`board::Scope::Deliveries`]), with the
+/// problems' colors, for a reader that holds version `held`.
+pub fn deliveries_of(
+    rows: &[board::DeliveryRow],
+    problems: &[board::ProblemRow],
+    held: Option<&str>,
+) -> DeliveryFeed {
+    let colors: BTreeMap<i32, String> = problems
         .iter()
-        .filter_map(|p| p.color.as_deref().map(|c| (p.problem_id, c)))
+        .filter_map(|p| p.color.clone().map(|c| (p.problem_id, c)))
         .collect();
-    let mut deliveries: Vec<Delivery> = rows
+    let deliveries = rows
         .iter()
-        .filter(|row| row.solved_at.is_some() && !row.held)
-        .filter_map(|row| {
-            let (state, at) = match row.state.as_deref() {
-                Some("delivered") => (DeliveryState::Handed, row.delivered_at?),
-                Some(_) => (DeliveryState::Out, row.claimed_at?),
-                None => return None,
-            };
-            Some(Delivery {
-                user_id: row.user_id,
-                problem_id: row.problem_id,
-                color: color.get(&row.problem_id).map(|c| (*c).to_string()),
-                state,
-                at_ms: (at * 1000.0).round() as i64,
-            })
+        .map(|row| Delivery {
+            user_id: row.user_id,
+            problem_id: row.problem_id,
+            state: if row.delivered {
+                DeliveryState::Handed
+            } else {
+                DeliveryState::Out
+            },
         })
         .collect();
-    deliveries.sort_by_key(|d| (d.user_id, d.problem_id));
-    DeliveryFeed { deliveries }
+    DeliveryFeed::answer(colors, deliveries, held)
 }
 
-/// What runners carry and just handed over, for a broadcast's floor map
+/// What runners carry and what has reached the seats, for a broadcast's floor map
 /// (`[[server.feeds]]` of kind `deliveries`): an overlay, desk or director
 /// key, or the contest's staff. A display key is anyone in the hall, and
 /// the runners are never named. It leaves out every balloon whose solve
@@ -872,16 +884,15 @@ pub fn handle_deliveries(
         )
         .into());
     }
-    let Some(board) = board_hold_minutes(info.results_hold, contest.time.clock.duration_ms())
-    else {
-        return ok(DeliveryFeed {
-            deliveries: Vec::new(),
-        });
+    let held = req.query.get(VERSION_PARAM).map(String::as_str);
+    let Some(board) = board_hold(info.results_hold, contest.time.clock.duration_ms()) else {
+        return ok(DeliveryFeed::answer(BTreeMap::new(), Vec::new(), held));
     };
-    let windows = contest.windows(cfg.hold_last_minutes.max(board));
-    let rows = board::balloons(host, contest.id, &windows, board::Scope::Deliveries)?;
+    let windows =
+        contest.windows_holding(cfg.hold_last_minutes.max(board.minutes), board.past_close);
+    let rows = board::deliveries(host, contest.id, &windows)?;
     let problems = board::problems(host, contest.id)?;
-    ok(deliveries_of(&rows, &problems))
+    ok(deliveries_of(&rows, &problems, held))
 }
 
 /// The topic every runner's view hears (`balloons.board`).
@@ -1090,65 +1101,46 @@ mod tests {
                 opened_ms,
             })
         };
+        let hold = |minutes, past_close| {
+            Some(BoardHold {
+                minutes,
+                past_close,
+            })
+        };
         // Unknown, or never public: nothing is listed.
-        assert_eq!(board_hold_minutes(None, 300 * MIN), None);
+        assert_eq!(board_hold(None, 300 * MIN), None);
+        assert_eq!(board_hold(Some(ResultsHold::Always), 300 * MIN), None);
         assert_eq!(
-            board_hold_minutes(Some(ResultsHold::Always), 300 * MIN),
-            None
+            board_hold(Some(ResultsHold::Never), 300 * MIN),
+            hold(0, false)
+        );
+        // Held until the end, then public.
+        assert_eq!(
+            board_hold(Some(ResultsHold::UntilEnd), 300 * MIN),
+            hold(300, false)
         );
         assert_eq!(
-            board_hold_minutes(Some(ResultsHold::Never), 300 * MIN),
-            Some(0)
+            board_hold(Some(ResultsHold::UntilEnd), 90 * MIN + 1),
+            hold(91, false)
         );
-        assert_eq!(
-            board_hold_minutes(Some(ResultsHold::UntilEnd), 300 * MIN),
-            Some(300)
-        );
-        assert_eq!(
-            board_hold_minutes(Some(ResultsHold::UntilEnd), 90 * MIN + 1),
-            Some(91)
-        );
-        assert_eq!(
-            board_hold_minutes(last(60, false, None), 300 * MIN),
-            Some(60)
-        );
-        assert_eq!(board_hold_minutes(last(60, true, None), 300 * MIN), Some(0));
+        // A freeze holds past the end until the reveal.
+        assert_eq!(board_hold(last(60, false, None), 300 * MIN), hold(60, true));
+        assert_eq!(board_hold(last(60, true, None), 300 * MIN), hold(0, false));
         // An open hold whose end moved later still reaches back to where it
         // opened.
         assert_eq!(
-            board_hold_minutes(last(60, false, Some(240 * MIN)), 330 * MIN),
-            Some(90)
+            board_hold(last(60, false, Some(240 * MIN)), 330 * MIN),
+            hold(90, true)
         );
     }
 
     #[test]
-    fn the_feed_lists_balloons_out_and_handed_in_their_problems_colors() {
-        let out = BalloonRow {
-            state: Some("claimed".into()),
-            runner_id: Some(9),
-            runner_name: Some("Runner".into()),
-            claimed_at: Some(1_000.5),
-            ..row(2, 7)
+    fn the_feed_lists_balloons_out_and_at_the_seat_with_the_problems_colors() {
+        let row = |user_id, problem_id, delivered| board::DeliveryRow {
+            user_id,
+            problem_id,
+            delivered,
         };
-        let handed = BalloonRow {
-            state: Some("delivered".into()),
-            claimed_at: Some(900.0),
-            delivered_at: Some(1_100.0),
-            ..row(1, 8)
-        };
-        let held = BalloonRow {
-            held: true,
-            state: Some("claimed".into()),
-            claimed_at: Some(1_000.0),
-            ..row(3, 7)
-        };
-        let revoked = BalloonRow {
-            solved_at: None,
-            state: Some("claimed".into()),
-            claimed_at: Some(1_000.0),
-            ..row(4, 7)
-        };
-        let waiting = row(5, 7);
         let problems = vec![
             board::ProblemRow {
                 problem_id: 7,
@@ -1165,25 +1157,25 @@ mod tests {
                 color_name: None,
             },
         ];
-        let feed = deliveries_of(&[out, handed, held, revoked, waiting], &problems);
+        let feed = deliveries_of(&[row(2, 7, false), row(1, 8, true)], &problems, None);
         assert_eq!(
             feed.deliveries,
-            vec![
+            Some(vec![
                 Delivery {
                     user_id: 1,
                     problem_id: 8,
-                    color: None,
                     state: DeliveryState::Handed,
-                    at_ms: 1_100_000,
                 },
                 Delivery {
                     user_id: 2,
                     problem_id: 7,
-                    color: Some("#ff0000".into()),
                     state: DeliveryState::Out,
-                    at_ms: 1_000_500,
                 },
-            ]
+            ])
+        );
+        assert_eq!(
+            feed.colors,
+            Some(BTreeMap::from([(7, "#ff0000".to_string())]))
         );
         // No runner is named.
         let json = serde_json::to_string(&feed).unwrap();

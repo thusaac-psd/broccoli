@@ -2,6 +2,7 @@
 //! an overlay, desk or director key or by staff, and never ahead of the
 //! board.
 
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use crate::common::E2eTestApp;
@@ -79,6 +80,29 @@ async fn a_broadcast_reader_finds_the_feed_and_sees_balloons_out_and_handed() {
     assert_eq!(state_of(a), Some(json!("out")), "{feed}");
     assert_eq!(state_of(b), Some(json!("handed")), "{feed}");
     assert!(!feed.to_string().contains("feed_runner"), "{feed}");
+    // Asked again with the version it holds, a reader gets the version
+    // alone while nothing moved.
+    let version = feed["version"].as_str().expect("version").to_string();
+    let (_, again) = keyed(
+        &app,
+        &format!("{}?version={version}", deliveries(&c)),
+        &overlay,
+    )
+    .await;
+    assert_eq!(again, json!({ "version": version }));
+    act(&app, &c, &runner, "deliver", item(id, a)).await;
+    let (_, moved) = keyed(
+        &app,
+        &format!("{}?version={version}", deliveries(&c)),
+        &overlay,
+    )
+    .await;
+    assert_ne!(moved["version"], json!(version), "{moved}");
+    assert_eq!(
+        moved["deliveries"].as_array().map(Vec::len),
+        Some(2),
+        "{moved}"
+    );
 
     // Staff read it; a display key, a team and a stranger do not.
     let res = app.get_with_token(&deliveries(&c), &c.admin).await;
@@ -94,7 +118,8 @@ async fn a_broadcast_reader_finds_the_feed_and_sees_balloons_out_and_handed() {
 }
 
 /// Balloons may hold less than the board freezes, so runners carry
-/// balloons the board still hides. The feed leaves them out all the same.
+/// balloons the board still hides. The feed leaves them out all the same,
+/// during the freeze and after the end, until the results are revealed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_balloon_for_a_solve_the_board_holds_back_is_never_in_the_feed() {
     let app = E2eTestApp::start(crate::common::stack()).await;
@@ -116,4 +141,37 @@ async fn a_balloon_for_a_solve_the_board_holds_back_is_never_in_the_feed() {
     act(&app, &c, &runner, "deliver", item(id, a)).await;
     let (_, feed) = keyed(&app, &deliveries(&c), &overlay).await;
     assert_eq!(feed["deliveries"], json!([]), "{feed}");
+
+    // The contest ends now, after the solve; the board still holds its
+    // freeze until the reveal.
+    // raw-contest-time: the test moves the contest's end itself.
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE contest SET end_time = now() WHERE id = {}",
+            c.id
+        ))
+        .await
+        .expect("end the contest");
+    app.forget_shared_reads();
+    let (_, feed) = keyed(&app, &deliveries(&c), &overlay).await;
+    assert_eq!(feed["deliveries"], json!([]), "{feed}");
+
+    let kind = &app.profile.contest_type;
+    let revealed = app
+        .post_with_token(
+            &format!(
+                "/api/v1/p/{kind}/api/plugins/{kind}/contests/{}/reveal",
+                c.id
+            ),
+            &json!({}),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(revealed.status, 200, "{}", revealed.text);
+    let (_, feed) = keyed(&app, &deliveries(&c), &overlay).await;
+    assert_eq!(
+        feed["deliveries"],
+        json!([{ "user_id": id, "problem_id": a, "state": "handed" }]),
+        "{feed}"
+    );
 }
