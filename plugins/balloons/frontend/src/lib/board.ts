@@ -1,13 +1,34 @@
 import type {
   Balloon,
+  Board,
   Item,
   Line,
+  Mine,
   Move,
   Outcome,
   Page,
   Problem,
+  SharedBoard,
   TeamCard,
 } from '../types.ts';
+
+/**
+ * The page's board: the one every runner shares, with what the caller
+ * carries. The shared counts already hold the caller's balloons in `out` and
+ * `fetch`; `mine` and `mine_revoked` say which of those are theirs.
+ */
+export function withMine(board: SharedBoard, mine: Mine): Board {
+  return {
+    ...board,
+    counts: {
+      ...board.counts,
+      mine: mine.mine,
+      mine_revoked: mine.mine_revoked,
+    },
+    pickup: mine.pickup,
+    me: mine.me,
+  };
+}
 
 export function sameItem(a: Item, b: Item): boolean {
   return a.user_id === b.user_id && a.problem_id === b.problem_id;
