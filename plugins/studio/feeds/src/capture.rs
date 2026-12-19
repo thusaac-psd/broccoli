@@ -1308,4 +1308,131 @@ mod tests {
         assert_eq!(orders.thumb, None);
         assert_eq!(orders.cam_thumb_path, None);
     }
+
+    /// The meter's lines reach the agent through its own spawn path while
+    /// ffmpeg runs, not when it exits: a pipe that buffers would hold them
+    /// until its buffer fills. On Windows the screen is the agent's own
+    /// `gdigrab` input; elsewhere a generated picture stands in. The
+    /// desktop it reads may be still, so only the form of each value is
+    /// checked, never its level. Needs `FFMPEG` and `MEDIAMTX`.
+    #[tokio::test]
+    #[ignore = "needs ffmpeg and MediaMTX: FFMPEG=... MEDIAMTX=... cargo test -- --ignored"]
+    async fn the_meter_reads_ffmpegs_lines_through_the_agents_pipe_as_they_come() {
+        let ffmpeg = PathBuf::from(std::env::var_os("FFMPEG").expect("FFMPEG names ffmpeg"));
+        let mediamtx =
+            PathBuf::from(std::env::var_os("MEDIAMTX").expect("MEDIAMTX names MediaMTX"));
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free port")
+            .port();
+        let dir = std::env::temp_dir().join(format!("broccoli-meter-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("mediamtx.yml");
+        std::fs::write(
+            &config,
+            format!(
+                "logLevel: error\nrtspAddress: 127.0.0.1:{port}\nrtspTransports: [tcp]\n\
+                 rtmp: no\nhls: no\nwebrtc: no\nsrt: no\napi: no\n\
+                 authInternalUsers:\n- user: any\n  permissions:\n  - action: publish\n\
+                 paths:\n  all_others:\n"
+            ),
+        )
+        .unwrap();
+        let mut relay = Command::new(&mediamtx)
+            .arg(&config)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("MediaMTX starts");
+        let started = Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "MediaMTX listens"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        let encode = Encode {
+            width: 1280,
+            height: 720,
+            fps: 15,
+            kbps: 1500,
+            keyframe_secs: 2,
+        };
+        let small = Encode {
+            width: 320,
+            height: 180,
+            fps: 2,
+            kbps: 150,
+            keyframe_secs: 2,
+        };
+        #[cfg(windows)]
+        let input = {
+            let devices = crate::devices::MachineDevices {
+                ffmpeg: ffmpeg.clone(),
+            };
+            devices.screen(&encode).expect("the screen input")
+        };
+        #[cfg(not(windows))]
+        let input = Input {
+            args: ["-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=15"]
+                .map(String::from)
+                .to_vec(),
+            env: Vec::new(),
+        };
+        let want = Want {
+            input,
+            encode,
+            base: format!("rtsp://127.0.0.1:{port}"),
+            path: "screen".into(),
+            thumb: Some((small, "screen-small".into())),
+            meter: true,
+        };
+        let error = Arc::new(Mutex::new(None));
+        let meter = Arc::new(Mutex::new(Meter::default()));
+        let mut child = spawn(&ffmpeg, &want, "token", error.clone(), Some(meter.clone()))
+            .expect("ffmpeg starts");
+
+        // Two frames a second: six lines in well under the time a buffered
+        // pipe would hold them, and ffmpeg still running when they arrive.
+        let started = Instant::now();
+        let read = loop {
+            let read = meter.lock().unwrap().read.clone();
+            if read.len() >= 6 {
+                break read;
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!(
+                    "ffmpeg exited ({status}) after {} meter lines: {:?}",
+                    read.len(),
+                    error.lock().unwrap()
+                );
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "six meter lines within 10 s while ffmpeg runs, got {}: {:?}",
+                read.len(),
+                error.lock().unwrap()
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(child.try_wait().unwrap().is_none(), "ffmpeg still runs");
+        let waited = started.elapsed();
+        child.kill().await.unwrap();
+        relay.kill().await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        for (t, difference) in &read {
+            assert!(t.is_finite() && *t >= 0.0, "a frame time {t} in {read:?}");
+            assert!(
+                difference.is_finite() && *difference >= 0.0,
+                "a mean difference {difference} in {read:?}"
+            );
+        }
+        assert!(
+            read.windows(2).all(|pair| pair[1].0 > pair[0].0),
+            "frame times go forward: {read:?}"
+        );
+        eprintln!("six meter lines after {waited:?}: {read:?}");
+    }
 }
