@@ -566,6 +566,30 @@ contest's times and pauses on every request, and drops the rule itself when the
 contest is edited or a plugin setting of the contest (or a plugin-wide one) is
 saved, so none of those needs a call.
 
+## Serve a feed other plugins find
+
+A route can serve a contest's feed of a kind that other plugins read without naming yours, such as deliveries for a broadcast's floor map. Declare it beside the route:
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/my-plugin/contests/{contest_id}/deliveries"
+handler = "api_deliveries"
+access = "spectator"
+contest = "{contest_id}"
+
+[[server.feeds]]
+kind = "deliveries"
+route = "/api/plugins/my-plugin/contests/{contest_id}/deliveries"
+label = "my-plugin.feed.deliveries"
+```
+
+- `kind` is lowercase letters, digits and dashes. Agree on it, and on the shape of the answer, with the plugins that read it.
+- `route` is the path of one of your `GET` routes that names a contest. The plugin fails to load otherwise.
+- `label` is a key in your own translations: the name a reader shows for the feed.
+
+A reader asks `GET /api/v1/contests/{id}/feeds?kind=deliveries` (`listContestFeeds`). The answer lists every plugin loaded on the server that declares a feed of that kind: its id, the route with the contest filled in, and the label. Whoever may read the contest's board may ask: a broadcast key for the contest, anyone while the contest publishes its results, or a signed-in user who can read it. The route keeps its own access rule, so the listing tells only where the feed is. A contest that does not use your plugin should get an answer that says so, such as `404`.
+
 ## Place a submission on the contest's clock
 
 An organizer can pause a running contest. While it is paused the contest's

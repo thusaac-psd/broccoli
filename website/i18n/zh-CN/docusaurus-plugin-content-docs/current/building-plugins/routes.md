@@ -348,6 +348,30 @@ pub fn results_hold(input: String) -> FnResult<String> {
 规则并重新查询。主机在每个请求中读取比赛的时间和暂停，并在比赛被修改、比赛的插件设置
 （或插件全局设置）保存时自行丢弃规则，这些情况都无需调用。
 
+## 提供可被其他插件找到的数据源
+
+路由可以为比赛提供某一类数据源，其他插件不必写出你的插件名就能读取，例如直播场地图要用的配送数据。在路由旁声明：
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/my-plugin/contests/{contest_id}/deliveries"
+handler = "api_deliveries"
+access = "spectator"
+contest = "{contest_id}"
+
+[[server.feeds]]
+kind = "deliveries"
+route = "/api/plugins/my-plugin/contests/{contest_id}/deliveries"
+label = "my-plugin.feed.deliveries"
+```
+
+- `kind` 只能由小写字母、数字和连字符组成。它的名字和返回结构，要与读取它的插件约定好。
+- `route` 必须是你的某个指向比赛的 `GET` 路由，否则插件加载失败。
+- `label` 是你自己翻译文件中的键，读取方用它显示数据源的名称。
+
+读取方调用 `GET /api/v1/contests/{id}/feeds?kind=deliveries`（`listContestFeeds`），得到服务器上已加载、声明了这一类数据源的所有插件：插件 ID、填好比赛的路由，以及名称的键。能看这场比赛榜单的人都可以调用：持有该比赛直播密钥的程序、比赛公开结果期间的任何人，以及能查看该比赛的已登录用户。路由本身的访问规则不变，这个列表只说明数据源在哪里。比赛没有启用你的插件时，路由应明确说明，例如返回 `404`。
+
 ## 把提交放到比赛时钟上
 
 组织者可以暂停进行中的比赛。比赛暂停期间，比赛时钟停止走动，因此比赛的结束时间、封榜以及每个提交的已用时间都会顺延暂停的时长。不要自己减去 `start_time`，请通过 SDK 读取比赛时间：
