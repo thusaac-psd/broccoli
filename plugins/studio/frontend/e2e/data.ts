@@ -581,3 +581,34 @@ export function recording(over: Record<string, unknown> = {}) {
     ...over,
   };
 }
+
+/**
+ * `rows` with the row at `from` moved to `to` by the result that moved it:
+ * it takes the figures and cells of the row it lands above, a minute ahead
+ * of it, and its rank where that row has one; the rows it passes each drop
+ * one place.
+ */
+export function climbed<
+  T extends {
+    rank?: number;
+    solved?: number;
+    penalty_minutes?: number;
+    cells: unknown[];
+  },
+>(rows: T[], from: number, to: number): T[] {
+  const next = rows.slice();
+  const [row] = next.splice(from, 1);
+  const below = rows[to]!;
+  next.splice(to, 0, {
+    ...row!,
+    solved: below.solved,
+    penalty_minutes: (below.penalty_minutes ?? 1) - 1,
+    cells: below.cells,
+    ...(below.rank !== undefined ? { rank: below.rank } : {}),
+  });
+  return next.map((r, i) =>
+    i > to && i <= from && r.rank !== undefined
+      ? { ...r, rank: r.rank + 1 }
+      : r,
+  );
+}

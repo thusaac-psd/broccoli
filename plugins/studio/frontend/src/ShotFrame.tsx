@@ -404,12 +404,21 @@ export function ShotFrame({
   return (
     <div className="bc-screen" data-scene={shot.scene}>
       {/* A new shot enters; the same shot with new data does not. */}
-      <div className="scene" key={shotName(shot)}>
+      <div className="scene" key={sceneKey(shot)}>
         {scene}
       </div>
       {chat ? <ChatLine name={chat.name} text={chat.text} /> : null}
     </div>
   );
+}
+
+/**
+ * Which shots are one scene on screen: the board is one, whatever its page
+ * or the team it centres on, so a page turn scrolls the board rather than
+ * cutting to a new one.
+ */
+function sceneKey(shot: SceneShot): string {
+  return shot.scene === 'board' ? 'board' : shotName(shot);
 }
 
 /** A shot as the studio's list of sources shows it: `first-solve:C`. */

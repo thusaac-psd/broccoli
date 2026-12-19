@@ -15,6 +15,7 @@ import {
   ACTIVITY,
   board,
   ceremony,
+  climbed,
   CUTOUT,
   DARK_CUTOUT,
   FEED,
@@ -120,10 +121,12 @@ test.describe('program overlay', () => {
   }) => {
     const { unanswered, keyed, leaked } = await open(page);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(13);
-    await expect(screen.locator('.board .row').first()).toContainText(
-      '炸鸡块不加辣',
+    await expect(screen.locator('.board .row:not([aria-hidden])')).toHaveCount(
+      13,
     );
+    await expect(
+      screen.locator('.board .row:not([aria-hidden])').first(),
+    ).toContainText('炸鸡块不加辣');
     await expect(screen.locator('.ticker .item')).toHaveCount(8);
     // The rows fill the frame down to a 24 px gap over the bar.
     const board = await screen.locator('.board').boundingBox();
@@ -166,7 +169,9 @@ test.describe('program overlay', () => {
       ['GET', at(`${FEED}/runs`), () => ({ held_back: false, runs: [] })],
     ]);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(13);
+    await expect(screen.locator('.board .row:not([aria-hidden])')).toHaveCount(
+      13,
+    );
     await expect(screen.locator('.ticker')).toHaveCount(0);
   });
 
@@ -804,7 +809,9 @@ test.describe('program overlay', () => {
     page,
   }) => {
     await open(page, [['GET', at(SHOW), () => show('team', { team: 99 })]]);
-    await expect(page.locator('.bc-screen .board .row')).toHaveCount(13);
+    await expect(
+      page.locator('.bc-screen .board .row:not([aria-hidden])'),
+    ).toHaveCount(13);
     await expect(page.locator('.bc-screen .tc')).toHaveCount(0);
   });
 
@@ -2937,6 +2944,409 @@ test.describe('program overlay', () => {
     const frame = page.locator('.bc-screen[data-scene="ceremony"]');
     await expect(frame.locator('.board')).toBeVisible();
     await expect(frame.locator('.stage')).toHaveCount(0);
+  });
+});
+
+/** What a board's rows did, frame by frame, from its next move until
+    every row has landed. */
+interface Watched {
+  /** The window's top and bottom on screen. */
+  view: { top: number; bottom: number };
+  frames: {
+    /** Each row's top on screen, by team. */
+    tops: Record<string, number>;
+    /** Each row's top on the board's sheet, which the window runs over. */
+    onSheet: Record<string, number>;
+    flying: string | null;
+    passing: string | null;
+  }[];
+}
+
+/**
+ * Records the board's rows frame by frame through its next move, on a
+ * clock of its own: once the move starts, every move on the board is held
+ * and stepped a sixtieth of a second at a time, and each step is recorded
+ * once the page has drawn it. So the record is the same however busy the
+ * machine is: the board as it shows at 60 frames a second.
+ */
+function watchBoard(page: Page): Promise<Watched> {
+  return page.evaluate(async () => {
+    const STEP = 1000 / 60;
+    const ours = (a: Animation) =>
+      !(a instanceof CSSTransition) && !(a instanceof CSSAnimation);
+    const board = () => [
+      ...document.querySelectorAll('.board .row, .board .sheet'),
+    ];
+    const moves = () =>
+      board().flatMap((el) => el.getAnimations().filter(ours));
+    const drawn = () =>
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const rect = document
+      .querySelector('.board .rows')!
+      .getBoundingClientRect();
+    const watched: Watched = {
+      view: { top: rect.top, bottom: rect.bottom },
+      frames: [],
+    };
+    const begun = performance.now();
+    while (moves().length === 0) {
+      if (performance.now() - begun > 6000) return watched;
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    const record = () => {
+      const sheetTop = document
+        .querySelector('.board .sheet')!
+        .getBoundingClientRect().top;
+      const frame: Watched['frames'][number] = {
+        tops: {},
+        onSheet: {},
+        flying: null,
+        passing: null,
+      };
+      for (const row of document.querySelectorAll<HTMLElement>('.board .row')) {
+        const name = row.querySelector('.team')!.textContent!;
+        const top = row.getBoundingClientRect().top;
+        frame.tops[name] = top;
+        frame.onSheet[name] = top - sheetTop;
+        if (row.classList.contains('flying')) {
+          frame.flying = name;
+          frame.passing =
+            row.querySelector<HTMLElement>('.rank')!.dataset.passing ?? null;
+        }
+      }
+      watched.frames.push(frame);
+    };
+    moves().forEach((a) => a.pause());
+    await drawn();
+    record();
+    // Until the board lands: a row the flier reaches starts its step a
+    // frame after, so the board is asked, not only the moves.
+    const flying = () => document.querySelector('.board .row.flying') !== null;
+    for (let k = 0; k < 600; k++) {
+      // Moves begun since the last step are held by the board itself, at
+      // the time it is held at.
+      for (const a of moves()) {
+        if (a.playState === 'running') a.pause();
+      }
+      const live = moves().filter((a) => {
+        const end = a.effect?.getComputedTiming().endTime;
+        return Number(a.currentTime ?? 0) < Number(end ?? 0);
+      });
+      if (live.length === 0 && !flying()) break;
+      for (const a of live) {
+        // A move held at its end is paused, not finished: one that reaches
+        // its end is let finish, as it would at its own pace.
+        const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
+        const next = Number(a.currentTime ?? 0) + STEP;
+        if (next >= end) a.finish();
+        else a.currentTime = next;
+      }
+      await drawn();
+      record();
+    }
+    return watched;
+  });
+}
+
+/** Waits for the board to land and its rows to set down. */
+async function landed(page: Page) {
+  await expect(page.locator('.board .row.flying')).toHaveCount(0);
+  await page
+    .locator('.board')
+    .evaluate((el) =>
+      Promise.all(
+        el.getAnimations({ subtree: true }).map((a) => a.finished),
+      ).then(() => {}),
+    );
+}
+
+/** Expects `row` to come to rest `place` places down the window. */
+async function expectAt(
+  page: Page,
+  row: ReturnType<Page['locator']>,
+  place: number,
+) {
+  await expect
+    .poll(async () => {
+      const top = (await page.locator('.board .rows').boundingBox())!.y;
+      return Math.round((await row.boundingBox())!.y - top);
+    })
+    .toBe(place * ROW);
+}
+
+/**
+ * The rule the board keeps: no row jumps. A row comes into the page and
+ * leaves it only out of view; on the sheet the window runs over, no row
+ * but a flier crossing the board moves half a place in a frame; and the
+ * window never shows more than two empty places (the place a flier has
+ * just left, and one a passed row is stepping into).
+ */
+function expectNoJumps(watched: Watched) {
+  const { view, frames } = watched;
+  expect(frames.length).toBeGreaterThan(10);
+  const inView = (top: number) => top > view.top - ROW && top < view.bottom;
+  for (let k = 1; k < frames.length; k++) {
+    const before = frames[k - 1]!.tops;
+    const now = frames[k]!.tops;
+    const flier = frames[k]!.flying;
+    for (const [name, top] of Object.entries(now)) {
+      const was = before[name];
+      if (was === undefined) {
+        expect(inView(top), `${name} came into the page in view`).toBe(false);
+      } else if (name !== flier && (inView(top) || inView(was))) {
+        const moved = frames[k]!.onSheet[name]! - frames[k - 1]!.onSheet[name]!;
+        expect(Math.abs(moved), `${name} jumped`).toBeLessThan(ROW / 2);
+      }
+    }
+    for (const [name, was] of Object.entries(before)) {
+      if (now[name] === undefined) {
+        expect(inView(was), `${name} left the page in view`).toBe(false);
+      }
+    }
+    const tops = Object.values(now);
+    const empty = Array.from(
+      { length: Math.round((view.bottom - view.top) / ROW) },
+      (_, i) => view.top + i * ROW + ROW / 2,
+    ).filter((mid) => !tops.some((top) => top <= mid && mid < top + ROW));
+    expect(empty.length, 'empty places in view').toBeLessThanOrEqual(2);
+  }
+}
+
+const ROW = 64;
+
+/** The board scene on page one, live, with its feed `rows` can change. */
+async function openBoard(page: Page, rows: () => unknown[], params = {}) {
+  const live = board(false);
+  await open(page, [
+    ['GET', at(SHOW), () => show('board', params)],
+    ['GET', at(`${FEED}/board`), () => ({ ...live, rows: rows() })],
+  ]);
+  await expect(page.locator('.board .row').first()).toBeVisible();
+  await settled(page);
+}
+
+test.describe('board motion', () => {
+  test('a team climbing on stage flies the whole way, the window travelling with it', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    const watching = watchBoard(page);
+    const rows = climbed(base.rows, 150, 2);
+    feed = {
+      ...base,
+      rows,
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // It is lifted the whole way and never leaves the window, which runs
+    // the board past it.
+    const flying = watched.frames.filter((f) => f.flying === team.display_name);
+    expect(flying.length).toBeGreaterThan(watched.frames.length / 2);
+    for (const f of flying) {
+      const y = f.tops[team.display_name]!;
+      expect(y).toBeGreaterThanOrEqual(watched.view.top - 1);
+      expect(y).toBeLessThanOrEqual(watched.view.bottom - ROW + 1);
+    }
+    // It lands third, among the rows the window settles on, no longer lifted.
+    const row = page.locator('.row.featured');
+    await expect(row).not.toHaveClass(/flying/);
+    await expect(row.locator('.num')).toHaveText(String(rows[2]!.solved));
+    await expectAt(page, row, 2);
+    // Only the window's rows stay in the page once it has landed.
+    expect(await page.locator('.board .row').count()).toBeLessThanOrEqual(20);
+  });
+
+  test('a row climbing into the window slides in across its edge, its rank counting the places', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    await openBoard(page, () => rows);
+    const team = rows[39]!;
+    const watching = watchBoard(page);
+    rows = climbed(rows, 39, 4);
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // It counts down through the places it passes, ending on its own.
+    const passed = [
+      ...new Set(watched.frames.map((f) => f.passing).filter(Boolean)),
+    ].map(Number);
+    expect(passed.length).toBeGreaterThan(3);
+    expect(passed).toEqual([...passed].sort((a, b) => b - a));
+    expect(passed.at(-1)).toBe(5);
+    await expect(
+      page
+        .locator('.board .row', { hasText: team.display_name })
+        .locator('.rank'),
+    ).toHaveText('5');
+  });
+
+  test('a page turn scrolls the board, not cuts it', async ({ page }) => {
+    const rows = board(false).rows;
+    let params = { page: 0 };
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', params, params.page + 1)],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    const watching = watchBoard(page);
+    params = { page: 1 };
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    // One board scrolled: the first page's last row is still in the page
+    // part of the way.
+    expect(
+      watched.frames.some((f) => f.tops[rows[12]!.display_name] !== undefined),
+    ).toBe(true);
+    await expect(page.locator('.board .row .team').first()).toBeVisible();
+  });
+
+  test('a climb past teams tied on rank counts the shared rank', async ({
+    page,
+  }) => {
+    // Places 6 to 9 share rank 6.
+    let rows = board(false).rows.map((row, i) =>
+      i >= 5 && i <= 8 ? { ...row, rank: 6 } : row,
+    );
+    await openBoard(page, () => rows);
+    const watching = watchBoard(page);
+    rows = climbed(rows, 11, 2);
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    const passed = watched.frames.map((f) => f.passing).filter(Boolean);
+    expect(passed).toContain('7');
+    expect(passed.filter((p) => p === '7').length).toBeGreaterThan(1);
+  });
+
+  test('a disqualified team passed by a climber steps aside and stays marked out', async ({
+    page,
+  }) => {
+    let rows = board(false).rows.map((row, i) =>
+      i === 6 ? { ...row, disqualified: true } : row,
+    );
+    const out = rows[6]!;
+    await openBoard(page, () => rows);
+    const watching = watchBoard(page);
+    rows = climbed(rows, 10, 3);
+    expectNoJumps(await watching);
+    await landed(page);
+    const row = page.locator('.board .row', { hasText: out.display_name });
+    await expect(row).toHaveClass(/\bout\b/);
+    await expectAt(page, row, 7);
+  });
+
+  test('the featured team at the top and at the foot of the board moves inside the window', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    let around = rows[1]!.user_id;
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', { around }, around)],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row.featured')).toBeVisible();
+    await settled(page);
+    // Second to first: the window stays at the top; the two swap.
+    let watching = watchBoard(page);
+    rows = climbed(rows, 1, 0);
+    expectNoJumps(await watching);
+    await landed(page);
+    const featured = page.locator('.board .row.featured');
+    await expectAt(page, featured, 0);
+    // The last team climbs five places: the window stays at the foot.
+    around = rows.at(-1)!.user_id;
+    await expect(featured).toContainText(rows.at(-1)!.display_name);
+    await landed(page);
+    watching = watchBoard(page);
+    rows = climbed(rows, rows.length - 1, rows.length - 6);
+    expectNoJumps(await watching);
+    await landed(page);
+    await expectAt(page, featured, 13 - 6);
+  });
+
+  test('a climb that comes while the window scrolls carries the scroll on', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    let params = { page: 0 };
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', params, params.page + 1)],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    // The window starts down to page two and is held a tenth of the way.
+    params = { page: 1 };
+    await page.locator('.board .sheet').evaluate(async (sheet) => {
+      while (sheet.getAnimations().length === 0) {
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      for (const a of sheet.getAnimations()) {
+        a.pause();
+        a.currentTime = Number(a.effect?.getComputedTiming().endTime) / 10;
+      }
+    });
+    // A team on page two climbs two places while the window is on its
+    // way, landing before the window does.
+    const team = rows[24]!;
+    rows = climbed(rows, 24, 22);
+    await expect(
+      page.locator('.board .row.flying', { hasText: team.display_name }),
+    ).toBeVisible();
+    const watched = await watchBoard(page);
+    expectNoJumps(watched);
+    await landed(page);
+    // The window reaches page two, the climber in it.
+    await expectAt(
+      page,
+      page.locator('.board .row', { hasText: team.display_name }),
+      9,
+    );
+  });
+
+  test('a board shorter than the window moves its rows in place', async ({
+    page,
+  }) => {
+    let rows = board(false, { teams: 8 }).rows;
+    const live = board(false, { teams: 8 });
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', { page: 0 })],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row')).toHaveCount(8);
+    await settled(page);
+    const team = rows[7]!;
+    const watching = watchBoard(page);
+    rows = climbed(rows, 7, 0);
+    const watched = await watching;
+    expectNoJumps(watched);
+    await landed(page);
+    expect(watched.frames.some((f) => f.flying === team.display_name)).toBe(
+      true,
+    );
+    const row = page.locator('.board .row', { hasText: team.display_name });
+    await expectAt(page, row, 0);
+    await expect(page.locator('.board .row')).toHaveCount(8);
   });
 });
 

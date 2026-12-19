@@ -405,8 +405,12 @@ test.describe('director console', () => {
     page,
   }) => {
     const { unanswered, keyed } = await open(page);
-    await expect(pane(page, 'program').locator('.board .row')).toHaveCount(13);
-    await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(13);
+    await expect(
+      pane(page, 'program').locator('.board .row:not([aria-hidden])'),
+    ).toHaveCount(13);
+    await expect(
+      pane(page, 'preview').locator('.board .row:not([aria-hidden])'),
+    ).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
     // The show is the desk's own, read as staff: a keyed read would leave
     // out who drives Auto.
@@ -1156,7 +1160,9 @@ test.describe('director console', () => {
     await pager.getByRole('button', { name: 'Next page' }).click();
     await expect(pager).toContainText('On the board: 14–26 of');
     await expect(
-      pane(page, 'preview').locator('.board .row .rank').first(),
+      pane(page, 'preview')
+        .locator('.board .row:not([aria-hidden]) .rank')
+        .first(),
     ).toHaveText('14');
     // The rows on the board are the ones marked in the standings.
     await expect(standings.locator('tbody tr.bg-emerald-500\\/10')).toHaveCount(

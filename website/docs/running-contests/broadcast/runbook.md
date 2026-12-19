@@ -122,6 +122,12 @@ Run it with the teams at their machines, before the contest starts.
       minute of typing gets one.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
+- [ ] On the broadcast machine, with OBS streaming or recording, put the
+      **Ceremony** scene on air for a rehearsal contest and reveal a team that
+      climbs from near the foot of the board to the top. The climb runs
+      smoothly, and in OBS's **Stats** dock (**Docks → Stats**), **Frames missed
+      due to rendering lag** does not rise. If the board stutters, report it
+      before the contest: a slower climb fixes it.
 - [ ] On each slate, a line that belongs before the start (such as "Starting
       soon") has **Shown: Until the contest starts** in the slate editor, so it
       leaves at the start.
