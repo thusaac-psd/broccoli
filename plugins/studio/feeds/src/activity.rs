@@ -34,6 +34,14 @@ const STEADY_SUMS: usize = 20;
 const STEADY_CV: f64 = 0.3;
 /// Steady motion over the threshold for this long is held.
 const STEADY_SECS: f64 = 60.0;
+/// The least baseline a value is read against. A still screen's sums are
+/// exactly 0, and against 0 a cursor blink would read as the clamp. On the
+/// 320x180 copy of a 1080p desktop, a blinking cursor and a terminal clock
+/// ticking each second sum to 0.0015 to 0.0061 a 2 s span (10 s level at
+/// most 0.0034), and vim typing at one character a second to 0.041 to
+/// 0.044: the floor sits about three times over the first and a quarter of
+/// the second.
+const NOISE_FLOOR: f64 = 0.01;
 
 /// The meter of one screen feed.
 #[derive(Debug, Default)]
@@ -118,7 +126,7 @@ impl Meter {
             (base[base.len() / 2 - 1] + base[base.len() / 2]) / 2.0
         };
         let level = mean(self.sums.iter().skip(n.saturating_sub(LEVEL_SUMS)));
-        let ratio = level / median.max(1e-6);
+        let ratio = level / median.max(NOISE_FLOOR);
         let window: Vec<f64> = self
             .sums
             .iter()
@@ -139,6 +147,86 @@ impl Meter {
             self.held = false;
         }
         self.value = (!self.held).then_some(ratio.min(CLAMP));
+    }
+}
+
+/// Whether the meter is to blame for a screen feed that stops at once, and
+/// so whether the feed runs it. A feed also stops at once for reasons that
+/// have nothing to do with the meter, such as the relay being down or
+/// refusing the token, so the meter is dropped for good only once that is
+/// shown: the feed stopped at once with it, ran healthy without it, and
+/// stopped at once again when it came back.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Blame {
+    phase: Phase,
+    /// Stops at once in a row in this phase.
+    quick: u32,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Nothing points at the meter: the feed runs it.
+    #[default]
+    Clear,
+    /// The feed stopped at once twice with the meter: it runs without.
+    Suspect,
+    /// It then ran healthy without: the meter is back for one more try.
+    Retry,
+    /// It stopped at once twice again with the meter back: dropped for good.
+    Proven,
+}
+
+/// Stops at once in a row that move the blame on.
+const QUICK_STOPS: u32 = 2;
+
+impl Blame {
+    /// Whether the feed runs the meter now.
+    pub fn runs_meter(&self) -> bool {
+        matches!(self.phase, Phase::Clear | Phase::Retry)
+    }
+
+    /// Whether the meter is shown to keep the feed from running.
+    pub fn proven(&self) -> bool {
+        self.phase == Phase::Proven
+    }
+
+    /// The feed stopped, `at_once` if within moments of starting. Returns
+    /// whether it now runs the meter differently.
+    pub fn stopped(&mut self, at_once: bool) -> bool {
+        if !at_once {
+            self.quick = 0;
+            return false;
+        }
+        self.quick += 1;
+        if self.quick < QUICK_STOPS {
+            return false;
+        }
+        self.quick = 0;
+        let before = self.runs_meter();
+        self.phase = match self.phase {
+            Phase::Clear => Phase::Suspect,
+            // It stops without the meter too: the meter was not the cause.
+            Phase::Suspect => Phase::Clear,
+            Phase::Retry | Phase::Proven => Phase::Proven,
+        };
+        before != self.runs_meter()
+    }
+
+    /// The feed has run healthy since it last started. Returns whether it
+    /// now runs the meter differently, so it starts again with it.
+    pub fn healthy(&mut self) -> bool {
+        self.quick = 0;
+        match self.phase {
+            Phase::Suspect => {
+                self.phase = Phase::Retry;
+                true
+            }
+            Phase::Retry => {
+                self.phase = Phase::Clear;
+                false
+            }
+            Phase::Clear | Phase::Proven => false,
+        }
     }
 }
 
@@ -202,6 +290,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_blinking_on_a_still_screen_stays_under_the_threshold() {
+        let mut meter = Meter::default();
+        // Ten minutes left alone: the grabs are exact, every sum is 0.
+        let t = run(&mut meter, 0.0, 600.0, |_| 0.0);
+        assert_eq!(meter.value(), Some(0.0));
+        // A cursor blink and a clock tick, at the most measured (0.0061 a
+        // span, so about 0.0015 a frame).
+        let t = run(&mut meter, t, 20.0, |_| 0.0015);
+        assert!(
+            meter.value().is_some_and(|v| v < THRESHOLD),
+            "{:?}",
+            meter.value()
+        );
+        // Typing at one character a second (0.043 a span).
+        run(&mut meter, t, 12.0, |_| 0.0107);
+        assert!(
+            meter.value().is_some_and(|v| v > THRESHOLD),
+            "{:?}",
+            meter.value()
+        );
+    }
+
+    #[test]
     fn steady_motion_over_the_threshold_is_held_after_a_minute() {
         let mut meter = Meter::default();
         let t = run(&mut meter, 0.0, 300.0, |_| 0.2);
@@ -254,6 +365,51 @@ mod tests {
         let kept = meter.sums.len();
         run(&mut meter, 0.5, 4.0, |_| 1.0);
         assert_eq!(meter.sums.len(), kept + 1, "no sum for the time between");
+    }
+
+    #[test]
+    fn a_relay_down_for_a_while_never_drops_the_meter_for_good() {
+        let mut blame = Blame::default();
+        // Every start fails at once while the relay is down, with the meter
+        // or without: the blame goes back and forth, never to proven.
+        for _ in 0..20 {
+            blame.stopped(true);
+            assert!(!blame.proven());
+        }
+        // The relay is back: whichever way the feed started, a healthy run
+        // ends with the meter on and nothing blamed.
+        blame.healthy();
+        blame.healthy();
+        assert!(blame.runs_meter());
+        assert!(!blame.proven());
+        assert_eq!(blame, Blame::default());
+    }
+
+    #[test]
+    fn the_meter_is_dropped_for_good_only_once_shown_to_be_the_cause() {
+        let mut blame = Blame::default();
+        assert!(!blame.stopped(true));
+        assert!(blame.stopped(true), "two stops at once: without the meter");
+        assert!(!blame.runs_meter());
+        assert!(
+            blame.healthy(),
+            "healthy without it: the meter back for a try"
+        );
+        assert!(blame.runs_meter());
+        blame.stopped(true);
+        assert!(blame.stopped(true));
+        assert!(blame.proven());
+        assert!(!blame.runs_meter());
+        assert!(!blame.healthy() && !blame.stopped(true) && blame.proven());
+    }
+
+    #[test]
+    fn a_stop_after_running_a_while_counts_nothing() {
+        let mut blame = Blame::default();
+        blame.stopped(true);
+        blame.stopped(false);
+        blame.stopped(true);
+        assert!(blame.runs_meter());
     }
 
     #[test]

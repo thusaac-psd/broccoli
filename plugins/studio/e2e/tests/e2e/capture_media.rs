@@ -354,8 +354,10 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
     })
     .await;
 
-    // An ffmpeg that refuses the meter's graph still sends the screen: after
-    // two stops at once the agent sends it without the meter, and says so.
+    // An ffmpeg that refuses the meter's graph still sends the screen. The
+    // agent drops the meter after two stops at once, tries it again once
+    // the screen has run healthy without it, and drops it for good, saying
+    // so, only when it stops at once again: that takes over half a minute.
     halt.cancel();
     agent.await.unwrap().unwrap();
     let refusing = dir.join("ffmpeg-without-meter");
@@ -375,11 +377,18 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
     switch(true).await;
     let halt = CancellationToken::new();
     let agent = run_agent_with(halt.clone(), refusing);
-    until("the screen goes without the meter", || async {
+    let started = tokio::time::Instant::now();
+    loop {
         let report = report().await;
-        report["no_meter"] == true && report["screen_running"] == true
-    })
-    .await;
+        if report["no_meter"] == true && report["screen_running"] == true {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(120),
+            "the screen goes without the meter, which is shown to be the cause: {report}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
     let path = format!("c{contest}/u{user}/screen");
     until(&format!("{path} is up without the meter"), || {
         on_relay(&path)

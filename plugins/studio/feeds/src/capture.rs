@@ -21,7 +21,7 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::activity::{self, Meter};
+use crate::activity::{self, Blame, Meter};
 use crate::devices::{Desktop, Devices, Input};
 use crate::notice::{self, Told};
 use crate::relay::{Refusal, Refused};
@@ -545,7 +545,8 @@ struct Want {
     path: String,
     /// The small copy for the feed wall: how it is encoded and its path.
     thumb: Option<(Encode, String)>,
-    /// The small copy also goes through the activity meter.
+    /// The orders ask for the activity meter; the feed runs it unless it
+    /// is blamed for the feed stopping at once ([`Blame`]).
     meter: bool,
 }
 
@@ -566,9 +567,9 @@ struct Feed {
     copy: CopyRetry,
     /// The screen's activity meter while the feed measures it.
     meter: Arc<Mutex<Meter>>,
-    /// The screen's ffmpeg stopped at once twice with the meter: it runs
-    /// without it from then on, so the feed still goes.
-    meter_failed: bool,
+    /// Whether the meter is to blame for the screen stopping at once, and
+    /// so whether it runs: the feed still goes when it is.
+    blame: Blame,
 }
 
 impl Feed {
@@ -587,7 +588,7 @@ impl Feed {
             error: Arc::new(Mutex::new(None)),
             copy: CopyRetry::default(),
             meter: Arc::new(Mutex::new(Meter::default())),
-            meter_failed: false,
+            blame: Blame::default(),
         }
     }
 
@@ -597,11 +598,16 @@ impl Feed {
 
     /// The activity value to report: only while the feed runs and measures.
     fn activity(&self) -> Option<f64> {
-        if !self.running() || !self.want.as_ref().is_some_and(|want| want.meter) {
+        if !self.running() || !self.metering() {
             return None;
         }
         let value = self.meter.lock().ok()?.value()?;
         Some((value * 100.0).round() / 100.0)
+    }
+
+    /// Whether the feed's ffmpeg runs the meter: wanted, and not blamed.
+    fn metering(&self) -> bool {
+        self.want.as_ref().is_some_and(|want| want.meter) && self.blame.runs_meter()
     }
 
     fn last_error(&self) -> Option<String> {
@@ -627,7 +633,7 @@ fn spawn(
     want: &Want,
     token: &str,
     error: Arc<Mutex<Option<String>>>,
-    meter: Arc<Mutex<Meter>>,
+    meter: Option<Arc<Mutex<Meter>>>,
 ) -> anyhow::Result<Child> {
     let url = publish_url(&want.base, &want.path, token);
     let thumb = want
@@ -642,11 +648,11 @@ fn spawn(
             &want.encode,
             &url,
             thumb.as_ref().map(|(encode, url)| (*encode, url.as_str())),
-            want.meter,
+            meter.is_some(),
         ))
         .envs(want.input.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
-        .stdout(if want.meter {
+        .stdout(if meter.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -657,7 +663,7 @@ fn spawn(
     let mut child = command
         .spawn()
         .with_context(|| format!("starting {}", ffmpeg.display()))?;
-    if let Some(stdout) = child.stdout.take() {
+    if let Some((stdout, meter)) = child.stdout.take().zip(meter) {
         if let Ok(mut meter) = meter.lock() {
             meter.restarted();
         }
@@ -782,6 +788,18 @@ pub async fn run(
                 feed.stops = 0;
                 feed.set_error(None);
             }
+            // A screen that runs healthy without the meter it was suspected
+            // of stopping tries it once more; one that runs healthy with it
+            // clears it.
+            if feed.running()
+                && feed.want.as_ref().is_some_and(|want| want.meter)
+                && now.duration_since(feed.started) >= HEALTHY_AFTER
+                && feed.blame.healthy()
+            {
+                info!("the screen runs without the activity meter; trying it again");
+                feed.stop().await;
+                feed.retry_at = now;
+            }
             let exited = match feed.child.as_mut().map(Child::try_wait) {
                 Some(Ok(Some(status))) => Some(status.to_string()),
                 Some(Err(e)) => Some(e.to_string()),
@@ -804,15 +822,19 @@ pub async fn run(
                     info!("the webcam refused the size asked for; taking it as it comes");
                     feed.plain = true;
                 }
-                if let Some(want) = feed.want.as_mut().filter(|want| want.meter)
-                    && feed.quick_stops >= 2
+                if feed.want.as_ref().is_some_and(|want| want.meter)
+                    && feed.blame.stopped(ran < REFUSED_WITHIN)
                 {
-                    warn!(
-                        "the screen's ffmpeg stops at once with the activity meter; sending it without"
-                    );
-                    want.meter = false;
-                    feed.meter_failed = true;
-                    feed.meter = Arc::new(Mutex::new(Meter::default()));
+                    if feed.blame.runs_meter() {
+                        info!(
+                            "the screen stops at once without the activity meter too; it goes back on"
+                        );
+                    } else {
+                        warn!(
+                            "the screen's ffmpeg stops at once with the activity meter; sending it without"
+                        );
+                        feed.meter = Arc::new(Mutex::new(Meter::default()));
+                    }
                 }
                 restarts += 1;
                 let wait = restart_wait(feed.stops);
@@ -852,7 +874,7 @@ pub async fn run(
                     .map(|feed| feed.kind.key().to_owned())
                     .collect(),
                 activity: feeds[1].activity(),
-                no_meter: !options.meter || feeds[1].meter_failed,
+                no_meter: !options.meter || feeds[1].blame.proven(),
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -907,10 +929,7 @@ pub async fn run(
                                 encode: orders.screen,
                                 base: base.clone(),
                                 path,
-                                meter: orders.activity
-                                    && thumb.is_some()
-                                    && options.meter
-                                    && !feeds[1].meter_failed,
+                                meter: orders.activity && thumb.is_some() && options.meter,
                                 thumb,
                             }
                         });
@@ -922,6 +941,9 @@ pub async fn run(
                             if !want.as_ref().is_some_and(|want| want.meter) {
                                 feed.meter = Arc::new(Mutex::new(Meter::default()));
                             }
+                            // New orders: what the meter was blamed for
+                            // under the old ones counts no longer.
+                            feed.blame = Blame::default();
                             feed.want = want;
                             feed.stops = 0;
                             feed.set_error(None);
@@ -987,13 +1009,8 @@ pub async fn run(
             let (Some(want), Some(token)) = (&feed.want, &token) else {
                 continue;
             };
-            match spawn(
-                &options.ffmpeg,
-                want,
-                token,
-                feed.error.clone(),
-                feed.meter.clone(),
-            ) {
+            let meter = feed.metering().then(|| feed.meter.clone());
+            match spawn(&options.ffmpeg, want, token, feed.error.clone(), meter) {
                 Ok(child) => {
                     info!(
                         feed = feed.kind.name(),
