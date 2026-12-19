@@ -560,17 +560,68 @@ pub struct Board {
     pub settings: Settings,
     pub problems: Vec<Problem>,
     pub rooms: Vec<String>,
+    /// Every runner's view: what anyone carries counts as `out`, and
+    /// `mine` and `mine_revoked` are 0; [`Mine`] has the caller's own.
     pub counts: Counts,
-    /// The balloons the caller carries, by problem, in problem order.
-    pub pickup: Vec<Pickup>,
     /// When the hold window opens, epoch seconds, if there is one.
     pub hold_from: Option<f64>,
     pub participant_count: usize,
     pub unseated_count: usize,
     /// The first few contestants with no seat, by name.
     pub unseated: Vec<String>,
+}
+
+/// What the caller carries: the part of the board that is theirs alone, read
+/// on its own so the rest is computed once for every runner.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Mine {
     /// The caller, so the page knows which claims are theirs.
     pub me: i32,
+    /// Balloons the caller carries whose solve stands.
+    pub mine: usize,
+    /// Balloons the caller carries whose solve no longer stands: they go
+    /// back to the desk.
+    pub mine_revoked: usize,
+    /// The balloons the caller carries, by problem, in problem order.
+    pub pickup: Vec<Pickup>,
+}
+
+impl Mine {
+    /// The caller's balloons from [`board::mine`]'s rows, one a kind and
+    /// problem, in the order of `problems`.
+    pub fn from_rows(me: i32, problems: &[board::ProblemRow], rows: &[board::CountRow]) -> Self {
+        let n = |v: i64| usize::try_from(v).unwrap_or(0);
+        let mut carried: BTreeMap<i32, usize> = BTreeMap::new();
+        let (mut mine, mut mine_revoked) = (0, 0);
+        for row in rows {
+            let Some(problem) = row.problem_id else {
+                continue;
+            };
+            match row.kind.as_str() {
+                "mine" => {
+                    mine += n(row.balloons);
+                    *carried.entry(problem).or_default() += n(row.balloons);
+                }
+                "mine_revoked" => mine_revoked += n(row.balloons),
+                _ => {}
+            }
+        }
+        let pickup = problems
+            .iter()
+            .filter_map(|p| {
+                carried.get(&p.problem_id).map(|&count| Pickup {
+                    problem_id: p.problem_id,
+                    count,
+                })
+            })
+            .collect();
+        Self {
+            me,
+            mine,
+            mine_revoked,
+            pickup,
+        }
+    }
 }
 
 /// Assembles the board from what [`board`] read. Pure, so it unit-tests.
@@ -580,7 +631,6 @@ pub fn assemble(
     problems: Vec<board::ProblemRow>,
     counts: &[board::CountRow],
     roster: board::Roster,
-    me: i32,
 ) -> Board {
     let problems: Vec<Problem> = problems
         .into_iter()
@@ -590,21 +640,6 @@ pub fn assemble(
             title: p.title,
             color: p.color,
             color_name: p.color_name.filter(|n| !n.is_empty()),
-        })
-        .collect();
-    let mut carried: BTreeMap<i32, usize> = BTreeMap::new();
-    for row in counts.iter().filter(|r| r.kind == "mine") {
-        if let Some(problem) = row.problem_id {
-            *carried.entry(problem).or_default() += usize::try_from(row.balloons).unwrap_or(0);
-        }
-    }
-    let pickup = problems
-        .iter()
-        .filter_map(|p| {
-            carried.get(&p.problem_id).map(|&count| Pickup {
-                problem_id: p.problem_id,
-                count,
-            })
         })
         .collect();
     let mut rooms = roster.rooms.unwrap_or_default();
@@ -625,16 +660,17 @@ pub fn assemble(
         problems,
         rooms,
         counts: Counts::from_rows(counts),
-        pickup,
         participant_count: usize::try_from(roster.participants).unwrap_or(0),
         unseated_count: usize::try_from(roster.unseated).unwrap_or(0),
         unseated: roster.unseated_names.unwrap_or_default(),
-        me,
     }
 }
 
+/// The board every runner of the contest shares, in the chosen room: a
+/// shared read (`plugin.toml`), so a poll burst at a freeze release costs
+/// one computation a room. Names no runner; [`handle_mine`] has the caller's
+/// own.
 pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let me = req.require_user_id()?;
     let contest = contest_of(host, req)?;
     let cfg = config::load(host, &contest)?;
     let filter = Filter::from_request(req);
@@ -642,7 +678,7 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         host,
         contest.id,
         &contest.windows(cfg.hold_last_minutes),
-        me,
+        None,
         filter.room.as_deref(),
     )?;
     let problems = board::problems(host, contest.id)?;
@@ -656,8 +692,22 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         problems,
         &counts,
         roster,
-        me,
     ))
+}
+
+/// What the caller carries, read at once after each of their moves.
+pub fn handle_mine(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let me = req.require_user_id()?;
+    let contest = contest_of(host, req)?;
+    let cfg = config::load(host, &contest)?;
+    let rows = board::mine(
+        host,
+        contest.id,
+        &contest.windows(cfg.hold_last_minutes),
+        me,
+    )?;
+    let problems = board::problems(host, contest.id)?;
+    ok(Mine::from_rows(me, &problems, &rows))
 }
 
 /// The balloons in `scope` with their teams, and with what those teams have
@@ -1543,7 +1593,7 @@ mod tests {
             unseated_names: Some(vec!["Team 7".into()]),
             rooms: Some(vec!["Hall B10".into(), "Hall B2".into()]),
         };
-        let b = assemble(&contest(), settings(), problems.clone(), &counts, roster, 9);
+        let b = assemble(&contest(), settings(), problems.clone(), &counts, roster);
         assert_eq!(
             b.counts,
             Counts {
@@ -1558,8 +1608,17 @@ mod tests {
             },
             "queue and held count the room; the rest count everywhere"
         );
+        let mine = Mine::from_rows(
+            9,
+            &problems,
+            &[
+                count("mine", true, Some(2), 2, 2),
+                count("mine", true, Some(1), 1, 1),
+                count("mine_revoked", true, Some(2), 1, 1),
+            ],
+        );
         assert_eq!(
-            b.pickup,
+            mine.pickup,
             vec![
                 Pickup {
                     problem_id: 2,
@@ -1572,6 +1631,7 @@ mod tests {
             ],
             "in problem order, from every room"
         );
+        assert_eq!((mine.me, mine.mine, mine.mine_revoked), (9, 3, 1));
         assert_eq!(b.rooms, vec!["Hall B2", "Hall B10"]);
         assert_eq!(b.unseated_count, 1);
         assert_eq!(b.unseated, vec!["Team 7"]);
@@ -1583,7 +1643,7 @@ mod tests {
             enabled: true,
             hold_last_minutes: 5,
         };
-        let b = assemble(&contest(), held, problems, &[], board::Roster::default(), 9);
+        let b = assemble(&contest(), held, problems, &[], board::Roster::default());
         assert_eq!(b.hold_from, Some(700.0));
         assert_eq!(b.counts, Counts::default());
         assert!(b.rooms.is_empty());
@@ -1604,7 +1664,7 @@ mod tests {
             enabled: true,
             hold_last_minutes: 5,
         };
-        let b = assemble(&paused, held, Vec::new(), &[], board::Roster::default(), 9);
+        let b = assemble(&paused, held, Vec::new(), &[], board::Roster::default());
         assert_eq!(
             b.hold_from,
             Some(800.0),

@@ -28,16 +28,18 @@ export const BOARD = {
     out: 0,
     delivered: 0,
   },
-  pickup: [],
   hold_from: null,
   participant_count: 1,
   unseated_count: 0,
   unseated: [],
-  me: 1,
 };
+
+/** What the signed-in runner carries: nothing yet. */
+export const MINE = { me: 1, mine: 0, mine_revoked: 0, pickup: [] };
 
 export const ROUTES: MockRoute[] = [
   ['GET', new RegExp(`^${BASE}/board$`), () => BOARD],
+  ['GET', new RegExp(`^${BASE}/mine$`), () => MINE],
   // The Staff section counts the balloons waiting.
   [
     'GET',

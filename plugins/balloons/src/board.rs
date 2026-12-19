@@ -154,6 +154,13 @@ pub fn hold_opens_ms(time: &ContestTime, duration_ms: i64, hold_minutes: i32) ->
 /// counts: one the host may still change (in flight, or a system error a
 /// retry may take back) earns nothing yet.
 pub fn solves() -> String {
+    solves_where("")
+}
+
+/// [`solves`], of only the submissions `extra` (an SQL condition on `s`,
+/// starting with `AND`) also admits: a read about a few teams reads only
+/// their submissions.
+fn solves_where(extra: &str) -> String {
     let standing = standing_result("s");
     let made = instant_ms_sql("s.created_at");
     let solved = instant_ms_sql("so.solved_at");
@@ -170,7 +177,7 @@ solves AS ( \
   JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = s.user_id \
   CROSS JOIN LATERAL (SELECT COALESCE($2::jsonb -> 'windows' -> cu.user_id::text, \
                                       $2::jsonb -> 'default') AS win) w \
-  WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} \
+  WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} {extra} \
     AND {made} >= (w.win->>'from_ms')::bigint \
     AND {made} < (w.win->>'until_ms')::bigint \
   ORDER BY s.user_id, s.problem_id, s.created_at, s.id \
@@ -477,18 +484,20 @@ pub struct CountRow {
 
 /// Every balloon of the contest counted by kind, room and problem, in one
 /// statement: the board's numbers without its rows. `room` `None` counts
-/// every room in.
+/// every room in. With `runner` `None` no balloon is anyone's own: what a
+/// runner carries counts as `out` or `fetch`, as everyone else sees it.
 pub fn counts(
     host: &Host,
     contest_id: i32,
     window: &Windows,
-    runner: i32,
+    runner: Option<i32>,
     room: Option<&str>,
 ) -> Result<Vec<CountRow>, SdkError> {
     let mut p = Params::new();
     p.bind(contest_id);
     p.bind(window.json());
-    let runner = p.bind(runner);
+    // A null parameter reaches Postgres as text; the cast keeps it a runner id.
+    let runner = format!("{}::int", p.bind(runner));
     let room = p.bind(room.map(str::to_string));
     let solves = solves();
     let sql = format!(
@@ -513,6 +522,37 @@ pub fn counts(
                 COUNT(*) AS balloons, COUNT(DISTINCT r.user_id) AS teams \
          FROM r LEFT JOIN contest_user cu ON cu.contest_id = $1 AND cu.user_id = r.user_id \
          GROUP BY GROUPING SETS ((1, 2, r.problem_id), (1, 2))"
+    );
+    host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// How many balloons `runner` carries, by problem: `mine` while their
+/// solve stands, `mine_revoked` once it no longer does. Reads only the
+/// submissions of the teams those balloons go to, so it costs a few rows
+/// whatever the contest's size.
+pub fn mine(
+    host: &Host,
+    contest_id: i32,
+    window: &Windows,
+    runner: i32,
+) -> Result<Vec<CountRow>, SdkError> {
+    let mut p = Params::new();
+    p.bind(contest_id);
+    p.bind(window.json());
+    let runner = p.bind(runner);
+    let solves = solves_where(&format!(
+        "AND s.user_id IN (SELECT user_id FROM balloon \
+           WHERE contest_id = $1 AND state = 'claimed' AND runner_id = {runner})"
+    ));
+    let sql = format!(
+        "WITH {solves} \
+         SELECT CASE WHEN e.user_id IS NULL THEN 'mine_revoked' ELSE 'mine' END AS kind, \
+                true AS in_room, b.problem_id, \
+                COUNT(*) AS balloons, COUNT(DISTINCT b.user_id) AS teams \
+         FROM balloon b \
+         LEFT JOIN eligible e ON e.user_id = b.user_id AND e.problem_id = b.problem_id \
+         WHERE b.contest_id = $1 AND b.state = 'claimed' AND b.runner_id = {runner} \
+         GROUP BY 1, b.problem_id"
     );
     host.db.query_with_args(&sql, &p.into_args())
 }
