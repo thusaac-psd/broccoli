@@ -653,6 +653,10 @@ async fn the_freeze_hour_released_at_the_end_reaches_every_team() {
         ),
     )
     .await;
+    // The four hours were loaded in one go, so the planner has no
+    // statistics for them yet; a contest's tables grow over hours, which
+    // autovacuum analyzes as they do.
+    sql(&app, "ANALYZE").await;
     let freeze = runs(&mut rng, &c, &mut solved, 353, 2_302);
     let per_second = freeze.len() as f64 / (60.0 * 60.0 / 15.0);
     let ends = {
