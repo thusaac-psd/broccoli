@@ -26,6 +26,19 @@ case "$(uname -s)/$(uname -m)" in
   *) echo "error: no pinned MediaMTX for $(uname -s)/$(uname -m)" >&2; exit 1 ;;
 esac
 
+# Unzips the named members of a zip into a directory. Git Bash on Windows
+# has no unzip, and Windows' own tar reads zip.
+unzip_into() {
+  local archive="$1" dir="$2"
+  shift 2
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "${archive}" "$@" -d "${dir}"
+  else
+    "$(cygpath -u "${SYSTEMROOT}")/System32/tar.exe" -xf "$(cygpath -w "${archive}")" \
+      -C "$(cygpath -w "${dir}")" "$@"
+  fi
+}
+
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/target}/test-tools/mediamtx-${VERSION}"
 EXT=""
@@ -44,7 +57,7 @@ if [[ ! -x "${BIN}" || ! -f "${DIR}/LICENSE" ]]; then
     exit 1
   fi
   if [[ -n "${EXT}" ]]; then
-    unzip -q -o "${ARCHIVE}" mediamtx.exe LICENSE -d "${DIR}"
+    unzip_into "${ARCHIVE}" "${DIR}" mediamtx.exe LICENSE
   else
     tar -xzf "${ARCHIVE}" -C "${DIR}" mediamtx LICENSE
   fi

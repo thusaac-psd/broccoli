@@ -34,6 +34,19 @@ case "${platform}" in
   *) echo "error: no pinned ffmpeg for ${platform}" >&2; exit 1 ;;
 esac
 
+# Unzips the named members of a zip into a directory. Git Bash on Windows
+# has no unzip, and Windows' own tar reads zip.
+unzip_into() {
+  local archive="$1" dir="$2"
+  shift 2
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "${archive}" "$@" -d "${dir}"
+  else
+    "$(cygpath -u "${SYSTEMROOT}")/System32/tar.exe" -xf "$(cygpath -w "${archive}")" \
+      -C "$(cygpath -w "${dir}")" "$@"
+  fi
+}
+
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/target}/test-tools/ffmpeg-${TAG}-${platform}"
 BIN="${DIR}/ffmpeg${EXT}"
@@ -48,7 +61,10 @@ if [[ ! -x "${BIN}" || ! -f "${DIR}/LICENSE.txt" ]]; then
     exit 1
   fi
   if [[ -n "${EXT}" ]]; then
-    unzip -q -j -o "${ARCHIVE}" "${NAME}/bin/ffmpeg.exe" "${NAME}/LICENSE.txt" -d "${DIR}"
+    unzip_into "${ARCHIVE}" "${DIR}" "${NAME}/bin/ffmpeg.exe" "${NAME}/LICENSE.txt"
+    mv "${DIR}/${NAME}/bin/ffmpeg.exe" "${BIN}"
+    mv "${DIR}/${NAME}/LICENSE.txt" "${DIR}/LICENSE.txt"
+    rm -r "${DIR:?}/${NAME}"
   else
     tar -xJf "${ARCHIVE}" -C "${DIR}" --strip-components=1 \
       "${NAME}/bin/ffmpeg" "${NAME}/LICENSE.txt"
