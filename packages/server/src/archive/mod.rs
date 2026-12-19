@@ -124,7 +124,9 @@ pub fn safe_path(path: &str) -> String {
 /// Every table of the schema, by what an archive does with it. A new table
 /// is placed in one of these lists on purpose: the test
 /// `every_table_is_archived_or_named_as_outside_a_contest` fails until it is.
+/// `account_event` goes in only when the export asks for sign-in activity.
 pub const ARCHIVED_TABLES: &[&str] = &[
+    "account_event",
     "additional_file",
     "clarification",
     "clarification_reply",
@@ -155,10 +157,6 @@ pub const ARCHIVED_TABLES: &[&str] = &[
 
 /// Tables an archive leaves out, and why.
 pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
-    (
-        "account_event",
-        "per-account login records with IPs, personal data kept 365 days; not contest data",
-    ),
     (
         "alert_channel",
         "where staff alerts are pushed, with webhook secrets; server settings",

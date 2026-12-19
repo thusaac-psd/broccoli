@@ -120,12 +120,18 @@ pub async fn enqueue<C: ConnectionTrait>(
     db: &C,
     contest_ids: &[i32],
     requested_by: i32,
+    includes_activity: bool,
 ) -> Result<i32, DbErr> {
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO contest_archive (contest_ids, requested_by) VALUES ($1, $2) RETURNING id",
-            [serde_json::json!(contest_ids).into(), requested_by.into()],
+            "INSERT INTO contest_archive (contest_ids, requested_by, includes_activity) \
+             VALUES ($1, $2, $3) RETURNING id",
+            [
+                serde_json::json!(contest_ids).into(),
+                requested_by.into(),
+                includes_activity.into(),
+            ],
         ))
         .await?
         .ok_or_else(|| DbErr::RecordNotInserted)?;
@@ -248,7 +254,17 @@ async fn run(state: &AppState, server_id: &str, row: contest_archive::Model) {
             forget_blob(state, hash).await?;
         }
         let outcome = match contest_ids(&row) {
-            Ok(ids) => super::export::export(state, id, &ids, row.requested_by, &progress).await,
+            Ok(ids) => {
+                super::export::export(
+                    state,
+                    id,
+                    &ids,
+                    row.requested_by,
+                    row.includes_activity,
+                    &progress,
+                )
+                .await
+            }
             Err(e) => Err(e),
         };
         match outcome {

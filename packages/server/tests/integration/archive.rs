@@ -686,6 +686,151 @@ async fn only_contest_export_reaches_archives() {
     }
 }
 
+/// Sign-in activity goes in only when asked, by and for an account that may
+/// review it: everyone who took part's account events around the contest,
+/// and each submission's address and session.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_holds_sign_in_activity_only_when_asked_by_a_reviewer() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let alice = user_id(&app, "alice").await;
+    let _dave = app
+        .create_user_with_role("dave", "pass1234", "contestant")
+        .await;
+    let dave = user_id(&app, "dave").await;
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO contest_user (contest_id, user_id, registered_at) \
+             SELECT {contest}, {alice}, now() WHERE NOT EXISTS ( \
+                 SELECT 1 FROM contest_user WHERE contest_id = {contest} AND user_id = {alice}); \
+             INSERT INTO account_event (user_id, kind, via, client_addr, user_agent, at) \
+             SELECT {alice}, 'signed_in', 'password', '198.51.100.4', 'Firefox', start_time + interval '5 minutes' \
+             FROM contest WHERE id = {contest}; \
+             INSERT INTO account_event (user_id, kind, client_addr, at) \
+             SELECT {alice}, 'sign_in_failed', '198.51.100.9', start_time - interval '3 days' \
+             FROM contest WHERE id = {contest}; \
+             INSERT INTO account_event (user_id, kind, via, client_addr, at) \
+             SELECT {dave}, 'signed_in', 'password', '192.0.2.1', start_time + interval '5 minutes' \
+             FROM contest WHERE id = {contest};"
+        ),
+    )
+    .await;
+
+    // Without asking: nothing of it.
+    let plain = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await;
+    assert_eq!(plain.body["includes_activity"], false);
+    let plain = plain.body["id"].as_i64().unwrap();
+    // Asked for.
+    let asked = app
+        .post_with_token(
+            ARCHIVES,
+            &json!({ "contest_ids": [contest], "include_activity": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(asked.status, 201, "{}", asked.text);
+    assert_eq!(asked.body["includes_activity"], true);
+    let asked = asked.body["id"].as_i64().unwrap();
+    run_exports(&app).await;
+
+    let files = unzip(&download(&app, &admin, plain).await);
+    assert!(
+        !files.keys().any(|k| k.contains("/activity/")),
+        "{:#?}",
+        files.keys()
+    );
+    let manifest: Value = serde_json::from_str(&text(&files, "manifest.json")).unwrap();
+    assert_eq!(manifest["includes_activity"], false);
+
+    let files = unzip(&download(&app, &admin, asked).await);
+    let dir = files
+        .keys()
+        .find_map(|k| k.strip_suffix("contest.json"))
+        .unwrap()
+        .to_string();
+    let events = jsonl(&files, &format!("{dir}activity/account_events.jsonl"));
+    // Alice's sign-in during the contest, but not her failure days before,
+    // and nothing of dave, who took no part.
+    let alice_in = events
+        .iter()
+        .find(|e| e["client_addr"] == "198.51.100.4")
+        .unwrap_or_else(|| panic!("{events:#?}"));
+    assert_eq!(alice_in["username"], "alice");
+    assert_eq!(alice_in["kind"], "signed_in");
+    assert_eq!(alice_in["user_agent"], "Firefox");
+    assert!(
+        !events.iter().any(|e| e["client_addr"] == "198.51.100.9"),
+        "{events:#?}"
+    );
+    assert!(
+        !events.iter().any(|e| e["username"] == "dave"),
+        "{events:#?}"
+    );
+    let addresses = jsonl(&files, &format!("{dir}activity/submission_addresses.jsonl"));
+    let submissions = int(
+        &app,
+        &format!("SELECT count(*) FROM submission WHERE contest_id = {contest}"),
+    )
+    .await;
+    assert_eq!(addresses.len() as i64, submissions);
+    assert!(addresses.iter().all(|a| a["client_addr"] == "203.0.113.7"));
+    let record: Value = serde_json::from_str(&text(&files, &format!("{dir}contest.json"))).unwrap();
+    assert_eq!(record["activity"]["account_events"], events.len());
+    assert!(text(&files, "README.txt").contains("sign-in activity"));
+    let manifest: Value = serde_json::from_str(&text(&files, "manifest.json")).unwrap();
+    assert_eq!(manifest["includes_activity"], true);
+
+    // An account that may export but not review activity: may not ask for
+    // it, and downloads only the archive without it.
+    exec(
+        &app,
+        "INSERT INTO role (name) VALUES ('archivist'); \
+         INSERT INTO role_permission (role, permission) VALUES ('archivist', 'contest:export')",
+    )
+    .await;
+    let archivist = app
+        .create_user_with_role("archivist", "pass1234", "archivist")
+        .await;
+    let denied = app
+        .post_with_token(
+            ARCHIVES,
+            &json!({ "contest_ids": [contest], "include_activity": true }),
+            &archivist,
+        )
+        .await;
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(
+        app.post_with_token(
+            &format!("{ARCHIVES}/{asked}/download"),
+            &json!({}),
+            &archivist
+        )
+        .await
+        .status,
+        403
+    );
+    download(&app, &archivist, plain).await;
+
+    // A ticket stops working once its account loses the permission.
+    let link = app
+        .post_with_token(&format!("{ARCHIVES}/{asked}/download"), &json!({}), &admin)
+        .await;
+    assert_eq!(link.status, 200, "{}", link.text);
+    let url = format!(
+        "{ARCHIVES}/{asked}/file?ticket={}",
+        link.body["ticket"].as_str().unwrap()
+    );
+    exec(
+        &app,
+        "DELETE FROM role_permission WHERE role = 'admin' AND permission = 'contest:review_activity'",
+    )
+    .await;
+    assert_eq!(app.get_without_token(&url).await.status, 403);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn deleting_an_archive_frees_its_file() {
     let app = TestApp::spawn().await;

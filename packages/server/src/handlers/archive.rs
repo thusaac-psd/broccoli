@@ -33,6 +33,7 @@ pub const MAX_CONTESTS: usize = 50;
 #[derive(Debug, FromQueryResult)]
 struct Row {
     id: i32,
+    includes_activity: bool,
     status: String,
     progress_done: i64,
     progress_total: i64,
@@ -51,7 +52,7 @@ struct Row {
 
 /// The archives' columns, their requester and their contests' titles, in
 /// the order picked.
-const SELECT: &str = "SELECT a.id, a.status, a.progress_done, a.progress_total, a.file_name, \
+const SELECT: &str = "SELECT a.id, a.includes_activity, a.status, a.progress_done, a.progress_total, a.file_name, \
          a.size_bytes, a.warnings, a.error, a.created_at, a.started_at, a.finished_at, \
          u.id AS requester_id, u.username AS requester_username, \
          u.display_name AS requester_display_name, \
@@ -86,6 +87,7 @@ impl TryFrom<Row> for ArchiveResponse {
             id: row.id,
             contests,
             requested_by,
+            includes_activity: row.includes_activity,
             status: status.into(),
             progress: ArchiveProgress {
                 done: row.progress_done,
@@ -185,7 +187,7 @@ pub async fn list_archives(
     tag = "Archives",
     operation_id = "createArchive",
     summary = "Export contests to an archive",
-    description = "Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`.",
+    description = "Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`, and `contest:review_activity` with `include_activity`.",
     request_body = CreateArchiveRequest,
     responses(
         (status = 201, description = "Queued", body = ArchiveResponse),
@@ -202,6 +204,9 @@ pub async fn create_archive(
     AppJson(payload): AppJson<CreateArchiveRequest>,
 ) -> Result<(StatusCode, Json<ArchiveResponse>), AppError> {
     validate_bulk_ids(&payload.contest_ids, "contest", MAX_CONTESTS)?;
+    if payload.include_activity {
+        auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    }
     let found: i64 = sea_orm::ConnectionTrait::query_one_raw(
         &state.db,
         Statement::from_sql_and_values(
@@ -219,7 +224,13 @@ pub async fn create_archive(
             "Every contest must exist and not be deleted".into(),
         ));
     }
-    let id = job::enqueue(&state.db, &payload.contest_ids, auth_user.user_id).await?;
+    let id = job::enqueue(
+        &state.db,
+        &payload.contest_ids,
+        auth_user.user_id,
+        payload.include_activity,
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(find(&state, id).await?)))
 }
 
@@ -262,7 +273,7 @@ pub async fn delete_archive(
     tag = "Archives",
     operation_id = "createArchiveDownload",
     summary = "Get a download ticket for an archive",
-    description = "A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, checked against the account as it is now.",
+    description = "A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, and `contest:review_activity` for an archive with sign-in activity, checked against the account as it is now.",
     params(("id" = i32, Path, description = "Archive ID")),
     responses(
         (status = 200, description = "Download ticket", body = ArchiveDownloadResponse),
@@ -282,6 +293,9 @@ pub async fn create_archive_download(
 ) -> Result<Json<ArchiveDownloadResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_EXPORT)?;
     let archive = find(&state, id).await?;
+    if archive.includes_activity {
+        auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    }
     if archive.status != ArchiveStatus::Done {
         return Err(AppError::Conflict("The archive is not ready".into()));
     }
@@ -302,7 +316,7 @@ pub async fn create_archive_download(
     tag = "Archives",
     operation_id = "downloadArchive",
     summary = "Download an archive",
-    description = "The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`.",
+    description = "The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`, and `contest:review_activity` for an archive with sign-in activity.",
     params(("id" = i32, Path, description = "Archive ID"), ArchiveFileParams),
     responses(
         (status = 200, description = "The archive", content_type = "application/zip"),
@@ -330,15 +344,23 @@ pub async fn download_archive(
         &state.db,
         Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT u.credentials_changed_at, EXISTS ( \
-                 SELECT 1 FROM user_role ur JOIN role_permission rp ON rp.role = ur.role \
-                 WHERE ur.user_id = u.id AND rp.permission = $3) AS held \
+            // Every permission the archive needs: `contest:export`, and
+            // `contest:review_activity` when it holds sign-in activity.
+            "SELECT u.credentials_changed_at, NOT EXISTS ( \
+                 SELECT 1 FROM unnest(CASE WHEN coalesce(a.includes_activity, false) \
+                                      THEN ARRAY[$3, $4] ELSE ARRAY[$3] END) AS needed(p) \
+                 WHERE NOT EXISTS ( \
+                     SELECT 1 FROM user_role ur JOIN role_permission rp ON rp.role = ur.role \
+                     WHERE ur.user_id = u.id AND rp.permission = needed.p)) AS held \
              FROM \"user\" u JOIN auth_session s ON s.user_id = u.id \
+             LEFT JOIN contest_archive a ON a.id = $5 \
              WHERE u.id = $1 AND s.id = $2 AND u.deleted_at IS NULL",
             [
                 holder.user_id.into(),
                 holder.session_id.into(),
                 perm::CONTEST_EXPORT.into(),
+                perm::CONTEST_REVIEW_ACTIVITY.into(),
+                id.into(),
             ],
         ),
     )
