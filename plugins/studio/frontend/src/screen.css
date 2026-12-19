@@ -334,7 +334,7 @@
 .bc-screen .board .row.featured > :is(.cell, .gap) {
   transition-delay: calc(var(--bc-cell) * var(--bc-cell-gap));
 }
-.bc-screen .board .row.featured > .cell .face {
+.bc-screen .board .row.featured > .cell :is(.face, .flash) {
   animation-delay: calc(var(--bc-cell) * var(--bc-cell-gap));
 }
 .bc-screen .board .row > .gap {
@@ -363,13 +363,13 @@
   background: var(--bc-judging);
   color: var(--bc-paper-2);
 }
-/* A solve lights its cell once: a paper layer that fades out. */
+/* A solve lights its cell once: a paper layer that rises and fades out. */
 .bc-screen .cell .flash {
   position: absolute;
   inset: 0;
   background: var(--bc-paper);
   opacity: 0;
-  animation: bc-flash var(--bc-flash) var(--bc-ease);
+  animation: bc-flash var(--bc-flash) var(--bc-ease-io) both;
 }
 
 /* Run ticker */
@@ -1235,7 +1235,10 @@
 /* The ceremony: the cell about to open is outlined; beside the board, what
    the last press showed. An award is the show's one big moment: its card
    enters over the ceremony's time, its place block last. */
-.bc-screen .cell {
+/* An empty place on the board wears the same clear outline, so a result
+   landing in it never starts from an outline of the text's colour. */
+.bc-screen .cell,
+.bc-screen .board .row > .gap {
   outline: 4px solid transparent;
   outline-offset: -4px;
 }
@@ -1450,6 +1453,9 @@
 }
 @keyframes bc-flash {
   from {
+    opacity: 0;
+  }
+  15% {
     opacity: 1;
   }
   to {

@@ -3217,6 +3217,50 @@ test.describe('on-air motion', () => {
       expect(face.opacity).toBeLessThan(0.95);
     }
   });
+
+  test('an untried cell that gets a result fills in from nothing, never a frame with only its outline', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    const j = rows[0]!.cells.findIndex((cell) => cell.status === 'untried');
+    expect(j).toBeGreaterThanOrEqual(0);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const row = page.locator('.bc-screen .board .row').first();
+    await expect(row).toBeVisible();
+    await settled(page);
+    // Every animation from here on holds at its start, to read its first
+    // frame.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    rows = rows.map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            cells: r.cells.map((cell, k) =>
+              k === j ? { ...cell, status: 'solved' as const } : cell,
+            ),
+          }
+        : r,
+    );
+    await expect(row.locator(':scope > .gap')).toHaveCount(
+      live.rows[0]!.cells.filter((c) => c.status === 'untried').length - 1,
+    );
+    // Its first frame: the result has not started to show, and no outline
+    // stands in for it.
+    const first = await page
+      .locator('.bc-screen')
+      .evaluate(async (screen, at) => {
+        const row = screen.querySelector('.board .row')!;
+        const el = row.querySelectorAll(':scope > .cell, :scope > .gap')[at]!;
+        return getComputedStyle(el).outlineColor;
+      }, j);
+    expect(first).toBe('rgba(0, 0, 0, 0)');
+  });
 });
 
 test.describe('board motion', () => {
