@@ -128,9 +128,12 @@ Run it with the teams at their machines, before the contest starts.
 - [ ] On the broadcast machine, with OBS streaming or recording, put the
       **Ceremony** scene on air for a rehearsal contest and reveal a team that
       climbs from near the foot of the board to the top. The climb runs
-      smoothly, and in OBS's **Stats** dock (**Docks → Stats**), **Frames missed
-      due to rendering lag** does not rise. If the board stutters, report it
-      before the contest: a slower climb fixes it.
+      smoothly, and in OBS's **Stats** dock (**Docks → Stats**), neither
+      **Frames missed due to rendering lag** nor **Skipped frames due to
+      encoding lag** rises. Encoding 60 frames a second takes twice the work
+      of 30: if the encoder falls behind, switch to the hardware encoder or a
+      faster preset. If the board stutters, report it before the contest: a
+      slower climb fixes it.
 - [ ] On each slate, a line that belongs before the start (such as "Starting
       soon") has **Shown: Until the contest starts** in the slate editor, so it
       leaves at the start.
