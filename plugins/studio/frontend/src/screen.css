@@ -175,20 +175,60 @@
 }
 .bc-screen .board .rows {
   position: relative;
+  overflow: hidden;
+}
+/* Every place on the board, of which the window shows 13: the stripes
+   belong to the places, so rows slide over them. */
+.bc-screen .board .sheet {
+  position: absolute;
+  inset: 0 0 auto;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--bc-ink-2) 0 var(--bc-row),
+    var(--bc-ink) var(--bc-row) calc(2 * var(--bc-row))
+  );
 }
 .bc-screen .board .row {
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
-  background: var(--bc-ink);
-  transition: transform var(--bc-base) var(--bc-ease);
-}
-.bc-screen .board .row.odd {
-  background: var(--bc-ink-2);
+  transition:
+    scale var(--bc-base) var(--bc-ease),
+    box-shadow var(--bc-base) var(--bc-ease);
+  /* Each row is laid out on its own, so one entering the page as the
+     window travels costs only itself. */
+  contain: layout style;
 }
 .bc-screen .board .row.featured {
   background: var(--bc-ink-3);
+}
+/* The row climbing or falling more than one place: lifted over the rows it
+   passes, solid so none show through it, edged and glowing in the brand
+   colour so the eye finds it while the board runs past. */
+.bc-screen .board .row.flying {
+  z-index: 1;
+  background: var(--bc-ink-3);
+  scale: 1.02;
+  box-shadow:
+    0 0 0 2px var(--bc-brand),
+    0 0 32px 6px color-mix(in srgb, var(--bc-brand) 70%, transparent),
+    0 16px 36px rgb(0 0 0 / 0.6);
+}
+.bc-screen .board .row.flying::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  background: var(--bc-brand);
+}
+/* The place a flying row is passing, counted while it flies. */
+.bc-screen .board .rank[data-passing] {
+  font-size: 0;
+}
+.bc-screen .board .rank[data-passing]::after {
+  content: attr(data-passing);
+  font-size: var(--bc-size-m);
 }
 .bc-screen .board .row.featured::before {
   content: '';
