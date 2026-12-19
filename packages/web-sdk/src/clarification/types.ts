@@ -41,3 +41,8 @@ export type ClarificationTemplate =
 
 export type CreateClarificationTemplateBody =
   components['schemas']['CreateClarificationTemplateRequest'];
+
+export type ClarificationJudges =
+  components['schemas']['ClarificationJudgesResponse'];
+
+export type ClarificationJudge = components['schemas']['ClarificationJudge'];

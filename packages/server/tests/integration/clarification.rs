@@ -2081,3 +2081,218 @@ mod clarification_desk {
         assert_eq!(res.body["data"], json!([]));
     }
 }
+
+/// Judges assigned to problems answer those problems' questions and the
+/// general ones; judges assigned to none answer every question.
+mod clarification_judges {
+    use super::*;
+
+    struct Fixture {
+        app: TestApp,
+        head: String,
+        setter: String,
+        setter_id: i32,
+        contestant: String,
+        cid: i32,
+        mine: i32,
+        theirs: i32,
+    }
+
+    async fn user_id(app: &TestApp, token: &str) -> i32 {
+        app.get_with_token(routes::ME, token).await.id()
+    }
+
+    async fn fixture() -> Fixture {
+        let app = TestApp::spawn().await;
+        let head = app.create_user_with_role("head", "pass1234", "admin").await;
+        let setter = app
+            .create_user_with_role("setter", "pass1234", "judge")
+            .await;
+        let setter_id = user_id(&app, &setter).await;
+        let contestant = app
+            .create_user_with_role("u1", "pass1234", "contestant")
+            .await;
+        let cid = app.create_contest(&head, "C1", true, false).await;
+        let mine = app.create_problem(&head, "Mine").await;
+        let theirs = app.create_problem(&head, "Theirs").await;
+        app.add_problem_to_contest(cid, mine, &head).await;
+        let added = app
+            .post_with_token(
+                &routes::contest_problems(cid),
+                &json!({ "problem_id": theirs, "label": "B" }),
+                &head,
+            )
+            .await;
+        assert_eq!(added.status, 201, "{}", added.text);
+        app.register_for_contest(cid, &contestant).await;
+        Fixture {
+            app,
+            head,
+            setter,
+            setter_id,
+            contestant,
+            cid,
+            mine,
+            theirs,
+        }
+    }
+
+    async fn ask(f: &Fixture, problem_id: Option<i32>) -> i32 {
+        let res = f
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(f.cid),
+                &json!({ "content": "Is N >= 1?", "clarification_type": "question", "problem_id": problem_id }),
+                &f.contestant,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+        res.id()
+    }
+
+    async fn assign(f: &Fixture, token: &str, problem_id: i32, user_ids: &[i32]) -> u16 {
+        f.app
+            .put_with_token(
+                &routes::contest_problem_judges(f.cid, problem_id),
+                &json!({ "user_ids": user_ids }),
+                token,
+            )
+            .await
+            .status
+    }
+
+    async fn listed(f: &Fixture, token: &str) -> Vec<i64> {
+        let res = f
+            .app
+            .get_with_token(&routes::contest_clarifications(f.cid), token)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let mut ids: Vec<i64> = res.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[tokio::test]
+    async fn an_assigned_judge_sees_and_answers_only_their_problems_and_general_questions() {
+        let f = fixture().await;
+        let on_mine = ask(&f, Some(f.mine)).await;
+        let on_theirs = ask(&f, Some(f.theirs)).await;
+        let general = ask(&f, None).await;
+
+        // Unassigned, the judge answers everything.
+        let mut all = vec![on_mine as i64, on_theirs as i64, general as i64];
+        all.sort_unstable();
+        assert_eq!(listed(&f, &f.setter).await, all);
+
+        assert_eq!(assign(&f, &f.head, f.mine, &[f.setter_id]).await, 200);
+        let mut scoped = vec![on_mine as i64, general as i64];
+        scoped.sort_unstable();
+        assert_eq!(listed(&f, &f.setter).await, scoped);
+        // The head judge, assigned nowhere, still answers everything.
+        assert_eq!(listed(&f, &f.head).await, all);
+
+        let reply = |id: i32| {
+            let app = &f.app;
+            let token = f.setter.clone();
+            let cid = f.cid;
+            async move {
+                app.post_with_token(
+                    &routes::contest_clarification_reply(cid, id),
+                    &json!({ "content": "Yes.", "is_public": false }),
+                    &token,
+                )
+                .await
+                .status
+            }
+        };
+        assert_eq!(reply(on_mine).await, 200);
+        assert_eq!(reply(general).await, 200);
+        assert_eq!(reply(on_theirs).await, 403);
+
+        let claim = f
+            .app
+            .post_with_token(
+                &routes::contest_clarification_claim(f.cid, on_theirs),
+                &json!({ "claimed": true }),
+                &f.setter,
+            )
+            .await;
+        assert_eq!(claim.status, 403, "{}", claim.text);
+        let answer = f
+            .app
+            .post_with_token(
+                &routes::contest_clarifications_answer(f.cid),
+                &json!({ "clarification_ids": [on_mine, on_theirs], "content": "No." }),
+                &f.setter,
+            )
+            .await;
+        assert_eq!(answer.status, 403, "{}", answer.text);
+        let resolve = f
+            .app
+            .post_with_token(
+                &format!(
+                    "{}/{on_theirs}/resolve",
+                    routes::contest_clarifications(f.cid)
+                ),
+                &json!({ "resolved": true }),
+                &f.setter,
+            )
+            .await;
+        assert_eq!(resolve.status, 403, "{}", resolve.text);
+
+        // The head judge answers the other problem's question.
+        let res = f
+            .app
+            .post_with_token(
+                &routes::contest_clarification_reply(f.cid, on_theirs),
+                &json!({ "content": "Yes.", "is_public": false }),
+                &f.head,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        // Cleared, the judge answers everything again.
+        assert_eq!(assign(&f, &f.head, f.mine, &[]).await, 200);
+        assert_eq!(reply(on_theirs).await, 200);
+    }
+
+    #[tokio::test]
+    async fn only_an_unassigned_judge_assigns_and_only_judges_are_assigned() {
+        let f = fixture().await;
+        let contestant_id = user_id(&f.app, &f.contestant).await;
+
+        assert_eq!(assign(&f, &f.contestant, f.mine, &[]).await, 403);
+        assert_eq!(assign(&f, &f.head, f.mine, &[contestant_id]).await, 400);
+        assert_eq!(assign(&f, &f.head, f.mine, &[f.setter_id]).await, 200);
+        // Assigned, the judge cannot widen their own scope.
+        assert_eq!(assign(&f, &f.setter, f.theirs, &[f.setter_id]).await, 403);
+
+        let res = f
+            .app
+            .get_with_token(&routes::contest_clarification_judges(f.cid), &f.setter)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["mine"], json!([f.mine]));
+        assert_eq!(res.body["can_assign"], false);
+        assert_eq!(res.body["problems"][0]["problem_id"], f.mine);
+        assert_eq!(res.body["problems"][0]["judges"][0]["username"], "setter");
+        let candidates: Vec<&str> = res.body["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["username"].as_str().unwrap())
+            .collect();
+        assert_eq!(candidates, ["head", "setter"]);
+
+        let res = f
+            .app
+            .get_with_token(&routes::contest_clarification_judges(f.cid), &f.contestant)
+            .await;
+        assert_eq!(res.status, 403);
+    }
+}
