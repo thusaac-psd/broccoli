@@ -1,6 +1,6 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useIsMobile, useSelection } from '@broccoli/web-sdk/hooks';
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
 import { MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,6 +11,7 @@ import { useFillHeight } from '@/hooks/use-fill-height';
 import {
   useAnswerClarifications,
   useClaimClarification,
+  useClarificationJudges,
   usePinClarification,
   useReplyClarification,
   useResolveClarification,
@@ -34,6 +35,7 @@ import { type AnswerDraft, EMPTY_DRAFT } from './answer-draft';
 import { DeskBulkAnswer } from './DeskBulkAnswer';
 import { DeskQueue, DeskViewTabs } from './DeskQueue';
 import { DeskThread } from './DeskThread';
+import { JudgeAssignments } from './JudgeAssignments';
 
 /** Whether a key press came from somewhere the judge is typing. */
 function isTyping(target: EventTarget | null): boolean {
@@ -60,6 +62,7 @@ export function JudgeDesk({
   viewerId: number;
 }) {
   const { t } = useTranslation();
+  const format = useFormat();
   const isMobile = useIsMobile();
   const [params, setParams] = useSearchParams();
   const view = parseDeskView(params.get('view'));
@@ -80,7 +83,17 @@ export function JudgeDesk({
   const [drafts, setDrafts] = useState<Record<number, AnswerDraft>>({});
   const [bulkDraft, setBulkDraft] = useState<AnswerDraft>(EMPTY_DRAFT);
 
-  const { choices, byId } = useProblemChoices(contestId);
+  const { choices: allChoices, byId } = useProblemChoices(contestId);
+  // A judge assigned to problems answers those and the general questions,
+  // and the server lists only those: the filter offers only their problems.
+  const mine = useClarificationJudges(contestId).data?.mine;
+  const choices = useMemo(
+    () =>
+      mine && mine.length > 0
+        ? allChoices.filter((c) => mine.includes(c.id))
+        : allChoices,
+    [allChoices, mine],
+  );
   const items = useMemo(
     () => deskList(clarifications, view, problem, search),
     [clarifications, view, problem, search],
@@ -266,7 +279,19 @@ export function JudgeDesk({
 
   return (
     <div className="flex flex-col gap-3">
-      <DeskViewTabs view={view} counts={counts} onChange={setView} />
+      <div className="flex flex-wrap items-center gap-2">
+        <DeskViewTabs view={view} counts={counts} onChange={setView} />
+        <div className="ml-auto flex items-center gap-2">
+          {mine && mine.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {t('clarification.judges.scoped', {
+                problems: format.list(choices.map((c) => c.short)),
+              })}
+            </p>
+          )}
+          <JudgeAssignments contestId={contestId} choices={allChoices} />
+        </div>
+      </div>
       <div
         ref={panesRef}
         className="grid overflow-hidden rounded-lg border bg-card md:h-[var(--fill-height,calc(100dvh-10rem))] md:min-h-[480px] md:grid-cols-[minmax(300px,380px)_1fr]"

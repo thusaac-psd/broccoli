@@ -591,6 +591,17 @@ impl LiveEvents {
         }
     }
 
+    /// Tell the staff of a contest that who answers which of its questions
+    /// changed: each judge's desk lists the questions again.
+    pub fn clarification_judges_changed(&self, contest_id: i32) {
+        self.publish(LiveEvent {
+            topic: topics::CLARIFICATIONS.into(),
+            contest_id: Some(contest_id),
+            audience: Audience::Staff,
+            subject: None,
+        });
+    }
+
     /// Tell a contest's pages that the contest or its problem list changed.
     pub fn contest_changed(&self, contest_id: i32) {
         self.publish(LiveEvent {

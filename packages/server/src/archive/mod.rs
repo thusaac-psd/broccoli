@@ -197,6 +197,10 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
         "pictures of a user's screen attached to their reports; operational, not contest data",
     ),
     ("contest_archive", "the archives themselves"),
+    (
+        "contest_problem_judge",
+        "which judges answer which problem's questions; a staff arrangement",
+    ),
     ("dead_letter_message", "the judging queue's failures"),
     ("device_authorization", "sign-in codes"),
     ("hook_event", "hook deliveries"),

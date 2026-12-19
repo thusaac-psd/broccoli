@@ -940,6 +940,16 @@ const ROUTES: [string, RegExp, Handler][] = [
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
   [
     'GET',
+    /^\/contests\/\d+\/clarifications\/judges$/,
+    () => ({
+      problems: [],
+      candidates: [{ user_id: 1, username: 'admin', display_name: 'Admin' }],
+      mine: [],
+      can_assign: true,
+    }),
+  ],
+  [
+    'GET',
     /^\/contests\/1\/attachments$/,
     () => ({
       attachments: [

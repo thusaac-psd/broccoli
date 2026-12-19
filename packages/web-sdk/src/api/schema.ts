@@ -1522,7 +1522,7 @@ export interface paths {
     };
     /**
      * List clarifications for a contest
-     * @description Returns clarifications visible to the current user. Users with `contest:manage` see all; others see their own questions, public announcements, public replies, and direct messages addressed to them.
+     * @description Returns clarifications visible to the current user. Users with `contest:manage` see all, but a judge assigned to problems of the contest (`/judges`) sees the questions about those and the general ones; others see their own questions, public announcements, public replies, and direct messages addressed to them.
      */
     get: operations['listClarifications'];
     put?: never;
@@ -1551,6 +1551,46 @@ export interface paths {
      * @description Requires `contest:manage` permission. Replies to every question named, 1 to 100 of them, with the same text, in one transaction. With `publish`, the answer is published once, under the earliest of the questions, which becomes public with it; the other askers get it as a private reply, so participants do not see the same answer repeated. With `resolve`, every question is marked answered. Each question's claim is released.
      */
     post: operations['answerClarifications'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/judges': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Who answers the questions about which problem
+     * @description Requires `contest:manage` permission. The judges assigned to each problem of the contest, who can be assigned, and the problems the caller is assigned. A judge assigned to any problem of a contest answers only the questions about their problems and the questions about the contest in general; a judge assigned to none answers every question.
+     */
+    get: operations['listClarificationJudges'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/judges/{problem_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set who answers the questions about a problem
+     * @description Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, so a judge cannot widen their own scope. Replaces the problem's judges with those named, at most 50, each an account holding `contest:manage`; an empty list clears them. A judge assigned to any problem answers only the questions about their problems and the general ones.
+     */
+    put: operations['setProblemJudges'];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -4959,6 +4999,46 @@ export interface components {
       /** @example true */
       claimed: boolean;
     };
+    /** @description A judge, as the judge assignments name one. */
+    ClarificationJudge: {
+      /** @example Alice */
+      display_name: string;
+      /**
+       * Format: int32
+       * @example 4
+       */
+      user_id: number;
+      /** @example setter_alice */
+      username: string;
+    };
+    /** @description Who answers the questions about which problem of a contest. */
+    ClarificationJudgesResponse: {
+      /**
+       * @description Whether the caller may change the assignments: a judge assigned to no
+       *     problem of the contest.
+       */
+      can_assign: boolean;
+      /**
+       * @description Every account that holds `contest:manage`, by username: who can be
+       *     assigned.
+       */
+      candidates: components['schemas']['ClarificationJudge'][];
+      /**
+       * @description The problems the caller is assigned, empty when they answer every
+       *     question.
+       * @example [
+       *       12
+       *     ]
+       */
+      mine: number[];
+      /**
+       * @description Each problem with judges assigned, in the contest's order. A judge
+       *     assigned to any problem answers only the questions about their
+       *     problems and the general ones; a judge assigned to none answers every
+       *     question.
+       */
+      problems: components['schemas']['ProblemJudges'][];
+    };
     ClarificationListResponse: {
       data: components['schemas']['ClarificationResponse'][];
     };
@@ -8191,6 +8271,15 @@ export interface components {
        */
       total_blobs: number;
     };
+    /** @description The judges assigned to one problem of the contest. */
+    ProblemJudges: {
+      judges: components['schemas']['ClarificationJudge'][];
+      /**
+       * Format: int32
+       * @example 12
+       */
+      problem_id: number;
+    };
     /** @description One problem in a problem list. */
     ProblemListItem: {
       /** @example lines */
@@ -9093,6 +9182,20 @@ export interface components {
        *     it out says nothing, so it is refused rather than read as `null`.
        */
       enabled: boolean | null;
+    };
+    /**
+     * @description The judges to answer the questions about one problem, replacing those
+     *     assigned before. Empty clears the problem's judges.
+     */
+    SetProblemJudgesRequest: {
+      /**
+       * @description At most 50 accounts, each holding `contest:manage`.
+       * @example [
+       *       4,
+       *       9
+       *     ]
+       */
+      user_ids: number[];
     };
     /**
      * @description The visibility a reply should have. A desired state, not a flip, so two
@@ -15351,6 +15454,121 @@ export interface operations {
       };
       /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listClarificationJudges: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's judge assignments */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationJudgesResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setProblemJudges: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Problem ID */
+        problem_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetProblemJudgesRequest'];
+      };
+    };
+    responses: {
+      /** @description The contest's judge assignments, as the change left them */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationJudgesResponse'];
+        };
+      };
+      /** @description Too many judges, or an account named does not hold `contest:manage` (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or the problem is not in it (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
