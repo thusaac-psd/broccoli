@@ -384,12 +384,32 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
       movesOf(el).forEach((a) => a.cancel());
       el.style.translate = '';
     }
-    const far = starts.filter(({ id, y }) => {
-      if (id === change.flier?.id) return false;
-      const to = change.moves.get(id)?.shownTo ?? places.get(id) ?? 0;
-      return Math.abs(y - to * ROW_PX) > ROW_PX + 1;
-    });
-    setLifted({ change, ids: new Set(far.map(({ id }) => id)) });
+    // Longest way first: a row is lifted when it changes order with a row
+    // not lifted, so rows that move together stay on the board's level.
+    const ways = starts
+      .filter(({ id }) => id !== change.flier?.id)
+      .map(({ id, y }) => ({
+        id,
+        y,
+        to: (change.moves.get(id)?.shownTo ?? places.get(id) ?? 0) * ROW_PX,
+      }));
+    const raised = new Set<number>();
+    for (const way of [...ways].sort(
+      (a, b) => Math.abs(b.to - b.y) - Math.abs(a.to - a.y),
+    )) {
+      if (Math.abs(way.to - way.y) <= ROW_PX + 1) break;
+      if (
+        ways.some(
+          (other) =>
+            other.id !== way.id &&
+            !raised.has(other.id) &&
+            Math.sign(way.y - other.y) !== Math.sign(way.to - other.to),
+        )
+      ) {
+        raised.add(way.id);
+      }
+    }
+    setLifted({ change, ids: raised });
     // The flier's clock leads: the rows it passes are timed by it.
     const flier = change.flier;
     const flierStart = flier && starts.find((start) => start.id === flier.id);

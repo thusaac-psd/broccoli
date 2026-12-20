@@ -3953,6 +3953,11 @@ test.describe('board motion', () => {
     // that passes others is lifted over them.
     const { frames } = await watchBoard(page);
     for (const [k, frame] of frames.entries()) {
+      // Only the two climbers ride lifted: the rows that step aside
+      // together stay on the board's level.
+      expect(frame.lifted.length, `lifted in frame ${k}`).toBeLessThanOrEqual(
+        2,
+      );
       const level = Object.entries(frame.onSheet).filter(
         ([name]) => !frame.lifted.includes(name),
       );
