@@ -207,42 +207,46 @@ export function TeamCard({
           </div>
         </div>
       </div>
-      {kept.length > 0 ? (
-        <div className="runs">
-          <div className="head">{t('studio.screen.team.runs')}</div>
-          {kept.map(({ item: run, arrived, leaving, gone }) => {
-            const look = runLook(run, heldBack);
-            return (
-              <div
-                key={run.id}
-                className={`item${leaving ? ' out' : arrived ? ' new' : ''}`}
-                aria-hidden={leaving || undefined}
-                onAnimationEnd={(event) => {
-                  if (leaving && event.target === event.currentTarget) gone();
-                }}
-              >
-                <div className={`cell ${look.kind}`}>{run.label}</div>
+      {/* The latest runs open in place with the first, and close once the
+          last has left. */}
+      <div className={`reveal${kept.length > 0 ? ' open' : ''}`}>
+        <div>
+          <div className="runs">
+            <div className="head">{t('studio.screen.team.runs')}</div>
+            {kept.map(({ item: run, arrived, leaving, gone }) => {
+              const look = runLook(run, heldBack);
+              return (
                 <div
-                  className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
+                  key={run.id}
+                  className={`item${leaving ? ' out' : arrived ? ' new' : ''}`}
+                  aria-hidden={leaving || undefined}
+                  onAnimationEnd={(event) => {
+                    if (leaving && event.target === event.currentTarget) gone();
+                  }}
                 >
-                  <Swap
-                    value={
-                      look.score !== undefined
-                        ? t('studio.screen.run.scored', { score: look.score })
-                        : t(`studio.screen.run.${look.says}`)
-                    }
-                  />
+                  <div className={`cell ${look.kind}`}>{run.label}</div>
+                  <div
+                    className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
+                  >
+                    <Swap
+                      value={
+                        look.score !== undefined
+                          ? t('studio.screen.run.scored', { score: look.score })
+                          : t(`studio.screen.run.${look.says}`)
+                      }
+                    />
+                  </div>
+                  <div className="at">
+                    {t('studio.screen.team.minute', {
+                      minute: Math.floor(run.contest_seconds / 60),
+                    })}
+                  </div>
                 </div>
-                <div className="at">
-                  {t('studio.screen.team.minute', {
-                    minute: Math.floor(run.contest_seconds / 60),
-                  })}
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }

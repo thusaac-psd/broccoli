@@ -415,7 +415,8 @@ test.describe('program overlay', () => {
     const card = page.locator('.bc-screen .tc');
     await expect(card.locator('.problems')).toBeVisible();
     await expect(card.getByTestId('timeline')).toHaveCount(0);
-    await expect(card.locator('.runs')).toHaveCount(0);
+    await expect(card.locator('.runs .item')).toHaveCount(0);
+    await expect(card.locator('.reveal:has(.runs)')).not.toHaveClass(/open/);
   });
 
   test('a team focus plays the team’s screen big and its webcam on the card, asked again until the relay answers', async ({
@@ -3405,6 +3406,7 @@ test.describe('on-air motion', () => {
     ]);
     const card = page.locator('.bc-screen .tc');
     await expect(card.locator('.problems')).toBeVisible();
+    await expect(card.locator('.runs .item')).toHaveCount(0);
     await settled(page);
     await hold(page);
     history = {
@@ -3415,6 +3417,43 @@ test.describe('on-air motion', () => {
     // Held at its start, the timeline has yet to take any room or show.
     const shown = await card.getByTestId('timeline').evaluate((el) => {
       const open = el.closest('.reveal')!;
+      return {
+        height: open.getBoundingClientRect().height,
+        opacity: Number(getComputedStyle(open).opacity),
+      };
+    });
+    expect(shown.height).toBeLessThan(1);
+    expect(shown.opacity).toBeLessThan(0.05);
+  });
+
+  test("a team's latest runs open when its first run lands, never in one frame", async ({
+    page,
+  }) => {
+    const latest = runs(true);
+    const team = latest.runs[2]!.user_id;
+    let history = { held_back: false, runs: [] as typeof latest.runs };
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      ['GET', at(`${FEED}/board`), () => board(false)],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) => (url.searchParams.has('user_id') ? history : latest),
+      ],
+    ]);
+    const card = page.locator('.bc-screen .tc');
+    await expect(card.locator('.problems')).toBeVisible();
+    await expect(card.locator('.runs .item')).toHaveCount(0);
+    await settled(page);
+    await hold(page);
+    history = {
+      held_back: false,
+      runs: latest.runs.filter((run) => run.user_id === team),
+    };
+    await expect(card.locator('.runs .item').first()).toBeAttached();
+    // Held at its start, the list has yet to take any room or show.
+    const shown = await card.locator('.runs').evaluate((el) => {
+      const open = el.closest('.reveal') ?? el;
       return {
         height: open.getBoundingClientRect().height,
         opacity: Number(getComputedStyle(open).opacity),
