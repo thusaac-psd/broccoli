@@ -3356,6 +3356,36 @@ test.describe('on-air motion', () => {
     expect(Math.abs(opacity - was)).toBeLessThan(0.05);
   });
 
+  test('a cell whose result is taken back empties over a dissolve, its sign leaving with it', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const row = page.locator('.bc-screen .board .row').first();
+    const j = rows[0]!.cells.findIndex((cell) => cell.status === 'solved');
+    const cell = row.locator(`:is(.cell, .gap):nth-child(${5 + j})`);
+    await expect(cell.locator('.face.in')).toHaveCount(1);
+    await settled(page);
+    await hold(page);
+    rows = rows.map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            cells: r.cells.map((c, k) =>
+              k === j ? { status: 'untried' as const } : c,
+            ),
+          }
+        : r,
+    );
+    await expect(cell).toHaveClass(/gap/);
+    await expect(cell.locator('.face.out')).toHaveCount(1);
+    await expect(cell.locator('.face.out')).toHaveCSS('opacity', '1');
+  });
+
   test('an untried cell that gets a result fills in from nothing, never a frame with only its outline', async ({
     page,
   }) => {

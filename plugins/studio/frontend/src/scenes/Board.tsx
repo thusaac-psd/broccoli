@@ -698,7 +698,10 @@ const Line = memo(function Line({
             key={key}
             className="gap"
             style={{ '--bc-cell': j } as CSSProperties}
-          />
+          >
+            {/* The sign a cell showed leaves as the cell empties. */}
+            <Swap value={null} />
+          </div>
         );
       })}
     </div>
