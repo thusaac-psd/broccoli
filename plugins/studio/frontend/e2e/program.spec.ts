@@ -3307,6 +3307,55 @@ test.describe('on-air motion', () => {
     }
   });
 
+  test('a figure that changes again while it is still coming in leaves from where it shows', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const penalty = page
+      .locator('.bc-screen .board .row')
+      .first()
+      .locator('.pen');
+    await expect(penalty).toHaveText(String(rows[0]!.penalty_minutes));
+    await settled(page);
+    await hold(page);
+    const bump = (by: number) =>
+      (rows = rows.map((row, i) =>
+        i === 0
+          ? { ...row, penalty_minutes: (row.penalty_minutes ?? 0) + by }
+          : row,
+      ));
+    bump(20);
+    await expect(penalty.locator('.face.out')).toHaveCount(1);
+    // Halfway in, the rest of the frame left as it is.
+    const was = await penalty.locator('.face.in').evaluate(async (el) => {
+      for (const a of el.getAnimations()) {
+        a.currentTime = Number(a.effect?.getComputedTiming().endTime) / 2;
+      }
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)),
+      );
+      return Number(getComputedStyle(el).opacity);
+    });
+    expect(was).toBeGreaterThan(0.05);
+    expect(was).toBeLessThan(0.95);
+    // Changed again halfway in: the half-drawn number starts its way out
+    // as it shows, not drawn whole for a frame.
+    bump(20);
+    const leaving = penalty.locator('.face.out', {
+      hasText: String(live.rows[0]!.penalty_minutes! + 20),
+    });
+    await expect(leaving).toHaveCount(1);
+    const opacity = await leaving.evaluate((el) =>
+      Number(getComputedStyle(el).opacity),
+    );
+    expect(Math.abs(opacity - was)).toBeLessThan(0.05);
+  });
+
   test('an untried cell that gets a result fills in from nothing, never a frame with only its outline', async ({
     page,
   }) => {

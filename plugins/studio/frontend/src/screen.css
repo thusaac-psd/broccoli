@@ -1422,7 +1422,13 @@
     opacity: 0;
   }
 }
+/* A face leaves from where it shows: one still coming in when it was
+   replaced starts its way out part drawn (`--bc-from-opacity`, and for a
+   swap `--bc-from-y`), never drawn whole for a frame. */
 @keyframes bc-fade-out {
+  from {
+    opacity: var(--bc-from-opacity, 1);
+  }
   to {
     opacity: 0;
   }
@@ -1439,8 +1445,8 @@
 }
 @keyframes bc-swap-out {
   from {
-    opacity: 1;
-    transform: none;
+    opacity: var(--bc-from-opacity, 1);
+    transform: translateY(var(--bc-from-y, 0px));
   }
   to {
     opacity: 0;

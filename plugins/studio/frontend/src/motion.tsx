@@ -3,6 +3,7 @@ import {
   createContext,
   type CSSProperties,
   type ReactNode,
+  useCallback,
   useContext,
   useLayoutEffect,
   useRef,
@@ -20,6 +21,7 @@ function Face({
   style,
   hidden,
   onAnimationEnd,
+  holder,
   children,
 }: {
   as: 'div' | 'span';
@@ -27,10 +29,19 @@ function Face({
   style?: CSSProperties;
   hidden?: boolean;
   onAnimationEnd?: (event: AnimationEvent<HTMLElement>) => void;
+  /** Kept pointing at the face's element. */
+  holder?: { current: HTMLElement | null };
   children: ReactNode;
 }) {
   const around = useContext(Entering);
   const element = useRef<HTMLElement | null>(null);
+  const bind = useCallback(
+    (el: HTMLElement | null) => {
+      element.current = el;
+      if (holder) holder.current = el;
+    },
+    [holder],
+  );
   const [entering] = useState(
     () => () =>
       (around?.() ?? false) ||
@@ -41,7 +52,7 @@ function Face({
   );
   return (
     <Tag
-      ref={element as never}
+      ref={bind as never}
       className={className}
       style={style}
       aria-hidden={hidden || undefined}
@@ -57,6 +68,19 @@ interface Leaving {
   id: string;
   node: ReactNode;
   style?: CSSProperties;
+}
+
+/** Where a face shows now, as its way out starts from: how drawn it is and
+    how far it has risen, read off the page mid-animation. */
+function shownFrom(el: HTMLElement | null): CSSProperties {
+  if (!el) return {};
+  const style = getComputedStyle(el);
+  const rise =
+    style.transform === 'none' ? 0 : new DOMMatrixReadOnly(style.transform).m42;
+  return {
+    '--bc-from-opacity': style.opacity,
+    '--bc-from-y': `${rise}px`,
+  } as CSSProperties;
 }
 
 /**
@@ -87,6 +111,8 @@ export function Faces({
   }>({ id, node: children, style });
   const [leaving, setLeaving] = useState<Leaving[]>([]);
   const [showing, setShowing] = useState(id);
+  // The face showing now, read when it is replaced.
+  const current = useRef<HTMLElement | null>(null);
   // Drawn while the face around it is still coming in, a face comes in with
   // that face and plays nothing of its own (`first`); once that face is in,
   // every new one plays its way in.
@@ -101,11 +127,12 @@ export function Faces({
     // frame shows neither. A face coming back while it leaves comes back
     // in, from where it is.
     const last = shown.current;
+    const from = shownFrom(current.current);
     setShowing(id);
     setLeaving((faces) => [
       ...faces.filter((face) => face.id !== id && face.id !== last.id),
       ...(!quiet && last.id !== null && last.id !== id
-        ? [{ id: last.id, node: last.node, style: last.style }]
+        ? [{ id: last.id, node: last.node, style: { ...last.style, ...from } }]
         : []),
     ]);
   }
@@ -139,6 +166,7 @@ export function Faces({
         as={Tag}
         className={`${className} in${first ? ' first' : ''}`}
         style={style}
+        holder={current}
       >
         {children}
       </Face>,
