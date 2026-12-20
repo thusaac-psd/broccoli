@@ -2327,7 +2327,9 @@ test.describe('program overlay', () => {
       await page.clock.runFor(500);
       await expect(ring).toHaveCount(0);
       const under = locale === 'en' ? 'The contest is under way' : '比赛进行中';
-      await expect(page.getByText(under, { exact: true })).toBeVisible();
+      await expect(
+        page.locator('.bc-screen .scene.in').getByText(under, { exact: true }),
+      ).toBeVisible();
       await expect(page.getByText(label, { exact: true })).toHaveCount(0);
       await expect(page.getByText('00:00')).toHaveCount(0);
       await settled(page);
@@ -2361,7 +2363,9 @@ test.describe('program overlay', () => {
       version = 6;
       await page.clock.runFor(1_500);
       await expect(
-        page.getByText('See you at the awards', { exact: true }),
+        page
+          .locator('.bc-screen .scene.in')
+          .getByText('See you at the awards', { exact: true }),
       ).toBeVisible();
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);
     });
