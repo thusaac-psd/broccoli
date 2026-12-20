@@ -240,7 +240,9 @@
   left: 0;
   right: 0;
   top: 0;
-  transition: box-shadow var(--bc-base) var(--bc-ease);
+  transition:
+    box-shadow var(--bc-base) var(--bc-ease),
+    background-color var(--bc-base) var(--bc-ease);
   /* Each row is laid out on its own, so one entering the page as the
      window travels costs only itself. */
   contain: layout style;
@@ -261,13 +263,6 @@
     0 0 32px 6px color-mix(in srgb, var(--bc-brand) 70%, transparent),
     0 16px 36px rgb(0 0 0 / 0.6);
 }
-.bc-screen .board .row.flying::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 8px;
-  background: var(--bc-brand);
-}
 /* The place a flying row is passing, counted while it flies. */
 .bc-screen .board .rank[data-passing] {
   font-size: 0;
@@ -276,12 +271,20 @@
   content: attr(data-passing);
   font-size: var(--bc-size-m);
 }
-.bc-screen .board .row.featured::before {
+/* The brand edge of a row that is featured or flying: always drawn, so it
+   fades in and out with the row's highlight. */
+.bc-screen :is(.board, .stats) .row::before {
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
   width: 8px;
   background: var(--bc-brand);
+  opacity: 0;
+  transition: opacity var(--bc-base) var(--bc-ease);
+}
+.bc-screen .board .row:is(.featured, .flying)::before,
+.bc-screen .stats .row.featured::before {
+  opacity: 1;
 }
 .bc-screen .board .rank {
   text-align: center;
@@ -1014,19 +1017,13 @@
 .bc-screen .stats .row {
   position: relative;
   background: var(--bc-ink);
+  transition: background-color var(--bc-base) var(--bc-ease);
 }
 .bc-screen .stats .row.odd {
   background: var(--bc-ink-2);
 }
 .bc-screen .stats .row.featured {
   background: var(--bc-ink-3);
-}
-.bc-screen .stats .row.featured::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 8px;
-  background: var(--bc-brand);
 }
 .bc-screen .stats .lbl {
   display: grid;

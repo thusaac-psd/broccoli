@@ -3350,6 +3350,40 @@ test.describe('on-air motion', () => {
       .toBeGreaterThan(0);
   });
 
+  test('a row that stops or starts being featured fades its highlight and edge, never in one frame', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let around = live.rows[0]!.user_id;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', { around }, around)],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.board .row.featured')).toBeVisible();
+    await settled(page);
+    await hold(page);
+    around = live.rows[1]!.user_id;
+    const fading = (name: string) =>
+      page
+        .locator('.bc-screen .board .row', { hasText: name })
+        .evaluate((row) =>
+          row
+            .getAnimations({ subtree: true })
+            .map(
+              (a) =>
+                `${(a.effect as KeyframeEffect).pseudoElement ?? ''}${(a as CSSTransition).transitionProperty}`,
+            )
+            .sort(),
+        );
+    await expect
+      .poll(() => fading(live.rows[1]!.display_name))
+      .toEqual(['::beforeopacity', 'background-color']);
+    expect(await fading(live.rows[0]!.display_name)).toEqual([
+      '::beforeopacity',
+      'background-color',
+    ]);
+  });
+
   test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
     page,
   }) => {
