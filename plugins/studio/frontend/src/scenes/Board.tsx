@@ -221,6 +221,13 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     null,
   );
   const [landed, setLanded] = useState<Change | null>(null);
+  // Rows besides the flier that a change finds more than a place from
+  // where they go, one an earlier change left on its way: they pass rows
+  // already at rest, so they ride lifted over them, as the flier does.
+  const [lifted, setLifted] = useState<{
+    change: Change;
+    ids: Set<number>;
+  } | null>(null);
   const moving = change.moving && landed !== change;
   // Asked of the window's own clock at each render, not of the last frame
   // that asked for one, so the page is right however late the render. A
@@ -377,6 +384,12 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
       movesOf(el).forEach((a) => a.cancel());
       el.style.translate = '';
     }
+    const far = starts.filter(({ id, y }) => {
+      if (id === change.flier?.id) return false;
+      const to = change.moves.get(id)?.shownTo ?? places.get(id) ?? 0;
+      return Math.abs(y - to * ROW_PX) > ROW_PX + 1;
+    });
+    setLifted({ change, ids: new Set(far.map(({ id }) => id)) });
     // The flier's clock leads: the rows it passes are timed by it.
     const flier = change.flier;
     const flierStart = flier && starts.find((start) => start.id === flier.id);
@@ -558,6 +571,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
   }, [board]);
 
   const flying = moving ? change.flier?.id : undefined;
+  const riding = moving && lifted?.change === change ? lifted.ids : null;
   return (
     <div className="panel board">
       <div className="head" style={{ gridTemplateColumns: columns }}>
@@ -599,6 +613,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
               scored={scored}
               featured={row.user_id === around}
               flying={row.user_id === flying}
+              lifted={riding?.has(row.user_id) ?? false}
               armed={armed?.userId === row.user_id ? armed.problem : null}
               lit={lit.get(row.user_id) ?? ''}
               bind={bind}
@@ -619,6 +634,8 @@ interface LineProps {
   scored: boolean;
   featured: boolean;
   flying: boolean;
+  /** Passing rows at rest on its way to its place, lifted over them. */
+  lifted: boolean;
   /** The index of this row's cell about to open, if any. */
   armed: number | null;
   /** The ids of this row's cells that light, space-separated. */
@@ -637,6 +654,7 @@ const Line = memo(function Line({
   scored,
   featured,
   flying,
+  lifted,
   armed,
   lit,
   bind,
@@ -656,6 +674,7 @@ const Line = memo(function Line({
         'row',
         featured ? 'featured' : '',
         flying ? 'flying' : '',
+        lifted ? 'lifted' : '',
         row.disqualified ? 'out' : '',
       ].join(' ')}
       style={{ gridTemplateColumns: columns, transform: at(place) }}

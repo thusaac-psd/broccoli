@@ -2984,6 +2984,8 @@ interface Watched {
     /** Each row's top on the board's sheet, which the window runs over. */
     onSheet: Record<string, number>;
     flying: string | null;
+    /** Every row lifted over the others, by team. */
+    lifted: string[];
     passing: string | null;
   }[];
 }
@@ -3026,6 +3028,7 @@ function watchBoard(page: Page): Promise<Watched> {
         tops: {},
         onSheet: {},
         flying: null,
+        lifted: [],
         passing: null,
       };
       for (const row of Array.from(
@@ -3035,6 +3038,7 @@ function watchBoard(page: Page): Promise<Watched> {
         const top = row.getBoundingClientRect().top;
         frame.tops[name] = top;
         frame.onSheet[name] = top - sheetTop;
+        if (row.matches('.flying, .lifted')) frame.lifted.push(name);
         if (row.classList.contains('flying')) {
           frame.flying = name;
           frame.passing =
@@ -3912,6 +3916,53 @@ test.describe('board motion', () => {
         const was = frames[k - 1]!.onSheet[name];
         if (name === frames[k]!.flying || was === undefined) continue;
         expect(Math.abs(y - was), `${name} in frame ${k}`).toBeLessThan(6);
+      }
+    }
+  });
+
+  test('a row the first climb left far from its place rides lifted over the rows it passes when a second lands', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    const first = rows[12]!;
+    rows = climbed(rows, 12, 7);
+    await expect(
+      page.locator('.board .row.flying', { hasText: first.display_name }),
+    ).toBeVisible();
+    await page.locator('.board').evaluate((board) => {
+      for (const a of board.getAnimations({ subtree: true })) {
+        if (Number(a.currentTime) < 100) a.currentTime = 100;
+      }
+    });
+    const second = rows[11]!;
+    rows = climbed(rows, 11, 2);
+    await expect(
+      page.locator('.board .row.flying', { hasText: second.display_name }),
+    ).toBeVisible();
+    // No two rows on the board's level ever show over each other: a row
+    // that passes others is lifted over them.
+    const { frames } = await watchBoard(page);
+    for (const [k, frame] of frames.entries()) {
+      const level = Object.entries(frame.onSheet).filter(
+        ([name]) => !frame.lifted.includes(name),
+      );
+      for (const [i, [a, ya]] of level.entries()) {
+        for (const [b, yb] of level.slice(i + 1)) {
+          expect(
+            Math.abs(ya - yb),
+            `${a} over ${b} in frame ${k}`,
+          ).toBeGreaterThan(ROW - 2);
+        }
       }
     }
   });
