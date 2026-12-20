@@ -655,6 +655,24 @@
 
 /* The team's timeline: one mark per run along the contest, the freeze
    shaded from where the board holds results. 48 px, counted in TeamCard. */
+/* A part of a panel that opens in place: it takes its room and fades in
+   together, and closes the same way. */
+.bc-screen .reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--bc-base) var(--bc-ease-io),
+    opacity var(--bc-base) var(--bc-ease-io);
+}
+.bc-screen .reveal.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.bc-screen .reveal > * {
+  min-height: 0;
+  overflow: hidden;
+}
 .bc-screen .tc .timeline {
   height: 48px;
   padding: 8px var(--bc-2);
@@ -666,7 +684,7 @@
   border-radius: var(--bc-radius);
   overflow: hidden;
 }
-.bc-screen .tc .timeline .frozen {
+.bc-screen .tc .timeline .freeze {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -677,7 +695,7 @@
     left var(--bc-base) var(--bc-ease-io),
     opacity var(--bc-base) var(--bc-ease-io);
 }
-.bc-screen .tc .timeline .frozen.off {
+.bc-screen .tc .timeline .freeze.off {
   opacity: 0;
 }
 .bc-screen .tc .timeline .mark {

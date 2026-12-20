@@ -393,7 +393,7 @@ test.describe('program overlay', () => {
     await expect(marks.and(page.locator('.wait'))).toHaveCount(5);
     await expect(marks.and(page.locator('.ok'))).toHaveCount(6);
     await expect(
-      page.locator('.bc-screen .tc .timeline .frozen'),
+      page.locator('.bc-screen .tc .timeline .freeze'),
     ).toBeVisible();
   });
 
@@ -3348,7 +3348,7 @@ test.describe('on-air motion', () => {
     await expect
       .poll(() =>
         track.evaluate(
-          (el) => el.querySelector('.frozen')?.getAnimations().length ?? 0,
+          (el) => el.querySelector('.freeze')?.getAnimations().length ?? 0,
         ),
       )
       .toBeGreaterThan(0);
@@ -3386,6 +3386,42 @@ test.describe('on-air motion', () => {
       '::beforeopacity',
       'background-color',
     ]);
+  });
+
+  test("a team's timeline opens when its first run lands, never in one frame", async ({
+    page,
+  }) => {
+    const latest = runs(true);
+    const team = latest.runs[2]!.user_id;
+    let history = { held_back: false, runs: [] as typeof latest.runs };
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      ['GET', at(`${FEED}/board`), () => board(false)],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) => (url.searchParams.has('user_id') ? history : latest),
+      ],
+    ]);
+    const card = page.locator('.bc-screen .tc');
+    await expect(card.locator('.problems')).toBeVisible();
+    await settled(page);
+    await hold(page);
+    history = {
+      held_back: false,
+      runs: latest.runs.filter((run) => run.user_id === team),
+    };
+    await expect(card.getByTestId('timeline')).toHaveCount(1);
+    // Held at its start, the timeline has yet to take any room or show.
+    const shown = await card.getByTestId('timeline').evaluate((el) => {
+      const open = el.closest('.reveal')!;
+      return {
+        height: open.getBoundingClientRect().height,
+        opacity: Number(getComputedStyle(open).opacity),
+      };
+    });
+    expect(shown.height).toBeLessThan(1);
+    expect(shown.opacity).toBeLessThan(0.05);
   });
 
   test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({

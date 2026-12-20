@@ -182,26 +182,31 @@ export function TeamCard({
         })}
       </div>
       {/* No track before the team's first run: a bare freeze shade on an
-          empty track says nothing. */}
-      {marks.length > 0 ? (
-        <div className="timeline" data-testid="timeline">
-          <div className="track">
-            {/* Always drawn, so the freeze shade grows in from the end
+          empty track says nothing. The track opens when the first lands. */}
+      <div className={`reveal${marks.length > 0 ? ' open' : ''}`}>
+        <div>
+          <div
+            className="timeline"
+            data-testid={marks.length > 0 ? 'timeline' : undefined}
+          >
+            <div className="track">
+              {/* Always drawn, so the freeze shade grows in from the end
                 of the track and shrinks back into it. */}
-            <div
-              className={`frozen${freeze === null ? ' off' : ''}`}
-              style={{ left: freeze ?? '100%' }}
-            />
-            {marks.map((mark) => (
               <div
-                key={mark.id}
-                className={`mark cell ${mark.kind}`}
-                style={{ left: mark.x }}
+                className={`freeze${freeze === null ? ' off' : ''}`}
+                style={{ left: freeze ?? '100%' }}
               />
-            ))}
+              {marks.map((mark) => (
+                <div
+                  key={mark.id}
+                  className={`mark cell ${mark.kind}`}
+                  style={{ left: mark.x }}
+                />
+              ))}
+            </div>
           </div>
         </div>
-      ) : null}
+      </div>
       {kept.length > 0 ? (
         <div className="runs">
           <div className="head">{t('studio.screen.team.runs')}</div>
