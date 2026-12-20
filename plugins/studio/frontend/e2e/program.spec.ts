@@ -3211,6 +3211,40 @@ test.describe('on-air motion', () => {
     await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
   });
 
+  test('a scene coming on air dissolves in whole: none of its figures plays its own way in', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let shot = show('stats', {});
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
+    await settled(page);
+    await hold(page);
+    shot = show('board');
+    await expect(page.locator('.bc-screen .scene.in .board')).toBeVisible();
+    await expect(
+      page.locator('.bc-screen .scene.in .board .row').first(),
+    ).toBeVisible();
+    // Only the scene coming in: the one going out may still be showing a
+    // figure change of its own.
+    const playing = await page
+      .locator('.bc-screen .scene.in')
+      .evaluate((scene) => {
+        const names = scene
+          .getAnimations({ subtree: true })
+          .map((a) => (a as CSSAnimation).animationName);
+        return {
+          faces: names.filter((n) => n === 'bc-swap-in').length,
+          scene: names.filter((n) => n === 'bc-fade-in').length,
+        };
+      });
+    expect(playing.faces).toBe(0);
+    expect(playing.scene).toBeGreaterThan(0);
+  });
+
   test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
     page,
   }) => {

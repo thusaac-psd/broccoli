@@ -37,13 +37,15 @@
   inset: 0;
   pointer-events: none;
 }
+/* A cut is a dissolve: the scene on air fades out where it stands as the
+   next fades in over it. */
 .bc-screen .scene.in,
 .bc-screen .layer.in {
-  animation: bc-enter var(--bc-scene) var(--bc-ease-io) both;
+  animation: bc-fade-in var(--bc-scene) var(--bc-ease-io) both;
 }
 .bc-screen .scene.out,
 .bc-screen .layer.out {
-  animation: bc-leave var(--bc-scene) var(--bc-ease-io) both;
+  animation: bc-fade-out var(--bc-scene) var(--bc-ease-io) both;
 }
 /* A panel that changes its make-up in place (the bar when the freeze
    starts, a notice comes or the contest ends): the old dissolves into the
@@ -69,6 +71,10 @@
 }
 .bc-screen .swap > .face.in {
   animation: bc-swap-in var(--bc-base) var(--bc-ease-io) both;
+}
+/* A value drawn with its scene comes in with it. */
+.bc-screen .swap > .face.in.first {
+  animation: none;
 }
 .bc-screen .swap > .face.out {
   animation: bc-swap-out var(--bc-base) var(--bc-ease-io) both;
@@ -1395,16 +1401,6 @@
   to {
     opacity: 1;
     transform: none;
-  }
-}
-@keyframes bc-leave {
-  from {
-    opacity: 1;
-    transform: none;
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-8px);
   }
 }
 @keyframes bc-open {

@@ -1,11 +1,50 @@
 import {
   type AnimationEvent,
+  createContext,
   type CSSProperties,
   type ReactNode,
+  useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
+
+/** Whether the face around has been drawn once: false during its first
+    render, while the face itself is what plays its way in. */
+const Drawn = createContext<{ current: boolean } | null>(null);
+
+/** One face, telling what it holds whether it is in its first render. */
+function Face({
+  as: Tag,
+  className,
+  style,
+  hidden,
+  onAnimationEnd,
+  children,
+}: {
+  as: 'div' | 'span';
+  className: string;
+  style?: CSSProperties;
+  hidden?: boolean;
+  onAnimationEnd?: (event: AnimationEvent<HTMLElement>) => void;
+  children: ReactNode;
+}) {
+  const drawn = useRef(false);
+  useEffect(() => {
+    drawn.current = true;
+  }, []);
+  return (
+    <Tag
+      className={className}
+      style={style}
+      aria-hidden={hidden || undefined}
+      onAnimationEnd={onAnimationEnd}
+    >
+      <Drawn.Provider value={drawn}>{children}</Drawn.Provider>
+    </Tag>
+  );
+}
 
 /** A face that left: the last it showed, playing its way out. */
 interface Leaving {
@@ -42,7 +81,13 @@ export function Faces({
   }>({ id, node: children, style });
   const [leaving, setLeaving] = useState<Leaving[]>([]);
   const [showing, setShowing] = useState(id);
+  // Drawn in the first render of the face around it, the first face comes
+  // in with that face and plays nothing of its own (`first`); every later
+  // one plays its way in.
+  const around = useContext(Drawn);
+  const [first, setFirst] = useState(around !== null && !around.current);
   if (showing !== id) {
+    if (first) setFirst(false);
     // A change of face: the last one leaves in this same render, so no
     // frame shows neither. A face coming back while it leaves comes back
     // in, from where it is.
@@ -67,21 +112,27 @@ export function Faces({
   const faces = leaving
     .filter((face) => face.id !== id)
     .map((face) => (
-      <Tag
+      <Face
         key={face.id}
+        as={Tag}
         className={`${className} out`}
         style={face.style}
-        aria-hidden
+        hidden
         onAnimationEnd={gone(face)}
       >
         {face.node}
-      </Tag>
+      </Face>
     ));
   if (id !== null) {
     faces.push(
-      <Tag key={id} className={`${className} in`} style={style}>
+      <Face
+        key={id}
+        as={Tag}
+        className={`${className} in${first ? ' first' : ''}`}
+        style={style}
+      >
         {children}
-      </Tag>,
+      </Face>,
     );
   }
   return <>{faces}</>;
