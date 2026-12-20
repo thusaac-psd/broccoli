@@ -3245,6 +3245,38 @@ test.describe('on-air motion', () => {
     expect(playing.scene).toBeGreaterThan(0);
   });
 
+  test('a board whose rows arrive while its scene is still coming in brings them in with the scene', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let ready = false;
+    // Held from the first frame: the scene stays on its way in.
+    await hold(page);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => (ready ? live : null)],
+    ]);
+    await expect(page.locator('.bc-screen .scene.in')).toHaveCount(1);
+    ready = true;
+    await page.clock.runFor(5_000);
+    await expect(
+      page.locator('.bc-screen .scene.in .board .row').first(),
+    ).toBeAttached();
+    const playing = await page
+      .locator('.bc-screen .scene.in')
+      .evaluate((scene) => {
+        const names = scene
+          .getAnimations({ subtree: true })
+          .map((a) => (a as CSSAnimation).animationName);
+        return {
+          faces: names.filter((n) => n === 'bc-swap-in').length,
+          scene: names.filter((n) => n === 'bc-fade-in').length,
+        };
+      });
+    expect(playing.scene).toBe(1);
+    expect(playing.faces).toBe(0);
+  });
+
   test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
     page,
   }) => {

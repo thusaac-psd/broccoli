@@ -4,17 +4,16 @@ import {
   type CSSProperties,
   type ReactNode,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 
-/** Whether the face around has been drawn once: false during its first
-    render, while the face itself is what plays its way in. */
-const Drawn = createContext<{ current: boolean } | null>(null);
+/** Whether the face around, or one around it, is still coming in: in its
+    first render, or playing its way in. */
+const Entering = createContext<(() => boolean) | null>(null);
 
-/** One face, telling what it holds whether it is in its first render. */
+/** One face, telling what it holds whether it is still coming in. */
 function Face({
   as: Tag,
   className,
@@ -30,18 +29,25 @@ function Face({
   onAnimationEnd?: (event: AnimationEvent<HTMLElement>) => void;
   children: ReactNode;
 }) {
-  const drawn = useRef(false);
-  useEffect(() => {
-    drawn.current = true;
-  }, []);
+  const around = useContext(Entering);
+  const element = useRef<HTMLElement | null>(null);
+  const [entering] = useState(
+    () => () =>
+      (around?.() ?? false) ||
+      element.current === null ||
+      element.current
+        .getAnimations()
+        .some((animation) => animation.playState !== 'finished'),
+  );
   return (
     <Tag
+      ref={element as never}
       className={className}
       style={style}
       aria-hidden={hidden || undefined}
       onAnimationEnd={onAnimationEnd}
     >
-      <Drawn.Provider value={drawn}>{children}</Drawn.Provider>
+      <Entering.Provider value={entering}>{children}</Entering.Provider>
     </Tag>
   );
 }
@@ -81,13 +87,16 @@ export function Faces({
   }>({ id, node: children, style });
   const [leaving, setLeaving] = useState<Leaving[]>([]);
   const [showing, setShowing] = useState(id);
-  // Drawn in the first render of the face around it, the first face comes
-  // in with that face and plays nothing of its own (`first`); every later
-  // one plays its way in.
-  const around = useContext(Drawn);
-  const [first, setFirst] = useState(around !== null && !around.current);
+  // Drawn while the face around it is still coming in, a face comes in with
+  // that face and plays nothing of its own (`first`); once that face is in,
+  // every new one plays its way in.
+  const around = useContext(Entering);
+  const [first, setFirst] = useState(() => around?.() ?? false);
   if (showing !== id) {
-    if (first) setFirst(false);
+    // A change while the face around is still coming in is part of its
+    // coming in: the new face takes the old one's place with it.
+    const quiet = around?.() ?? false;
+    if (first !== quiet) setFirst(quiet);
     // A change of face: the last one leaves in this same render, so no
     // frame shows neither. A face coming back while it leaves comes back
     // in, from where it is.
@@ -95,7 +104,7 @@ export function Faces({
     setShowing(id);
     setLeaving((faces) => [
       ...faces.filter((face) => face.id !== id && face.id !== last.id),
-      ...(last.id !== null && last.id !== id
+      ...(!quiet && last.id !== null && last.id !== id
         ? [{ id: last.id, node: last.node, style: last.style }]
         : []),
     ]);
