@@ -145,8 +145,13 @@ test.describe('program overlay', () => {
       'Spring Training Contest 2026',
     );
     // Four hours left of five; the freeze at minute 240 is three hours off.
-    await expect(screen.locator('.bar .clock')).toContainText('4:00:00');
-    await expect(screen.locator('.bar .freeze')).toContainText('3:00:00');
+    // The bar's make-up may still be dissolving in as the board arrives.
+    await expect(screen.locator('.bar .fade.in .clock')).toContainText(
+      '4:00:00',
+    );
+    await expect(screen.locator('.bar .fade.in .freeze')).toContainText(
+      '3:00:00',
+    );
     expect(
       await page
         .locator('body')
@@ -231,7 +236,9 @@ test.describe('program overlay', () => {
       ['GET', at(`${FEED}/runs`), () => runs(true)],
     ]);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.bar .freeze.on')).toHaveText('Board frozen');
+    await expect(screen.locator('.bar .fade.in .freeze.on')).toHaveText(
+      'Board frozen',
+    );
     await expect(screen.locator('.board .head .frozen')).toBeVisible();
     await expect(screen.locator('.ticker .item .what')).toHaveText(
       Array(8).fill('Submitted'),
@@ -3146,6 +3153,15 @@ async function openBoard(page: Page, rows: () => unknown[], params = {}) {
 
 test.describe('on-air motion', () => {
   /** Holds every animation on air halfway, and reads each face's opacity. */
+  // Every animation from here on holds at its start, so a change lasting
+  // less than a read's interval is still there to read.
+  const hold = async (page: Page) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    return cdp;
+  };
+
   const halfway = (page: Page, selector: string) =>
     page.locator('.bc-screen').evaluate(async (screen, faces) => {
       for (const a of screen.getAnimations({ subtree: true })) {
@@ -3173,6 +3189,7 @@ test.describe('on-air motion', () => {
     ]);
     await expect(page.locator('.bc-screen .board')).toBeVisible();
     await settled(page);
+    const cdp = await hold(page);
     shot = show('stats', {});
     await expect(page.locator('.bc-screen .scene.out')).toHaveCount(1);
     const faces = await halfway(page, '.bc-screen > .scene');
@@ -3181,6 +3198,7 @@ test.describe('on-air motion', () => {
       expect(face.opacity).toBeGreaterThan(0.05);
       expect(face.opacity).toBeLessThan(0.95);
     }
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
     await page.locator('.bc-screen').evaluate((screen) => {
       for (const a of screen.getAnimations({ subtree: true })) a.play();
     });
@@ -3204,6 +3222,7 @@ test.describe('on-air motion', () => {
       .locator('.pen');
     await expect(penalty).toHaveText(String(rows[0]!.penalty_minutes));
     await settled(page);
+    await hold(page);
     rows = rows.map((row, i) =>
       i === 0
         ? { ...row, penalty_minutes: (row.penalty_minutes ?? 0) + 20 }
@@ -3232,11 +3251,8 @@ test.describe('on-air motion', () => {
     const row = page.locator('.bc-screen .board .row').first();
     await expect(row).toBeVisible();
     await settled(page);
-    // Every animation from here on holds at its start, to read its first
-    // frame.
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Animation.enable');
-    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    // Its first frame is read with every animation held at its start.
+    await hold(page);
     rows = rows.map((r, i) =>
       i === 0
         ? {
