@@ -14,6 +14,10 @@ import {
     first render, or playing its way in. */
 const Entering = createContext<(() => boolean) | null>(null);
 
+/** Whether nothing of the face around, or of one around it, is drawn yet:
+    in its first render, or with its way in not yet started. */
+const Unseen = createContext<(() => boolean) | null>(null);
+
 /** One face, telling what it holds whether it is still coming in. */
 function Face({
   as: Tag,
@@ -34,6 +38,7 @@ function Face({
   children: ReactNode;
 }) {
   const around = useContext(Entering);
+  const aroundUnseen = useContext(Unseen);
   const element = useRef<HTMLElement | null>(null);
   const bind = useCallback(
     (el: HTMLElement | null) => {
@@ -50,6 +55,19 @@ function Face({
         .getAnimations()
         .some((animation) => animation.playState !== 'finished'),
   );
+  const [unseen] = useState(() => () => {
+    if ((aroundUnseen?.() ?? false) || element.current === null) return true;
+    const playing = element.current
+      .getAnimations()
+      .filter((animation) => animation.playState !== 'finished');
+    return (
+      playing.length > 0 &&
+      playing.every(
+        (animation) =>
+          (animation.effect?.getComputedTiming().progress ?? 0) === 0,
+      )
+    );
+  });
   return (
     <Tag
       ref={bind as never}
@@ -58,7 +76,9 @@ function Face({
       aria-hidden={hidden || undefined}
       onAnimationEnd={onAnimationEnd}
     >
-      <Entering.Provider value={entering}>{children}</Entering.Provider>
+      <Entering.Provider value={entering}>
+        <Unseen.Provider value={unseen}>{children}</Unseen.Provider>
+      </Entering.Provider>
     </Tag>
   );
 }
@@ -117,11 +137,13 @@ export function Faces({
   // that face and plays nothing of its own (`first`); once that face is in,
   // every new one plays its way in.
   const around = useContext(Entering);
+  const unseen = useContext(Unseen);
   const [first, setFirst] = useState(() => around?.() ?? false);
   if (showing !== id) {
-    // A change while the face around is still coming in is part of its
-    // coming in: the new face takes the old one's place with it.
-    const quiet = around?.() ?? false;
+    // A change before anything of the face around is drawn is part of its
+    // coming in: the new face takes the old one's place with it. Once the
+    // face around shows at all, the change plays.
+    const quiet = unseen?.() ?? false;
     if (first !== quiet) setFirst(quiet);
     // A change of face: the last one leaves in this same render, so no
     // frame shows neither. A face coming back while it leaves comes back

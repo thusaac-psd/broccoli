@@ -3277,6 +3277,42 @@ test.describe('on-air motion', () => {
     expect(playing.faces).toBe(0);
   });
 
+  test('a figure that changes while its scene is part way in plays its change, not a cut', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    let shot = show('stats', {});
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
+    await settled(page);
+    await hold(page);
+    shot = show('board');
+    const penalty = page
+      .locator('.bc-screen .scene.in .board .row')
+      .first()
+      .locator('.pen');
+    await expect(penalty).toHaveText(String(rows[0]!.penalty_minutes));
+    // The scene shows, part drawn, when the figure changes.
+    await page.locator('.bc-screen .scene.in').evaluate((scene) => {
+      for (const a of scene.getAnimations()) {
+        a.pause();
+        const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
+        a.currentTime = end * 0.4;
+      }
+    });
+    rows = rows.map((row, i) =>
+      i === 0
+        ? { ...row, penalty_minutes: (row.penalty_minutes ?? 0) + 20 }
+        : row,
+    );
+    await expect(penalty.locator('.face.out')).toHaveCount(1);
+    await expect(penalty.locator('.face.in')).not.toHaveClass(/first/);
+  });
+
   test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
     page,
   }) => {
