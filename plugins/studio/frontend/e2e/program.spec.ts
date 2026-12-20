@@ -3671,6 +3671,65 @@ test.describe('board motion', () => {
     );
   });
 
+  test('a climb that lands while another climb runs starts every row from where it shows', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    // Every move holds where it is from here on.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    const first = rows[12]!;
+    rows = climbed(rows, 12, 7);
+    await expect(
+      page.locator('.board .row.flying', { hasText: first.display_name }),
+    ).toBeVisible();
+    // A tenth of a second into the climb: the rows it has yet to reach
+    // still wait in their places.
+    const tops = (advance: boolean) =>
+      page.locator('.board').evaluate((board, advance) => {
+        for (const a of advance ? board.getAnimations({ subtree: true }) : []) {
+          if (Number(a.currentTime) < 100) a.currentTime = 100;
+        }
+        return Object.fromEntries(
+          Array.from(board.querySelectorAll('.row')).map((row) => [
+            row.querySelector('.team')?.textContent ?? '',
+            Math.round(row.getBoundingClientRect().top),
+          ]),
+        );
+      }, advance);
+    const before = await tops(true);
+    // The team just below the climber climbs to third.
+    const second = rows[11]!;
+    rows = climbed(rows, 11, 2);
+    await expect(
+      page.locator('.board .row.flying', { hasText: second.display_name }),
+    ).toBeVisible();
+    const after = await tops(false);
+    for (const [name, top] of Object.entries(before)) {
+      if (name in after)
+        expect({ name, top: after[name] }).toEqual({ name, top });
+    }
+    // From there no row but the flier moves faster than a step aside,
+    // however far from its new place the first climb left it: a row
+    // eased one place over STEP_MS moves at most 5.06 px a frame.
+    const { frames } = await watchBoard(page);
+    for (let k = 1; k < frames.length; k++) {
+      for (const [name, y] of Object.entries(frames[k]!.onSheet)) {
+        const was = frames[k - 1]!.onSheet[name];
+        if (name === frames[k]!.flying || was === undefined) continue;
+        expect(Math.abs(y - was), `${name} in frame ${k}`).toBeLessThan(6);
+      }
+    }
+  });
+
   test('a board shorter than the window moves its rows in place', async ({
     page,
   }) => {

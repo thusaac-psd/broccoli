@@ -57,12 +57,26 @@ function movesOf(el: Element): Animation[] {
     machine is slower than that. */
 const LOOK_AHEAD_MS = 120;
 
-/** Where an element shows now, mid-move or at rest, in px down the sheet. */
-function shownY(el: HTMLElement): number {
+/**
+ * Where an element shows now, mid-move or at rest, in px down the sheet.
+ * A row's `translate` is an offset from the place it rested at when it
+ * was set, `rest`: a render since may have moved its resting `transform`
+ * to its new place, which the row does not show until its move runs.
+ */
+function shownY(el: HTMLElement, rest?: number): number {
   const style = getComputedStyle(el);
   const matrix = style.transform;
+  const carried = movesOf(el).some((a) =>
+    (a.effect as KeyframeEffect | null)
+      ?.getKeyframes()
+      .some((frame) => frame.transform !== undefined),
+  );
   const moved =
-    !matrix || matrix === 'none' ? 0 : new DOMMatrixReadOnly(matrix).m42;
+    !carried && rest !== undefined
+      ? rest * ROW_PX
+      : !matrix || matrix === 'none'
+        ? 0
+        : new DOMMatrixReadOnly(matrix).m42;
   // A row waiting for the flier is held back by its `translate`.
   const held =
     style.translate === 'none'
@@ -72,6 +86,18 @@ function shownY(el: HTMLElement): number {
 }
 
 const at = (place: number) => `translateY(${place * ROW_PX}px)`;
+
+/**
+ * How long a row's move takes over `way` px: as planned, or longer for a
+ * row further from its new place than the plan has it (one a change cut
+ * short, still on its way), so it moves no faster than its move would.
+ * The flier keeps its time: the rows it passes are timed by it.
+ */
+function paced(move: Move, way: number): number {
+  if (move.flies) return move.ms;
+  const planned = Math.max(1, Math.abs(move.shownTo - move.shownFrom)) * ROW_PX;
+  return move.ms * Math.max(1, Math.abs(way) / planned);
+}
 
 /**
  * Which rows the board shows: the `BOARD_ROWS` from `page` (0-based), or
@@ -289,7 +315,11 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     }
     const anim = el.animate(
       [{ transform: `translateY(${y}px)` }, { transform: at(move.shownTo) }],
-      { duration: move.ms, easing: FLIGHT_EASING, fill: 'backwards' },
+      {
+        duration: paced(move, move.shownTo * ROW_PX - y),
+        easing: FLIGHT_EASING,
+        fill: 'backwards',
+      },
     );
     anim.currentTime = now;
     if (m.lead?.playState === 'paused') anim.pause();
@@ -307,7 +337,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const to = (move.shownTo - (places.get(id) ?? 0)) * ROW_PX;
     const anim = el.animate(
       [{ translate: `0 ${held}px` }, { translate: `0 ${to}px` }],
-      { duration: move.ms, easing: FLIGHT_EASING },
+      { duration: paced(move, to - held), easing: FLIGHT_EASING },
     );
     anim.currentTime = Math.max(0, now - move.delayMs);
     if (m.lead?.playState === 'paused') anim.pause();
@@ -322,7 +352,12 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const starts = [...els.current].map(([id, el]) => {
       const displaced = movesOf(el).length > 0 || el.style.translate !== '';
       const place = change.moves.get(id)?.shownFrom ?? places.get(id) ?? 0;
-      return { id, el, displaced, y: displaced ? shownY(el) : place * ROW_PX };
+      return {
+        id,
+        el,
+        displaced,
+        y: displaced ? shownY(el, change.before.get(id)) : place * ROW_PX,
+      };
     });
     const sheetEl = sheet.current;
     const sheetY =
