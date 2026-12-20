@@ -1,5 +1,5 @@
 import { useServerNow } from '@broccoli/web-sdk/api';
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { formatList, useTranslation } from '@broccoli/web-sdk/i18n';
 import { screenKey, screenParams } from '@broccoli/web-sdk/screen';
 import {
   Button,
@@ -20,10 +20,11 @@ import { CONSOLE_SCENES } from '../console/Composer.tsx';
 import { dataAgeMs, useScreenFeed } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
 import type { Issue } from '../issue-reports.ts';
+import { FRAME_RATE } from '../scenes/flight.ts';
 import { CANVAS } from '../setup/obs.ts';
 import type { Scene } from '../shot.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
-import { fpsShown, frameRateSummary, FULL_FPS } from './frame-rate.ts';
+import { fpsShown, FULL_FPS, underFull } from './frame-rate.ts';
 import type { ObsLink } from './obs-socket.ts';
 import {
   COLLECTION_NAMES,
@@ -170,7 +171,12 @@ export function DockScreen() {
   // The overlay's motion is planned for 60 frames a second: under it a
   // climbing board looks to stand still.
   const slow = obs.link === 'connected' ? obs.slow : [];
-  const rateSummary = frameRateSummary(canvas?.fps ?? null, slow);
+  const under = underFull(canvas?.fps ?? null, slow);
+  // Operations reads issues in English, as the other OBS ones.
+  const rateSummary =
+    under.length > 0
+      ? `Drawn under ${FRAME_RATE} fps: ${formatList(under, 'en')}`
+      : null;
   const slowCanvas = canvas !== null && canvas.fps < FULL_FPS;
   if (rateSummary) {
     standing.push({ condition: 'frame-rate', summary: rateSummary });

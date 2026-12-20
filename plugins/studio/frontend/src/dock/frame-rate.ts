@@ -55,11 +55,12 @@ export function obsFps(numerator: number, denominator: number): number {
 /** A rate as shown: 29.97, 30, 60. */
 export const fpsShown = (fps: number) => String(Math.round(fps * 100) / 100);
 
-/** What Operations is told, or null when everything draws at full rate. */
-export function frameRateSummary(
+/** What draws under the full rate, each as Operations is told it: none
+    when everything draws at full rate. */
+export function underFull(
   canvasFps: number | null,
   slow: readonly SlowSource[],
-): string | null {
+): string[] {
   const parts: string[] = [];
   if (canvasFps !== null && canvasFps < FULL_FPS) {
     parts.push(`OBS ${fpsShown(canvasFps)} fps`);
@@ -67,9 +68,5 @@ export function frameRateSummary(
   for (const source of slow) {
     parts.push(`${source.inputName} ${fpsShown(source.fps)} fps`);
   }
-  // Operations reads issues in English, as the other OBS ones.
-  const listed = new Intl.ListFormat('en', { type: 'conjunction' });
-  return parts.length > 0
-    ? `Drawn under ${FRAME_RATE} fps: ${listed.format(parts)}`
-    : null;
+  return parts;
 }

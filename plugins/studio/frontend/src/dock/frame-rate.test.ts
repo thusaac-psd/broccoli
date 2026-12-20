@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { FRAME_RATE } from '../scenes/flight.ts';
-import { frameRateSummary, obsFps, slowSources } from './frame-rate.ts';
+import { obsFps, slowSources, underFull } from './frame-rate.ts';
 
 const program = 'http://venue.lan/screen/contests/1/program#key=k';
 
@@ -29,19 +29,13 @@ test('a Broccoli page keeping its own rate under 60 is slow, one following OBS i
 });
 
 test('59.94 counts as full, 30 and 50 do not', () => {
-  assert.equal(frameRateSummary(obsFps(60000, 1001), []), null);
-  assert.equal(frameRateSummary(FRAME_RATE, []), null);
-  assert.equal(frameRateSummary(null, []), null);
-  assert.equal(
-    frameRateSummary(obsFps(30, 1), []),
-    'Drawn under 60 fps: OBS 30 fps',
+  assert.deepEqual(underFull(obsFps(60000, 1001), []), []);
+  assert.deepEqual(underFull(FRAME_RATE, []), []);
+  assert.deepEqual(underFull(null, []), []);
+  assert.deepEqual(underFull(obsFps(30, 1), []), ['OBS 30 fps']);
+  assert.deepEqual(
+    underFull(50, [{ inputName: 'Broccoli overlay', fps: 30 }]),
+    ['OBS 50 fps', 'Broccoli overlay 30 fps'],
   );
-  assert.equal(
-    frameRateSummary(50, [{ inputName: 'Broccoli overlay', fps: 30 }]),
-    'Drawn under 60 fps: OBS 50 fps and Broccoli overlay 30 fps',
-  );
-  assert.equal(
-    frameRateSummary(obsFps(30000, 1001), []),
-    'Drawn under 60 fps: OBS 29.97 fps',
-  );
+  assert.deepEqual(underFull(obsFps(30000, 1001), []), ['OBS 29.97 fps']);
 });
