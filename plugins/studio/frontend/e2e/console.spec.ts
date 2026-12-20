@@ -1372,6 +1372,49 @@ test.describe('director console', () => {
       .toEqual({ scene: 'split', params: { rotate: 8 } });
   });
 
+  test('an edit that takes back one still being sent to preview stays, never replaced by the answer', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    const rows = board(false).rows;
+    await page.locator('[role="radio"][data-scene="split"]').click();
+    await page.getByRole('button', { name: 'Top 4' }).click();
+    const top = rows.slice(0, 4).map((row) => row.user_id);
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'split', params: { teams: top } });
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    const standings = page.getByTestId('standings');
+    const chosen = page.getByRole('list', { name: 'Teams in the split' });
+    const team = standings.locator(`tr[data-team="${rows[6]!.user_id}"]`);
+    const before = state.moves.length;
+    await team.click();
+    await expect.poll(() => asked).toBe(1);
+    // Taken back while the add is on its way: the same as preview was.
+    await team.click();
+    await expect(chosen.getByRole('button')).toHaveCount(4);
+    letGo();
+    // The add lands first; what follows takes it back.
+    await expect.poll(() => state.moves.length).toBeGreaterThan(before);
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'split', params: { teams: top } });
+    await expect(chosen.getByRole('button')).toHaveCount(4);
+    await expect(
+      chosen.getByRole('button', {
+        name: `Remove ${rows[6]!.display_name} from the split`,
+      }),
+    ).toHaveCount(0);
+  });
+
   test('with a relay, the team focus offers its screen or its webcam as the big picture', async ({
     page,
   }) => {
