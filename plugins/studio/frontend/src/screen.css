@@ -670,6 +670,12 @@
   right: 0;
   background: var(--bc-pending);
   opacity: 0.35;
+  transition:
+    left var(--bc-base) var(--bc-ease-io),
+    opacity var(--bc-base) var(--bc-ease-io);
+}
+.bc-screen .tc .timeline .frozen.off {
+  opacity: 0;
 }
 .bc-screen .tc .timeline .mark {
   animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both;

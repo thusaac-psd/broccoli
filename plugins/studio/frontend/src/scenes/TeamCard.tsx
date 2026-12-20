@@ -186,9 +186,12 @@ export function TeamCard({
       {marks.length > 0 ? (
         <div className="timeline" data-testid="timeline">
           <div className="track">
-            {freeze !== null ? (
-              <div className="frozen" style={{ left: freeze }} />
-            ) : null}
+            {/* Always drawn, so the freeze shade grows in from the end
+                of the track and shrinks back into it. */}
+            <div
+              className={`frozen${freeze === null ? ' off' : ''}`}
+              style={{ left: freeze ?? '100%' }}
+            />
             {marks.map((mark) => (
               <div
                 key={mark.id}

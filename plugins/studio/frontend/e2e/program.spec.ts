@@ -3313,6 +3313,43 @@ test.describe('on-air motion', () => {
     await expect(penalty.locator('.face.in')).not.toHaveClass(/first/);
   });
 
+  test("the freeze shade on a team's timeline grows in, never in one frame", async ({
+    page,
+  }) => {
+    const latest = runs(true);
+    const team = latest.runs[2]!.user_id;
+    const history = {
+      held_back: false,
+      runs: latest.runs.filter((run) => run.user_id === team),
+    };
+    let holds: number | undefined = undefined;
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () => ({ ...board(false), holds_from_seconds: holds }),
+      ],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) => (url.searchParams.has('user_id') ? history : latest),
+      ],
+    ]);
+    const track = page.locator('.bc-screen .tc .timeline .track');
+    await expect(track.locator('.mark').first()).toBeVisible();
+    await settled(page);
+    await hold(page);
+    holds = 120 * 60;
+    await expect
+      .poll(() =>
+        track.evaluate(
+          (el) => el.querySelector('.frozen')?.getAnimations().length ?? 0,
+        ),
+      )
+      .toBeGreaterThan(0);
+  });
+
   test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
     page,
   }) => {
