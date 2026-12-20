@@ -115,8 +115,26 @@ test('a row whose whole move is out of view is left still', () => {
   // them out past the edge.
   assert.deepEqual(ids, [4, 5, 6, 7, 8, 9, 10, 11, 12, 39]);
   const climber = moves.find((m) => m.id === 39)!;
-  assert.equal(climber.shownFrom, 13);
+  // From two places past the edge: its glow, under a place deep, starts
+  // out of view with it.
+  assert.equal(climber.shownFrom, 14);
   assert.equal(climber.shownTo, 4);
+});
+
+test('a row whose whole move is out of view glows nowhere in it', () => {
+  // Team 50 climbs to place 44 while the window shows places 0 to 12.
+  const order = Array.from({ length: 60 }, (_, i) => i);
+  const before = new Map(order.map((id) => [id, id]));
+  const after = [
+    ...order.slice(0, 44),
+    50,
+    ...order.slice(44, 50),
+    ...order.slice(51),
+  ];
+  const moves = plan(before, after, [0, 13]);
+  for (const move of moves) {
+    assert.ok(move.shownFrom >= 14 && move.shownTo >= 14, String(move.id));
+  }
 });
 
 test('the way covered and the time taken are inverses', async () => {

@@ -106,8 +106,8 @@ export interface Move {
   from: number;
   to: number;
   /** Where the move starts and ends on screen, in places: a row coming from
-      or going to a place out of view starts or ends just past the edge, so
-      none of its time is spent unseen. */
+      or going to a place out of view starts or ends two places past the
+      edge, out of reach of its glow, so little of its time is spent unseen. */
   shownFrom: number;
   shownTo: number;
   delayMs: number;
@@ -129,8 +129,10 @@ export function plan(
   order: number[],
   view: [number, number] = [-Infinity, Infinity],
 ): Move[] {
+  // Two places past each edge: a row's glow while it flies reaches under
+  // a place past its box, so from there none of it shows in the window.
   const shown = (place: number) =>
-    Math.max(view[0] - 1, Math.min(view[1], place));
+    Math.max(view[0] - 2, Math.min(view[1] + 1, place));
   const moves: Move[] = [];
   order.forEach((id, to) => {
     const from = before.get(id);
@@ -168,5 +170,11 @@ export function plan(
     move.delayMs = Math.max(0, flier.ms * timeAt(share) - STEP_MS / 2);
   }
   // A row whose whole move is out of view has nothing to show.
-  return moves.filter((move) => move.flies || move.shownFrom !== move.shownTo);
+  return moves.filter(
+    (move) =>
+      move.flies ||
+      (move.shownFrom !== move.shownTo &&
+        Math.min(move.shownFrom, move.shownTo) < view[1] &&
+        Math.max(move.shownFrom, move.shownTo) > view[0] - 1),
+  );
 }
