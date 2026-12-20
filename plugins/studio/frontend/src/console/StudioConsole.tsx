@@ -351,17 +351,26 @@ function Desk({
   // Local typing reaches preview a moment later, so every console (and the
   // log) sees what is ready to take.
   const timer = useRef<number | null>(null);
+  // Previews sent and not yet answered: until they are, the show's preview
+  // is about to change, so a draft matching it now is not yet in step.
+  const [sending, setSending] = useState(0);
   const sendPreview = useCallback(
-    (shot: Shot, upTo: number) =>
-      send({ kind: 'preview', shot }).then((answered) => {
-        if (answered) ack(upTo);
-      }),
+    (shot: Shot, upTo: number) => {
+      setSending((n) => n + 1);
+      return send({ kind: 'preview', shot })
+        .then((answered) => {
+          if (answered) ack(upTo);
+        })
+        .finally(() => setSending((n) => n - 1));
+    },
     [ack, send],
   );
   useEffect(() => {
     if (!dirty || !cleanDraft || !serverPreview) return;
     if (!differs) {
-      ack(edits.made);
+      // An edit taking back one still on its way: the answer brings that
+      // one, and this draft goes after it.
+      if (sending === 0) ack(edits.made);
       return;
     }
     // A slate scene goes to preview once a slate is picked; until then the
@@ -376,7 +385,16 @@ function Desk({
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
     };
-  }, [ack, cleanDraft, differs, dirty, edits.made, sendPreview, serverPreview]);
+  }, [
+    ack,
+    cleanDraft,
+    differs,
+    dirty,
+    edits.made,
+    sendPreview,
+    sending,
+    serverPreview,
+  ]);
   const previewPending =
     dirty && differs && cleanDraft !== null && complete(cleanDraft);
   /** Preview shows what is already on air: Take would change nothing. */
