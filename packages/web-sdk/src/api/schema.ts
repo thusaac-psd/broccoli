@@ -1321,6 +1321,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/attendance': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Who has not signed in to a contest
+     * @description Participants with no session in use since an hour before the contest starts, ordered by room and seat, at most 200 of them named. A disqualified participant is not counted. Requires `contest:manage` or `contest:assist`.
+     */
+    get: operations['getContestAttendance'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/broadcast-assets': {
     parameters: {
       query?: never;
@@ -4113,6 +4133,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description A participant who has not signed in. */
+    AbsentParticipant: {
+      display_name: string;
+      /** @description The room staff gave them, if any. */
+      room?: string | null;
+      /** @description The seat staff gave them, if any. */
+      seat?: string | null;
+      /** Format: int32 */
+      user_id: number;
+      username: string;
+    };
     ActivePluginResponse: {
       components: components['schemas']['ComponentMap'];
       /**
@@ -5658,6 +5689,20 @@ export interface components {
       window_from: string;
       /** Format: date-time */
       window_to: string;
+    };
+    /** @description Who has turned up for a contest. */
+    ContestAttendance: {
+      /** @description The absent, by room and seat; at most 200. */
+      absent: components['schemas']['AbsentParticipant'][];
+      /** Format: int64 */
+      absent_count: number;
+      /** Format: int64 */
+      participants: number;
+      /**
+       * Format: date-time
+       * @description A participant signed in since then counts as present.
+       */
+      since: string;
     };
     /** @description One feed of a contest. */
     ContestFeed: {
@@ -14618,6 +14663,56 @@ export interface operations {
         };
       };
       /** @description Attachment not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestAttendance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's attendance */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestAttendance'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
