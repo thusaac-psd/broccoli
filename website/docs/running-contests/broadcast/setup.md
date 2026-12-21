@@ -23,7 +23,7 @@ A broadcast key lets a machine with no account open the contest's overlays.
 It reads only what the public can see, never live results during the freeze and
 never the desk notes.
 
-1. Under **Broadcast keys**, choose **New key for OBS**.
+1. Choose **New key for OBS** at the top of the page.
 2. Give it a name, such as the machine it is for, and choose **Make key**.
 3. Choose **Download OBS scene collection**.
 4. In OBS, open **Scene Collection**, choose **Import**, pick the file, then
@@ -75,8 +75,8 @@ See [The MC tablet](./mc-tablet.md) for what the tablet shows.
 
 ## Open the console on a tablet
 
-The director can run the console from a tablet. Scan the code under **Console
-on a tablet** and sign in there with a staff account.
+The director can run the console from a tablet. Open the **Preflight** tab, scan
+the code under **Console on a tablet** and sign in there with a staff account.
 
 ## Write desk notes
 
@@ -87,8 +87,9 @@ to 2,000. Clear both fields to remove a problem's notes.
 
 ## Run the preflight
 
-**Preflight** checks what must hold before you go live and says how to fix
-whatever does not.
+**Preflight**, the first tab, checks what must hold before you go live and says
+how to fix whatever does not. The dot on the tab shows the result while you work
+in another one.
 
 | Check                           | What it wants                                                                                                                                       |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
