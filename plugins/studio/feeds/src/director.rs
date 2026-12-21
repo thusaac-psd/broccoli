@@ -83,13 +83,27 @@ pub fn screens(board: &BoardFeed) -> bool {
     board.full && !board.held_back
 }
 
-/// The body of a post: the whole list, best first.
-pub fn post_body(list: &[Suggestion], screens: bool, made_at_ms: i64) -> Value {
+/// How many teams of the board a post names as its top: studio keeps their
+/// feeds warm.
+pub const TOP: usize = 10;
+
+/// The first [`TOP`] teams of `board`, leader first; none from a board that
+/// does not show every team.
+pub fn top(board: &BoardFeed) -> Vec<i32> {
+    if !board.full {
+        return Vec::new();
+    }
+    board.rows.iter().take(TOP).map(|row| row.user_id).collect()
+}
+
+/// The body of a post: the whole list, best first, and the board's top.
+pub fn post_body(list: &[Suggestion], screens: bool, top: &[i32], made_at_ms: i64) -> Value {
     json!({
         "engine": ENGINE,
         "made_at_ms": made_at_ms,
         "screens": screens,
         "list": list,
+        "top": top,
     })
 }
 
@@ -407,7 +421,12 @@ async fn step(
     let response = client
         .post(url)
         .header("X-Broadcast-Key", key)
-        .json(&post_body(&list, screens, reading.at_ms))
+        .json(&post_body(
+            &list,
+            screens,
+            &top(&reading.board),
+            reading.at_ms,
+        ))
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("posting the suggestions: {}", e.without_url()))?;
@@ -519,12 +538,25 @@ mod tests {
     }
 
     #[test]
+    fn a_board_that_hides_teams_names_no_top() {
+        assert!(top(&empty_board()).is_empty());
+        assert!(
+            top(&BoardFeed {
+                full: false,
+                ..empty_board()
+            })
+            .is_empty()
+        );
+    }
+
+    #[test]
     fn a_post_carries_the_list_in_the_shape_studio_reads() {
-        let body = post_body(&[suggestion("a")], true, 1_234);
+        let body = post_body(&[suggestion("a")], true, &[3, 1], 1_234);
         assert_eq!(body["engine"], ENGINE);
         assert_eq!(body["made_at_ms"], 1_234);
         assert_eq!(body["screens"], true);
         assert_eq!(body["list"][0]["id"], "a");
+        assert_eq!(body["top"], json!([3, 1]));
         assert_eq!(body["list"][0]["shot"]["scene"], "board");
         assert!(
             ENGINE.len() <= 32,

@@ -26,6 +26,7 @@ pub mod store;
 pub mod suggestions;
 pub mod venue;
 pub mod venues;
+pub mod warm;
 
 #[cfg(target_arch = "wasm32")]
 mod entry {
@@ -75,6 +76,8 @@ mod entry {
     http_entry!(api_relay_auth => handlers::handle_relay_auth);
     http_entry!(api_relay_report => handlers::handle_relay_report);
     http_entry!(api_relay_feeds => handlers::handle_relay_feeds);
+    http_entry!(api_relay_warm => handlers::handle_relay_warm);
+    http_entry!(api_feeds_looking => handlers::handle_feeds_looking);
     http_entry!(api_capture => handlers::handle_capture);
     http_entry!(api_capture_code => handlers::handle_capture_code);
     http_entry!(api_capture_revoke => handlers::handle_capture_revoke);

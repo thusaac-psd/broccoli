@@ -9,6 +9,7 @@
 use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// How long a feed token reads team feeds; the overlay asks for a new one
 /// well before.
@@ -428,6 +429,17 @@ pub fn playback_base(relay_url: &str) -> Option<String> {
     Some(format!("http://{}:{PLAYBACK_PORT}", relay_host(relay_url)?))
 }
 
+/// The port the relay's order hub listens on: capture agents hold a long
+/// poll there for which feeds to send at full rate.
+pub const HUB_PORT: u16 = 8890;
+
+/// Where capture agents hear their orders on the relay at `relay_url` (its
+/// WHEP address): the same machine's hub port, such as
+/// `http://10.0.0.5:8890`.
+pub fn hub_base(relay_url: &str) -> Option<String> {
+    Some(format!("http://{}:{HUB_PORT}", relay_host(relay_url)?))
+}
+
 /// The host of `relay_url`, an IPv6 address in brackets.
 fn relay_host(relay_url: &str) -> Option<String> {
     let rest = relay_url
@@ -548,6 +560,22 @@ pub fn record_report(
     Ok(row.map(|row| row.contest_id))
 }
 
+/// The contest of the relay holding `secret`; none when it is not the
+/// current one.
+pub fn contest_of(host: &Host, secret: &str) -> Result<Option<i32>, SdkError> {
+    if secret.is_empty() {
+        return Ok(None);
+    }
+    let row: Option<ContestRow> = host.db.query_one_with_args(
+        &format!(
+            "SELECT contest_id FROM studio_feed WHERE relay_secret_hash = {}",
+            hash_of(1)
+        ),
+        &[Value::from(secret)],
+    )?;
+    Ok(row.map(|row| row.contest_id))
+}
+
 /// How one team feed stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -556,6 +584,9 @@ pub enum FeedState {
     Down,
     /// Never published.
     Never,
+    /// Not sent at full rate now, while its small copy is: with on-demand
+    /// feeds on, a feed nobody may show soon goes cold, and warms when asked.
+    Cold,
     /// Published now.
     Up,
 }
@@ -631,6 +662,8 @@ pub struct ReportAnswer {
     pub drop: Vec<String>,
     /// What it records now, and what it deletes.
     pub record: Option<crate::recording::RecordAnswer>,
+    /// Which feeds each machine sends at full rate, for the order hub.
+    pub warm: Option<crate::warm::WarmSet>,
 }
 
 /// The paths among `feeds` that are published now but whose team in
@@ -663,6 +696,7 @@ impl RelayStatus {
             degraded: down * 10 > self.expected,
             drop: Vec::new(),
             record: None,
+            warm: None,
         }
     }
 }
@@ -693,13 +727,15 @@ pub struct StoredFeed {
 
 /// Contest `contest_id`'s teams with their feeds as `feeds` last reported
 /// them. A feed stored but not ready is down; one never stored was never
-/// published.
+/// published. With `on_demand`, a webcam or screen not up while its small
+/// copy is up is cold, not down: its machine sends it when it may be shown.
 pub fn relay_status(
     contest_id: i32,
     teams: Vec<Team>,
     feeds: &[StoredFeed],
     heard_secs_ago: Option<f64>,
     addresses: Vec<String>,
+    ordered: Option<&BTreeMap<i32, crate::warm::OrderedFor>>,
 ) -> RelayStatus {
     let status = |user_id: i32, kind: &str| {
         feeds
@@ -719,11 +755,36 @@ pub fn relay_status(
                 kbps: feed.kbps.filter(|_| feed.ready),
             })
     };
+    // With on-demand on, a full feed that is not up while its small copy
+    // is reads as cold when the set does not order it full, or ordered it
+    // full less than [`crate::warm::WARMING_SECS`] ago; past that it failed
+    // and reads as down, whether or not it ever came up.
+    let full = |user_id: i32, kind: &str| {
+        let feed = status(user_id, kind);
+        let Some(ordered) = ordered else {
+            return feed;
+        };
+        if feed.state == FeedState::Up
+            || status(user_id, &format!("{kind}-thumb")).state != FeedState::Up
+        {
+            return feed;
+        }
+        let since = ordered.get(&user_id).and_then(|o| match kind {
+            "cam" => o.cam,
+            _ => o.screen,
+        });
+        let state = if since.is_none_or(|secs| secs < crate::warm::WARMING_SECS) {
+            FeedState::Cold
+        } else {
+            FeedState::Down
+        };
+        FeedStatus { state, ..feed }
+    };
     let mut teams: Vec<TeamFeedStatus> = teams
         .into_iter()
         .map(|team| TeamFeedStatus {
-            cam: status(team.user_id, "cam"),
-            screen: status(team.user_id, "screen"),
+            cam: full(team.user_id, "cam"),
+            screen: full(team.user_id, "screen"),
             cam_thumb: status(team.user_id, "cam-thumb"),
             screen_thumb: status(team.user_id, "screen-thumb"),
             user_id: team.user_id,
@@ -780,12 +841,28 @@ pub fn read_relay_status(host: &Host, contest_id: i32) -> Result<RelayStatus, Sd
          WHERE cu.contest_id = $1 AND u.deleted_at IS NULL",
         &[Value::from(contest_id)],
     )?;
+    // What the warm set ordered, with on-demand on. One that cannot be read
+    // is logged and every feed not up reads as down, the safe side: the
+    // warm set never fails the relay's report.
+    let ordered = match crate::warm::is_on(host, contest_id).and_then(|on| {
+        on.then(|| crate::warm::ordered_full(host, contest_id))
+            .transpose()
+    }) {
+        Ok(ordered) => ordered,
+        Err(error) => {
+            let _ = host.log.info(&format!(
+                "Could not read which feeds are ordered full: {error}"
+            ));
+            None
+        }
+    };
     Ok(relay_status(
         contest_id,
         teams,
         &feeds,
         heard_secs_ago,
         addresses.unwrap_or_default(),
+        ordered.as_ref(),
     ))
 }
 
@@ -985,6 +1062,12 @@ fn playback_allowed(
 /// which it logs for every request.
 pub fn auth_path(secret: &str) -> String {
     format!("/api/v1/p/studio/api/plugins/studio/relay/auth?secret={secret}")
+}
+
+/// Where the relay reads which feeds go at full rate, under the server's
+/// address.
+pub fn warm_path(secret: &str) -> String {
+    format!("/api/v1/p/studio/api/plugins/studio/relay/warm?secret={secret}")
 }
 
 /// Where the relay reports its feeds, under the server's address.
@@ -1293,7 +1376,7 @@ mod tests {
             feed("c7/u2/cam-thumb", true, Some(60)),
             feed("c7/u1/screen-thumb", false, None),
         ];
-        let status = relay_status(7, teams, &feeds, Some(1.5), Vec::new());
+        let status = relay_status(7, teams, &feeds, Some(1.5), Vec::new(), None);
         let order: Vec<_> = status.teams.iter().map(|t| t.user_id).collect();
         assert_eq!(order, [3, 2, 1]);
         assert_eq!(status.up, 3);
@@ -1307,6 +1390,69 @@ mod tests {
         assert_eq!(status.teams[1].cam_thumb.state, FeedState::Up);
         assert_eq!(status.teams[2].screen_thumb.state, FeedState::Down);
         assert_eq!(status.teams[2].cam_thumb, FeedStatus::NEVER);
+    }
+
+    #[test]
+    fn with_on_demand_a_feed_not_up_is_cold_only_until_it_should_have_warmed() {
+        use crate::warm::OrderedFor;
+        let feeds = [
+            feed("c7/u1/cam", false, None),
+            feed("c7/u1/cam-thumb", true, Some(60)),
+            feed("c7/u1/screen-thumb", true, Some(60)),
+            // Its small copy down too: the machine is down, not cold.
+            feed("c7/u2/cam", false, None),
+            feed("c7/u2/cam-thumb", false, None),
+            feed("c7/u3/cam-thumb", true, Some(60)),
+            feed("c7/u3/screen-thumb", true, Some(60)),
+        ];
+        let teams = || {
+            vec![
+                team(1, "alpha", "01"),
+                team(2, "bravo", "02"),
+                team(3, "charlie", "03"),
+            ]
+        };
+        // Alpha's webcam is not ordered full, its screen was ordered a
+        // second ago; charlie's webcam was ordered ten seconds ago and
+        // never came up.
+        let ordered: BTreeMap<i32, OrderedFor> = [
+            (
+                1,
+                OrderedFor {
+                    cam: None,
+                    screen: Some(1.0),
+                },
+            ),
+            (
+                3,
+                OrderedFor {
+                    cam: Some(10.0),
+                    screen: None,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let on = relay_status(7, teams(), &feeds, Some(1.0), Vec::new(), Some(&ordered));
+        let of = |id: i32| on.teams.iter().find(|t| t.user_id == id).unwrap();
+        assert_eq!(of(1).cam.state, FeedState::Cold, "not ordered");
+        assert_eq!(of(1).screen.state, FeedState::Cold, "warming");
+        assert_eq!(of(2).cam.state, FeedState::Down);
+        assert_eq!(of(3).cam.state, FeedState::Down, "ordered and never up");
+        assert_eq!(of(3).screen.state, FeedState::Cold);
+        assert!(on.answer().degraded);
+        let alpha_only = relay_status(
+            7,
+            vec![team(1, "alpha", "01")],
+            &feeds,
+            Some(1.0),
+            Vec::new(),
+            Some(&ordered),
+        );
+        assert!(!alpha_only.answer().degraded, "a cold feed is no failure");
+        let off = relay_status(7, teams(), &feeds, Some(1.0), Vec::new(), None);
+        let alpha = off.teams.iter().find(|t| t.user_id == 1).unwrap();
+        assert_eq!(alpha.cam.state, FeedState::Down);
     }
 
     #[test]

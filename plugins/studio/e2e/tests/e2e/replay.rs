@@ -297,3 +297,136 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(res.body["code"], "studio.NO_REPLAY", "{}", res.text);
 }
+
+/// Sets contest `contest`'s type as the database holds it: none reads the
+/// results hold as unknown.
+async fn set_type(app: &E2eTestApp, contest: i32, contest_type: Option<&str>) {
+    use sea_orm::ConnectionTrait;
+    let value = contest_type.map_or("NULL".to_string(), |t| format!("'{t}'"));
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE contest SET contest_type = {value} WHERE id = {contest}"
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verdict_between_a_held_post_and_the_first_open_one_is_never_replayed() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("unknown_admin", "pass1234", "admin")
+        .await;
+    let one = app
+        .create_authenticated_user("unknown_t1", "pass1234")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    {
+        use sea_orm::ConnectionTrait;
+        app.db
+            .execute_unprepared(&format!(
+                "UPDATE contest SET start_time = now() - interval '1 hour', \
+                   end_time = now() + interval '4 hours' WHERE id = {contest}"
+            ))
+            .await
+            .unwrap();
+    }
+    set_results(&app, &admin, contest, "all_contest_viewers").await;
+    let problem = app.create_problem(&admin, "Sums").await;
+    app.add_problem_to_contest_with_label(contest, problem, "C", &admin)
+        .await;
+    app.register_for_contest(contest, &one).await;
+    let t1 = app.get_with_token("/api/v1/auth/me", &one).await.body["id"]
+        .as_i64()
+        .unwrap();
+    let director = make_key(&app, &admin, contest, "director").await;
+    let show_route = studio(contest, "show");
+    let show = || app.get_with_token(&show_route, &admin);
+
+    // A relay that records webcams, team 1's up for a minute.
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": "http://10.0.0.2:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let relay = make_key(&app, &admin, contest, "relay").await;
+    let res = send(
+        &app,
+        "GET",
+        &studio(contest, "relay/config"),
+        &relay,
+        &Value::Null,
+    )
+    .await;
+    let report = res.body["report_path"].as_str().unwrap().to_string();
+    let feed = |kind: &str| {
+        json!({ "path": format!("c{contest}/u{t1}/{kind}"), "ready": true,
+                "readers": 0, "bytes_received": 1000, "ready_secs": 60.0 })
+    };
+    let res = app
+        .post_without_token(&report, &json!({ "feeds": [feed("cam"), feed("screen")] }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // The standings on air, Auto on, and past the quiet after the take.
+    let res = app
+        .post_with_token(
+            &studio(contest, "preview"),
+            &json!({ "version": 0, "shot": { "scene": "board", "params": {} } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    for (route, version) in [("take", 1), ("auto/on", 2)] {
+        let res = app
+            .post_with_token(
+                &studio(contest, route),
+                &json!({ "version": version }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+    later(&app, 30).await;
+    let suggest = |list: Value| {
+        let (app, route, director) = (&app, studio(contest, "suggestions"), &director);
+        async move {
+            let res = send(app, "POST", &route, director, &list).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res
+        }
+    };
+
+    // A post finds the results held; then the contest's type cannot tell,
+    // and a verdict comes while it cannot: nothing is offered.
+    set_results(&app, &admin, contest, "admins_only").await;
+    suggest(post(json!([]))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    set_type(&app, contest, None).await;
+    let verdict = now_ms();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let res = suggest(post(json!([first_solve(t1, verdict)]))).await;
+    assert_eq!(res.body["auto"], "auto-cut", "{}", res.text);
+    let res = show().await;
+    assert_eq!(res.body["aired"]["verdict_at_ms"], verdict, "{}", res.text);
+    assert_eq!(res.body["replay_offer"], Value::Null, "{}", res.text);
+    assert_eq!(
+        res.body["replay_unoffered"], "results-unknown",
+        "{}",
+        res.text
+    );
+
+    // The results are known open again: the hold ended somewhere in the
+    // unknown stretch, so the verdict counts as held.
+    set_type(&app, contest, Some("ioi")).await;
+    set_results(&app, &admin, contest, "all_contest_viewers").await;
+    suggest(post(json!([first_solve(t1, verdict)]))).await;
+    let res = show().await;
+    assert_eq!(res.body["replay_offer"], Value::Null, "{}", res.text);
+    assert_eq!(res.body["replay_unoffered"], "results-held", "{}", res.text);
+}
