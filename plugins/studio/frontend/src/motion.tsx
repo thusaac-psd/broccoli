@@ -14,9 +14,48 @@ import {
     first render, or playing its way in. */
 const Entering = createContext<(() => boolean) | null>(null);
 
+/**
+ * What `read` says of a face, asked once per task: reading a face's
+ * animations makes the page work out its styles afresh, and every figure a
+ * render mounts asks of the same faces around it, so a render that brings
+ * in many rows asks once, not once per figure. The page does not change
+ * within a render, so the answer holds until the task ends.
+ */
+let asked = new WeakMap<object, boolean>();
+let forgetting = false;
+function once(key: object, read: () => boolean): boolean {
+  const known = asked.get(key);
+  if (known !== undefined) return known;
+  const value = read();
+  asked.set(key, value);
+  if (!forgetting) {
+    forgetting = true;
+    queueMicrotask(() => {
+      asked = new WeakMap();
+      forgetting = false;
+    });
+  }
+  return value;
+}
+
 /** Whether nothing of the face around, or of one around it, is drawn yet:
     in its first render, or with its way in not yet started. */
 const Unseen = createContext<(() => boolean) | null>(null);
+
+/** Whether an element's way in has yet to start: it plays animations, and
+    none of them has moved from its start. */
+function drawnNone(el: HTMLElement): boolean {
+  const playing = el
+    .getAnimations()
+    .filter((animation) => animation.playState !== 'finished');
+  return (
+    playing.length > 0 &&
+    playing.every(
+      (animation) =>
+        (animation.effect?.getComputedTiming().progress ?? 0) === 0,
+    )
+  );
+}
 
 /** One face, telling what it holds whether it is still coming in. */
 function Face({
@@ -47,26 +86,29 @@ function Face({
     },
     [holder],
   );
-  const [entering] = useState(
-    () => () =>
+  // Whether its own animation runs, as its animation events tell: known
+  // without asking the page, which a render that mounts many figures under
+  // it would otherwise do for each.
+  const own = useRef<'unknown' | 'running' | 'done'>('unknown');
+  const [entering] = useState(() => {
+    const ask = (): boolean =>
       (around?.() ?? false) ||
       element.current === null ||
-      element.current
-        .getAnimations()
-        .some((animation) => animation.playState !== 'finished'),
-  );
-  const [unseen] = useState(() => () => {
-    if ((aroundUnseen?.() ?? false) || element.current === null) return true;
-    const playing = element.current
-      .getAnimations()
-      .filter((animation) => animation.playState !== 'finished');
-    return (
-      playing.length > 0 &&
-      playing.every(
-        (animation) =>
-          (animation.effect?.getComputedTiming().progress ?? 0) === 0,
-      )
-    );
+      own.current === 'running' ||
+      (own.current === 'unknown' &&
+        once(ask, () =>
+          element
+            .current!.getAnimations()
+            .some((animation) => animation.playState !== 'finished'),
+        ));
+    return ask;
+  });
+  const [unseen] = useState(() => {
+    const ask = (): boolean =>
+      (aroundUnseen?.() ?? false) ||
+      element.current === null ||
+      once(ask, () => drawnNone(element.current!));
+    return ask;
   });
   return (
     <Tag
@@ -74,7 +116,13 @@ function Face({
       className={className}
       style={style}
       aria-hidden={hidden || undefined}
-      onAnimationEnd={onAnimationEnd}
+      onAnimationStart={(event) => {
+        if (event.target === event.currentTarget) own.current = 'running';
+      }}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) own.current = 'done';
+        onAnimationEnd?.(event);
+      }}
     >
       <Entering.Provider value={entering}>
         <Unseen.Provider value={unseen}>{children}</Unseen.Provider>

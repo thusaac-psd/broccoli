@@ -3615,6 +3615,58 @@ test.describe('on-air motion', () => {
 });
 
 test.describe('board motion', () => {
+  test('a long climb asks the page about running animations a bounded number of times per row it brings in', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    await settled(page);
+    // Each call reads the page's styles afresh; asked once per figure a row
+    // mounts, a long climb stalls the screen for seconds.
+    await page.evaluate(() => {
+      const w = window as unknown as { asked: number; mounted: number };
+      w.asked = 0;
+      w.mounted = 0;
+      const own = Element.prototype.getAnimations;
+      Element.prototype.getAnimations = function (this: Element, ...args) {
+        w.asked += 1;
+        return own.apply(this, args);
+      };
+      new MutationObserver((records) => {
+        for (const r of records)
+          for (const n of Array.from(r.addedNodes))
+            if (n instanceof Element && n.matches('.board .row'))
+              w.mounted += 1;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 150, 2),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(page.locator('.board .row.flying')).toHaveCount(1);
+    await expect(page.locator('.board .row.flying')).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    const { asked, mounted } = await page.evaluate(() => {
+      const w = window as unknown as { asked: number; mounted: number };
+      return { asked: w.asked, mounted: w.mounted };
+    });
+    expect(mounted).toBeGreaterThan(20);
+    expect(asked / mounted).toBeLessThan(4);
+  });
+
   test('a team climbing on stage flies the whole way, the window travelling with it', async ({
     page,
   }) => {
