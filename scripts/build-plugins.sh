@@ -12,6 +12,12 @@
 #
 # Every plugin crate builds into the one target directory `target/plugins`, so
 # a cache of `target/` (CI's rust-cache) covers plugin builds too.
+#
+# `PLUGIN_BUILD_JOBS` (1) builds that many plugins at once. Cargo locks a
+# target directory for a whole build and each module is optimized on one core,
+# so each job builds in a copy of the target directory, and what the copies
+# compiled is merged back. The jobs need GNU cp and xargs and the disk for the
+# copies, so a build uses them only when asked, as CI does.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,8 +30,13 @@ if [[ ! -d "${PLUGINS_DIR}" ]]; then
   exit 1
 fi
 
+JOBS="${PLUGIN_BUILD_JOBS:-1}"
+if ! [[ "${JOBS}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "error: PLUGIN_BUILD_JOBS is '${JOBS}', not a number of jobs" >&2
+  exit 1
+fi
+
 shopt -s nullglob
-built_any=0
 has_web=0
 
 for plugin_dir in "${PLUGINS_DIR}"/*/; do
@@ -51,27 +62,69 @@ echo "==> Building broccoli-dev"
 (cd "${ROOT_DIR}" && cargo build -p broccoli-dev-cli --locked)
 BROCCOLI_DEV="${CARGO_TARGET_DIR}/debug/broccoli-dev"
 
-build() {
-  local dir="${1%/}"
-  echo "==> Building plugin: ${dir#"${ROOT_DIR}/"}"
-  (cd "${ROOT_DIR}" && "${BROCCOLI_DEV}" plugin build "${dir}" --release)
-  built_any=1
-}
-
+plugins=()
 for plugin_dir in "${PLUGINS_DIR}"/*/; do
   manifest="${plugin_dir}plugin.toml"
   if [[ -f "${manifest}" ]] && grep -Eq '^\[(server|web)\][[:space:]]*$' "${manifest}"; then
-    build "${plugin_dir}"
+    plugins+=("${plugin_dir%/}")
   fi
 done
 
 while IFS= read -r -d '' manifest; do
   fixture_dir="$(dirname "${manifest}")"
   if [[ -f "${fixture_dir}/Cargo.toml" ]]; then
-    build "${fixture_dir}"
+    plugins+=("${fixture_dir}")
   fi
 done < <(find "${FIXTURES_DIR}" "${PLUGINS_DIR}"/*/e2e -name target -prune -o -name plugin.toml -print0 | sort -z)
 
-if [[ ${built_any} -eq 0 ]]; then
+if [[ ${#plugins[@]} -eq 0 ]]; then
   echo "warning: no plugins with [server] or [web] entries were built" >&2
+  exit 0
 fi
+
+cd "${ROOT_DIR}"
+if [[ "${JOBS}" -eq 1 ]]; then
+  for dir in "${plugins[@]}"; do
+    echo "==> Building plugin: ${dir#"${ROOT_DIR}/"}"
+    "${BROCCOLI_DEV}" plugin build "${dir}" --release
+  done
+  exit 0
+fi
+
+# What a plugin build reads and writes; the rest of the target directory is
+# the build tool's own.
+PARTS=(release wasm32-wasip1)
+copies="$(mktemp -d "${CARGO_TARGET_DIR}/jobs.XXXXXX")"
+trap 'rm -rf "${copies}"' EXIT
+for ((job = 0; job < JOBS; job++)); do
+  mkdir "${copies}/${job}"
+  for part in "${PARTS[@]}"; do
+    if [[ -d "${CARGO_TARGET_DIR}/${part}" ]]; then
+      cp -a "${CARGO_TARGET_DIR}/${part}" "${copies}/${job}/"
+    fi
+  done
+done
+
+# Each plugin's output is printed whole once it is built, so the jobs' lines
+# do not mix. A failed build fails xargs, and with it the script.
+export ROOT_DIR BROCCOLI_DEV copies
+# shellcheck disable=SC2016 # expanded by each job's own shell
+printf '%s\0' "${plugins[@]}" |
+  xargs -0 -n 1 -P "${JOBS}" --process-slot-var=JOB bash -c '
+    status=0
+    started=${SECONDS}
+    log="$(CARGO_TARGET_DIR="${copies}/${JOB}" "${BROCCOLI_DEV}" plugin build "$1" --release 2>&1)" || status=$?
+    printf "==> Building plugin: %s\n%s\n    (%ss)\n" "${1#"${ROOT_DIR}/"}" "${log}" "$((SECONDS - started))"
+    exit "${status}"
+  ' build
+
+# Dependencies one job compiled are kept for the next build. Cargo names
+# each artifact by a hash of what it was built from, so the copies agree on
+# any file they share.
+for ((job = 0; job < JOBS; job++)); do
+  for part in "${PARTS[@]}"; do
+    if [[ -d "${copies}/${job}/${part}" ]]; then
+      cp -a --update=none "${copies}/${job}/${part}" "${CARGO_TARGET_DIR}/"
+    fi
+  done
+done

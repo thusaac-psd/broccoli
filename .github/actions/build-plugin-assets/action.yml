@@ -53,6 +53,8 @@ runs:
     - name: Build the plugins
       if: steps.assets.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        PLUGIN_BUILD_JOBS: 4
       run: |
         ./scripts/build-plugins.sh
         ./scripts/plugin-assets.sh pack plugin-assets.tar.gz
