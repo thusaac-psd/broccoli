@@ -3739,7 +3739,9 @@ test.describe('board motion', () => {
           ? (el as unknown as Record<string, { return: unknown }>)[key]
           : undefined;
       };
-      const faces = [...document.querySelectorAll('.board .row .swap > .face')];
+      const faces = Array.from(
+        document.querySelectorAll('.board .row .swap > .face'),
+      );
       return {
         faces: faces.length,
         // Each wrapped face: whether its figure is one that changed, the
@@ -3775,7 +3777,12 @@ test.describe('board motion', () => {
     const row = page.locator('.bc-screen .board .row').first();
     await expect(row).toContainText(live.rows[0]!.display_name);
     await settled(page);
-    const plain = await row.screenshot({ animations: 'disabled' });
+    // The row as drawn for good: its type loaded, and two shots alike.
+    await page.evaluate(() => document.fonts.ready.then(() => {}));
+    const shoot = () => row.screenshot({ animations: 'disabled' });
+    let plain = await shoot();
+    for (let again = await shoot(); !again.equals(plain); again = await shoot())
+      plain = again;
     // Every figure of the row but its place changes, and then changes
     // back: each now plays its changes, showing the value it came with.
     const changed = live.rows.map((r, i) =>
