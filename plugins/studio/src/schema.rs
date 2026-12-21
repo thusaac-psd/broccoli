@@ -378,6 +378,10 @@ const STATEMENTS: &[&str] = &[
     "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS results_unknown BOOLEAN NOT NULL DEFAULT false",
     // The top of the board the engine read with its last post (`warm`).
     "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS top JSONB",
+    // Whether the last post that could tell found the results held: the
+    // first post after it that finds them open marks the verdicts before
+    // it as held too.
+    "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS results_was_held BOOLEAN NOT NULL DEFAULT false",
     // Each suggestion as it was first shown and as it went (expired, or
     // dropped from a later list), apart from the show's log so a director
     // re-ranking twice a second never pushes a move out of it.

@@ -545,18 +545,24 @@ pub fn refusal_line(contest_id: i32, reason: &str, held: i64) -> String {
 }
 
 /// Notes what a post read of contest `contest_id`'s results, as
-/// `show::ResultsSeen::noted` does: a known `Held` marks every verdict given
-/// before now as never replayed; an `Unknown` marks nothing and stops
-/// replays until a post knows again.
+/// `show::ResultsSeen::noted` does: a known `Held`, and the first `Open`
+/// after one, mark every verdict given before now as never replayed; an
+/// `Unknown` marks nothing, keeps the last known answer and stops replays
+/// until a post knows again.
 pub fn note_results(host: &Host, contest_id: i32, answer: ResultsHeld) -> Result<(), SdkError> {
     let answer = match answer {
         ResultsHeld::Held => "held",
         ResultsHeld::Open => "open",
         ResultsHeld::Unknown => "unknown",
     };
+    // Every right-hand side reads the row as it was before this update.
     host.db.execute_with_args(
         "UPDATE studio_suggestion \
-         SET results_held_at = CASE WHEN $2 = 'held' THEN now() ELSE results_held_at END, \
+         SET results_held_at = CASE \
+               WHEN $2 = 'held' OR ($2 = 'open' AND results_was_held) THEN now() \
+               ELSE results_held_at END, \
+             results_was_held = CASE \
+               WHEN $2 = 'unknown' THEN results_was_held ELSE $2 = 'held' END, \
              results_unknown = ($2 = 'unknown') \
          WHERE contest_id = $1",
         &[Value::from(contest_id), Value::from(answer)],
