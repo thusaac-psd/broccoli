@@ -31,7 +31,6 @@
 'print.queue.col.contest' = '比赛'
 'print.queue.col.who' = '选手'
 'print.queue.col.problem' = '题目'
-'print.queue.col.language' = '语言'
 'print.queue.col.file' = '文件'
 'print.queue.col.pages' = '页数'
 'print.queue.col.status' = '状态'
