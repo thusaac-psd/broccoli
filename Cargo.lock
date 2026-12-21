@@ -6895,6 +6895,7 @@ dependencies = [
  "broccoli-feeds",
  "chrono",
  "common",
+ "futures",
  "plugin-e2e-support",
  "reqwest",
  "sea-orm",

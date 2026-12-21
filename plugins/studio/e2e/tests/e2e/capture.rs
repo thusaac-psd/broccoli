@@ -756,3 +756,50 @@ async fn the_overlay_reads_which_teams_are_at_work_only_while_the_contest_measur
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(working().await, json!({ "working": [] }));
 }
+
+#[tokio::test]
+async fn on_demand_feeds_need_the_small_copies_and_a_confirm_once_the_contest_runs() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("od_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let switch = |body: Value| {
+        let app = &app;
+        let admin = admin.clone();
+        async move {
+            app.put_with_token(&studio(contest, "capture"), &body, &admin)
+                .await
+        }
+    };
+
+    // Without the small copies, a cut to a cold feed would have nothing to
+    // show while it warms.
+    let res = switch(json!({ "thumbs": false })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = switch(json!({ "on_demand": true, "confirm": true })).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.ON_DEMAND_NEEDS_COPIES");
+    let res = switch(json!({ "thumbs": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["on_demand"], false);
+
+    // The contest runs: turning it blinks every feed, so it must be
+    // confirmed, both ways.
+    let res = switch(json!({ "on_demand": true })).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.ON_DEMAND_BLINKS");
+    let res = switch(json!({ "on_demand": true, "confirm": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["on_demand"], true);
+    // Asking for what it already is changes nothing and needs no confirm.
+    let res = switch(json!({ "on_demand": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = switch(json!({ "on_demand": false })).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    let res = switch(json!({ "on_demand": false, "confirm": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["on_demand"], false);
+}

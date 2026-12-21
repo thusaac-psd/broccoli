@@ -60,6 +60,14 @@ broccoli_server_sdk::refusal_codes! {
         AgentUnknown = "AGENT_UNKNOWN",
         /// No such machine in the contest.
         NoSuchMachine = "NO_SUCH_MACHINE",
+        /// On-demand feeds asked for with the small copies off: a cut to a
+        /// cold feed would have nothing to show while it warms.
+        OnDemandNeedsCopies = "ON_DEMAND_NEEDS_COPIES",
+        /// On-demand feeds turned on or off once the contest has started,
+        /// without confirming: every machine's capture and every feed path
+        /// on the relay restart, so every feed, the one on air included,
+        /// blinks once.
+        OnDemandBlinks = "ON_DEMAND_BLINKS",
         /// A machine was assigned a team that is not in the contest.
         NoSuchTeam = "NO_SUCH_TEAM",
         /// Recordings were asked for before the relay's address was set.

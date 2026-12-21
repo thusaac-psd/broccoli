@@ -189,7 +189,8 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
         Value::Null
     );
 
-    // The switch is not offered yet: staff cannot turn it on.
+    // The contest runs, so turning it on unconfirmed is refused and
+    // changes nothing.
     let res = app
         .put_with_token(
             &studio(contest, "capture"),
@@ -197,8 +198,7 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
             &admin,
         )
         .await;
-    assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["on_demand"], false);
+    assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(read().await["on"], false);
 
     // Turned on: nothing may be shown yet, so nothing goes full, and each
@@ -511,4 +511,120 @@ async fn a_change_of_the_warm_set_is_announced_at_most_once_a_window() {
     look(ids[0]).await;
     mark(2).await;
     assert!(warm_before(&mut stream, &mut buffer, "\"studio.preview\"").await);
+}
+
+/// The report, the relay's read, the consoles' looks and the director's
+/// posts all refresh the warm set, and in a show they come at once: none
+/// of them may fail or come back without a set.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_refreshes_at_once_for_one_contest_all_answer_a_set() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("burst_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let mut ids = Vec::new();
+    for i in 0..12 {
+        let token = app
+            .create_authenticated_user(&format!("burst_{i}"), "pass1234")
+            .await;
+        app.register_for_contest(contest, &token).await;
+        let me = app.get_with_token("/api/v1/auth/me", &token).await;
+        ids.push(me.body["id"].as_i64().unwrap());
+    }
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": "http://10.0.0.5:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "on_demand": true, "confirm": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let relay_key = make_key(&app, &admin, contest, "relay").await;
+    let res = send(
+        &app,
+        "GET",
+        &studio(contest, "relay/config"),
+        &relay_key,
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let report_path = res.body["report_path"].as_str().unwrap().to_string();
+    let warm_route = res.body["warm_path"].as_str().unwrap().to_string();
+    let director = make_key(&app, &admin, contest, "director").await;
+
+    for round in 0..5 {
+        let mut asks = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            let (app, admin, director) = (&app, admin.clone(), director.clone());
+            let (report_path, warm_route) = (report_path.clone(), warm_route.clone());
+            let id = *id;
+            asks.push(async move {
+                match (i + round) % 4 {
+                    0 => {
+                        let res = app
+                            .post_without_token(
+                                &report_path,
+                                &json!({ "feeds": [], "addresses": [] }),
+                            )
+                            .await;
+                        assert_eq!(res.status, 200, "{}", res.text);
+                        assert_eq!(res.body["warm"]["on"], true, "{}", res.text);
+                    }
+                    1 => {
+                        let res = app.get_without_token(&warm_route).await;
+                        assert_eq!(res.status, 200, "{}", res.text);
+                        assert_eq!(res.body["on"], true, "{}", res.text);
+                    }
+                    2 => {
+                        let res = app
+                            .post_with_token(
+                                &studio(contest, "feeds/looking"),
+                                &json!({ "hovered": id, "selected": null }),
+                                &admin,
+                            )
+                            .await;
+                        assert_eq!(res.status, 200, "{}", res.text);
+                    }
+                    _ => {
+                        let res = send(
+                            app,
+                            "POST",
+                            &studio(contest, "suggestions"),
+                            &director,
+                            &post(json!([{
+                                "id": format!("new-leader:{id}"),
+                                "shot": { "scene": "team", "params": { "team": id } },
+                                "reason": { "key": "new-leader", "team": id },
+                                "stakes": "high",
+                                "expires_at_seconds": 14_400,
+                            }])),
+                        )
+                        .await;
+                        assert_eq!(res.status, 200, "{}", res.text);
+                    }
+                }
+            });
+        }
+        futures::future::join_all(asks).await;
+    }
+    // Every look and post above warmed its team, within the ceiling.
+    let res = app.get_without_token(&warm_route).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(
+        !res.body["teams"].as_array().unwrap().is_empty(),
+        "{}",
+        res.text
+    );
 }

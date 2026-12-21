@@ -946,11 +946,21 @@ struct Switch {
     paused: Option<bool>,
     thumbs: Option<bool>,
     activity: Option<bool>,
+    on_demand: Option<bool>,
+    /// Turn on-demand feeds even though the contest has started, knowing
+    /// every feed blinks once.
+    #[serde(default)]
+    confirm: bool,
 }
 
 /// Pauses capture on every machine, or resumes it, and turns the small
-/// copies for the feed wall and the screen activity meter on or off: each
-/// machine follows within one beat.
+/// copies for the feed wall, the screen activity meter and on-demand feeds
+/// on or off: each machine follows within one beat.
+///
+/// Turning on-demand feeds restarts every machine's capture and every feed
+/// path on the relay, so every feed blinks once: once the contest has
+/// started it is refused unless confirmed. It needs the small copies,
+/// which stand in for a feed while it warms.
 pub fn handle_capture_switch(
     host: &Host,
     req: &PluginHttpRequest,
@@ -965,6 +975,28 @@ pub fn handle_capture_switch(
     }
     if let Some(activity) = switch.activity {
         capture::set_activity(host, contest_id, activity, by(req))?;
+    }
+    if let Some(on) = switch.on_demand {
+        let now = capture::read(host, contest_id)?;
+        if now.on_demand != on {
+            if on && !now.thumbs {
+                return Err(PluginHttpResponse::refuse(
+                    409,
+                    Refusal::OnDemandNeedsCopies,
+                    "On-demand feeds need the small copies on",
+                )
+                .into());
+            }
+            if now.started && !switch.confirm {
+                return Err(PluginHttpResponse::refuse(
+                    409,
+                    Refusal::OnDemandBlinks,
+                    "Turning on-demand feeds restarts every feed once; confirm it during the contest",
+                )
+                .into());
+            }
+            capture::set_on_demand(host, contest_id, on, by(req))?;
+        }
     }
     json(&capture::read(host, contest_id)?)
 }
