@@ -327,7 +327,7 @@ function SubmissionRow({
         <div className="flex min-w-0 items-center gap-2">
           {/* One line on any screen; the full title on hover. */}
           <span
-            className="max-w-48 truncate font-medium sm:max-w-xs"
+            className="max-w-48 truncate font-medium sm:max-w-56 2xl:max-w-xs"
             title={submission.problem_title}
           >
             {submission.problem_title}
