@@ -3800,6 +3800,60 @@ test.describe('board motion', () => {
     expect(swapped.equals(plain)).toBe(true);
   });
 
+  test('a long climb compares each board read with the last once, not at every frame it draws', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    await settled(page);
+    // Comparing a read with the last writes out every row; the travelling
+    // window draws the board dozens of times a climb.
+    await page.evaluate(() => {
+      const w = window as unknown as { written: number; reads: number };
+      w.written = 0;
+      w.reads = 0;
+      const write = JSON.stringify;
+      JSON.stringify = ((...args: Parameters<typeof write>) => {
+        w.written += 1;
+        return write(...args);
+      }) as typeof write;
+      const fetch = window.fetch;
+      window.fetch = (...args) => {
+        if (String(args[0]).includes('/ceremony')) w.reads += 1;
+        return fetch(...args);
+      };
+    });
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 150, 2),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(page.locator('.board .row.flying')).toHaveCount(1);
+    await expect(page.locator('.board .row.flying')).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    const { written, reads } = await page.evaluate(() => {
+      const w = window as unknown as { written: number; reads: number };
+      return { written: w.written, reads: w.reads };
+    });
+    expect(reads).toBeGreaterThan(0);
+    // Each read: its own rows, once each (the rows it is compared with
+    // were written out when they were read), and the little else the
+    // screen writes out.
+    expect(written / reads).toBeLessThan(2 * base.rows.length);
+  });
+
   test('a team climbing on stage flies the whole way, the window travelling with it', async ({
     page,
   }) => {

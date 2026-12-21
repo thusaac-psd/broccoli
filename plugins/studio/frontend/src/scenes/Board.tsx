@@ -159,11 +159,15 @@ interface BoardProps {
 export function Board({ board: read, page, around, armed = null }: BoardProps) {
   const { t } = useTranslation();
   // The feed is read every few seconds: what did not change stays the
-  // object already drawn, so an unchanged row is not drawn again.
-  const drawn = useRef<BoardFeed | null>(null);
-  const board = steady(drawn.current, read);
+  // object already drawn, so an unchanged row is not drawn again. A read
+  // is compared with the last once, however often the board draws it.
+  const drawn = useRef<{ read: BoardFeed; board: BoardFeed } | null>(null);
+  const board =
+    drawn.current?.read === read
+      ? drawn.current.board
+      : steady(drawn.current?.board ?? null, read);
   useLayoutEffect(() => {
-    drawn.current = board;
+    drawn.current = { read, board };
   });
   const scored = isScored(board);
   const count = board.problems.length;

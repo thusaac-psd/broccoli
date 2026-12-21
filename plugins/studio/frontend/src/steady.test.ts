@@ -38,3 +38,27 @@ test('with nothing drawn yet, the board read is the board', () => {
   const after = board([{ user_id: 1, score: 3 }]);
   assert.equal(steady(null, after), after);
 });
+
+test('a read handed over again in a board built afresh is compared without writing out its rows', () => {
+  const rows = Array.from({ length: 50 }, (_, i) => ({
+    user_id: i,
+    score: i,
+  }));
+  const first = steady(null, board(rows));
+  const read = structuredClone(board(rows));
+  const drawn = steady(first, read);
+  assert.equal(drawn, first);
+  const write = JSON.stringify;
+  let written = 0;
+  JSON.stringify = ((...args: Parameters<typeof write>) => {
+    written += 1;
+    return write(...args);
+  }) as typeof write;
+  try {
+    // The same rows, wrapped in a new board as a scene builds it each draw.
+    assert.equal(steady(drawn, { ...read }), first);
+  } finally {
+    JSON.stringify = write;
+  }
+  assert.ok(written < 10, `wrote ${written} parts out`);
+});
