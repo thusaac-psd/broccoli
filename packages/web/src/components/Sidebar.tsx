@@ -73,9 +73,11 @@ import { Link, useLocation } from 'react-router';
 
 import { useUnseenNoticeCount } from '@/features/clarification/notice-store';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
+import { ProblemProgressMark } from '@/features/contest/components/ProblemProgressMark';
 import { useContest } from '@/features/contest/contexts/contest-context';
 import { useContestMissing } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { useContestProgress } from '@/features/contest/hooks/use-contest-progress';
 import { contestSettingsPath } from '@/features/contest/utils/manage-link';
 import { activeAlertCount } from '@/features/ops/browser-store';
 import { OPS_PATH } from '@/features/ops/components/OpsWatch';
@@ -241,6 +243,7 @@ function ContestProblemsGroup() {
   // reading as a contest with no problems.
   const problemsQuery = useContestProblems(contestId);
   const problems = problemsQuery.data;
+  const progress = useContestProgress(contestId);
 
   if (!contestId) return <></>;
   // A contest that does not exist (an old link to a deleted one) has no
@@ -271,6 +274,7 @@ function ContestProblemsGroup() {
       {problems?.map((p) => {
         const isActive =
           pathname === `/contests/${contestId}/problems/${p.problem_id}`;
+        const mark = progress?.get(p.problem_id);
         return (
           <SidebarMenuItem key={p.problem_id}>
             <SidebarMenuButton
@@ -296,7 +300,10 @@ function ContestProblemsGroup() {
                     </span>
                   </span>
                 )}
-                <span>{contestProblemTitle(p, t)}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {contestProblemTitle(p, t)}
+                </span>
+                {mark && <ProblemProgressMark progress={mark} iconOnly />}
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
