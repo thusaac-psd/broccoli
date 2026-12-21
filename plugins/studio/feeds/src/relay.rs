@@ -72,8 +72,8 @@ pub struct RelayOptions {
     /// one, the relay runs the director beside it ([`crate::director`]).
     pub director: Option<PathBuf>,
     /// The command MediaMTX runs when someone reads a cold feed; none runs
-    /// this program's `relay demand` ([`demand_command`]). A test, which is
-    /// not this program, gives its own.
+    /// this program's `relay demand`. A test, which is not this program,
+    /// gives its own.
     pub demand: Option<String>,
 }
 
