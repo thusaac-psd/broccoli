@@ -364,8 +364,10 @@ export function useBroadcastApi(contestId: number) {
  * Runs moves one at a time, in the order asked, each on the newest show the
  * console knows: the feed's read (`latest`) or the answer to the move before
  * it, which a move queued behind it must build on before React renders it.
- * Two quick presses never race each other to the server. `onShow` hears
- * every show a move answers.
+ * Two quick presses never race each other to the server. A move that needs
+ * an earlier one to have gone through is given that one's outcome as
+ * `needs`: it keeps its place in the order, and is dropped when `needs` is
+ * false. `onShow` hears every show a move answers.
  */
 export function useMoveQueue(
   move: (version: number, mv: Move) => Promise<Moved>,
@@ -375,8 +377,12 @@ export function useMoveQueue(
   const tail = useRef<Promise<unknown>>(Promise.resolve());
   const answered = useRef<Show | null>(null);
   return useCallback(
-    (mv: Move): Promise<Moved> => {
+    (
+      mv: Move,
+      needs?: Promise<boolean>,
+    ): Promise<Moved | { dropped: true }> => {
       const run = async () => {
+        if (needs && !(await needs)) return { dropped: true } as const;
         const read = latest();
         const last = answered.current;
         const show = !read

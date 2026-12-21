@@ -515,6 +515,54 @@ test.describe('director console', () => {
     ]);
   });
 
+  test('Take airs the shot the console shows when it takes back a preview still being sent', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await expect.poll(() => asked).toBe(1);
+    // Back to what preview was, and on air, before the server answers.
+    await page.locator('[role="radio"][data-scene="board"]').click();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
+    await page.getByTestId('take').click();
+    letGo();
+    await expect
+      .poll(() => state.moves.map((m) => m.action))
+      .toEqual(['preview', 'preview', 'take']);
+    expect(state.program.scene).toBe('board');
+  });
+
+  test('a Take whose preview the server refuses airs nothing, and a Hold pressed after it still goes', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.route(/\/contests\/1\/preview$/, (route) =>
+      route.fulfill({
+        status: 422,
+        json: { code: 'VALIDATION_ERROR', message: 'refused' },
+      }),
+    );
+    await page.clock.pauseAt(NOW + 60_000);
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await page.getByTestId('take').click();
+    // Moves go one at a time in the order made, so Hold lands after a Take
+    // that was sent.
+    await page.getByRole('button', { name: /Hold/ }).click();
+    await expect.poll(() => state.moves.at(-1)?.action).toBe('hold');
+    expect(state.moves.map((m) => m.action)).toEqual(['hold']);
+  });
+
   test('a team’s row readies its card, and the filter finds it by school', async ({
     page,
   }) => {

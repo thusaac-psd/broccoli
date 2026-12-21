@@ -295,11 +295,16 @@ function Desk({
       [],
     ),
   );
-  /** Makes `mv`; true when the server answered it. */
+  /**
+   * Makes `mv`, unless the move it `needs` failed; true when the server
+   * answered it.
+   */
   const send = useCallback(
-    (mv: Move): Promise<boolean> =>
-      queue(mv).then(
+    (mv: Move, needs?: Promise<boolean>): Promise<boolean> =>
+      queue(mv, needs).then(
         (outcome) => {
+          // The director heard why when the move it needs failed.
+          if ('dropped' in outcome) return false;
           if ('unknown' in outcome) {
             toast.warning(t('studio.console.moveUnknown'));
             reread();
@@ -363,6 +368,7 @@ function Desk({
       return send({ kind: 'preview', shot })
         .then((answered) => {
           if (answered) ack(upTo);
+          return answered;
         })
         .finally(() => setSending((n) => n - 1));
     },
@@ -414,11 +420,15 @@ function Desk({
       window.clearTimeout(timer.current);
       timer.current = null;
     }
-    if (!sameShot(cleanDraft, show.preview)) {
-      void sendPreview(cleanDraft, edits.made);
-    }
-    void send({ kind: 'take' });
-  }, [cleanDraft, edits.made, send, sendPreview, show]);
+    // A preview on its way is about to change what the show has ready, so
+    // the shot goes again even when the show's preview matches it now. A
+    // Take whose preview did not go through would air the one before it.
+    const ready =
+      sending > 0 || !sameShot(cleanDraft, show.preview)
+        ? sendPreview(cleanDraft, edits.made)
+        : undefined;
+    void send({ kind: 'take' }, ready);
+  }, [cleanDraft, edits.made, send, sendPreview, sending, show]);
   const undo = useCallback(() => void send({ kind: 'undo' }), [send]);
   const hold = useCallback(
     () => void send({ kind: 'hold', held: !(latest.current?.held ?? false) }),
