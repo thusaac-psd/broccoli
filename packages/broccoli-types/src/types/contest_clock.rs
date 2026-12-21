@@ -386,6 +386,15 @@ mod tests {
         assert_eq!(t.extra_ms, 300_000);
         assert!(t.pauses.is_empty());
         assert!(ParticipantTime::default().is_plain());
+        for field in ["start_offset_ms", "extra_ms"] {
+            let t: ParticipantTime = serde_json::from_value(serde_json::json!({field: 1})).unwrap();
+            assert!(!t.is_plain(), "{field}");
+        }
+        let paused = ParticipantTime {
+            pauses: vec![pause(1, Some(2))],
+            ..Default::default()
+        };
+        assert!(!paused.is_plain());
     }
 
     #[test]
@@ -401,5 +410,107 @@ mod tests {
         );
         let back: ContestPauses = serde_json::from_value(json).unwrap();
         assert_eq!(back, pauses);
+    }
+
+    /// Every clock small enough to check against a count of its milliseconds:
+    /// instants `0..=NOW`, up to two pauses, the last maybe still going.
+    const NOW: i64 = 7;
+
+    fn every_pauses() -> Vec<Vec<ContestPause>> {
+        let from = |after: i64| {
+            (after..=NOW).flat_map(move |started_ms| {
+                (started_ms..=NOW)
+                    .map(Some)
+                    .chain([None])
+                    .map(move |ended_ms| ContestPause {
+                        started_ms,
+                        ended_ms,
+                    })
+            })
+        };
+        let mut all = vec![vec![]];
+        for first in from(0) {
+            all.push(vec![first]);
+            if let Some(end) = first.ended_ms {
+                all.extend(from(end).map(|second| vec![first, second]));
+            }
+        }
+        all
+    }
+
+    /// Whether the clock stands still during the millisecond after `ms`.
+    fn stands_still(pauses: &[ContestPause], ms: i64) -> bool {
+        pauses
+            .iter()
+            .any(|p| p.started_ms <= ms && ms < p.ended_ms.unwrap_or(i64::MAX))
+    }
+
+    /// The contest time at `at` counted one millisecond at a time.
+    fn counted(start_ms: i64, pauses: &[ContestPause], at: i64) -> i64 {
+        if at < start_ms {
+            return at - start_ms;
+        }
+        (start_ms..at)
+            .filter(|&ms| !stands_still(pauses, ms))
+            .count() as i64
+    }
+
+    #[test]
+    fn every_small_clock_agrees_with_counting_its_milliseconds() {
+        for pauses in every_pauses() {
+            for (start, end) in [(0, 0), (0, 3), (2, 3), (2, 6), (5, 9)] {
+                let c = ContestClock::new(start, end, pauses.clone());
+                for at in 0..=NOW {
+                    assert_eq!(
+                        c.elapsed_ms(at),
+                        counted(start, &pauses, at),
+                        "{c:?} at {at}"
+                    );
+                    assert_eq!(c.paused_at(at), stands_still(&pauses, at), "{c:?} at {at}");
+                }
+                // The contest is over once its time has run out, and only then.
+                if NOW >= start {
+                    assert_eq!(
+                        NOW >= c.end_at_ms(NOW),
+                        c.elapsed_ms(NOW) >= c.duration_ms(),
+                        "{c:?}"
+                    );
+                }
+                // A contest time is reached at the first instant that shows it.
+                for elapsed in 0..=c.elapsed_ms(NOW) {
+                    let reached = (start..=NOW).find(|&at| c.elapsed_ms(at) == elapsed);
+                    assert_eq!(
+                        Some(c.wall_ms(elapsed, NOW)),
+                        reached,
+                        "{c:?} reaching {elapsed}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_small_participant_clock_stands_still_in_both_sets_of_pauses() {
+        let all = every_pauses();
+        for contest in &all {
+            for own in &all {
+                let c =
+                    ContestClock::new(1, 4, contest.clone()).for_participant(&ParticipantTime {
+                        start_offset_ms: 1,
+                        extra_ms: 1,
+                        pauses: own.clone(),
+                    });
+                assert_eq!(c.duration_ms(), 4);
+                let both = [contest.as_slice(), own].concat();
+                for at in 0..=NOW {
+                    assert_eq!(
+                        c.elapsed_ms(at),
+                        counted(2, &both, at),
+                        "{contest:?} with {own:?} at {at}"
+                    );
+                    assert_eq!(c.paused_at(at), stands_still(&both, at));
+                }
+            }
+        }
     }
 }

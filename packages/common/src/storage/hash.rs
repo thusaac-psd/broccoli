@@ -82,19 +82,20 @@ impl<'de> Deserialize<'de> for ContentHash {
 mod tests {
     use super::*;
 
+    /// Blobs are stored and looked up under this digest, on disk, in object
+    /// storage and between servers of different versions.
     #[test]
-    fn compute_is_deterministic() {
-        let data = b"hello world";
-        let h1 = ContentHash::compute(data);
-        let h2 = ContentHash::compute(data);
-        assert_eq!(h1, h2);
-    }
-
-    #[test]
-    fn compute_differs_for_different_data() {
-        let h1 = ContentHash::compute(b"hello");
-        let h2 = ContentHash::compute(b"world");
-        assert_ne!(h1, h2);
+    fn compute_is_the_sha256_of_the_bytes() {
+        let hash = ContentHash::compute(b"abc");
+        assert_eq!(
+            hash.to_string(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(hash.shard_prefix(), "ba");
+        assert_eq!(
+            hash.shard_suffix(),
+            "7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
@@ -109,12 +110,6 @@ mod tests {
     fn from_hex_rejects_non_hex() {
         let bad = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
         assert!(ContentHash::from_hex(bad).is_err());
-    }
-
-    #[test]
-    fn display_matches_to_hex() {
-        let hash = ContentHash::compute(b"display test");
-        assert_eq!(format!("{hash}"), hash.to_hex());
     }
 
     #[test]
