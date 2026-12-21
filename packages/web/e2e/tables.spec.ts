@@ -77,3 +77,33 @@ test('a long Chinese title wraps inside a phone screen instead of widening its t
   const width = (await cell.boundingBox())!.width;
   expect(width).toBeLessThan(page.viewportSize()!.width);
 });
+
+// A table wider than its frame scrolls under its row actions, which stay at
+// the frame's end.
+test('a row keeps its actions in view in a table wider than the screen', async ({
+  page,
+}, info) => {
+  if (info.project.name !== 'phone')
+    await page.setViewportSize({ width: 1024, height: 768 });
+  await mockApi(page, 'admin');
+  await page.goto('/contests');
+  const table = page.locator('table').first();
+  const actions = table.locator('tbody tr').first().getByRole('button').last();
+  await expect(actions).toBeVisible();
+  const frame = table.locator('xpath=..');
+  expect(
+    await frame.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeGreaterThan(0);
+  for (const end of [false, true]) {
+    if (end) await frame.evaluate((el) => el.scrollTo(el.scrollWidth, 0));
+    await expect(actions).toBeInViewport({ ratio: 1 });
+  }
+  // What scrolls under the pinned cells never shows through them.
+  for (const cell of [
+    table.locator('thead th').last(),
+    table.locator('tbody tr').first().locator('td').last(),
+  ])
+    expect(
+      await cell.evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).not.toMatch(/, 0\)$|\/ 0(\.\d+)?\)$/);
+});

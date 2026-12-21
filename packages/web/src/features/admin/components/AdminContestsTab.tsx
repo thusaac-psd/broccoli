@@ -1085,6 +1085,7 @@ function useContestColumns({
     },
     {
       id: 'actions',
+      pinEnd: true,
       header: '',
       size: 50,
       cell: ({ row }) => (

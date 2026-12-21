@@ -233,6 +233,7 @@ export function PairsTable({
       },
       {
         id: 'actions',
+        pinEnd: true,
         header: '',
         cell: ({ row }) => (
           <div className="flex justify-end">
