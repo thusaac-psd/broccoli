@@ -68,7 +68,7 @@ export function PluginRow({
   return (
     <>
       <li
-        className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 sm:flex-nowrap${onClick ? ' cursor-pointer hover:bg-muted/50' : ''}${selected ? ' bg-primary/5' : ''}`}
+        className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 lg:flex-nowrap${onClick ? ' cursor-pointer hover:bg-muted/50' : ''}${selected ? ' bg-primary/5' : ''}`}
         onClick={() => onClick?.(plugin)}
       >
         {onSelectedChange && (
@@ -79,7 +79,7 @@ export function PluginRow({
             onCheckedChange={(checked) => onSelectedChange(checked === true)}
           />
         )}
-        <div className="min-w-0 flex-1 basis-48 sm:basis-0">
+        <div className="min-w-0 flex-1 basis-48 sm:basis-2/3 lg:basis-0">
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="truncate text-sm font-medium">{name}</span>
             <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
@@ -111,10 +111,10 @@ export function PluginRow({
         <div className="flex shrink-0 flex-wrap items-center gap-1">
           <PluginFleetBadge fleet={plugin.fleet} />
           {/* Fixed slots, so each kind of badge lines up down the list. */}
-          <span className="flex sm:w-24">
+          <span className="flex lg:w-24">
             <PluginSourceBadge kind={plugin.source.kind} />
           </span>
-          <span className="flex empty:hidden sm:w-20 sm:empty:flex">
+          <span className="flex empty:hidden lg:w-20 lg:empty:flex">
             {plugin.has_server && (
               <WithTooltip content={t('plugins.component.serverHint')}>
                 <Badge variant="outline" className="gap-1 text-xs font-normal">
@@ -124,7 +124,7 @@ export function PluginRow({
               </WithTooltip>
             )}
           </span>
-          <span className="flex empty:hidden sm:w-16 sm:empty:flex">
+          <span className="flex empty:hidden lg:w-16 lg:empty:flex">
             {plugin.has_web && (
               <WithTooltip content={t('plugins.component.webHint')}>
                 <Badge variant="outline" className="gap-1 text-xs font-normal">
