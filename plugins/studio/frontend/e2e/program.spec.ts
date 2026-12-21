@@ -498,7 +498,9 @@ test.describe('program overlay', () => {
     expect(smallAsks).toBeGreaterThanOrEqual(1);
     await expect
       .poll(() =>
-        focus.locator('video.small').evaluate((v) => v.srcObject === null),
+        focus
+          .locator('video.small')
+          .evaluate((v: HTMLVideoElement) => v.srcObject === null),
       )
       .toBe(true);
   });
