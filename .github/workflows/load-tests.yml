@@ -1,0 +1,66 @@
+name: Load tests
+
+# Tests that measure a contest's busiest minutes at the pace a contest has, so
+# they take minutes on any machine. Pull requests do not wait for them: they
+# run every night on master, and on a pull request that changes what they
+# measure.
+on:
+  schedule:
+    - cron: '0 18 * * *' # 18:00 UTC (02:00 UTC+8)
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/load-tests.yml'
+      - 'plugins/balloons/**'
+      - '!plugins/balloons/frontend/**'
+      - '!plugins/balloons/i18n/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: load-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  RUST_BACKTRACE: short
+
+jobs:
+  balloons:
+    name: Balloon rush
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/docker-hub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: ./.github/actions/build-plugin-assets
+
+      - uses: ./.github/actions/plugin-assets
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      # The cache CI's plugin e2e shards save on master: this crate is one of
+      # theirs. The key names their job, as rust-cache adds a job's id to it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: plugin-e2e-plugin-e2e
+          save-if: false
+
+      # One at a time: each measures how long the server takes to answer.
+      - name: Rush
+        env:
+          E2E_SANDBOX_BACKEND: mock
+        run:
+          cargo test -p balloons-e2e --locked --test rush -- --ignored
+          --nocapture --test-threads=1

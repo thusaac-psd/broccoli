@@ -657,7 +657,11 @@ on host and guest and nothing notices. Rules:
   stay in the plugin crate (`just test-plugins`). `cargo test --workspace` runs
   every e2e crate; CI runs them in a few shards, dealt by
   `scripts/plugin-e2e-crates.sh`, and the `#[ignore]`d tests that judge real
-  programs run on isolate in the sandbox job (`just test-sandbox`).
+  programs run on isolate in the sandbox job (`just test-sandbox`). That job
+  runs every `#[ignore]`d test of an `e2e` target, so a load measurement that
+  needs no isolate goes in a test target of its own
+  (`plugins/balloons/e2e/tests/rush.rs`), which `load-tests.yml` runs nightly
+  and no pull request waits for.
 - The stress test's workloads are data: a scenario directory
   (`packages/stress-test/scenarios/ab` is the built-in one, embedded in the
   binary; `--scenario <dir>` runs another). Contest and problem types come from
