@@ -100,6 +100,23 @@ shared = { max_age_ms = 2000, query = ["user_id", "after"] }
 
 每条提交的显示方式要与排行榜向同一查看者显示的完全一致；对无法查看完整排行榜的查看者拒绝提供提交动态，因为它会列出每个提交过的选手。除了 `after_judging`，还要在 `after_submission` 钩子中发布排行榜的变化（见[实时更新](./live-updates.md)），这样新提交一到，叠加层就会把它显示为 `pending`。提交动态的开销应只取决于它的长度，而不是比赛的规模：先读出最新的提交，再只读取这些提交需要的数据。直播密钥每秒可能读取四次。
 
+## 隐藏结果
+
+排行榜可能要隐藏的结果，读取时就用 `broccoli_server_sdk::sealed::Sealed` 封存。封存的结果不能序列化，只能通过 `open` 读取，而 `open` 会先询问该查看者的 `ResultsGate`。这样，忘记处理封榜的路由无法通过编译，而不会把结果泄露到直播中：
+
+```rust
+struct Row {
+    id: i32,
+    created_ms: i64,
+    verdict: Sealed<Verdict>,
+}
+
+// `gate` 实现了 `ResultsGate<i64>`：只显示封榜前的提交。
+let shown: Option<&Verdict> = row.verdict.open(&gate, &row.created_ms);
+```
+
+请根据比赛阶段、查看者和封榜设置，在一处构造 `gate`，并传给每个读取结果的路由。可以参考 ICPC 插件的 `BoardGate`。
+
 ## 分页
 
 需要读取每一条提交的程序（比如导出工具）用 `?after=<提交 ID>` 分页读取提交动态：返回 ID 大于它的提交，ID 小的在前，最多 `PAGE_RUNS`（500）条。从 `after=0` 开始，只要这一页带有 `"more": true`，就用拿到的最后一个 ID 继续读。每条提交在分页里的显示与最新提交列表中完全一致，所以分页不会向查看者泄露提交动态隐藏的结果。

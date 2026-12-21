@@ -5,6 +5,7 @@ pub mod contest;
 pub mod delivery_feed;
 pub mod run_feed;
 pub mod score;
+pub mod sealed;
 pub mod visibility;
 
 // The wire/domain types and SdkError live in the dependency-light `broccoli-types`

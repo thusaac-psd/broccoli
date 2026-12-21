@@ -337,11 +337,11 @@ impl Ceremony {
 #[cfg(test)]
 mod tests {
     use broccoli_server_sdk::board_feed::CellStatus;
-    use broccoli_server_sdk::prelude::Verdict;
+    use broccoli_server_sdk::prelude::{SubmissionLifecycle, Verdict};
 
     use super::*;
     use crate::resolver::{ResolverInput, ResolverTeam, resolve};
-    use crate::standings::StandingsSubmission;
+    use crate::standings::SealedSubmission;
 
     const FREEZE: i64 = 240 * 60_000;
 
@@ -351,17 +351,15 @@ mod tests {
         problem_id: i32,
         minute: i64,
         verdict: Verdict,
-    ) -> StandingsSubmission {
-        StandingsSubmission {
-            submission_id: id,
+    ) -> SealedSubmission {
+        SealedSubmission::judged_as(
+            id,
             user_id,
             problem_id,
-            verdict: Some(verdict),
-            status: "Judged".into(),
-            elapsed_ms: minute * 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        }
+            minute * 60_000,
+            SubmissionLifecycle::Judged,
+            Some(verdict),
+        )
     }
 
     /// Three teams, two problems. Before the freeze: ana solved 1 at 10,
