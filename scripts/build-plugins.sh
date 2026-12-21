@@ -13,6 +13,9 @@
 # Every plugin crate builds into the one target directory `target/plugins`, so
 # a cache of `target/` (CI's rust-cache) covers plugin builds too.
 #
+# `build-plugins.sh --list` prints the directories it builds, relative to the
+# repository, and `build-plugins.sh DIR...` builds just those named.
+#
 # `PLUGIN_BUILD_JOBS` (1) builds that many plugins at once. Cargo locks a
 # target directory for a whole build and each module is optimized on one core,
 # so each job builds in a copy of the target directory, and what the copies
@@ -37,11 +40,47 @@ if ! [[ "${JOBS}" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 shopt -s nullglob
-has_web=0
-
+plugins=()
 for plugin_dir in "${PLUGINS_DIR}"/*/; do
   manifest="${plugin_dir}plugin.toml"
-  if [[ -f "${manifest}" ]] && grep -Eq '^\[web\][[:space:]]*$' "${manifest}"; then
+  if [[ -f "${manifest}" ]] && grep -Eq '^\[(server|web)\][[:space:]]*$' "${manifest}"; then
+    plugins+=("${plugin_dir%/}")
+  fi
+done
+
+while IFS= read -r -d '' manifest; do
+  fixture_dir="$(dirname "${manifest}")"
+  if [[ -f "${fixture_dir}/Cargo.toml" ]]; then
+    plugins+=("${fixture_dir}")
+  fi
+done < <(find "${FIXTURES_DIR}" "${PLUGINS_DIR}"/*/e2e -name target -prune -o -name plugin.toml -print0 | sort -z)
+
+if [[ "${1:-}" == "--list" ]]; then
+  for dir in "${plugins[@]}"; do
+    echo "${dir#"${ROOT_DIR}/"}"
+  done
+  exit 0
+elif [[ $# -gt 0 ]]; then
+  named=()
+  for name in "$@"; do
+    dir="${ROOT_DIR}/${name%/}"
+    if [[ " ${plugins[*]} " != *" ${dir} "* ]]; then
+      echo "error: ${name} is not a plugin this builds; see --list" >&2
+      exit 1
+    fi
+    named+=("${dir}")
+  done
+  plugins=("${named[@]}")
+fi
+
+if [[ ${#plugins[@]} -eq 0 ]]; then
+  echo "warning: no plugins with [server] or [web] entries were built" >&2
+  exit 0
+fi
+
+has_web=0
+for dir in "${plugins[@]}"; do
+  if grep -Eq '^\[web\][[:space:]]*$' "${dir}/plugin.toml"; then
     has_web=1
     break
   fi
@@ -61,26 +100,6 @@ fi
 echo "==> Building broccoli-dev"
 (cd "${ROOT_DIR}" && cargo build -p broccoli-dev-cli --locked)
 BROCCOLI_DEV="${CARGO_TARGET_DIR}/debug/broccoli-dev"
-
-plugins=()
-for plugin_dir in "${PLUGINS_DIR}"/*/; do
-  manifest="${plugin_dir}plugin.toml"
-  if [[ -f "${manifest}" ]] && grep -Eq '^\[(server|web)\][[:space:]]*$' "${manifest}"; then
-    plugins+=("${plugin_dir%/}")
-  fi
-done
-
-while IFS= read -r -d '' manifest; do
-  fixture_dir="$(dirname "${manifest}")"
-  if [[ -f "${fixture_dir}/Cargo.toml" ]]; then
-    plugins+=("${fixture_dir}")
-  fi
-done < <(find "${FIXTURES_DIR}" "${PLUGINS_DIR}"/*/e2e -name target -prune -o -name plugin.toml -print0 | sort -z)
-
-if [[ ${#plugins[@]} -eq 0 ]]; then
-  echo "warning: no plugins with [server] or [web] entries were built" >&2
-  exit 0
-fi
 
 cd "${ROOT_DIR}"
 if [[ "${JOBS}" -eq 1 ]]; then

@@ -4,7 +4,8 @@ description: >
   archive as an artifact, for the jobs of this run that load plugins
   (.github/actions/plugin-assets unpacks it). The archive is cached under a
   hash of everything the build reads (scripts/plugin-assets.sh), so a run
-  that changes none of it builds nothing.
+  that changes none of it builds nothing, and one that changes a few plugins
+  builds those and takes the rest from the latest archive.
 inputs:
   artifact:
     description: The name of the artifact to upload.
@@ -22,6 +23,7 @@ runs:
       with:
         path: plugin-assets.tar.gz
         key: plugin-assets-${{ steps.key.outputs.key }}
+        restore-keys: plugin-assets-
 
     - name: Install the pinned Rust toolchain
       if: steps.assets.outputs.cache-hit != 'true'
@@ -56,7 +58,14 @@ runs:
       env:
         PLUGIN_BUILD_JOBS: 4
       run: |
-        ./scripts/build-plugins.sh
+        if [[ -f plugin-assets.tar.gz ]]; then
+          stale="$(./scripts/plugin-assets.sh reuse plugin-assets.tar.gz)"
+          if [[ -n "$stale" ]]; then
+            echo "$stale" | xargs ./scripts/build-plugins.sh
+          fi
+        else
+          ./scripts/build-plugins.sh
+        fi
         ./scripts/plugin-assets.sh pack plugin-assets.tar.gz
 
     - uses: actions/upload-artifact@v4
