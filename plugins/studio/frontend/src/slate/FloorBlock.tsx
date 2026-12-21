@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Swap } from '@broccoli/web-sdk/motion';
+import { Faces, Swap } from '@broccoli/web-sdk/motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { feedName } from '../feed/deliveries.ts';
@@ -310,6 +310,7 @@ export function FloorBlock({
                 (top !== undefined ? textEms(String(top)) + SEAT.gap : 0) -
                 (figureShown ? textEms(String(figure)) + SEAT.gap : 0);
               const own = marks.get(seat.place.user_id);
+              const name = fittedName(seat, ems);
               return (
                 <div
                   key={seat.place.user_id}
@@ -325,12 +326,21 @@ export function FloorBlock({
                     paddingBottom: own ? markRoom : undefined,
                   }}
                 >
-                  {top !== undefined ? (
-                    <b className="rank">
-                      <Swap value={top} />
-                    </b>
-                  ) : null}
-                  <span className="name">{fittedName(seat, ems)}</span>
+                  {/* The rank and the name the room leaves it are one
+                      face: a seat reaching the podium, or leaving it,
+                      plays the one look out and the other in, so neither
+                      the rank nor the name it crowds out changes in one
+                      frame. */}
+                  <span className="swap lead">
+                    <Faces
+                      id={`${top ?? ''}:${name}`}
+                      className="face"
+                      as="span"
+                    >
+                      {top !== undefined ? <b className="rank">{top}</b> : null}
+                      <span className="name">{name}</span>
+                    </Faces>
+                  </span>
                   {figureShown ? (
                     <span className="figure">
                       <Swap value={figure} />

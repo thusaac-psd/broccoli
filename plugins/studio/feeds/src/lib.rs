@@ -25,6 +25,7 @@ pub mod hub;
 pub mod install;
 pub mod notice;
 pub mod operations;
+pub mod pace;
 pub mod paths;
 pub mod recording;
 pub mod relay;

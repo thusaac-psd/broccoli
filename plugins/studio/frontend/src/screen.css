@@ -1863,6 +1863,19 @@
   background: var(--bc-slate-accent);
   color: #120b26;
 }
+/* The rank and the name, one face: the two looks overlap as one plays out
+   and the other in. */
+.bc-screen .bc-floor .lead {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.bc-screen .bc-floor .lead > .face {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.35em;
+}
 .bc-screen .bc-floor .name {
   flex: 1;
   min-width: 0;
@@ -1877,6 +1890,8 @@
 }
 .bc-screen .bc-floor .figure {
   color: var(--bc-paper-2);
+  /* Takes the seat's ink with it as the seat reaches the podium. */
+  transition: color var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .bc-floor .seat[data-top] .figure {
   color: inherit;
@@ -1947,7 +1962,8 @@
   animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both;
   transition:
     background-color var(--bc-base) var(--bc-ease-io),
-    border-width var(--bc-base) var(--bc-ease-io);
+    border-width var(--bc-base) var(--bc-ease-io),
+    box-shadow var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .bc-floor .marks i[data-state='out'] {
   border-width: max(2px, calc(var(--bc-mark) * 0.18));
@@ -1966,6 +1982,7 @@
   line-height: 1;
   color: var(--bc-paper-2);
   font-feature-settings: var(--bc-figures);
+  transition: color var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .bc-floor .seat[data-top] .marks em {
   color: inherit;

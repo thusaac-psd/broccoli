@@ -3,8 +3,7 @@
 //!
 //! With on-demand on, the feed's ffmpeg still encodes the full feed, but
 //! sends it as MPEG-TS over a loopback TCP stream to the agent (a stream
-//! socket, so a busy machine running ffmpeg at the lowest priority loses
-//! nothing), while its small copy goes to the relay as before. The agent
+//! socket, so a busy machine that slows ffmpeg loses nothing), while its small copy goes to the relay as before. The agent
 //! keeps the latest group of pictures, everything since the last keyframe.
 //! When the feed warms, it starts a publisher, `ffmpeg -c copy` from its
 //! standard input to the relay, and gives it the kept group first, so the

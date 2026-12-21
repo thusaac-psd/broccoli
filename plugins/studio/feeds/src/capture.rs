@@ -5,9 +5,9 @@
 //! secret studio answers in its state directory. Every beat it reports how
 //! it stands and studio answers its orders: the team it captures, where to
 //! publish and with which token, or why it captures nothing now. The agent
-//! runs the machine's own ffmpeg for each feed, at low priority, restarts a
-//! feed that stops with a growing wait, and follows a webcam unplugged and
-//! plugged back in.
+//! runs the machine's own ffmpeg for each feed, at the contestant's own
+//! CPU priority, restarts a feed that stops with a growing wait, and
+//! follows a webcam unplugged and plugged back in.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -27,6 +27,7 @@ use crate::activity::{self, Blame, Meter};
 use crate::devices::{Devices, Input};
 use crate::gate::{self, Gate, Heard};
 use crate::notice::{self, Telling, Told};
+use crate::pace::{self, CpuTimes, Rate, Sent};
 use crate::relay::{Refusal, Refused};
 
 /// The file in the state directory that holds the enrolment.
@@ -183,6 +184,12 @@ pub struct Report {
     pub hub: bool,
     /// Why it sends every feed full though on-demand is on.
     pub fallback: Option<String>,
+    /// Each running feed's frames a second over the last 10 s against the
+    /// rate it is encoded at, once it has run that long.
+    pub rates: Vec<Rate>,
+    /// The share of all its cores busy since the last beat, from 0 to 1;
+    /// none where it cannot tell.
+    pub cpu_busy: Option<f64>,
 }
 
 /// Whether this platform follows on-demand feeds: the gate is checked on
@@ -228,11 +235,6 @@ pub struct CaptureOptions {
     /// Whether `ffmpeg` has the filters the activity meter runs; without
     /// them the screen goes without the meter.
     pub meter: bool,
-    /// Whether ffmpeg runs at the lowest CPU and I/O priority, so the
-    /// contestant's work comes first. The agent always does; a test on a
-    /// machine its other tests keep busy does not, so the feeds it checks
-    /// are not starved.
-    pub lowest_priority: bool,
     pub devices: Box<dyn Devices>,
     /// The wait added before falling back to every feed full and before
     /// cooling again ([`gate::SPREAD`]); none draws it at random, as every
@@ -620,6 +622,8 @@ struct Feed {
     /// ffmpeg said its small copy's output failed and it carries on
     /// without it ([`COPY_FAILED`]).
     copy_failed: Arc<AtomicBool>,
+    /// The frames its ffmpeg has sent.
+    sent: Arc<Mutex<Sent>>,
 }
 
 impl Feed {
@@ -642,6 +646,7 @@ impl Feed {
             gate: None,
             target: watch::channel(None).0,
             copy_failed: Arc::new(AtomicBool::new(false)),
+            sent: Arc::new(Mutex::new(Sent::default())),
         }
     }
 
@@ -661,6 +666,17 @@ impl Feed {
     /// Whether the feed's ffmpeg runs the meter: wanted, and not blamed.
     fn metering(&self) -> bool {
         self.want.as_ref().is_some_and(|want| want.meter) && self.blame.runs_meter()
+    }
+
+    /// Its measured rate, while it runs and once it has run long enough.
+    fn rate(&self, now: Instant) -> Option<Rate> {
+        let want = self.want.as_ref().filter(|_| self.running())?;
+        let fps = self.sent.lock().ok()?.fps(now)?;
+        Some(Rate {
+            feed: self.kind.key().to_owned(),
+            fps: (fps * 10.0).round() / 10.0,
+            want: want.encode.fps,
+        })
     }
 
     fn last_error(&self) -> Option<String> {
@@ -685,15 +701,20 @@ impl Feed {
 /// alone: the second output, `[select='v:1']`.
 const COPY_FAILED: &str = "Slave muxer #1 failed";
 
-/// Where a feed keeps what its ffmpeg says: its last error line, and
-/// whether the small copy's output failed.
+/// Where a feed keeps what its ffmpeg says: its last error line, whether
+/// the small copy's output failed, and the frames it has sent.
 struct Said {
     error: Arc<Mutex<Option<String>>>,
     copy_failed: Arc<AtomicBool>,
+    sent: Arc<Mutex<Sent>>,
 }
 
-/// Starts ffmpeg for `want`, publishing with `token`, at the lowest
-/// priority with `lowest_priority`.
+/// Starts ffmpeg for `want`, publishing with `token`.
+///
+/// ffmpeg runs at the agent's own CPU priority, the contestant's: niced, it
+/// yields to a team's programs on every core and the feed starves, while at
+/// the same priority it takes the share it needs, a cost only while every
+/// core is busy.
 fn spawn(
     ffmpeg: &Path,
     want: &Want,
@@ -701,9 +722,12 @@ fn spawn(
     gate: Option<&Gate>,
     said: Said,
     meter: Option<Arc<Mutex<Meter>>>,
-    lowest_priority: bool,
 ) -> anyhow::Result<Child> {
-    let Said { error, copy_failed } = said;
+    let Said {
+        error,
+        copy_failed,
+        sent,
+    } = said;
     copy_failed.store(false, Ordering::Relaxed);
     let url = match gate {
         Some(gate) => gate.url(),
@@ -716,6 +740,7 @@ fn spawn(
     let mut command = Command::new(ffmpeg);
     command
         .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
+        .args(pace::PROGRESS_ARGS)
         .args(&want.input.args)
         .args(output_args(
             &want.encode,
@@ -732,7 +757,14 @@ fn spawn(
         })
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    priority(&mut command, lowest_priority);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Ok(mut sent) = sent.lock() {
+        sent.restarted();
+    }
     let mut child = command
         .spawn()
         .with_context(|| format!("starting {}", ffmpeg.display()))?;
@@ -753,7 +785,16 @@ fn spawn(
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let line = redact(line.trim());
+                let line = line.trim();
+                if pace::is_progress(line) {
+                    if let Some(frames) = pace::frame_count(line)
+                        && let Ok(mut sent) = sent.lock()
+                    {
+                        sent.frames(Instant::now(), frames);
+                    }
+                    continue;
+                }
+                let line = redact(line);
                 if line.is_empty() {
                     continue;
                 }
@@ -769,49 +810,6 @@ fn spawn(
     }
     Ok(child)
 }
-
-/// With `lowest`, the contestant's work comes first: ffmpeg runs at the
-/// lowest CPU priority and, on Linux, the idle I/O class.
-#[cfg(unix)]
-fn priority(command: &mut Command, lowest: bool) {
-    if !lowest {
-        return;
-    }
-    // SAFETY: between fork and exec only async-signal-safe calls run, and
-    // these two system calls are.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setpriority(libc::PRIO_PROCESS, 0, 19);
-            #[cfg(target_os = "linux")]
-            {
-                const IOPRIO_WHO_PROCESS: libc::c_long = 1;
-                const IOPRIO_CLASS_IDLE: libc::c_long = 3;
-                libc::syscall(
-                    libc::SYS_ioprio_set,
-                    IOPRIO_WHO_PROCESS,
-                    0 as libc::c_long,
-                    IOPRIO_CLASS_IDLE << 13,
-                );
-            }
-            Ok(())
-        });
-    }
-}
-
-#[cfg(windows)]
-fn priority(command: &mut Command, lowest: bool) {
-    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let class = if lowest {
-        BELOW_NORMAL_PRIORITY_CLASS
-    } else {
-        0
-    };
-    command.creation_flags(class | CREATE_NO_WINDOW);
-}
-
-#[cfg(not(any(unix, windows)))]
-fn priority(_command: &mut Command, _lowest: bool) {}
 
 /// The wait before restarting a feed that has stopped `stops` times in a row.
 fn restart_wait(stops: usize) -> Duration {
@@ -847,6 +845,7 @@ pub async fn run(
     let mut token: Option<String> = None;
     // Restarts of every feed's ffmpeg and of its on-demand publisher.
     let restarts = Arc::new(AtomicU32::new(0));
+    let mut cpu_then = CpuTimes::now();
     let mut note: Option<String> = None;
     let mut cameras: Vec<String> = Vec::new();
     let mut screen_ok = false;
@@ -984,6 +983,11 @@ pub async fn run(
         }
 
         if now >= next_beat {
+            let cpu_now = CpuTimes::now();
+            let cpu_busy = cpu_now
+                .zip(cpu_then)
+                .and_then(|(now, then)| now.busy_since(then));
+            cpu_then = cpu_now;
             let report = Report {
                 cameras: cameras.clone(),
                 screen: screen_ok,
@@ -1018,6 +1022,8 @@ pub async fn run(
                 } else {
                     None
                 },
+                rates: feeds.iter().filter_map(|feed| feed.rate(now)).collect(),
+                cpu_busy,
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -1232,9 +1238,9 @@ pub async fn run(
                 Said {
                     error: feed.error.clone(),
                     copy_failed: feed.copy_failed.clone(),
+                    sent: feed.sent.clone(),
                 },
                 meter,
-                options.lowest_priority,
             ) {
                 Ok(child) => {
                     info!(
@@ -1607,6 +1613,7 @@ mod tests {
         };
         let error = Arc::new(Mutex::new(None));
         let meter = Arc::new(Mutex::new(Meter::default()));
+        let sent = Arc::new(Mutex::new(Sent::default()));
         let mut child = spawn(
             &ffmpeg,
             &want,
@@ -1615,9 +1622,9 @@ mod tests {
             Said {
                 error: error.clone(),
                 copy_failed: Arc::new(AtomicBool::new(false)),
+                sent: sent.clone(),
             },
             Some(meter.clone()),
-            false,
         )
         .expect("ffmpeg starts");
 
@@ -1645,6 +1652,16 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
         assert!(child.try_wait().unwrap().is_none(), "ffmpeg still runs");
+        // Its progress on standard error counted the frames it sent, and
+        // never stood as its error.
+        assert!(
+            sent.lock()
+                .unwrap()
+                .fps(Instant::now() + pace::WINDOW)
+                .is_some(),
+            "frame counts from ffmpeg's progress"
+        );
+        assert_eq!(*error.lock().unwrap(), None);
         let waited = started.elapsed();
         child.kill().await.unwrap();
         relay.kill().await.unwrap();
@@ -1662,23 +1679,5 @@ mod tests {
             "frame times go forward: {read:?}"
         );
         eprintln!("six meter lines after {waited:?}: {read:?}");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn ffmpeg_runs_at_the_lowest_priority_only_when_asked() {
-        // SAFETY: getpriority only reads this process's niceness.
-        let ours = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
-        for (lowest, niceness) in [(true, 19), (false, ours)] {
-            let mut command = Command::new("nice");
-            command.stdout(Stdio::piped());
-            priority(&mut command, lowest);
-            let out = command.output().await.expect("nice runs");
-            assert_eq!(
-                String::from_utf8_lossy(&out.stdout).trim(),
-                niceness.to_string(),
-                "lowest: {lowest}"
-            );
-        }
     }
 }
