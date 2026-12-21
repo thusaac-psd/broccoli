@@ -21,15 +21,17 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+use crate::capture::{HEALTHY_AFTER, RESTART_WAITS, redact, wait_after};
 use crate::hub::Orders;
 
 /// How long the hub may go unheard before the agent sends everything,
@@ -65,12 +67,30 @@ const PACKET: usize = 188;
 /// and the next keyframe starts a new one.
 const KEPT_MAX: usize = 8 * 1024 * 1024 / PACKET;
 
-/// How many packets may wait for a publisher that has not taken them: past
-/// it the publisher is behind, and is stopped and started afresh.
-const QUEUE_MAX: usize = 4096;
+/// How many bytes may wait for a publisher that has not taken them, 1 MiB:
+/// about 5 s of a 1.5 Mbps full feed. Past it the publisher is behind, and
+/// is stopped and started afresh.
+const QUEUE_BYTES: usize = 1024 * 1024;
 
-/// The wait before a publisher that stopped on its own starts again.
-const REPUBLISH_AFTER: Duration = Duration::from_millis(500);
+/// A publisher's stops in a row, for the wait before its next start: the
+/// feed's own growing waits, back to the least after a healthy run.
+#[derive(Debug, Default)]
+struct Retries {
+    stops: usize,
+}
+
+impl Retries {
+    /// Notes a stop of a publisher started at `started`, and gives the wait
+    /// before the next start.
+    fn stopped(&mut self, started: Instant, now: Instant, waits: &[Duration]) -> Duration {
+        self.stops = if now.duration_since(started) >= HEALTHY_AFTER {
+            1
+        } else {
+            self.stops + 1
+        };
+        wait_after(waits, self.stops)
+    }
+}
 
 /// The PID of an MPEG-TS packet.
 fn pid(packet: &[u8]) -> u16 {
@@ -269,13 +289,14 @@ pub async fn follow_hub(
     // in its beat. A first answer is followed at once: a machine that just
     // started has nothing full up yet, so following it moves nothing.
     fallback.failed(Instant::now() - FALLBACK_AFTER - spread);
-    let mut since: Option<u64> = None;
     let mut last: Option<Orders> = None;
     let mut failures = 0u32;
     loop {
         let mut ask = client.get(&url).bearer_auth(&secret);
-        if let Some(since) = since {
-            ask = ask.query(&[("since", since)]);
+        // The orders it has, so the hub holds the poll until they change;
+        // after a failure it asks afresh.
+        if let Some(have) = last.filter(|_| failures == 0) {
+            ask = ask.query(&[("have", have.have())]);
         }
         let answered = tokio::select! {
             () = stop.cancelled() => return,
@@ -288,7 +309,6 @@ pub async fn follow_hub(
                     failures = 0;
                     note(None);
                     fallback.heard(now);
-                    since = Some(orders.version);
                     last = Some(orders);
                 }
                 Err(e) => {
@@ -365,6 +385,7 @@ impl Gate {
         pick: fn(&Heard) -> bool,
         target: watch::Receiver<Option<String>>,
         error: Arc<std::sync::Mutex<Option<String>>>,
+        restarts: Arc<AtomicU32>,
     ) -> anyhow::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = listener.local_addr()?.port();
@@ -376,6 +397,8 @@ impl Gate {
             pick,
             target,
             error,
+            restarts,
+            waits: &RESTART_WAITS,
         };
         tokio::spawn(run(listener, lane, stop.clone()));
         Ok(Self { port, stop })
@@ -400,11 +423,21 @@ impl Drop for Gate {
 /// A running publisher and the queue that feeds it.
 struct Publisher {
     child: Child,
-    queue: mpsc::Sender<Vec<u8>>,
+    queue: mpsc::UnboundedSender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+    started: Instant,
 }
 
-/// Starts a publisher of MPEG-TS on its standard input to `url`.
-fn publish(ffmpeg: &Path, url: &str, first: Vec<u8>) -> anyhow::Result<Publisher> {
+/// Starts a publisher of MPEG-TS on its standard input to `url`. Each line
+/// it writes to its standard error, token taken out, becomes the feed's
+/// error.
+fn publish(
+    ffmpeg: &Path,
+    name: &'static str,
+    url: &str,
+    first: Vec<u8>,
+    error: Arc<std::sync::Mutex<Option<String>>>,
+) -> anyhow::Result<Publisher> {
     let mut command = Command::new(ffmpeg);
     command
         .args([
@@ -433,20 +466,39 @@ fn publish(ffmpeg: &Path, url: &str, first: Vec<u8>) -> anyhow::Result<Publisher
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = command.spawn()?;
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = redact(line.trim());
+                if line.is_empty() {
+                    continue;
+                }
+                warn!(target: "ffmpeg", feed = name, "publisher: {line}");
+                if let Ok(mut slot) = error.lock() {
+                    *slot = Some(format!("the full {name} feed's publisher: {line}"));
+                }
+            }
+        });
+    }
     let mut stdin = child
         .stdin
         .take()
         .ok_or_else(|| anyhow::anyhow!("the publisher has no input"))?;
-    let (queue, mut packets) = mpsc::channel::<Vec<u8>>(QUEUE_MAX);
+    let (queue, mut packets) = mpsc::unbounded_channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let taken = queued.clone();
     tokio::spawn(async move {
         if stdin.write_all(&first).await.is_err() {
             return;
         }
         while let Some(chunk) = packets.recv().await {
-            if stdin.write_all(&chunk).await.is_err() {
+            let written = stdin.write_all(&chunk).await;
+            taken.fetch_sub(chunk.len(), Ordering::Relaxed);
+            if written.is_err() {
                 return;
             }
         }
@@ -454,14 +506,21 @@ fn publish(ffmpeg: &Path, url: &str, first: Vec<u8>) -> anyhow::Result<Publisher
         // publisher end its session with the relay.
         let _ = stdin.shutdown().await;
     });
-    Ok(Publisher { child, queue })
+    Ok(Publisher {
+        child,
+        queue,
+        queued,
+        started: Instant::now(),
+    })
 }
 
 impl Publisher {
     /// Ends the publisher: its input closes so it says goodbye to the
     /// relay, and it is killed if it lingers.
     fn end(self) {
-        let Publisher { mut child, queue } = self;
+        let Publisher {
+            mut child, queue, ..
+        } = self;
         drop(queue);
         tokio::spawn(async move {
             if tokio::time::timeout(Duration::from_secs(2), child.wait())
@@ -473,8 +532,24 @@ impl Publisher {
         });
     }
 
-    fn exited(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+    /// How the publisher ended, once it has.
+    fn exited(&mut self) -> Option<String> {
+        match self.child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(status.to_string()),
+            Err(e) => Some(e.to_string()),
+        }
+    }
+
+    /// Queues `chunk`; false when [`QUEUE_BYTES`] already wait, so the
+    /// publisher is behind.
+    fn send(&self, chunk: Vec<u8>) -> bool {
+        let len = chunk.len();
+        if self.queued.load(Ordering::Relaxed) + len > QUEUE_BYTES {
+            return false;
+        }
+        self.queued.fetch_add(len, Ordering::Relaxed);
+        self.queue.send(chunk).is_ok()
     }
 }
 
@@ -486,6 +561,10 @@ struct Lane {
     pick: fn(&Heard) -> bool,
     target: watch::Receiver<Option<String>>,
     error: Arc<std::sync::Mutex<Option<String>>>,
+    /// The agent's restart count, for the beat.
+    restarts: Arc<AtomicU32>,
+    /// The waits before starting a publisher that stopped again.
+    waits: &'static [Duration],
 }
 
 async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
@@ -496,7 +575,10 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
         pick,
         target,
         error,
+        restarts,
+        waits,
     } = lane;
+    let mut retries = Retries::default();
     loop {
         let accepted = tokio::select! {
             () = stop.cancelled() => return,
@@ -543,14 +625,29 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
                 kept.push(packet);
             }
             // A publisher that stopped on its own (the relay dropped it, a
-            // token it no longer takes) is started again shortly.
-            if publisher.as_mut().is_some_and(Publisher::exited) {
+            // token it no longer takes) is started again after the feed's
+            // growing waits.
+            if let Some(p) = publisher.as_mut()
+                && let Some(status) = p.exited()
+            {
+                let now = Instant::now();
+                let wait = retries.stopped(p.started, now, waits);
+                warn!(feed = name, %status, ?wait, "the publisher stopped; starting it again");
                 publisher = None;
-                republish_at = Instant::now() + REPUBLISH_AFTER;
+                restarts.fetch_add(1, Ordering::Relaxed);
+                republish_at = now + wait;
+                if let Ok(mut slot) = error.lock()
+                    && slot.is_none()
+                {
+                    *slot = Some(format!(
+                        "the full {name} feed's publisher stopped ({status})"
+                    ));
+                }
             }
             if let Some(p) = &publisher {
-                if p.queue.try_send(chunk).is_err() {
+                if !p.send(chunk) {
                     warn!(feed = name, "the publisher fell behind; starting it afresh");
+                    restarts.fetch_add(1, Ordering::Relaxed);
                     if let Some(p) = publisher.take() {
                         p.end();
                     }
@@ -563,7 +660,7 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
             let (Some(url), Some(first)) = (target.borrow().clone(), kept.start()) else {
                 continue;
             };
-            match publish(&ffmpeg, &url, first) {
+            match publish(&ffmpeg, name, &url, first, error.clone()) {
                 Ok(p) => {
                     info!(feed = name, "the feed warmed; sending it at full rate");
                     publisher = Some(p);
@@ -572,7 +669,9 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
                     if let Ok(mut slot) = error.lock() {
                         *slot = Some(format!("starting the {name} publisher: {e}"));
                     }
-                    republish_at = Instant::now() + REPUBLISH_AFTER;
+                    let now = Instant::now();
+                    restarts.fetch_add(1, Ordering::Relaxed);
+                    republish_at = now + retries.stopped(now, now, waits);
                 }
             }
         }
@@ -709,5 +808,138 @@ mod tests {
         assert!(!fallback.sends_everything(t0 + Duration::from_secs(4)));
         fallback.heard(t0 + Duration::from_secs(4));
         assert!(!fallback.sends_everything(t0 + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_publisher_waits_longer_after_each_quick_stop_and_least_after_a_healthy_run() {
+        let waits = &RESTART_WAITS;
+        let t0 = Instant::now();
+        let mut retries = Retries::default();
+        let quick = |n: u64| t0 + Duration::from_millis(n);
+        assert_eq!(
+            retries.stopped(t0, quick(100), waits),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            retries.stopped(t0, quick(100), waits),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            retries.stopped(t0, quick(100), waits),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            retries.stopped(t0, quick(100), waits),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            retries.stopped(t0, quick(100), waits),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            retries.stopped(t0, quick(100), waits),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            retries.stopped(t0, t0 + HEALTHY_AFTER, waits),
+            Duration::from_secs(1)
+        );
+    }
+
+    /// A publisher that refuses its address at once is started again on
+    /// the growing waits, counts in the restarts, and its reason, token
+    /// taken out, becomes the feed's error.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_publisher_that_exits_at_once_is_retried_on_the_growing_waits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("broccoli-gate-publisher-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let starts = dir.join("starts");
+        let ffmpeg = dir.join("ffmpeg");
+        std::fs::write(
+            &ffmpeg,
+            format!(
+                "#!/bin/sh\necho start >> '{}'\n\
+                 echo 'Could not write header for rtsp://agent:sekrit@relay:8554/cam' >&2\n\
+                 exit 1\n",
+                starts.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let count = || {
+            std::fs::read_to_string(&starts)
+                .map(|s| s.lines().count())
+                .unwrap_or(0)
+        };
+
+        const WAITS: [Duration; 3] = [
+            Duration::from_millis(200),
+            Duration::from_millis(400),
+            Duration::from_secs(60),
+        ];
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (_full_tx, full) = watch::channel(Heard {
+            cam: true,
+            screen: false,
+            held: true,
+            fallback: false,
+        });
+        let (_target_tx, target) =
+            watch::channel(Some("rtsp://agent:sekrit@relay:8554/cam".to_owned()));
+        let error = Arc::new(std::sync::Mutex::new(None));
+        let restarts = Arc::new(AtomicU32::new(0));
+        let stop = CancellationToken::new();
+        let lane = Lane {
+            ffmpeg,
+            name: "cam",
+            full,
+            pick: |heard| heard.cam,
+            target,
+            error: error.clone(),
+            restarts: restarts.clone(),
+            waits: &WAITS,
+        };
+        tokio::spawn(run(listener, lane, stop.clone()));
+
+        let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let began = Instant::now();
+        // Feeds the gate a group of pictures every 20 ms until `until`
+        // holds or 20 s pass.
+        let mut feed = async |until: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !until() && Instant::now() < deadline {
+                let mut group = pat(0x1000);
+                group.extend(packet(0x1000, false, 9));
+                group.extend(packet(0x100, true, 2));
+                group.extend(packet(0x100, false, 3));
+                socket.write_all(&group).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+
+        feed(&|| count() >= 3 && restarts.load(Ordering::Relaxed) >= 3).await;
+        assert_eq!(count(), 3);
+        // Three starts take at least the first two waits.
+        assert!(began.elapsed() >= WAITS[0] + WAITS[1]);
+        // The third wait is a minute: no fourth start meanwhile.
+        let third = Instant::now();
+        feed(&|| third.elapsed() >= Duration::from_millis(500)).await;
+        assert_eq!(count(), 3);
+        assert_eq!(restarts.load(Ordering::Relaxed), 3);
+        let said = error.lock().unwrap().clone().unwrap();
+        assert!(said.contains("Could not write header"), "{said}");
+        assert!(said.contains("publisher"), "{said}");
+        assert!(!said.contains("sekrit"), "{said}");
+
+        stop.cancel();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

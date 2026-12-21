@@ -65,16 +65,41 @@ pub struct WarmSet {
     pub machines: Vec<Machine>,
 }
 
-/// What an agent is told.
+/// What an agent is told. It sends the orders it has back with its next
+/// poll (`have`), and the poll is held while they still hold for it, so a
+/// change for one machine answers that machine alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Orders {
-    /// The hub's own count of changes: the agent sends it back as `since`,
-    /// and the poll is held while it is still current.
-    pub version: u64,
     /// On-demand is on for the contest. Off, the agent sends everything.
     pub on: bool,
     pub cam: bool,
     pub screen: bool,
+}
+
+impl Orders {
+    /// The orders as a poll's `have`: three digits, on, cam and screen.
+    pub fn have(&self) -> String {
+        [self.on, self.cam, self.screen]
+            .iter()
+            .map(|b| if *b { '1' } else { '0' })
+            .collect()
+    }
+
+    fn from_have(have: &str) -> Option<Self> {
+        let bit = |c: u8| match c {
+            b'1' => Some(true),
+            b'0' => Some(false),
+            _ => None,
+        };
+        match have.as_bytes() {
+            [on, cam, screen] => Some(Self {
+                on: bit(*on)?,
+                cam: bit(*cam)?,
+                screen: bit(*screen)?,
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -109,10 +134,15 @@ impl Hub {
         self.changed.send_replace(held.version);
     }
 
-    /// Keeps `set` when it is newer than the one held.
+    /// Keeps `set` when it is newer than the one held. The relay reads the
+    /// set on events and with each report, and the two race, so an older
+    /// set arriving late is dropped; a set that says on-demand is off is
+    /// always taken, since it is studio's safe answer (version 0).
     pub fn set_warm(&self, set: WarmSet) {
         let mut held = self.held.lock().expect("hub lock");
-        if held.set.as_ref().is_some_and(|old| *old == set) {
+        if let Some(old) = held.set.as_ref()
+            && (*old == set || (set.on && old.on && set.version < old.version))
+        {
             return;
         }
         held.set = Some(set);
@@ -150,7 +180,6 @@ impl Hub {
                 .contains_key(&format!("c{}/u{}/{kind}", self.contest, machine.user_id))
         };
         Some(Orders {
-            version: held.version,
             on: set.on,
             cam: !set.on || machine.full.cam || demanded("cam"),
             screen: !set.on || machine.full.screen || demanded("screen"),
@@ -185,10 +214,10 @@ fn query_value(raw: Option<&str>, key: &str) -> Option<String> {
 }
 
 async fn orders(State(hub): State<Hub>, RawQuery(query): RawQuery, headers: HeaderMap) -> Response {
-    let since = match query_value(query.as_deref(), "since").map(|v| v.parse::<u64>()) {
+    let have = match query_value(query.as_deref(), "have").map(|v| Orders::from_have(&v)) {
         None => None,
-        Some(Ok(since)) => Some(since),
-        Some(Err(_)) => return StatusCode::BAD_REQUEST.into_response(),
+        Some(Some(have)) => Some(have),
+        Some(None) => return StatusCode::BAD_REQUEST.into_response(),
     };
     let Some(secret) = headers
         .get(header::AUTHORIZATION)
@@ -201,10 +230,12 @@ async fn orders(State(hub): State<Hub>, RawQuery(query): RawQuery, headers: Head
     let mut changed = hub.changed.subscribe();
     hub.polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let _held = scopeguard(&hub.polls);
+    // Held while this machine's own orders are what it has: a change for
+    // another machine wakes the check but answers nothing.
     let wait = async {
         loop {
-            let current = *changed.borrow_and_update();
-            if since != Some(current) {
+            changed.borrow_and_update();
+            if have.is_none() || hub.orders_for(&hash) != have {
                 return;
             }
             if changed.changed().await.is_err() {
@@ -537,50 +568,103 @@ mod tests {
     }
 
     #[test]
-    fn the_version_moves_only_when_something_changed() {
+    fn an_older_set_arriving_late_is_dropped_but_off_is_always_taken() {
         let hub = Hub::new(7);
-        hub.set_warm(set(true, 1, false));
-        let first = hub.orders_for(&hash_of("s3cret")).unwrap().version;
-        hub.set_warm(set(true, 1, false));
-        assert_eq!(hub.orders_for(&hash_of("s3cret")).unwrap().version, first);
-        hub.set_warm(set(true, 2, true));
-        assert!(hub.orders_for(&hash_of("s3cret")).unwrap().version > first);
-        assert_eq!(hub.full_count(), Some((1, 2)));
+        let version = || hub.warm().map(|s| (s.on, s.version));
+        hub.set_warm(set(true, 12, true));
+        hub.set_warm(set(true, 11, false));
+        assert_eq!(version(), Some((true, 12)));
+        assert!(hub.orders_for(&hash_of("s3cret")).unwrap().cam);
+        hub.set_warm(set(false, 0, false));
+        assert_eq!(version(), Some((false, 0)));
+        hub.set_warm(set(true, 3, false));
+        assert_eq!(version(), Some((true, 3)));
+        assert_eq!(hub.full_count(), Some((0, 2)));
+    }
+
+    #[test]
+    fn orders_go_back_and_forth_as_have() {
+        for orders in [
+            Orders {
+                on: true,
+                cam: false,
+                screen: true,
+            },
+            Orders {
+                on: false,
+                cam: true,
+                screen: true,
+            },
+        ] {
+            assert_eq!(Orders::from_have(&orders.have()), Some(orders));
+        }
+        assert_eq!(Orders::from_have("12"), None);
+        assert_eq!(Orders::from_have("1x0"), None);
+    }
+
+    fn two(on_a: bool) -> WarmSet {
+        let machine = |secret: &str, user_id: i32, cam: bool| Machine {
+            secret_hash: hash_of(secret),
+            user_id,
+            full: Full { cam, screen: false },
+        };
+        WarmSet {
+            version: if on_a { 2 } else { 1 },
+            on: true,
+            teams: Vec::new(),
+            machines: vec![machine("s3cret", 4, on_a), machine("b-secret", 5, false)],
+        }
     }
 
     #[tokio::test]
-    async fn a_poll_is_answered_as_soon_as_the_set_changes() {
+    async fn a_poll_is_answered_when_its_own_orders_change_and_held_otherwise() {
         let hub = Hub::new(7);
-        hub.set_warm(set(true, 1, false));
+        hub.set_warm(two(false));
         let stop = CancellationToken::new();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let served = tokio::spawn(serve(hub.clone(), listener, stop.clone()));
         let client = reqwest::Client::new();
         let url = format!("http://127.0.0.1:{port}/orders");
-        let ask = |since: Option<u64>| {
-            let mut req = client.get(&url).bearer_auth("s3cret");
-            if let Some(since) = since {
-                req = req.query(&[("since", since)]);
+        let ask = |secret: &'static str, have: Option<Orders>| {
+            let mut req = client.get(&url).bearer_auth(secret);
+            if let Some(have) = have {
+                req = req.query(&[("have", have.have())]);
             }
             req.send()
         };
-        let first: Orders = ask(None).await.unwrap().json().await.unwrap();
-        assert!(!first.cam);
-        let held = tokio::spawn(ask(Some(first.version)));
-        // The poll is held until the set changes.
-        while hub.listening() == 0 {
+        let a: Orders = ask("s3cret", None).await.unwrap().json().await.unwrap();
+        let b: Orders = ask("b-secret", None).await.unwrap().json().await.unwrap();
+        assert!(!a.cam && !b.cam);
+        let held_a = tokio::spawn(ask("s3cret", Some(a)));
+        let held_b = tokio::spawn(ask("b-secret", Some(b)));
+        while hub.listening() < 2 {
             tokio::task::yield_now().await;
         }
-        hub.set_warm(set(true, 2, true));
-        let next: Orders = held.await.unwrap().unwrap().json().await.unwrap();
+        // A's webcam warms: A is answered, B stays held.
+        hub.set_warm(two(true));
+        let next: Orders = held_a.await.unwrap().unwrap().json().await.unwrap();
         assert!(next.cam);
-        assert!(next.version > first.version);
-        // A stranger is refused; no bearer is unauthorised.
+        while hub.listening() > 1 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!held_b.is_finished());
+        assert_eq!(hub.listening(), 1);
+        held_b.abort();
+        // A stranger is refused; no bearer is unauthorised; a bad `have` is
+        // a bad request.
         let res = client.get(&url).bearer_auth("nope").send().await.unwrap();
         assert_eq!(res.status(), 403);
         let res = client.get(&url).send().await.unwrap();
         assert_eq!(res.status(), 401);
+        let res = client
+            .get(&url)
+            .bearer_auth("s3cret")
+            .query(&[("have", "9")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 400);
         stop.cancel();
         served.await.unwrap().unwrap();
     }

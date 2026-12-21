@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,7 @@ const SUPERVISE_EVERY: Duration = Duration::from_secs(1);
 
 /// The waits before restarting a feed that stopped, by how many times in a
 /// row it has.
-const RESTART_WAITS: [Duration; 5] = [
+pub(crate) const RESTART_WAITS: [Duration; 5] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -49,7 +49,7 @@ const RESTART_WAITS: [Duration; 5] = [
 ];
 
 /// A feed that ran this long was healthy: its next stop waits the least.
-const HEALTHY_AFTER: Duration = Duration::from_secs(30);
+pub(crate) const HEALTHY_AFTER: Duration = Duration::from_secs(30);
 
 /// A webcam that stops within this long of starting refused what it was
 /// asked for; after two such stops it is taken as it comes.
@@ -815,7 +815,13 @@ fn priority(_command: &mut Command, _lowest: bool) {}
 
 /// The wait before restarting a feed that has stopped `stops` times in a row.
 fn restart_wait(stops: usize) -> Duration {
-    RESTART_WAITS[stops.saturating_sub(1).min(RESTART_WAITS.len() - 1)]
+    wait_after(&RESTART_WAITS, stops)
+}
+
+/// The wait in `waits` after `stops` stops in a row: the last one once
+/// they run out.
+pub(crate) fn wait_after(waits: &[Duration], stops: usize) -> Duration {
+    waits[stops.saturating_sub(1).min(waits.len() - 1)]
 }
 
 /// Why the agent stopped.
@@ -839,7 +845,8 @@ pub async fn run(
     );
     let mut feeds = [Feed::new(Kind::Cam), Feed::new(Kind::Screen)];
     let mut token: Option<String> = None;
-    let mut restarts: u32 = 0;
+    // Restarts of every feed's ffmpeg and of its on-demand publisher.
+    let restarts = Arc::new(AtomicU32::new(0));
     let mut note: Option<String> = None;
     let mut cameras: Vec<String> = Vec::new();
     let mut screen_ok = false;
@@ -963,7 +970,7 @@ pub async fn run(
                         feed.meter = Arc::new(Mutex::new(Meter::default()));
                     }
                 }
-                restarts += 1;
+                restarts.fetch_add(1, Ordering::Relaxed);
                 let wait = restart_wait(feed.stops);
                 warn!(feed = feed.kind.name(), %status, ?wait, "the feed stopped; starting it again");
                 if feed.last_error().is_none() {
@@ -983,7 +990,7 @@ pub async fn run(
                 wayland: note.as_deref() == Some(crate::devices::WAYLAND),
                 cam_running: feeds[0].running(),
                 screen_running: feeds[1].running(),
-                restarts,
+                restarts: restarts.load(Ordering::Relaxed),
                 last_error: note
                     .clone()
                     .or_else(|| {
@@ -1204,6 +1211,7 @@ pub async fn run(
                     pick,
                     feed.target.subscribe(),
                     feed.error.clone(),
+                    restarts.clone(),
                 )
                 .await
                 {
