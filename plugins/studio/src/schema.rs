@@ -136,6 +136,38 @@ const STATEMENTS: &[&str] = &[
     // Whether machines measure how much the screen changes, as one number a
     // beat, on the screen's small copy. Off unless staff turn it on.
     "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS activity BOOLEAN NOT NULL DEFAULT false",
+    // On-demand feeds (`warm`): machines send a feed at full rate only while
+    // it is recorded or may be shown soon. Off unless staff turn it on.
+    "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS on_demand BOOLEAN NOT NULL DEFAULT false",
+    // What each console hovers and selects on its feed wall, by viewer.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_warm_intent (
+        contest_id  INTEGER     NOT NULL,
+        viewer      TEXT        NOT NULL,
+        hovered     INTEGER,
+        selected    INTEGER,
+        at          TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (contest_id, viewer)
+    )
+    "#,
+    // When each team last had a reason to be warm, so it lingers.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_warm (
+        contest_id  INTEGER     NOT NULL,
+        user_id     INTEGER     NOT NULL,
+        last_at     TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (contest_id, user_id)
+    )
+    "#,
+    // The warm set's version, and what it was made of, so a read that finds
+    // it unchanged keeps the version and announces nothing.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_warm_state (
+        contest_id  INTEGER PRIMARY KEY,
+        version     BIGINT      NOT NULL,
+        digest      TEXT        NOT NULL
+    )
+    "#,
     r#"
     CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_code
         ON studio_capture (code) WHERE code IS NOT NULL
@@ -344,6 +376,8 @@ const STATEMENTS: &[&str] = &[
     // Whether the last post could not tell if the results were held: no
     // replay is offered until a post can.
     "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS results_unknown BOOLEAN NOT NULL DEFAULT false",
+    // The top of the board the engine read with its last post (`warm`).
+    "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS top JSONB",
     // Each suggestion as it was first shown and as it went (expired, or
     // dropped from a later list), apart from the show's log so a director
     // re-ranking twice a second never pushes a move out of it.

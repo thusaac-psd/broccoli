@@ -14,7 +14,7 @@ use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::relay::{FeedPath, StoredFeed, feed_path, hash_of, new_secret, rtsp_base};
+use crate::relay::{FeedPath, StoredFeed, feed_path, hash_of, hub_base, new_secret, rtsp_base};
 
 /// How long an enrolment code lasts.
 pub const CODE_HOURS: i32 = 24;
@@ -174,6 +174,16 @@ pub struct AgentReport {
     /// to [`ACTIVITY_MAX`]; none when the agent has no value. Only the
     /// latest is kept.
     pub activity: Option<f64>,
+    /// It holds its long poll on the relay's order hub, so it follows
+    /// on-demand feeds.
+    pub hub: bool,
+    /// Why it sends every feed at full rate though on-demand is on, in one
+    /// line: the hub cannot be reached, or its platform does not follow
+    /// on-demand.
+    pub fallback: Option<String>,
+    /// It keeps the last minutes of its webcam on its own disk for replays,
+    /// so in Replays mode its webcam need not go full to the relay.
+    pub buffer: bool,
 }
 
 /// The most cameras, and the longest names and error, a report keeps.
@@ -221,6 +231,12 @@ impl AgentReport {
                 .activity
                 .filter(|value| value.is_finite())
                 .map(|value| value.clamp(0.0, ACTIVITY_MAX)),
+            hub: self.hub,
+            fallback: self
+                .fallback
+                .filter(|why| !why.trim().is_empty())
+                .map(|why| cut(why.trim(), ERROR_MAX)),
+            buffer: self.buffer,
         }
     }
 }
@@ -280,6 +296,11 @@ pub struct AgentOrders {
     /// Whether to measure screen activity: only while the small copies are
     /// sent, since the meter reads the screen's.
     pub activity: bool,
+    /// With on-demand feeds on, the relay's order hub, such as
+    /// `http://10.0.0.5:8890`: the agent holds a long poll there and sends
+    /// a feed at full rate only when told; one that cannot hear it sends
+    /// everything. None while on-demand is off or the agent is idle.
+    pub hub: Option<String>,
     /// Seconds to the next beat.
     pub beat_secs: u32,
 }
@@ -296,6 +317,7 @@ struct AgentRow {
     paused: Option<bool>,
     thumbs: Option<bool>,
     activity: Option<bool>,
+    on_demand: Option<bool>,
     relay_url: Option<String>,
     relay_feeds: Option<Value>,
     program: Option<Value>,
@@ -305,7 +327,7 @@ struct AgentRow {
 /// Whether the agent `a` enrolled again and staff have not confirmed it
 /// while its contest is under way: such a machine publishes nothing.
 /// Before the start the table's flag is enough.
-fn held_sql() -> String {
+pub(crate) fn held_sql() -> String {
     format!(
         "(a.reenrolled_at IS NOT NULL AND EXISTS (SELECT 1 FROM contest hc \
            WHERE hc.id = a.contest_id AND {} >= 0))",
@@ -408,6 +430,11 @@ fn orders(row: AgentRow, feeds: &[StoredFeed]) -> AgentOrders {
         screen_path: path("screen"),
         cam_thumb_path: thumb_path("cam-thumb"),
         screen_thumb_path: thumb_path("screen-thumb"),
+        hub: row
+            .relay_url
+            .as_deref()
+            .filter(|_| idle.is_none() && thumbs && row.on_demand.unwrap_or(false))
+            .and_then(hub_base),
         publish_base: row
             .relay_url
             .filter(|_| idle.is_none())
@@ -538,7 +565,7 @@ pub fn beat(
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, c.activity, f.relay_url, \
+                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, c.activity, c.on_demand, f.relay_url, \
                     f.relay_feeds, s.program, s.preview \
              FROM studio_capture_agent a \
              LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
@@ -727,6 +754,20 @@ pub fn set_activity(
          ON CONFLICT (contest_id) DO UPDATE \
            SET activity = EXCLUDED.activity, changed_at = now(), changed_by = EXCLUDED.changed_by",
         &[Value::from(contest_id), Value::from(activity), Value::from(by)],
+    )?;
+    Ok(())
+}
+
+/// Turns on-demand feeds on or off for contest `contest_id` (`warm`):
+/// machines follow through the relay's order hub, and a machine that cannot
+/// hear it sends everything.
+pub fn set_on_demand(host: &Host, contest_id: i32, on: bool, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, on_demand, changed_at, changed_by) \
+         VALUES ($1, NULL, NULL, false, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET on_demand = EXCLUDED.on_demand, changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(on), Value::from(by)],
     )?;
     Ok(())
 }
@@ -950,6 +991,9 @@ pub struct CaptureView {
     pub thumbs: bool,
     /// Machines measure screen activity on the screen's small copy.
     pub activity: bool,
+    /// Machines send a feed at full rate only while it is recorded or may
+    /// be shown soon (`warm`).
+    pub on_demand: bool,
     /// The contest has started: a code still live lets anyone holding it
     /// enrol, so the page says to revoke it.
     pub started: bool,
@@ -969,6 +1013,7 @@ struct CaptureRow {
     paused: bool,
     thumbs: bool,
     activity: bool,
+    on_demand: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -982,7 +1027,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         "SELECT CASE WHEN code_expires_at > now() THEN code END AS code, \
                 CASE WHEN code_expires_at > now() \
                   THEN extract(epoch FROM code_expires_at - now())::float8 END AS expires_in_secs, \
-                paused, thumbs, activity \
+                paused, thumbs, activity, on_demand \
          FROM studio_capture WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
@@ -1011,15 +1056,16 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         ),
         &[Value::from(contest_id)],
     )?;
-    let (code, code_expires_in_secs, paused, thumbs, activity) = match row {
+    let (code, code_expires_in_secs, paused, thumbs, activity, on_demand) = match row {
         Some(row) => (
             row.code,
             row.expires_in_secs,
             row.paused,
             row.thumbs,
             row.activity,
+            row.on_demand,
         ),
-        None => (None, None, false, true, false),
+        None => (None, None, false, true, false, false),
     };
     Ok(CaptureView {
         code,
@@ -1027,6 +1073,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         paused,
         thumbs,
         activity,
+        on_demand,
         started: started.is_some_and(|s| s.started),
         guessing: guessing(host)?,
         agents,
@@ -1143,6 +1190,7 @@ mod tests {
             paused,
             thumbs: None,
             activity: None,
+            on_demand: None,
             relay_url: relay.map(String::from),
             relay_feeds: None,
             program: None,
@@ -1230,6 +1278,33 @@ mod tests {
             assert_eq!((orders.cam_path, orders.screen_path), (None, None));
             assert_eq!(orders.publish_base, None);
         }
+    }
+
+    #[test]
+    fn an_agent_hears_the_hub_only_with_on_demand_and_small_copies_on() {
+        let relay = Some("http://10.0.0.5:8889");
+        let hub = |on_demand, thumbs, user| {
+            orders(
+                AgentRow {
+                    on_demand,
+                    thumbs,
+                    ..row(user, false, None, relay)
+                },
+                &[],
+            )
+            .hub
+        };
+        assert_eq!(
+            hub(Some(true), None, Some(3)).as_deref(),
+            Some("http://10.0.0.5:8890")
+        );
+        assert_eq!(hub(None, None, Some(3)), None);
+        assert_eq!(hub(Some(false), None, Some(3)), None);
+        // Without small copies a cold feed would show nothing: everything
+        // goes full.
+        assert_eq!(hub(Some(true), Some(false), Some(3)), None);
+        // An idle machine sends nothing at all.
+        assert_eq!(hub(Some(true), None, None), None);
     }
 
     #[test]

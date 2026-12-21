@@ -428,6 +428,17 @@ pub fn playback_base(relay_url: &str) -> Option<String> {
     Some(format!("http://{}:{PLAYBACK_PORT}", relay_host(relay_url)?))
 }
 
+/// The port the relay's order hub listens on: capture agents hold a long
+/// poll there for which feeds to send at full rate.
+pub const HUB_PORT: u16 = 8890;
+
+/// Where capture agents hear their orders on the relay at `relay_url` (its
+/// WHEP address): the same machine's hub port, such as
+/// `http://10.0.0.5:8890`.
+pub fn hub_base(relay_url: &str) -> Option<String> {
+    Some(format!("http://{}:{HUB_PORT}", relay_host(relay_url)?))
+}
+
 /// The host of `relay_url`, an IPv6 address in brackets.
 fn relay_host(relay_url: &str) -> Option<String> {
     let rest = relay_url
@@ -548,6 +559,22 @@ pub fn record_report(
     Ok(row.map(|row| row.contest_id))
 }
 
+/// The contest of the relay holding `secret`; none when it is not the
+/// current one.
+pub fn contest_of(host: &Host, secret: &str) -> Result<Option<i32>, SdkError> {
+    if secret.is_empty() {
+        return Ok(None);
+    }
+    let row: Option<ContestRow> = host.db.query_one_with_args(
+        &format!(
+            "SELECT contest_id FROM studio_feed WHERE relay_secret_hash = {}",
+            hash_of(1)
+        ),
+        &[Value::from(secret)],
+    )?;
+    Ok(row.map(|row| row.contest_id))
+}
+
 /// How one team feed stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -556,6 +583,9 @@ pub enum FeedState {
     Down,
     /// Never published.
     Never,
+    /// Not sent at full rate now, while its small copy is: with on-demand
+    /// feeds on, a feed nobody may show soon goes cold, and warms when asked.
+    Cold,
     /// Published now.
     Up,
 }
@@ -631,6 +661,8 @@ pub struct ReportAnswer {
     pub drop: Vec<String>,
     /// What it records now, and what it deletes.
     pub record: Option<crate::recording::RecordAnswer>,
+    /// Which feeds each machine sends at full rate, for the order hub.
+    pub warm: Option<crate::warm::WarmSet>,
 }
 
 /// The paths among `feeds` that are published now but whose team in
@@ -663,6 +695,7 @@ impl RelayStatus {
             degraded: down * 10 > self.expected,
             drop: Vec::new(),
             record: None,
+            warm: None,
         }
     }
 }
@@ -693,13 +726,15 @@ pub struct StoredFeed {
 
 /// Contest `contest_id`'s teams with their feeds as `feeds` last reported
 /// them. A feed stored but not ready is down; one never stored was never
-/// published.
+/// published. With `on_demand`, a webcam or screen not up while its small
+/// copy is up is cold, not down: its machine sends it when it may be shown.
 pub fn relay_status(
     contest_id: i32,
     teams: Vec<Team>,
     feeds: &[StoredFeed],
     heard_secs_ago: Option<f64>,
     addresses: Vec<String>,
+    on_demand: bool,
 ) -> RelayStatus {
     let status = |user_id: i32, kind: &str| {
         feeds
@@ -719,11 +754,25 @@ pub fn relay_status(
                 kbps: feed.kbps.filter(|_| feed.ready),
             })
     };
+    let full = |user_id: i32, kind: &str| {
+        let feed = status(user_id, kind);
+        if on_demand
+            && feed.state != FeedState::Up
+            && status(user_id, &format!("{kind}-thumb")).state == FeedState::Up
+        {
+            FeedStatus {
+                state: FeedState::Cold,
+                ..feed
+            }
+        } else {
+            feed
+        }
+    };
     let mut teams: Vec<TeamFeedStatus> = teams
         .into_iter()
         .map(|team| TeamFeedStatus {
-            cam: status(team.user_id, "cam"),
-            screen: status(team.user_id, "screen"),
+            cam: full(team.user_id, "cam"),
+            screen: full(team.user_id, "screen"),
             cam_thumb: status(team.user_id, "cam-thumb"),
             screen_thumb: status(team.user_id, "screen-thumb"),
             user_id: team.user_id,
@@ -786,6 +835,7 @@ pub fn read_relay_status(host: &Host, contest_id: i32) -> Result<RelayStatus, Sd
         &feeds,
         heard_secs_ago,
         addresses.unwrap_or_default(),
+        crate::warm::is_on(host, contest_id)?,
     ))
 }
 
@@ -985,6 +1035,12 @@ fn playback_allowed(
 /// which it logs for every request.
 pub fn auth_path(secret: &str) -> String {
     format!("/api/v1/p/studio/api/plugins/studio/relay/auth?secret={secret}")
+}
+
+/// Where the relay reads which feeds go at full rate, under the server's
+/// address.
+pub fn warm_path(secret: &str) -> String {
+    format!("/api/v1/p/studio/api/plugins/studio/relay/warm?secret={secret}")
 }
 
 /// Where the relay reports its feeds, under the server's address.
@@ -1293,7 +1349,7 @@ mod tests {
             feed("c7/u2/cam-thumb", true, Some(60)),
             feed("c7/u1/screen-thumb", false, None),
         ];
-        let status = relay_status(7, teams, &feeds, Some(1.5), Vec::new());
+        let status = relay_status(7, teams, &feeds, Some(1.5), Vec::new(), false);
         let order: Vec<_> = status.teams.iter().map(|t| t.user_id).collect();
         assert_eq!(order, [3, 2, 1]);
         assert_eq!(status.up, 3);
@@ -1307,6 +1363,31 @@ mod tests {
         assert_eq!(status.teams[1].cam_thumb.state, FeedState::Up);
         assert_eq!(status.teams[2].screen_thumb.state, FeedState::Down);
         assert_eq!(status.teams[2].cam_thumb, FeedStatus::NEVER);
+    }
+
+    #[test]
+    fn with_on_demand_a_feed_off_while_its_small_copy_is_up_is_cold_not_down() {
+        let feeds = [
+            feed("c7/u1/cam", false, None),
+            feed("c7/u1/cam-thumb", true, Some(60)),
+            feed("c7/u1/screen-thumb", true, Some(60)),
+            // Its small copy down too: the machine is down, not cold.
+            feed("c7/u2/cam", false, None),
+            feed("c7/u2/cam-thumb", false, None),
+        ];
+        let teams = || vec![team(1, "alpha", "01"), team(2, "bravo", "02")];
+        let on = relay_status(7, teams(), &feeds, Some(1.0), Vec::new(), true);
+        let alpha = on.teams.iter().find(|t| t.user_id == 1).unwrap();
+        assert_eq!(alpha.cam.state, FeedState::Cold);
+        assert_eq!(alpha.screen.state, FeedState::Cold);
+        let bravo = on.teams.iter().find(|t| t.user_id == 2).unwrap();
+        assert_eq!(bravo.cam.state, FeedState::Down);
+        // A cold feed is no failure: only bravo's webcam counts as dropped.
+        assert_eq!(on.teams[0].user_id, 2);
+        assert!(on.answer().degraded);
+        let off = relay_status(7, teams(), &feeds, Some(1.0), Vec::new(), false);
+        let alpha = off.teams.iter().find(|t| t.user_id == 1).unwrap();
+        assert_eq!(alpha.cam.state, FeedState::Down);
     }
 
     #[test]

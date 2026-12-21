@@ -360,6 +360,22 @@ contest = "{contest_id}"
 handler = "api_relay_config"
 access = "spectator"
 
+# Which feeds each machine sends at full rate, for the relay's order hub,
+# with the secret of its config in the query.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/relay/warm"
+handler = "api_relay_warm"
+access = "public"
+
+# What a console hovers and selects on its feed wall, so those feeds warm.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/feeds/looking"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_feeds_looking"
+
 # The relay and every team's feeds, for the setup page.
 [[server.routes]]
 method = "GET"
