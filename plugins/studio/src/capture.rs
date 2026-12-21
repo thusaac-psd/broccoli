@@ -772,6 +772,19 @@ pub fn set_thumbs(host: &Host, contest_id: i32, thumbs: bool, by: &str) -> Resul
     Ok(())
 }
 
+/// Turns on-demand feeds on or off for contest `contest_id`: with it on,
+/// machines send a feed at full rate only while studio's warm set orders it.
+pub fn set_on_demand(host: &Host, contest_id: i32, on: bool, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, on_demand, changed_at, changed_by) \
+         VALUES ($1, NULL, NULL, false, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET on_demand = EXCLUDED.on_demand, changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(on), Value::from(by)],
+    )?;
+    Ok(())
+}
+
 /// Turns the screen activity meter on or off on every machine of contest
 /// `contest_id`.
 pub fn set_activity(

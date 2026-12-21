@@ -62,8 +62,10 @@ const settled = (page: Page) =>
     ).then(() => {}),
   );
 
-const serveRelay = (page: Page, refuse?: number) =>
-  serveFakeRelay(page, RELAY, KEY, refuse);
+const serveRelay = (
+  page: Page,
+  refuse?: number | ((path: string) => boolean),
+) => serveFakeRelay(page, RELAY, KEY, refuse);
 
 async function open(
   page: Page,
@@ -445,6 +447,8 @@ test.describe('program overlay', () => {
     expect(paths).toContain(`/c1/u${team.user_id}/screen/whep`);
     expect(paths).toContain(`/c1/u${team.user_id}/cam/whep`);
     expect(offers.length).toBeGreaterThanOrEqual(4);
+    // The machines send no small copies here, so none is asked for.
+    expect(paths.filter((path) => path.includes('-thumb/'))).toEqual([]);
     // Each offer shows the relay the feed token, as a bearer token, and
     // never the key or the token in the address.
     expect(offers.every((offer) => !offer.keyed)).toBe(true);
@@ -456,6 +460,135 @@ test.describe('program overlay', () => {
     );
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
+  });
+
+  test('a cut to a cold team shows its small copy scaled up, never black, and the full feed fades in over it once it warms', async ({
+    page,
+  }) => {
+    const team = board(false).rows[3]!;
+    // The team's full screen is cold: the relay has no full feed for it
+    // until its machine warms, while its small copy is up all along.
+    let warm = false;
+    const offers = await serveRelay(
+      page,
+      (path) => path.endsWith('/screen/whep') && !warm,
+    );
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      [
+        'GET',
+        at(FEEDS),
+        () => ({ relay_url: RELAY, tokens_enforced: true, small_copies: true }),
+      ],
+    ]);
+    const screen = page.locator('.bc-screen');
+    const focus = screen.locator('.feed').first();
+    await expect(focus).toHaveAttribute('data-state', 'small');
+    await expect(focus.locator('.fallback')).toHaveCount(0);
+    await expect(focus.locator('video.small')).toBeVisible();
+    // The full feed is asked for again every 250 ms while it is cold.
+    const fullAsks = () =>
+      offers.filter((offer) =>
+        offer.path.endsWith(`/u${team.user_id}/screen/whep`),
+      ).length;
+    await expect.poll(fullAsks).toBeGreaterThanOrEqual(3);
+    warm = true;
+    await expect(focus).toHaveAttribute('data-state', 'playing');
+    // The full feed fades in over the small copy, which stops once it has.
+    await expect(focus.locator('video.full')).toHaveCSS('opacity', '1');
+    const smallAsks = offers.filter((offer) =>
+      offer.path.endsWith(`/u${team.user_id}/screen-thumb/whep`),
+    ).length;
+    expect(smallAsks).toBeGreaterThanOrEqual(1);
+    await expect
+      .poll(() =>
+        focus
+          .locator('video.small')
+          .evaluate((v: HTMLVideoElement) => v.srcObject === null),
+      )
+      .toBe(true);
+  });
+
+  test('a full feed that drops on air holds its last picture, which fades over the small copy or the photo, never a cut', async ({
+    page,
+  }) => {
+    const team = board(false).rows[3]!;
+    const full = `/u${team.user_id}/screen/whep`;
+    let down = false;
+    const offers = await serveRelay(
+      page,
+      (path) => path.endsWith(full) && down,
+    );
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      [
+        'GET',
+        at(FEEDS),
+        () => ({ relay_url: RELAY, tokens_enforced: true, small_copies: true }),
+      ],
+    ]);
+    const focus = page.locator('.bc-screen .feed').first();
+    await expect(focus).toHaveAttribute('data-state', 'playing');
+    await expect(focus.locator('video.full')).toHaveCSS('opacity', '1');
+    await expect(focus.locator('.fallback')).toHaveCount(0);
+    // What the slot shows from here on, as each change lands.
+    await focus.evaluate((slot) => {
+      const seen: string[] = [];
+      (window as unknown as { __seen: string[] }).__seen = seen;
+      const note = () => {
+        const still = slot.querySelector('canvas.still');
+        const small = slot.querySelector('video.small');
+        seen.push(
+          [
+            slot.getAttribute('data-state'),
+            still?.classList.contains('held') ? 'held' : '-',
+            small?.classList.contains('in') ? 'small' : '-',
+          ].join(' '),
+        );
+      };
+      new MutationObserver(note).observe(slot, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'data-state'],
+      });
+    });
+    // The relay loses the full feed: its frames stop and it is refused.
+    down = true;
+    const sessions = offers.flatMap((offer, i) =>
+      offer.path.endsWith(full) ? [`/session/${i + 1}`] : [],
+    );
+    await page.evaluate((ids) => {
+      const relay = (
+        window as unknown as {
+          __fakeRelay: { peers: Map<string, RTCPeerConnection> };
+        }
+      ).__fakeRelay;
+      for (const id of ids) relay.peers.get(id)?.close();
+    }, sessions);
+    // Its last picture holds over the slot for the small copy, up to a
+    // second, then fades over whatever is under it: the slot never cuts.
+    await expect(focus).toHaveAttribute('data-state', 'small', {
+      timeout: 15_000,
+    });
+    const still = focus.locator('canvas.still');
+    await expect(still).not.toHaveClass(/held/);
+    await expect(still).toHaveCSS('opacity', '0');
+    await expect(focus.locator('video.small')).toHaveCSS('opacity', '1');
+    const seen = await page.evaluate(
+      () => (window as unknown as { __seen: string[] }).__seen,
+    );
+    const held = seen.findIndex((s) => s.includes('held'));
+    const smallIn = seen.findIndex((s) => s.endsWith('small'));
+    expect(held, seen.join(', ')).toBeGreaterThanOrEqual(0);
+    // Held from the frame the feed left, before it said it was down, and
+    // the small copy fading in after.
+    expect(seen[held], seen.join(', ')).toMatch(/^playing held/);
+    expect(smallIn, seen.join(', ')).toBeGreaterThan(held);
+    expect(
+      offers.some((offer) =>
+        offer.path.endsWith(`/u${team.user_id}/screen-thumb/whep`),
+      ),
+    ).toBe(true);
   });
 
   test('while results are held, the focus and every split slot play webcams, never a screen', async ({

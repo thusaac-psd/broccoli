@@ -1510,6 +1510,92 @@ test.describe('team machines', () => {
     ]);
   });
 
+  test('turns on-demand feeds on and off, saying every feed blinks, and only with the small copies', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture());
+    const onDemand = page.getByTestId('capture-on-demand');
+    await expect(onDemand).not.toBeChecked();
+    await expect(
+      page.getByText(
+        'Switching restarts every machine’s capture and every feed on the relay: each feed blinks once, the one on air too.',
+      ),
+    ).toBeVisible();
+    // The contest runs: it asks, and says every feed blinks.
+    await onDemand.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Blink every team feed?');
+    await expect(dialog).toContainText('Best done before the show.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(onDemand).not.toBeChecked();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(onDemand).toBeChecked();
+    // While it is on, the small copies stay on, and their switch says why.
+    await expect(page.getByTestId('capture-thumbs')).toBeDisabled();
+    await expect(
+      page.getByText(
+        'On-demand feeds play it while a feed warms, so it stays on until they are off.',
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(onDemand).not.toBeChecked();
+    await expect(page.getByTestId('capture-thumbs')).toBeEnabled();
+    // Without the small copies nothing could stand in while a feed warms.
+    await page.getByTestId('capture-thumbs').click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(onDemand).toBeDisabled();
+    await expect(
+      page.getByText(
+        'Needs the small copies for the feed wall: they stand in for a feed while it warms.',
+      ),
+    ).toBeVisible();
+    expect(writes.map((w) => w.body)).toEqual([
+      { on_demand: true, confirm: true },
+      { on_demand: false, confirm: true },
+      { thumbs: false },
+    ]);
+  });
+
+  test('asks before on-demand feeds blink every feed when the contest started since the page was read', async ({
+    page,
+  }) => {
+    // The page read the contest before its start: it does not ask.
+    const writes = await machines(page, { ...capture(), started: false });
+    await page.route(
+      /\/studio\/contests\/1\/capture$/,
+      async (route, request) => {
+        const body = request.postDataJSON() as { confirm?: boolean };
+        if (request.method() === 'PUT' && !body.confirm) {
+          writes.push({ method: 'PUT', path: '', body });
+          return route.fulfill({
+            status: 409,
+            json: { code: 'studio.ON_DEMAND_BLINKS', message: '' },
+          });
+        }
+        return route.fallback();
+      },
+    );
+    const onDemand = page.getByTestId('capture-on-demand');
+    await onDemand.click();
+    // The server says the contest runs now: the page asks, and only a
+    // yes sends the confirm.
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Blink every team feed?');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(onDemand).not.toBeChecked();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(onDemand).toBeChecked();
+    expect(writes.map((w) => w.body)).toEqual([
+      { on_demand: true },
+      { on_demand: true },
+      { on_demand: true, confirm: true },
+    ]);
+  });
+
   test('names screen activity plainly in Chinese', async ({ page }) => {
     await machines(page, capture(), 'zh-CN');
     await expect(page.getByTestId('machines')).toContainText('屏幕活跃度');

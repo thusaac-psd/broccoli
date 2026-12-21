@@ -15,6 +15,7 @@ import {
   WALL_TOP,
   type WallOptions,
   wallTeams,
+  warmth,
 } from './wall.ts';
 
 const rows: BoardRow[] = Array.from({ length: 40 }, (_, i) => ({
@@ -188,4 +189,24 @@ test('the play slots go only to tiles whose team sends a picture', () => {
     unheard!.user_id,
   ]);
   assert.deepEqual(playOrder(five, { thumbs: false, teams, view: 'both' }), []);
+});
+
+test('with on-demand feeds a cold team still plays its small copies, and says whether a cut plays the full feed at once', () => {
+  const base = { relay: true, thumbs: true, view: 'both' as const, live: true };
+  const cold = {
+    ...team('cold', 'cold'),
+    screen_thumb: feed('up'),
+    cam_thumb: feed('up'),
+  };
+  assert.equal(tileWhy({ ...base, team: cold }), null);
+  assert.equal(tileWhy({ ...base, view: 'cam', team: cold }), null);
+  const half = { ...team('up', 'cold'), cam_thumb: feed('up') };
+  assert.equal(warmth(half, 'both', true), 'warm');
+  assert.equal(warmth(half, 'screen', true), 'warm');
+  assert.equal(warmth(half, 'cam', true), 'cold');
+  // Nothing to say with on-demand off, without the relay's word, or for a
+  // feed that is down rather than held back.
+  assert.equal(warmth(half, 'both', false), null);
+  assert.equal(warmth(undefined, 'both', true), null);
+  assert.equal(warmth(team('down', 'down'), 'both', true), null);
 });

@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import {
   expect,
@@ -155,12 +156,18 @@ class World {
   }
 }
 
-async function open(page: Page, w: World) {
+async function open(
+  page: Page,
+  w: World,
+  /** Serves the relay in place of the painted one. */
+  relay?: (page: Page) => Promise<void>,
+) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.addInitScript((lang) => {
     if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
   }, w.locale);
-  await serveRelay(page, RELAY, KEY);
+  if (relay) await relay(page);
+  else await serveRelay(page, RELAY, KEY);
   await servePictures(page, KEY, new Set());
   await mockApi(page, 'guest', {
     plugins: ['studio'],
@@ -169,7 +176,15 @@ async function open(page: Page, w: World) {
       ['GET', at(`${FEED}/board`), () => (w.count('board'), w.live)],
       ['GET', at(`${FEED}/runs`), () => (w.count('runs'), w.runList)],
       ['GET', at(`${FEED}/ceremony`), () => (w.count('ceremony'), w.feed)],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      [
+        'GET',
+        at(FEEDS),
+        () => ({
+          relay_url: RELAY,
+          tokens_enforced: true,
+          small_copies: relay !== undefined,
+        }),
+      ],
       [
         'GET',
         at(ACTIVITY),
@@ -917,3 +932,415 @@ test('floor control: a ring that thins in one frame as its balloon lands', async
      .bc-screen .bc-floor .marks i[data-state='out'] { border-width: max(2px, calc(var(--bc-mark) * 0.18)); }`,
   );
 });
+
+// On-air team feeds with small copies (on-demand feeds): no layer of a slot
+// comes or goes in one frame. The relay here sends still pictures, so a
+// layer's fade is the only change: the full feed a sharp grid with text,
+// its small copy the same picture at 64×36. Each reel logs, a frame at a
+// time, what each video on screen decodes (`videos.tsv`), so a
+// change inside a picture can be told from a change of layers.
+
+/** What the still relay does with an offer for `path`: refuses it, or
+    answers once `wait` settles. */
+interface StillRelay {
+  refuse: (path: string) => boolean;
+  wait?: (path: string) => Promise<void> | undefined;
+}
+
+/** Serves the relay from still pictures, as `how` says. The page's
+    sessions are in `window.__still.peers`, by session path. */
+const serveStill = (how: StillRelay) => async (page: Page) => {
+  const cors = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'POST, DELETE',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Expose-Headers': 'Location',
+  };
+  let n = 0;
+  await page.route(`${RELAY}/**`, async (route, request) => {
+    if (request.method() !== 'POST')
+      return route.fulfill({ status: 204, headers: cors });
+    const path = new URL(request.url()).pathname;
+    if (how.refuse(path)) return route.fulfill({ status: 503, headers: cors });
+    await how.wait?.(path);
+    const session = `/session/${++n}`;
+    const answer = await page.evaluate(
+      async ({ offer, thumb, session }) => {
+        const host = window as unknown as {
+          __still?: {
+            streams: Record<string, MediaStream>;
+            peers: Map<string, RTCPeerConnection>;
+          };
+        };
+        host.__still ??= { streams: {}, peers: new Map() };
+        const kind = thumb ? 'thumb' : 'full';
+        if (!host.__still.streams[kind]) {
+          const [w, h] = thumb ? [64, 36] : [1280, 720];
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const g = canvas.getContext('2d')!;
+          const draw = () => {
+            const grad = g.createLinearGradient(0, 0, w, h);
+            grad.addColorStop(0, '#1d4ed8');
+            grad.addColorStop(1, '#f59e0b');
+            g.fillStyle = grad;
+            g.fillRect(0, 0, w, h);
+            g.strokeStyle = 'rgba(255,255,255,0.6)';
+            g.lineWidth = w / 320;
+            for (let x = 0; x <= w; x += w / 16) {
+              g.beginPath();
+              g.moveTo(x, 0);
+              g.lineTo(x, h);
+              g.stroke();
+            }
+            for (let y = 0; y <= h; y += h / 9) {
+              g.beginPath();
+              g.moveTo(0, y);
+              g.lineTo(w, y);
+              g.stroke();
+            }
+            g.fillStyle = '#fff';
+            g.font = `bold ${h / 6}px sans-serif`;
+            g.fillText('int main() { solve(); }', w / 16, h / 2);
+          };
+          draw();
+          setInterval(draw, 100);
+          host.__still.streams[kind] = canvas.captureStream(10);
+        }
+        const stream = host.__still.streams[kind]!;
+        const peer = new RTCPeerConnection();
+        host.__still.peers.set(session, peer);
+        for (const track of stream.getTracks()) {
+          // Sent at its own size from the first frame: left to itself the
+          // encoder starts small and steps the size up as the link proves
+          // itself, which a real relay passing a machine's stream on never
+          // does, and each step sharpens the picture in one frame.
+          const sender = peer.addTrack(track, stream);
+          const params = sender.getParameters();
+          await sender.setParameters({
+            ...params,
+            degradationPreference: 'maintain-resolution',
+          } as RTCRtpSendParameters);
+        }
+        await peer.setRemoteDescription({ type: 'offer', sdp: offer });
+        await peer.setLocalDescription(await peer.createAnswer());
+        await new Promise<void>((done) => {
+          if (peer.iceGatheringState === 'complete') return done();
+          peer.onicegatheringstatechange = () => {
+            if (peer.iceGatheringState === 'complete') done();
+          };
+        });
+        return peer.localDescription!.sdp;
+      },
+      {
+        offer: request.postData() ?? '',
+        thumb: path.includes('-thumb/'),
+        session,
+      },
+    );
+    sessions.set(session, path);
+    return route.fulfill({
+      status: 201,
+      headers: {
+        ...cors,
+        'Content-Type': 'application/sdp',
+        Location: session,
+      },
+      body: answer,
+    });
+  });
+};
+/** Each session the still relay answered, with its feed's path. */
+const sessions = new Map<string, string>();
+
+/** Ends every session of feeds whose path ends in `suffix`. */
+async function drop(page: Page, suffix: string) {
+  const ids = [...sessions].flatMap(([id, path]) =>
+    path.endsWith(suffix) ? [id] : [],
+  );
+  await page.evaluate((ids) => {
+    const still = (
+      window as unknown as {
+        __still: { peers: Map<string, RTCPeerConnection> };
+      }
+    ).__still;
+    for (const id of ids) still.peers.get(id)?.close();
+  }, ids);
+}
+
+/** A reel of the program screen that also logs, each frame, what each
+    video on screen decodes (by slot, 0 the focus): its size, and the frame size, frames
+    decoded and last QP its receiver reports. */
+class FeedReel extends Reel {
+  private rows: string[] = [
+    'frame\tvideo\tclass\topacity\tvideoWidth\tvideoHeight\tframeWidth\tframeHeight\tframesDecoded\tqpSum',
+  ];
+  private readonly feedPage: Page;
+  constructor(page: Page, name: string) {
+    super(page, name);
+    this.feedPage = page;
+  }
+  override async shoot() {
+    const n = this.n;
+    const videos = await this.feedPage.evaluate(async () => {
+      const slots = Array.from(document.querySelectorAll('.bc-screen .feed'));
+      const pcs = (window as unknown as { __pcs?: RTCPeerConnection[] }).__pcs;
+      const out: string[][] = [];
+      for (const [i, video] of slots.flatMap((slot, i) =>
+        Array.from(slot.querySelectorAll('video')).map((v) => [i, v] as const),
+      )) {
+        const track = (
+          video.srcObject as MediaStream | null
+        )?.getVideoTracks()[0];
+        let stats: Record<string, number> = {};
+        const pc = pcs?.find((p) =>
+          p.getReceivers().some((r) => r.track.id === track?.id),
+        );
+        if (pc && pc.connectionState !== 'closed') {
+          (await pc.getStats()).forEach((report: Record<string, unknown>) => {
+            if (report.type === 'inbound-rtp' && report.kind === 'video')
+              stats = report as Record<string, number>;
+          });
+        }
+        out.push([
+          `${i}:${video.classList.contains('full') ? 'full' : 'small'}`,
+          video.className,
+          getComputedStyle(video).opacity,
+          String(video.videoWidth),
+          String(video.videoHeight),
+          String(stats.frameWidth ?? ''),
+          String(stats.frameHeight ?? ''),
+          String(stats.framesDecoded ?? ''),
+          String(stats.qpSum ?? ''),
+        ]);
+      }
+      return out;
+    });
+    for (const v of videos) this.rows.push([n, ...v].join('\t'));
+    writeFileSync(join(this.dir, 'videos.tsv'), this.rows.join('\n') + '\n');
+    await super.shoot();
+  }
+}
+
+/** Keeps every receiving peer the page opens, for its stats. */
+async function keepPeers(page: Page) {
+  await page.addInitScript(() => {
+    const Native = window.RTCPeerConnection;
+    const pcs: RTCPeerConnection[] = [];
+    (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs = pcs;
+    window.RTCPeerConnection = class extends Native {
+      constructor(config?: RTCConfiguration) {
+        super(config);
+        pcs.push(this);
+      }
+    } as typeof RTCPeerConnection;
+  });
+}
+
+const FULL = '/u1003/screen/whep';
+const SMALL = '/u1003/screen-thumb/whep';
+const focusState = (page: Page) =>
+  page.locator('.bc-screen .feed').first().getAttribute('data-state');
+/** Waits, in real time, until `when` holds. */
+const once = async (when: () => boolean) => {
+  await expect.poll(when, { timeout: 60_000 }).toBe(true);
+};
+
+/** Seeded breaks for the feed reels: each layer drawn in one frame. */
+const POP = {
+  full: '.bc-screen .feed video.full { transition: none !important; }',
+  small: '.bc-screen .feed video.small { transition: none !important; }',
+  still: '.bc-screen .feed canvas.still { transition: none !important; }',
+};
+
+// A cut to a team whose full screen is cold: the photo, the small copy
+// fading in over it once the full feed is late, then the full feed fading
+// in over the small copy once it warms.
+for (const locale of LOCALES) {
+  const tag = locale === 'en' ? 'en' : 'zh';
+  for (const control of tag === 'en' ? [false, true] : [false]) {
+    test(`feed: cold cut ${tag}${control ? ' control' : ''}`, async ({
+      page,
+    }) => {
+      test.setTimeout(1_800_000);
+      const w = new World(locale);
+      let warm = false;
+      await keepPeers(page);
+      await open(
+        page,
+        w,
+        serveStill({ refuse: (path) => path.endsWith(FULL) && !warm }),
+      );
+      if (control) await page.addStyleTag({ content: POP.full });
+      const reel = new FeedReel(
+        page,
+        control ? 'control-feed-cold-pop' : `feed-cold-${tag}`,
+      );
+      reel.mark('load board');
+      await settle(reel);
+      reel.mark('cut to a cold team');
+      await land(
+        page,
+        w,
+        'show',
+        () => (w.shot = show('team', { team: 1003 })),
+      );
+      await reel.until(async () => (await focusState(page)) === 'small');
+      reel.mark('small copy on air, full feed cold');
+      await reel.run(30);
+      reel.mark('full feed warms and fades in');
+      warm = true;
+      await reel.until(async () => (await focusState(page)) === 'playing');
+      await settle(reel);
+      await reel.run(120);
+      reel.mark('cut back to board');
+      await land(page, w, 'show', () => (w.shot = show('board')));
+      await settle(reel);
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+  }
+}
+
+// A warm team whose full feed plays before its small copy would be shown:
+// the photo, then the full feed fading in over it, the small copy never
+// shown. The full feed answers once the cut has settled, so its fade is not
+// hidden under the scene's own.
+for (const control of [false, true]) {
+  test(`feed: warm cut, full first${control ? ' control' : ''}`, async ({
+    page,
+  }) => {
+    test.setTimeout(1_800_000);
+    const w = new World('en');
+    let cutIn = false;
+    let fullPlays = false;
+    await keepPeers(page);
+    await open(
+      page,
+      w,
+      serveStill({
+        refuse: () => false,
+        wait: (path) =>
+          path.endsWith(FULL)
+            ? once(() => cutIn)
+            : path.endsWith(SMALL)
+              ? once(() => fullPlays)
+              : undefined,
+      }),
+    );
+    if (control) await page.addStyleTag({ content: POP.full });
+    const reel = new FeedReel(
+      page,
+      control ? 'control-feed-warm-full-pop' : 'feed-warm-full-en',
+    );
+    reel.mark('load board');
+    await settle(reel);
+    reel.mark('cut to a warm team, photo first');
+    await land(page, w, 'show', () => (w.shot = show('team', { team: 1003 })));
+    await settle(reel);
+    reel.mark('full feed plays and fades in over the photo');
+    cutIn = true;
+    await reel.until(async () => {
+      fullPlays = (await focusState(page)) === 'playing';
+      return fullPlays;
+    });
+    await settle(reel);
+    await reel.run(120);
+    reel.mark('cut back to board');
+    await land(page, w, 'show', () => (w.shot = show('board')));
+    await settle(reel);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}
+
+// A warm team whose small copy plays first: the photo, the small copy
+// fading in over it, then the full feed fading in over the small copy. The
+// small copy answers once the cut has settled, so its fade is not hidden
+// under the scene's own, and the full feed once the small copy plays.
+for (const control of [false, true]) {
+  test(`feed: warm cut, small first${control ? ' control' : ''}`, async ({
+    page,
+  }) => {
+    test.setTimeout(1_800_000);
+    const w = new World('en');
+    let cutIn = false;
+    let smallIn = false;
+    await keepPeers(page);
+    await open(
+      page,
+      w,
+      serveStill({
+        refuse: () => false,
+        wait: (path) =>
+          path.endsWith(SMALL)
+            ? once(() => cutIn)
+            : path.endsWith(FULL)
+              ? once(() => smallIn)
+              : undefined,
+      }),
+    );
+    if (control) await page.addStyleTag({ content: POP.small });
+    const reel = new FeedReel(
+      page,
+      control ? 'control-feed-warm-small-pop' : 'feed-warm-small-en',
+    );
+    reel.mark('load board');
+    await settle(reel);
+    reel.mark('cut to a warm team, photo first');
+    await land(page, w, 'show', () => (w.shot = show('team', { team: 1003 })));
+    await settle(reel);
+    reel.mark('small copy plays and fades in over the photo');
+    cutIn = true;
+    await reel.until(async () => (await focusState(page)) === 'small');
+    await settle(reel);
+    reel.mark('full feed answers and fades in over the small copy');
+    smallIn = true;
+    await reel.until(async () => (await focusState(page)) === 'playing');
+    await settle(reel);
+    await reel.run(120);
+    reel.mark('cut back to board');
+    await land(page, w, 'show', () => (w.shot = show('board')));
+    await settle(reel);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}
+
+// The full feed on air drops: its last picture holds, then fades over the
+// small copy (or the photo, if the small copy is slow); the full feed comes
+// back and fades in over it.
+for (const control of [false, true]) {
+  test(`feed: full feed drops on air${control ? ' control' : ''}`, async ({
+    page,
+  }) => {
+    test.setTimeout(1_800_000);
+    const w = new World('en');
+    w.shot = show('team', { team: 1003 });
+    let down = false;
+    await keepPeers(page);
+    await open(
+      page,
+      w,
+      serveStill({ refuse: (path) => path.endsWith(FULL) && down }),
+    );
+    if (control) await page.addStyleTag({ content: POP.still });
+    const reel = new FeedReel(
+      page,
+      control ? 'control-feed-drop-cut' : 'feed-drop-en',
+    );
+    reel.mark('load team, full feed on air');
+    await reel.until(async () => (await focusState(page)) === 'playing');
+    await settle(reel);
+    reel.mark('full feed drops');
+    down = true;
+    await drop(page, FULL);
+    await reel.until(async () => (await focusState(page)) === 'small');
+    await settle(reel);
+    await reel.run(60);
+    reel.mark('full feed back');
+    down = false;
+    await reel.until(async () => (await focusState(page)) === 'playing');
+    await settle(reel);
+    await reel.run(60);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}

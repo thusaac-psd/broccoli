@@ -193,6 +193,9 @@ export interface FeedSettings {
   tokens_enforced: boolean;
   /** Staff let team screens on air while results are hidden. */
   screens_while_held: boolean;
+  /** Machines send each feed's small copy, which an on-air slot plays
+      while the full feed warms or drops; absent from an older server. */
+  small_copies?: boolean;
   /** Whether the contest's results are public now, by its type's rule:
       `unknown` when the type declares none or could not answer. */
   results: 'held' | 'open' | 'unknown';
@@ -215,8 +218,9 @@ export interface ActivityFeed {
 /** How one team feed stands on the relay. */
 export interface RelayFeed {
   /** `down`: published once and not now; `never`: not since the relay
-      started. */
-  state: 'up' | 'down' | 'never';
+      started; `cold`: with on-demand feeds, a full feed its machine holds
+      back because nobody may show it soon, its small copy up. */
+  state: 'up' | 'down' | 'never' | 'cold';
   readers: number;
   /** Kilobits a second since the relay's last report, while up. */
   kbps: number | null;

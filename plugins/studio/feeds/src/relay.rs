@@ -761,21 +761,29 @@ pub(crate) fn follow_warm(hub: &Hub, warm: Option<crate::hub::WarmSet>) -> bool 
     hub.warm().is_some_and(|set| set.on)
 }
 
-/// What Operations is told of on-demand feeds: how many go at full rate, and
-/// how many machines hear the hub. None while on-demand is off.
+/// What Operations is told of on-demand feeds: how many go at full rate, how
+/// many machines hear the hub, and how many do not, which send everything
+/// once their wait and spread pass. None while on-demand is off.
 pub fn on_demand_line(hub: &Hub) -> Option<String> {
     if !hub.warm().is_some_and(|set| set.on) {
         return None;
     }
     let (full, all) = hub.full_count()?;
+    let machines = all / 2;
+    let hearing = hub.listening().min(machines);
+    let deaf = machines - hearing;
+    let deaf = if deaf > 0 {
+        format!(", {deaf} off it send everything")
+    } else {
+        String::new()
+    };
     let stale = if hub.stale() {
         "; studio's warm set could not be read for a while, so machines fall back to sending everything"
     } else {
         ""
     };
     Some(format!(
-        "{full} of {all} feeds full, {} machines on the hub{stale}",
-        hub.listening()
+        "{full} of {all} feeds full, {hearing} of {machines} machines on the hub{deaf}{stale}"
     ))
 }
 
@@ -1325,5 +1333,18 @@ mod tests {
         assert!(!on && paths.changes(on));
         let orders = hub.orders_for(&crate::hub::hash_of("s3cret")).unwrap();
         assert!(!orders.on && orders.cam && orders.screen);
+    }
+
+    #[test]
+    fn operations_counts_the_full_feeds_and_the_machines_off_the_hub() {
+        let hub = Hub::new(7);
+        assert_eq!(on_demand_line(&hub), None);
+        follow_warm(&hub, Some(warm_set(false, 0, false)));
+        assert_eq!(on_demand_line(&hub), None, "off says nothing");
+        follow_warm(&hub, Some(warm_set(true, 1, true)));
+        assert_eq!(
+            on_demand_line(&hub).unwrap(),
+            "1 of 2 feeds full, 0 of 1 machines on the hub, 1 off it send everything"
+        );
     }
 }

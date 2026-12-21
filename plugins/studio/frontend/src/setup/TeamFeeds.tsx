@@ -295,6 +295,7 @@ const STATE_CLASS: Record<RelayFeed['state'], string> = {
   up: 'text-emerald-700 dark:text-emerald-400',
   down: 'font-semibold text-red-700 dark:text-red-400',
   never: 'text-muted-foreground',
+  cold: 'text-sky-700 dark:text-sky-400',
 };
 
 function FeedCell({ feed }: { feed: RelayFeed }) {

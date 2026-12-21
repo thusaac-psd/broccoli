@@ -127,6 +127,7 @@ export function ShotFrame({
   // Held screens hold the mark too: it says what a screen shows.
   const marked = screens ? working : undefined;
   const relay = feeds?.relay_url ?? null;
+  const copies = feeds?.small_copies ?? false;
   const address: FeedAddress = (row, kind) =>
     relay ? feedUrl(relay, contest.id, row.user_id, kind) : null;
   const clock = contestClock(contest, now, board?.holds_from_seconds);
@@ -182,6 +183,7 @@ export function ShotFrame({
                 key={`${row.user_id}-${camBig ? 'cam' : 'screen'}`}
                 url={address(row, camBig ? 'cam' : 'screen')}
                 token={feedToken}
+                copies={copies}
                 slot={FOCUS}
                 fallback={fallback}
               />
@@ -211,6 +213,7 @@ export function ShotFrame({
                   key={`${row.user_id}-cam`}
                   url={address(row, 'cam')}
                   token={feedToken}
+                  copies={copies}
                   slot={{ x: 0, y: 0, w: 480, h: 270 }}
                   fallback={fallback}
                 />
@@ -234,6 +237,7 @@ export function ShotFrame({
               kind={screens && shot.view !== 'cam' ? 'screen' : 'cam'}
               withCam={shot.view === 'both'}
               address={address}
+              copies={copies}
               token={feedToken}
               pictures={pictures}
               working={marked}

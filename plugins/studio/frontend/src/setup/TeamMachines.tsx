@@ -1,4 +1,4 @@
-import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { RequestError, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useLiveQuery } from '@broccoli/web-sdk/live';
@@ -92,11 +92,18 @@ export function TeamMachines({ contestId }: { contestId: number }) {
                 <WallCopies
                   contestId={contestId}
                   thumbs={capture.thumbs}
+                  onDemand={capture.on_demand}
                   started={capture.started}
                 />
                 <ScreenActivity
                   contestId={contestId}
                   activity={capture.activity}
+                  thumbs={capture.thumbs}
+                  started={capture.started}
+                />
+                <OnDemandFeeds
+                  contestId={contestId}
+                  onDemand={capture.on_demand}
                   thumbs={capture.thumbs}
                   started={capture.started}
                 />
@@ -409,10 +416,14 @@ function useRestartConfirm(contestId: number, started: boolean) {
 function WallCopies({
   contestId,
   thumbs,
+  onDemand,
   started,
 }: {
   contestId: number;
   thumbs: boolean;
+  /** On-demand feeds are on: the small copies stand in while a feed
+      warms, so they stay on until it is off. */
+  onDemand: boolean;
   /** The contest has started. */
   started: boolean;
 }) {
@@ -434,7 +445,7 @@ function WallCopies({
         <Switch
           id={id}
           checked={thumbs}
-          disabled={change.isPending}
+          disabled={(thumbs && onDemand) || change.isPending}
           onCheckedChange={(on) => ask(on, change.mutate)}
           data-testid="capture-thumbs"
         />
@@ -443,9 +454,11 @@ function WallCopies({
         </Label>
       </div>
       <p className="text-xs text-muted-foreground">
-        {thumbs
-          ? t('studio.setup.machines.thumbsOn')
-          : t('studio.setup.machines.thumbsOff')}{' '}
+        {thumbs && onDemand
+          ? t('studio.setup.machines.thumbsHeldOnDemand')
+          : thumbs
+            ? t('studio.setup.machines.thumbsOn')
+            : t('studio.setup.machines.thumbsOff')}{' '}
         {t('studio.setup.machines.thumbsRestart')}
       </p>
       {confirmDialog}
@@ -501,6 +514,93 @@ function ScreenActivity({
         {thumbs
           ? t('studio.setup.machines.activityHint')
           : t('studio.setup.machines.activityNeedsCopies')}
+      </p>
+      {confirmDialog}
+    </div>
+  );
+}
+
+/**
+ * The on-demand switch: whether machines send a feed at full rate only
+ * while it is recorded or may be shown soon, the small copy standing in
+ * while it warms. It needs the small copies. A change restarts every
+ * machine's capture and every feed path on the relay, so every feed blinks
+ * once: once the contest has started or a feed is watched, it asks first.
+ */
+function OnDemandFeeds({
+  contestId,
+  onDemand,
+  thumbs,
+  started,
+}: {
+  contestId: number;
+  onDemand: boolean;
+  thumbs: boolean;
+  /** The contest has started. */
+  started: boolean;
+}) {
+  const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const relayState = useQueryState(useRelayStatus(contestId));
+  const watched =
+    relayState.status === 'data' &&
+    relayState.data.teams.some(
+      (team) => team.cam.readers > 0 || team.screen.readers > 0,
+    );
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const id = useId();
+  const askFirst = (on: boolean) =>
+    confirm({
+      title: t('studio.setup.machines.onDemandConfirmTitle'),
+      description: t('studio.setup.machines.onDemandConfirmBody'),
+      confirmLabel: on
+        ? t('studio.setup.machines.thumbsConfirmOn')
+        : t('studio.setup.machines.thumbsConfirmOff'),
+      onConfirm: () => change.mutate({ on, confirmed: true }),
+    });
+  const change = useMutation({
+    mutationFn: studio.setCaptureOnDemand,
+    onSuccess: setCapture,
+    onError: (error, { on, confirmed }) => {
+      // The contest started since this page last read it: the server asks
+      // for the same confirm the page would have.
+      if (
+        !confirmed &&
+        error instanceof RequestError &&
+        error.status === 409 &&
+        error.code.endsWith('ON_DEMAND_BLINKS')
+      ) {
+        askFirst(on);
+        return;
+      }
+      toast.error(errorMessage(error, t('studio.setup.machines.failed')));
+    },
+  });
+  const ask = (on: boolean) =>
+    started || watched ? askFirst(on) : change.mutate({ on, confirmed: false });
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={onDemand}
+          disabled={(!thumbs && !onDemand) || change.isPending}
+          onCheckedChange={ask}
+          data-testid="capture-on-demand"
+        />
+        <Label htmlFor={id} className="text-sm font-semibold">
+          {t('studio.setup.machines.onDemand')}
+        </Label>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {!thumbs
+          ? t('studio.setup.machines.onDemandNeedsCopies')
+          : onDemand
+            ? t('studio.setup.machines.onDemandOn')
+            : t('studio.setup.machines.onDemandOff')}{' '}
+        {t('studio.setup.machines.onDemandBlink')}
       </p>
       {confirmDialog}
     </div>

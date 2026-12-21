@@ -14,6 +14,7 @@ plugin-e2e-support = { path = "../../e2e-support" }
 broccoli-feeds = { path = "../feeds" }
 chrono.workspace = true
 common.workspace = true
+futures.workspace = true
 reqwest.workspace = true
 sea-orm.workspace = true
 serde_json.workspace = true
