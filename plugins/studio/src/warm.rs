@@ -328,8 +328,8 @@ pub fn look(
     Ok(before.is_none_or(|b| b.hovered != hovered || b.selected != selected))
 }
 
-/// The set that sends everything at full rate: on-demand is off, or the
-/// set could not be read. Machines then behave as without on-demand.
+/// The set that sends everything at full rate: on-demand is off. Machines
+/// then behave as without on-demand.
 pub fn everything() -> WarmSet {
     WarmSet {
         version: 0,
@@ -341,9 +341,13 @@ pub fn everything() -> WarmSet {
 
 /// Contest `contest_id`'s warm set for the relay: [`everything`] while
 /// on-demand is off, without reading anything more, else [`refresh`]. A set
-/// that cannot be read is logged and answered as [`everything`], the safe
-/// side, so the warm set never fails a report or a post.
-pub fn current(host: &Host, contest_id: i32) -> WarmSet {
+/// that cannot be read is logged and answered as none, "could not tell",
+/// never as off: off orders every machine full at once and restarts the
+/// relay's feed paths, so one failed read mid-show would blink every feed.
+/// The relay keeps the set it has, and its hub lets the machines fall back
+/// on their own spread when no set comes for a while. None never fails a
+/// report or a post.
+pub fn current(host: &Host, contest_id: i32) -> Option<WarmSet> {
     let read = is_on(host, contest_id).and_then(|on| {
         if on {
             refresh(host, contest_id).map(Some)
@@ -352,13 +356,13 @@ pub fn current(host: &Host, contest_id: i32) -> WarmSet {
         }
     });
     match read {
-        Ok(Some(set)) => set,
-        Ok(None) => everything(),
+        Ok(Some(set)) => Some(set),
+        Ok(None) => Some(everything()),
         Err(error) => {
             let _ = host.log.info(&format!(
-                "Could not read the warm feeds, so every machine sends everything: {error}"
+                "Could not read the warm feeds, so the relay keeps the set it has: {error}"
             ));
-            everything()
+            None
         }
     }
 }

@@ -13,6 +13,11 @@
 //! `broccoli-feeds relay demand` for a path nobody publishes while someone
 //! reads it, which holds `POST /demand` on loopback until MediaMTX stops it.
 //! While it holds, that feed goes full whatever the set says.
+//!
+//! A read of the set that fails (studio unreachable, or studio could not
+//! tell) changes nothing: the hub keeps the set it has. Only when no set has
+//! come for [`STALE_AFTER`] does it answer polls 503, so each machine falls
+//! back to sending everything at its own moment, after its spread.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -28,11 +33,17 @@ use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 /// The longest an order poll is held with no change.
 pub const HOLD: Duration = Duration::from_secs(25);
+
+/// How long the hub follows its last set with no new read: past it the set
+/// is stale and polls are answered 503. Reports come every 2 s, so this is
+/// five missed reports in a row.
+pub const STALE_AFTER: Duration = Duration::from_secs(10);
 
 /// Which of a machine's feeds go at full rate.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +119,8 @@ struct Held {
     /// Paths read while nobody publishes them, by how many demands hold.
     demand: BTreeMap<String, u32>,
     version: u64,
+    /// When the last set came from studio, taken or not.
+    good_at: Option<Instant>,
 }
 
 /// The hub's state, shared by its routes and the relay.
@@ -117,6 +130,7 @@ pub struct Hub {
     held: Arc<Mutex<Held>>,
     changed: watch::Sender<u64>,
     polls: Arc<std::sync::atomic::AtomicUsize>,
+    stale_after: Duration,
 }
 
 impl Hub {
@@ -126,6 +140,7 @@ impl Hub {
             held: Arc::default(),
             changed: watch::channel(0).0,
             polls: Arc::default(),
+            stale_after: STALE_AFTER,
         }
     }
 
@@ -140,6 +155,7 @@ impl Hub {
     /// always taken, since it is studio's safe answer (version 0).
     pub fn set_warm(&self, set: WarmSet) {
         let mut held = self.held.lock().expect("hub lock");
+        held.good_at = Some(Instant::now());
         if let Some(old) = held.set.as_ref()
             && (*old == set || (set.on && old.on && set.version < old.version))
         {
@@ -147,6 +163,19 @@ impl Hub {
         }
         held.set = Some(set);
         self.bump(&mut held);
+    }
+
+    /// When the set held goes stale, with no new read before then; none
+    /// before the first set.
+    fn stale_at(&self) -> Option<Instant> {
+        let held = self.held.lock().expect("hub lock");
+        held.good_at.map(|at| at + self.stale_after)
+    }
+
+    /// Whether no set has come for [`STALE_AFTER`]: studio cannot be read,
+    /// or cannot tell.
+    pub fn stale(&self) -> bool {
+        self.stale_at().is_some_and(|at| Instant::now() >= at)
     }
 
     /// The set held, if any yet.
@@ -232,18 +261,26 @@ async fn orders(State(hub): State<Hub>, RawQuery(query): RawQuery, headers: Head
     let _held = scopeguard(&hub.polls);
     // Held while this machine's own orders are what it has: a change for
     // another machine wakes the check but answers nothing.
+    // A set going stale answers too.
     let wait = async {
         loop {
             changed.borrow_and_update();
-            if have.is_none() || hub.orders_for(&hash) != have {
+            if have.is_none() || hub.orders_for(&hash) != have || hub.stale() {
                 return;
             }
-            if changed.changed().await.is_err() {
-                return;
+            let stale_at = hub.stale_at().unwrap_or_else(|| Instant::now() + HOLD);
+            tokio::select! {
+                changed = changed.changed() => if changed.is_err() { return },
+                () = tokio::time::sleep_until(stale_at) => {}
             }
         }
     };
     let _ = tokio::time::timeout(HOLD, wait).await;
+    if hub.stale() {
+        // No set for a while: the agent counts this as an unheard hub and
+        // falls back after its own spread.
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     match hub.orders_for(&hash) {
         Some(orders) => axum::Json(orders).into_response(),
         // Before studio's first set, or a machine it does not name: the
@@ -667,5 +704,89 @@ mod tests {
         assert_eq!(res.status(), 400);
         stop.cancel();
         served.await.unwrap().unwrap();
+    }
+
+    /// Serves `hub` on a loopback port, for the poll tests.
+    async fn served(hub: &Hub) -> (String, CancellationToken) {
+        let stop = CancellationToken::new();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(serve(hub.clone(), listener, stop.clone()));
+        (format!("http://127.0.0.1:{port}"), stop)
+    }
+
+    #[tokio::test]
+    async fn a_set_read_again_keeps_polls_held_past_the_stale_limit() {
+        let hub = Hub {
+            stale_after: Duration::from_millis(300),
+            ..Hub::new(7)
+        };
+        hub.set_warm(set(true, 1, false));
+        let (base, stop) = served(&hub).await;
+        let have = hub.orders_for(&hash_of("s3cret")).unwrap();
+        let held = tokio::spawn(
+            reqwest::Client::new()
+                .get(format!("{base}/orders"))
+                .bearer_auth("s3cret")
+                .query(&[("have", have.have())])
+                .send(),
+        );
+        // The relay reads the same set every 100 ms, and some reads fail
+        // (studio could not tell), for three times the limit: no change.
+        for _ in 0..9 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            hub.set_warm(set(true, 1, false));
+            assert!(crate::relay::follow_warm(&hub, None));
+        }
+        assert!(!held.is_finished());
+        assert!(!hub.stale());
+        assert_eq!(hub.orders_for(&hash_of("s3cret")), Some(have));
+        held.abort();
+        stop.cancel();
+    }
+
+    #[tokio::test]
+    async fn with_no_set_past_the_limit_polls_are_answered_503_and_the_machine_falls_back() {
+        let hub = Hub {
+            stale_after: Duration::from_millis(300),
+            ..Hub::new(7)
+        };
+        hub.set_warm(set(true, 1, false));
+        let (base, stop) = served(&hub).await;
+        let (out, mut heard) = watch::channel(crate::gate::Heard {
+            cam: true,
+            screen: true,
+            held: false,
+            fallback: false,
+        });
+        let error = Arc::new(Mutex::new(None));
+        let spread = Duration::from_millis(200);
+        let began = std::time::Instant::now();
+        tokio::spawn(crate::gate::follow_hub(
+            base,
+            "s3cret".into(),
+            spread,
+            out,
+            error.clone(),
+            stop.clone(),
+        ));
+        // The machine follows the set: its webcam cools.
+        heard.wait_for(|h| h.held && !h.cam).await.unwrap();
+        // Studio answers nothing from here on. The held poll is answered
+        // 503 once the set is stale, and the machine falls back after its
+        // own wait and spread.
+        heard
+            .wait_for(|h| h.fallback && h.cam && h.screen)
+            .await
+            .unwrap();
+        assert!(hub.stale());
+        assert!(
+            began.elapsed() >= Duration::from_millis(300) + crate::gate::FALLBACK_AFTER + spread
+        );
+        let why = error.lock().unwrap().clone().unwrap();
+        assert!(why.contains("503"), "{why}");
+        // The hub keeps the set it had: a real set changes orders again.
+        assert_eq!(hub.warm().map(|s| s.version), Some(1));
+        stop.cancel();
     }
 }

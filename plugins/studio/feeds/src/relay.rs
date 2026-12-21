@@ -430,10 +430,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                                 recorder.deleted = None;
                             }
                             if let Some(new) = &new {
-                                if let Some(set) = new.warm.clone() {
-                                    hub.set_warm(set);
-                                }
-                                let on = hub.warm().is_some_and(|set| set.on);
+                                let on = follow_warm(&hub, new.warm.clone());
                                 demand_paths.set(&client, options.contest, &demand, on).await;
                                 drop_publishers(&client, feeds, &new.drop).await;
                                 if let Some(record) = &new.record {
@@ -753,6 +750,17 @@ async fn report_feeds(
     }
 }
 
+/// Takes studio's answer to a report into the hub, and says whether
+/// on-demand is on. An answer without a set (studio could not tell) changes
+/// nothing: the hub keeps its set, so no machine's orders move and the
+/// feed paths are not patched.
+pub(crate) fn follow_warm(hub: &Hub, warm: Option<crate::hub::WarmSet>) -> bool {
+    if let Some(set) = warm {
+        hub.set_warm(set);
+    }
+    hub.warm().is_some_and(|set| set.on)
+}
+
 /// What Operations is told of on-demand feeds: how many go at full rate, and
 /// how many machines hear the hub. None while on-demand is off.
 pub fn on_demand_line(hub: &Hub) -> Option<String> {
@@ -760,8 +768,13 @@ pub fn on_demand_line(hub: &Hub) -> Option<String> {
         return None;
     }
     let (full, all) = hub.full_count()?;
+    let stale = if hub.stale() {
+        "; studio's warm set could not be read for a while, so machines fall back to sending everything"
+    } else {
+        ""
+    };
     Some(format!(
-        "{full} of {all} feeds full, {} machines on the hub",
+        "{full} of {all} feeds full, {} machines on the hub{stale}",
         hub.listening()
     ))
 }
@@ -957,8 +970,13 @@ const DEMAND_WAIT: &str = "4s";
 const DEMAND_CLOSE_AFTER: &str = "10s";
 
 impl DemandPaths {
+    /// Whether turning on-demand reads `on` changes the paths.
+    fn changes(&self, on: bool) -> bool {
+        self.on != on
+    }
+
     async fn set(&mut self, client: &reqwest::Client, contest: i32, demand: &str, on: bool) {
-        if self.on == on {
+        if !self.changes(on) {
             return;
         }
         let body = demand_patch(demand, on);
@@ -1265,5 +1283,47 @@ mod tests {
         assert_eq!(on["runOnDemandStartTimeout"], "4s");
         let off = demand_patch("/opt/broccoli-feeds relay demand --port 8890", false);
         assert_eq!(off["runOnDemand"], "");
+    }
+
+    fn warm_set(on: bool, version: i64, cam: bool) -> crate::hub::WarmSet {
+        crate::hub::WarmSet {
+            version,
+            on,
+            teams: Vec::new(),
+            machines: vec![crate::hub::Machine {
+                secret_hash: crate::hub::hash_of("s3cret"),
+                user_id: 4,
+                full: crate::hub::Full { cam, screen: false },
+            }],
+        }
+    }
+
+    #[test]
+    fn a_failed_read_between_two_on_sets_moves_no_orders_and_patches_nothing() {
+        let hub = Hub::new(7);
+        let paths = DemandPaths { on: true };
+        let orders = || hub.orders_for(&crate::hub::hash_of("s3cret"));
+        assert!(follow_warm(&hub, Some(warm_set(true, 4, true))));
+        let before = orders();
+        // Studio could not tell: no set in the answer.
+        let on = follow_warm(&hub, None);
+        assert!(on && !paths.changes(on));
+        assert_eq!(orders(), before);
+        assert!(follow_warm(&hub, Some(warm_set(true, 5, true))));
+        assert_eq!(orders(), before);
+    }
+
+    /// Turning the switch off is deliberate: every machine is ordered full
+    /// at once, with no spread, and the feed paths are patched, which
+    /// restarts them; every feed blinks once, as when it is turned on.
+    #[test]
+    fn a_real_off_orders_everything_full_at_once_and_patches_the_paths() {
+        let hub = Hub::new(7);
+        let paths = DemandPaths { on: true };
+        assert!(follow_warm(&hub, Some(warm_set(true, 4, false))));
+        let on = follow_warm(&hub, Some(warm_set(false, 0, false)));
+        assert!(!on && paths.changes(on));
+        let orders = hub.orders_for(&crate::hub::hash_of("s3cret")).unwrap();
+        assert!(!orders.on && orders.cam && orders.screen);
     }
 }
