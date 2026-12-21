@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { FRAME_RATE } from '@broccoli/web-sdk/motion';
+
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import type { Show } from '../feed/types.ts';
-import { FRAME_RATE } from '../scenes/flight.ts';
 import {
   consoleAddress,
   directorInstallCommand,

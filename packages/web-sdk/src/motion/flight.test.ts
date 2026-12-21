@@ -6,9 +6,8 @@ import {
   FLIGHT_MIN_MS,
   flightMs,
   FRAME_RATE,
-  MAX_FRAME_PX,
+  MAX_FRAME_ROWS,
   plan,
-  ROW_PX,
   STEP_MS,
   timeAt,
   wayAt,
@@ -35,11 +34,33 @@ test('no frame of a move, however far, carries the board further than the eye fo
       const step =
         (wayAt(Math.min(1, (f * 1000) / FRAME_RATE / ms)) -
           wayAt(((f - 1) * 1000) / FRAME_RATE / ms)) *
-        places *
-        ROW_PX;
+        places;
       worst = Math.max(worst, step);
     }
-    assert.ok(worst <= MAX_FRAME_PX, `${places} places: ${worst} px a frame`);
+    assert.ok(
+      worst <= MAX_FRAME_ROWS,
+      `${places} places: ${worst} rows a frame`,
+    );
+  }
+});
+
+test('a hurried show moves faster, but never past half a row a frame', () => {
+  assert.equal(flightMs(1, 2), FLIGHT_MIN_MS / 2);
+  for (const speed of [2, 4]) {
+    for (const places of [1, 4, 30, 148]) {
+      const ms = flightMs(places, speed);
+      assert.ok(ms <= flightMs(places), `${places} places at ${speed}x`);
+      const frames = Math.ceil((ms * FRAME_RATE) / 1000);
+      let worst = 0;
+      for (let f = 1; f <= frames; f += 1) {
+        const step =
+          (wayAt(Math.min(1, (f * 1000) / FRAME_RATE / ms)) -
+            wayAt(((f - 1) * 1000) / FRAME_RATE / ms)) *
+          places;
+        worst = Math.max(worst, step);
+      }
+      assert.ok(worst <= MAX_FRAME_ROWS + 1e-9, `${places} at ${speed}x`);
+    }
   }
 });
 

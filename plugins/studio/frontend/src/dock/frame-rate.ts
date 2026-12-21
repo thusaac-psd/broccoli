@@ -3,7 +3,7 @@
 // stand still, so the dock says so instead of leaving the board to look
 // stalled.
 
-import { FRAME_RATE } from '../scenes/flight.ts';
+import { FRAME_RATE } from '@broccoli/web-sdk/motion';
 
 /** The lowest rate that counts as full: 59.94 is 60 to the eye. */
 export const FULL_FPS = FRAME_RATE - 1;

@@ -1,8 +1,8 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Faces, Swap } from '@broccoli/web-sdk/motion';
 
 import { ceremonyBoard, stageLine, tierLook } from '../ceremony.ts';
 import type { CeremonyFeed } from '../feed/types.ts';
-import { Faces, Swap } from '../motion.tsx';
 import { Board } from './Board.tsx';
 
 /**

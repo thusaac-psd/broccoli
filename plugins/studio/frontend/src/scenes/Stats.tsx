@@ -1,7 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Swap } from '@broccoli/web-sdk/motion';
 
 import type { BoardFeed } from '../feed/types.ts';
-import { Swap } from '../motion.tsx';
 import { problemStats } from '../stats.ts';
 
 /** The height the table's rows share: the frame less its head and the bar. */

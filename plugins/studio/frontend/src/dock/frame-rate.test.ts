@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { FRAME_RATE } from '../scenes/flight.ts';
+import { FRAME_RATE } from '@broccoli/web-sdk/motion';
+
 import { obsFps, slowSources, underFull } from './frame-rate.ts';
 
 const program = 'http://venue.lan/screen/contests/1/program#key=k';

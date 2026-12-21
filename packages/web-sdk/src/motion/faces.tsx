@@ -1,10 +1,25 @@
+// What is on a screen never appears, changes or goes in one frame: a face
+// that is replaced plays its way out as the new one plays its way in. The
+// components set the classes; each screen's own CSS plays them:
+//
+//   .swap               the box both faces of a value share (laid out so
+//                       they overlap: `display: inline-grid`, and each
+//                       `.face` in `grid-area: 1 / 1`)
+//   .face.in            a face coming in; `.in.first` came in with what
+//                       brought it on screen and plays nothing of its own
+//   .face.out           a face leaving, from where it shows: its way out
+//                       starts at `--bc-from-opacity` and `--bc-from-y`
+//
+// A leaving face goes once its own way-out animation ends, so `.out` must
+// play an animation.
+
 import {
   type AnimationEvent,
   createContext,
   type CSSProperties,
   type ReactNode,
+  use,
   useCallback,
-  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -76,8 +91,8 @@ function Face({
   holder?: { current: HTMLElement | null };
   children: ReactNode;
 }) {
-  const around = useContext(Entering);
-  const aroundUnseen = useContext(Unseen);
+  const around = use(Entering);
+  const aroundUnseen = use(Unseen);
   const element = useRef<HTMLElement | null>(null);
   const bind = useCallback(
     (el: HTMLElement | null) => {
@@ -188,7 +203,7 @@ export function Faces({
   // The face it is drawn with comes in with whatever brings it on air (its
   // scene, a row coming into the window, a list opening), so it plays
   // nothing of its own (`first`); every change after plays its way in.
-  const unseen = useContext(Unseen);
+  const unseen = use(Unseen);
   const [first, setFirst] = useState(true);
   if (showing !== id) {
     // A change before anything of the face around is drawn is part of its

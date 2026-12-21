@@ -1,8 +1,8 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Faces } from '@broccoli/web-sdk/motion';
 import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 
 import { type ClockView, formatClock } from '../clock.ts';
-import { Faces } from '../motion.tsx';
 
 interface BarProps {
   title: string;
