@@ -1,8 +1,8 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Swap } from '@broccoli/web-sdk/motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { feedName } from '../feed/deliveries.ts';
-import { Swap } from '../motion.tsx';
 import { hasResult, podium } from '../standing.ts';
 import { scored } from './charts.ts';
 import {

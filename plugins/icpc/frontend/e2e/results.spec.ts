@@ -679,6 +679,8 @@ test('taking over shows the board the stream pinned, not the one loaded', async 
   const stage = page.getByRole('application', { name: 'Results presentation' });
   await expect(stage.getByText('Alice', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Take over' }).click();
+  // The board taken over dissolves in over the one loaded, then stands alone.
+  await expect(stage.getByText('Alice (pinned)')).toHaveCount(1);
   await expect(stage.getByText('Alice (pinned)')).toBeVisible();
   expect(writes).toEqual([]);
   await page.keyboard.press('ArrowRight');

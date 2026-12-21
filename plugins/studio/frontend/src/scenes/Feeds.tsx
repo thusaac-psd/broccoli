@@ -1,4 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Faces, Swap } from '@broccoli/web-sdk/motion';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { boardCell } from '../cells.ts';
@@ -10,7 +11,6 @@ import {
   playWhep,
   smallCopyOf,
 } from '../feed/whep.ts';
-import { Faces, Swap } from '../motion.tsx';
 import { insetOf, type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
 import { hasResult, placeOf } from '../standing.ts';
 import { WorkingMark } from './TeamCard.tsx';

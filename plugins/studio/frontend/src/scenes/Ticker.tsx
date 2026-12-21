@@ -1,10 +1,10 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Swap, useKept } from '@broccoli/web-sdk/motion';
 import { useMemo, useRef } from 'react';
 
 import { runLook } from '../cells.ts';
 import { onScreen, type QueueEntry } from '../feed/queue.ts';
 import type { BoardFeed, BoardRow, FeedRun, RunFeed } from '../feed/types.ts';
-import { Swap, useKept } from '../motion.tsx';
 
 /**
  * The runs on the ticker (`feed/queue.ts`), moved on once a second. A held

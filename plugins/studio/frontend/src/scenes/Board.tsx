@@ -1,5 +1,14 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  FLIGHT_EASING,
+  flightMs,
+  type Move,
+  plan,
+  STEP_MS,
+  Swap,
+  wayAt,
+} from '@broccoli/web-sdk/motion';
+import {
   type CSSProperties,
   memo,
   useCallback,
@@ -12,18 +21,11 @@ import {
 
 import { BOARD_ROWS, boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
-import { Swap } from '../motion.tsx';
 import { figuresOf, isScored, standingOf } from '../standing.ts';
 import { steady } from '../steady.ts';
-import {
-  FLIGHT_EASING,
-  flightMs,
-  type Move,
-  plan,
-  ROW_PX,
-  STEP_MS,
-  wayAt,
-} from './flight.ts';
+
+/** A board row's height: one place. */
+export const ROW_PX = 64;
 
 /** The board's width less its fixed columns: what the team name and the
     cells share. */

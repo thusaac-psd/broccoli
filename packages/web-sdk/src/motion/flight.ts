@@ -1,11 +1,10 @@
-// How the board's rows move when places change, kept apart from React so it
+// How a board's rows move when places change, kept apart from React so it
 // unit-tests: a row never jumps, it flies to its new place, and the rows it
-// passes step aside as it reaches them.
+// passes step aside as it reaches them. Every board that moves rows (the
+// broadcast overlay's, a results presentation's) plans its moves here, so
+// they keep one pace and one rule whatever a row's height.
 
-/** A board row's height: one place. */
-export const ROW_PX = 64;
-
-/** The frames a second the overlay is drawn at, in the browser and in OBS's
+/** The frames a second a screen is drawn at, in the browser and in OBS's
     browser source alike. Every motion's speed is planned for it: at half the
     rate, a move covers twice as much in a frame. */
 export const FRAME_RATE = 60;
@@ -13,37 +12,36 @@ export const FRAME_RATE = 60;
 /** The shortest move, one place. */
 export const FLIGHT_MIN_MS = 600;
 /** The longest a move takes by its distance alone; a move further than
-    that lands in it allows only takes as long as [`MAX_FRAME_PX`] needs. */
+    that lands in it allows only takes as long as [`MAX_FRAME_ROWS`] needs. */
 export const FLIGHT_MAX_MS = 2000;
-/** The most a move carries the board in one frame at [`FRAME_RATE`], at its
-    fastest: half a row. Further, and the rows, alike in their lines and
-    columns, look to stand still or run backwards while only their text
-    flickers: at a whole row a frame every row lands where its neighbour was.
-    It holds only when the output runs at [`FRAME_RATE`]; OBS at 30 fps
-    shows every other frame, a whole row apart. */
-export const MAX_FRAME_PX = ROW_PX / 2;
+/** The most a move carries a row, or the board, in one frame at
+    [`FRAME_RATE`], at its fastest: half a row. Further, and the rows, alike
+    in their lines and columns, look to stand still or run backwards while
+    only their text flickers: at a whole row a frame every row lands where
+    its neighbour was. It holds only when the output runs at [`FRAME_RATE`];
+    OBS at 30 fps shows every other frame, a whole row apart. */
+export const MAX_FRAME_ROWS = 0.5;
 /** A row stepping one place aside as a flying row passes it. */
 export const STEP_MS = 300;
 
 /** Slow out, slow in: a row lifts off, travels, and settles, at its
     fastest under one and a half times its mean speed, so a long climb
-    stays within [`MAX_FRAME_PX`] without taking long. */
+    stays within [`MAX_FRAME_ROWS`] without taking long. */
 export const FLIGHT_EASE: [number, number, number, number] = [0.3, 0, 0.7, 1];
 
 export const FLIGHT_EASING = 'cubic-bezier(0.3, 0, 0.7, 1)';
 
 /** How long a move of `places` takes: longer the further, never longer than
     [`FLIGHT_MAX_MS`] unless its fastest frame would go past
-    [`MAX_FRAME_PX`]. */
-export function flightMs(places: number): number {
+    [`MAX_FRAME_ROWS`]. At `speed` above 1 (a presenter hurrying the show),
+    a move takes that much less time, but never so little that a frame
+    carries it past [`MAX_FRAME_ROWS`]. */
+export function flightMs(places: number, speed = 1): number {
   const far = Math.abs(places);
   if (far === 0) return 0;
-  const byWay = Math.min(
-    FLIGHT_MAX_MS,
-    FLIGHT_MIN_MS + 400 * Math.sqrt(far - 1),
-  );
-  const bySpeed =
-    ((far * ROW_PX * PEAK_SPEED) / MAX_FRAME_PX) * (1000 / FRAME_RATE);
+  const byWay =
+    Math.min(FLIGHT_MAX_MS, FLIGHT_MIN_MS + 400 * Math.sqrt(far - 1)) / speed;
+  const bySpeed = ((far * PEAK_SPEED) / MAX_FRAME_ROWS) * (1000 / FRAME_RATE);
   return Math.max(byWay, bySpeed);
 }
 
@@ -122,12 +120,13 @@ export interface Move {
  * the whole board when the view travels with the move). The row that moves
  * furthest flies; a row it passes that steps one place the other way waits
  * until the flier reaches it. Every other row moves at once, over its own
- * distance.
+ * distance, at `speed` (see [`flightMs`]); a step aside keeps its time.
  */
 export function plan(
   before: Map<number, number>,
   order: number[],
   view: [number, number] = [-Infinity, Infinity],
+  speed = 1,
 ): Move[] {
   // Two places past each edge: a row's glow while it flies reaches under
   // a place past its box, so from there none of it shows in the window.
@@ -146,7 +145,7 @@ export function plan(
       shownFrom,
       shownTo,
       delayMs: 0,
-      ms: flightMs(shownTo - shownFrom || 1),
+      ms: flightMs(shownTo - shownFrom || 1, speed),
       flies: false,
     });
   });

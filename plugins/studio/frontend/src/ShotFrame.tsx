@@ -1,3 +1,4 @@
+import { Faces } from '@broccoli/web-sdk/motion';
 import type { ReactNode } from 'react';
 
 import { contestClock, contestLength, elapsedAtMs } from './clock.ts';
@@ -16,7 +17,6 @@ import type {
   TeamRuns,
 } from './feed/use-screen-feed.ts';
 import { feedUrl } from './feed/whep.ts';
-import { Faces } from './motion.tsx';
 import { ReplayClip } from './replay/ReplayClip.tsx';
 import { ReplayStory } from './replay/ReplayStory.tsx';
 import { Bar } from './scenes/Bar.tsx';
