@@ -1,4 +1,4 @@
-import type { PrintStation, StationPrinter } from '../types';
+import type { PrintStation, StationPrinter, StationsResponse } from '../types';
 
 /** A printer with the station that drives it. */
 export interface BoardPrinter extends StationPrinter {
@@ -36,4 +36,24 @@ export function printerTone(p: BoardPrinter): PrinterTone {
 export function pageShares(printers: { pages_printed: number }[]): number[] {
   const most = Math.max(0, ...printers.map((p) => p.pages_printed));
   return printers.map((p) => (most === 0 ? 0 : p.pages_printed / most));
+}
+
+/** What stops the contest's prints until a person steps in, if anything. */
+export function heldUp(
+  stations: StationsResponse,
+):
+  | { kind: 'stalled'; printers: string[] }
+  | { kind: 'noStation'; jobs: number }
+  | null {
+  const waiting = stations.pending_jobs > 0;
+  const stalled = boardPrinters(stations.data).filter(
+    (p) => p.stalled && (waiting || p.jobs_in_printer > 0),
+  );
+  if (stalled.length > 0) {
+    return { kind: 'stalled', printers: stalled.map((p) => p.name) };
+  }
+  if (waiting && !stations.data.some((s) => s.online)) {
+    return { kind: 'noStation', jobs: stations.pending_jobs };
+  }
+  return null;
 }

@@ -131,3 +131,8 @@
 'print.apiError.PRINT_LIMIT_REACHED' = 'You have used all {limit} printouts this contest allows.'
 'print.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'print.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'
+
+# Contest overview, for staff
+'print.attention.stalled' = '{count, plural, one {# printer} other {# printers}} stalled'
+'print.attention.noStation' = '{count, plural, one {# print job} other {# print jobs}} waiting, no print station online'
+'print.attention.separator' = ', '

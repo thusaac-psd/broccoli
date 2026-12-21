@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { PrintStation, StationPrinter } from '../types.ts';
-import { boardPrinters, pageShares, printerTone } from './printers.ts';
+import { boardPrinters, heldUp, pageShares, printerTone } from './printers.ts';
 
 const printer = (name: string, over: Partial<StationPrinter> = {}) => ({
   name,
@@ -71,4 +71,35 @@ test('page shares compare each printer with the one that printed most', () => {
   );
   assert.deepEqual(pageShares([{ pages_printed: 0 }]), [0]);
   assert.deepEqual(pageShares([]), []);
+});
+
+test('prints are held up by a printer stalled with them or no station to take them', () => {
+  const stalled = printer('hp-2', { stalled: true, jobs_in_printer: 1 });
+  const desk = (online: boolean, ...printers: StationPrinter[]) => ({
+    data: [station('desk', online, printers)],
+  });
+  assert.deepEqual(heldUp({ ...desk(true, stalled), pending_jobs: 0 }), {
+    kind: 'stalled',
+    printers: ['hp-2'],
+  });
+  assert.deepEqual(
+    heldUp({ ...desk(false, printer('hp-1')), pending_jobs: 2 }),
+    {
+      kind: 'noStation',
+      jobs: 2,
+    },
+  );
+  assert.equal(
+    heldUp({ ...desk(true, printer('hp-1')), pending_jobs: 2 }),
+    null,
+    'a queue that moves needs nobody',
+  );
+  assert.equal(
+    heldUp({
+      ...desk(true, printer('hp-2', { stalled: true })),
+      pending_jobs: 0,
+    }),
+    null,
+    "another contest's jobs stalled it",
+  );
 });
