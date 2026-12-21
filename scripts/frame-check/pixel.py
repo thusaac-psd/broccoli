@@ -264,7 +264,9 @@ def bands_of(reel):
             fr = json.loads(line)
             # A running Swap's faces and a colour in a transition are judged
             # by the DOM rule, each in its own box.
-            boxes = [f for s in fr.get('swaps', []) for f in s['faces']] + fr.get('accents', [])
+            # A colour on a box whose size or weight also changes is not:
+            # its pixels are judged as they are.
+            boxes = [f for s in fr.get('swaps', []) for f in s['faces']] + [a for a in fr.get('accents', []) if not a.get('mixed')]
             # A flourish while it runs (a list opening a row with the rows
             # it pushes, a card coming in over its scrim) is judged by the
             # DOM rule, in its moving parts' own boxes.

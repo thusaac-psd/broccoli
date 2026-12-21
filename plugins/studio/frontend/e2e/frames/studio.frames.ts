@@ -902,3 +902,18 @@ test('slate control: a cut between slates in one frame', async ({ page }) => {
   );
   await settle(reel);
 });
+
+test('floor control: a ring that thins in one frame as its balloon lands', async ({
+  page,
+}) => {
+  test.setTimeout(1_800_000);
+  await handedReel(
+    page,
+    'control-floor-ring',
+    // The ring drawn as the mark's own border, its width eased to nothing:
+    // a border width draws in whole pixels, so the ring thins in steps.
+    `.bc-screen .bc-floor .marks i::before { display: none !important; }
+     .bc-screen .bc-floor .marks i { border: 0 solid var(--bc-run, var(--bc-paper)); transition: background-color var(--bc-base) var(--bc-ease-io), border-width var(--bc-base) var(--bc-ease-io) !important; }
+     .bc-screen .bc-floor .marks i[data-state='out'] { border-width: max(2px, calc(var(--bc-mark) * 0.18)); }`,
+  );
+});

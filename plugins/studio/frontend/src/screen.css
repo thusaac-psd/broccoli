@@ -1892,6 +1892,14 @@
   align-items: flex-end;
   gap: var(--bc-4);
 }
+/* A line of text this wide only fades: rising, it would step a whole
+   pixel every other frame as the rise eases out. */
+.bc-screen .bc-floor .legend > .face.in {
+  animation-name: bc-fade-in;
+}
+.bc-screen .bc-floor .legend > .face.out {
+  animation-name: bc-fade-out;
+}
 .bc-screen .bc-floor .legend span {
   display: flex;
   align-items: center;
@@ -1942,18 +1950,31 @@
   background: var(--bc-run, var(--bc-paper));
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
 }
-/* A mark comes in over a fade, and fills in when its balloon lands. */
+/* A mark comes in over a fade, and fills in when its balloon lands: its
+   ring fades as its fill comes up. A border width only draws in whole
+   pixels, so the ring never thins; it fades. */
 .bc-screen .bc-floor .marks i {
-  border: 0 solid var(--bc-run, var(--bc-paper));
   animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both;
   transition:
     background-color var(--bc-base) var(--bc-ease-io),
-    border-width var(--bc-base) var(--bc-ease-io),
     box-shadow var(--bc-base) var(--bc-ease-io);
 }
 .bc-screen .bc-floor .marks i[data-state='out'] {
-  border-width: max(2px, calc(var(--bc-mark) * 0.18));
   background-color: transparent;
+}
+.bc-screen .bc-floor .marks i::before {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: max(2px, calc(var(--bc-mark) * 0.18)) solid
+    var(--bc-run, var(--bc-paper));
+  border-radius: 50%;
+  content: '';
+  opacity: 0;
+  transition: opacity var(--bc-base) var(--bc-ease-io);
+}
+.bc-screen .bc-floor .marks i[data-state='out']::before {
+  opacity: 1;
 }
 /* A balloon on its way: a ring pulses over its mark. When the balloon
    lands, the pulse holds where it stands as the ring fades, so it is never

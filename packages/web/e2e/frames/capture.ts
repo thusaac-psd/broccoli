@@ -323,6 +323,37 @@ function domFrame(page: Page, marks: Marks) {
     }
 
     // Every colour in a transition: the strip that colour paints.
+    // Every length in a transition (a border's width, a padding): its
+    // value each frame and the span it plays over. A width draws in whole
+    // pixels, so one can step where its colour beside it eases.
+    const lengths = [];
+    const sized = new Set<Element>();
+    for (const a of document.getAnimations()) {
+      if (!(a instanceof CSSTransition) || /color/.test(a.transitionProperty)) {
+        continue;
+      }
+      const el = (a.effect as KeyframeEffect).target as Element | null;
+      if (!el || !inScreen(el)) continue;
+      const prop = a.transitionProperty;
+      const ends = (a.effect as KeyframeEffect)
+        .getKeyframes()
+        .map((k) =>
+          String(
+            k[prop.replace(/-(.)/g, (_, c: string) => c.toUpperCase())] ?? '',
+          ),
+        );
+      const value = getComputedStyle(el).getPropertyValue(prop);
+      if (![value, ...ends].every((v) => /^-?[\d.]+px$/.test(v))) continue;
+      sized.add(el);
+      lengths.push({
+        id: idOf(el),
+        prop,
+        ...box(el),
+        value: parseFloat(value),
+        from: parseFloat(ends[0]!),
+        to: parseFloat(ends[ends.length - 1]!),
+      });
+    }
     const accents = [];
     for (const a of document.getAnimations()) {
       if (
@@ -359,6 +390,9 @@ function domFrame(page: Page, marks: Marks) {
         prop,
         ...strip,
         value: st.getPropertyValue(prop),
+        // Its box also changes size or weight: the pixels there are judged
+        // as they are, not left to the colour's own rule.
+        mixed: sized.has(el),
       });
     }
 
@@ -461,7 +495,15 @@ function domFrame(page: Page, marks: Marks) {
       .filter((b) => b.right > b.left && b.bottom > b.top);
     const win = sheet?.parentElement;
     if (!sheet || !win || !marks.row) {
-      return { swaps, gone, accents, flourishes, overlays, particles };
+      return {
+        swaps,
+        gone,
+        accents,
+        lengths,
+        flourishes,
+        overlays,
+        particles,
+      };
     }
     const w0 = win.getBoundingClientRect();
     const rowEls = Array.from(sheet.querySelectorAll<HTMLElement>(marks.row));
@@ -568,6 +610,7 @@ function domFrame(page: Page, marks: Marks) {
       swaps,
       gone,
       accents,
+      lengths,
       flourishes,
       overlays,
       particles,

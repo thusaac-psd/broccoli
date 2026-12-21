@@ -1466,7 +1466,7 @@ test.describe('program overlay', () => {
               state: m.dataset.state!,
               box: box(m)!,
               fill: getComputedStyle(m).backgroundColor,
-              ring: getComputedStyle(m).borderTopColor,
+              ring: getComputedStyle(m, '::before').borderTopColor,
             })),
             more: more ? Number(more.dataset.more) : 0,
             moreBox: box(more),
