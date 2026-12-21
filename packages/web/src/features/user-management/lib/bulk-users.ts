@@ -1,3 +1,11 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
+
+import {
+  isValidDisplayName,
+  isValidPassword,
+  isValidUsername,
+} from '../../../lib/account-rules.ts';
+
 export type ParsedBulkUser = {
   username: string;
   display_name: string;
@@ -33,16 +41,6 @@ export function bulkUsersProblem(error: unknown): BulkUsersProblem {
   return error instanceof BulkUsersError
     ? error.key
     : 'admin.bulkParticipantsInvalidJson';
-}
-
-/** Whether `username` is one an account can have. */
-function isValidUsername(username: string): boolean {
-  return username.length <= 32 && /^[A-Za-z0-9_]+$/.test(username);
-}
-
-/** Whether `name`, trimmed, is a display name an account can have. */
-function isValidDisplayName(name: string): boolean {
-  return [...name].length <= 64 && !/[\p{Cc}\uFFFD]/u.test(name);
 }
 
 export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
@@ -118,10 +116,10 @@ export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
 export const IMPORT_MAX_USERS = 10_000;
 
 /**
- * The most users one request of an import sends. The server takes at most
- * `BULK_CREATE_USERS_MAX` (1,000) per request, so a batch stays under it.
+ * The most users one request of an import sends: few enough that an import
+ * shows its progress, and never more than the server takes.
  */
-export const IMPORT_BATCH_SIZE = 500;
+export const IMPORT_BATCH_SIZE = Math.min(500, API_LIMITS.createUsersMax);
 
 /**
  * A team's profile, as a roster's columns and the server name it: where it
@@ -135,11 +133,11 @@ export const PROFILE_FIELDS = [
 
 export type ProfileField = (typeof PROFILE_FIELDS)[number];
 
-/** The longest each profile field may be, as the server limits them. */
+/** The longest each profile field may be. */
 export const PROFILE_MAX_CHARS: Record<ProfileField, number> = {
-  organization: 128,
-  short_name: 32,
-  pronunciation: 128,
+  organization: API_LIMITS.organizationMaxChars,
+  short_name: API_LIMITS.shortNameMaxChars,
+  pronunciation: API_LIMITS.pronunciationMaxChars,
 };
 
 /** Whether `value` is a profile field `field` can hold. */
@@ -181,30 +179,20 @@ function columnName(header: string): string {
   return COLUMN_ALIASES[name] ?? name;
 }
 
-/** The longest a room, a seat or a machine's hostname may be, as the server
-    limits them. */
-export const SEAT_FIELD_MAX_CHARS = 64;
-
 /** Whether `value` is a room or a seat a contestant can have. */
 function isValidSeatField(value: string): boolean {
-  return [...value].length <= SEAT_FIELD_MAX_CHARS && !/\p{Cc}/u.test(value);
+  return (
+    [...value].length <= API_LIMITS.seatFieldMaxChars && !/\p{Cc}/u.test(value)
+  );
 }
 
 /** Whether `value` is a hostname a machine can have. */
 function isValidMachine(value: string): boolean {
   return (
-    value.length <= SEAT_FIELD_MAX_CHARS && /^[A-Za-z0-9._-]+$/.test(value)
+    value.length <= API_LIMITS.seatFieldMaxChars &&
+    /^[A-Za-z0-9._-]+$/.test(value)
   );
 }
-
-/** Whether `password` is one an account can have: 8 to 128 bytes. */
-function isValidPassword(password: string): boolean {
-  const bytes = new TextEncoder().encode(password).length;
-  return bytes >= 8 && bytes <= 128;
-}
-
-/** The most members one contestant may list (`MEMBERS_MAX` on the server). */
-export const MEMBERS_MAX = 10;
 
 /**
  * The names a `members` cell lists, in order: split on semicolons, the
@@ -232,7 +220,9 @@ export function joinMembers(names: readonly string[]): string {
 
 /** Whether `names` are members a contestant can have. */
 function isValidMembers(names: readonly string[]): boolean {
-  return names.length <= MEMBERS_MAX && names.every(isValidDisplayName);
+  return (
+    names.length <= API_LIMITS.membersMax && names.every(isValidDisplayName)
+  );
 }
 
 /**

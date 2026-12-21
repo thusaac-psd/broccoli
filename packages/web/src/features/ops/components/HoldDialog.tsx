@@ -1,4 +1,8 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  API_LIMITS,
+  useApiClient,
+  useErrorMessage,
+} from '@broccoli/web-sdk/api';
 import { useAsyncDialog } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -27,8 +31,6 @@ import { toast } from 'sonner';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type { JudgingHold } from '@/features/system/types';
-
-const REASON_MAX = 500;
 
 type Scope = 'everything' | 'problem';
 
@@ -229,7 +231,7 @@ export function HoldDialog({
               <Textarea
                 id="hold-reason"
                 value={reason}
-                maxLength={REASON_MAX}
+                maxLength={API_LIMITS.holdReasonMaxChars}
                 rows={2}
                 placeholder={t('ops.hold.reason.placeholder')}
                 onChange={(e) => setReason(e.target.value)}

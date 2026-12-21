@@ -1,4 +1,8 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  API_LIMITS,
+  useApiClient,
+  useErrorMessage,
+} from '@broccoli/web-sdk/api';
 import type { CreatedUser } from '@broccoli/web-sdk/auth';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
@@ -414,7 +418,7 @@ export function CreateUsersDialog({
                     <Input
                       id={`${formId}-username`}
                       required
-                      maxLength={32}
+                      maxLength={API_LIMITS.usernameMaxChars}
                       pattern="[A-Za-z0-9_]+"
                       autoComplete="off"
                       value={username}
@@ -442,7 +446,7 @@ export function CreateUsersDialog({
                       id={`${formId}-password`}
                       type="password"
                       autoComplete="new-password"
-                      maxLength={128}
+                      maxLength={API_LIMITS.passwordMaxBytes}
                       value={password}
                       disabled={busy}
                       onChange={(e) => {

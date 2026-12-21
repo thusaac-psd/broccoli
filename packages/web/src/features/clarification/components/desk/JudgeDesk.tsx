@@ -1,3 +1,4 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useIsMobile, useSelection } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
@@ -20,7 +21,6 @@ import {
 import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
 import {
-  ANSWER_MANY_MAX,
   deskList,
   type DeskView,
   nextAfter,
@@ -229,7 +229,7 @@ export function JudgeDesk({
   const toggleCheck = (id: number) => {
     const next = new Set(checked);
     if (next.has(id)) next.delete(id);
-    else if (next.size >= ANSWER_MANY_MAX) return;
+    else if (next.size >= API_LIMITS.answerQuestionsMax) return;
     else next.add(id);
     setChecked(next);
     if (next.size === 0) setBulk(false);
@@ -312,11 +312,11 @@ export function JudgeDesk({
             checked={checked}
             onToggleCheck={toggleCheck}
             onCheckAll={() => {
-              // One answer goes to at most ANSWER_MANY_MAX questions, so
+              // One answer goes to a bounded number of questions, so
               // "select all" on a long list takes the first that many.
               const questions = items
                 .filter((c) => c.clarification_type === 'question')
-                .slice(0, ANSWER_MANY_MAX);
+                .slice(0, API_LIMITS.answerQuestionsMax);
               const all = questions.every((c) => checked.has(c.id));
               setChecked(all ? new Set() : new Set(questions.map((c) => c.id)));
               if (all) setBulk(false);

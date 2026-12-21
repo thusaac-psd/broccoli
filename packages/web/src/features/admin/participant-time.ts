@@ -1,3 +1,5 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
+
 /** What an organizer can do to contestants' own time (`TimeChange`). */
 export type TimeAction =
   | 'add_extra_time'
@@ -17,8 +19,14 @@ export const TIME_ACTIONS: readonly TimeAction[] = [
 /** The minutes an organizer adds most often, offered as one-click amounts. */
 export const QUICK_MINUTES = [5, 10, 15, 30] as const;
 
-/** The most a late start or extra time may be, in minutes: a day. */
-export const MAX_MINUTES = 1440;
+/** The most minutes `action` takes. */
+export function maxMinutes(action: TimeAction): number {
+  return (
+    (action === 'set_late_start'
+      ? API_LIMITS.lateStartMaxSeconds
+      : API_LIMITS.extraTimeMaxSeconds) / 60
+  );
+}
 
 /** Whether `action` takes an amount of minutes. */
 export function takesMinutes(action: TimeAction): boolean {
@@ -46,8 +54,8 @@ export function timeChange(
   const value = Number(minutes);
   if (!Number.isInteger(value)) return null;
   if (action === 'add_extra_time') {
-    if (value === 0 || Math.abs(value) > MAX_MINUTES) return null;
-  } else if (value < 0 || value > MAX_MINUTES) {
+    if (value === 0 || Math.abs(value) > maxMinutes(action)) return null;
+  } else if (value < 0 || value > maxMinutes(action)) {
     return null;
   }
   return {

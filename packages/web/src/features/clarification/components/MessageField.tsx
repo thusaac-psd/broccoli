@@ -1,8 +1,7 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import { Textarea } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import type { KeyboardEventHandler } from 'react';
-
-import { MESSAGE_MAX_LENGTH } from '@/features/clarification/message';
 
 /** A message textarea with its length counter and an optional hint. */
 export function MessageField({
@@ -29,7 +28,7 @@ export function MessageField({
         aria-label={placeholder}
         placeholder={placeholder}
         className={cn('min-h-[150px]', className)}
-        maxLength={MESSAGE_MAX_LENGTH}
+        maxLength={API_LIMITS.messageMaxChars}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
@@ -40,12 +39,12 @@ export function MessageField({
         <span
           className={cn(
             'shrink-0 text-xs tabular-nums',
-            length > MESSAGE_MAX_LENGTH
+            length > API_LIMITS.messageMaxChars
               ? 'text-destructive'
               : 'text-muted-foreground',
           )}
         >
-          {`${length}/${MESSAGE_MAX_LENGTH}`}
+          {`${length}/${API_LIMITS.messageMaxChars}`}
         </span>
       </div>
     </div>

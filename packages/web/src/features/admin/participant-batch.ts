@@ -8,9 +8,6 @@ export type BatchSummary = ApiSchemas['ParticipantBatchSummary'];
 export type BatchKeptReason = ApiSchemas['ParticipantBatchKeptReason'];
 export type Placement = ApiSchemas['ParticipantPlacement'];
 
-/** The most usernames one batch names, as the server allows. */
-export const BATCH_MAX = 10_000;
-
 /**
  * The usernames in pasted text: one or more per line, separated by spaces,
  * or the first column of a CSV (comma, semicolon or tab separated). A

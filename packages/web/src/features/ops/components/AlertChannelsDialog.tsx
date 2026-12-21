@@ -1,4 +1,5 @@
 import {
+  API_LIMITS,
   type ApiSchemas,
   useApiClient,
   useErrorMessage,
@@ -274,7 +275,7 @@ function AddChannel() {
           <Input
             id="channel-name"
             value={name}
-            maxLength={100}
+            maxLength={API_LIMITS.alertChannelNameMaxChars}
             placeholder={t('ops.channels.namePlaceholder')}
             onChange={(e) => setName(e.target.value)}
           />

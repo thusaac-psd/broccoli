@@ -1,3 +1,4 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import {
   loadedData,
   registryChoiceLabel,
@@ -202,7 +203,7 @@ export function ProblemForm({
           value={data.title}
           onChange={(e) => handleTitleChange(e.target.value)}
           required
-          maxLength={256}
+          maxLength={API_LIMITS.titleMaxChars}
           placeholder={t('admin.problem.titlePlaceholder')}
         />
       </div>
@@ -241,8 +242,8 @@ export function ProblemForm({
           <NumberInput
             id="problem-time"
             integer
-            min={1}
-            max={30000}
+            min={API_LIMITS.timeLimitMinMs}
+            max={API_LIMITS.timeLimitMaxMs}
             step={100}
             unit={t('admin.unit.ms')}
             value={data.timeLimit}
@@ -254,8 +255,8 @@ export function ProblemForm({
           <NumberInput
             id="problem-memory"
             integer
-            min={1}
-            max={1048576}
+            min={API_LIMITS.memoryLimitMinKb}
+            max={API_LIMITS.memoryLimitMaxKb}
             step={1024}
             unit={t('admin.unit.kb')}
             value={data.memoryLimit}

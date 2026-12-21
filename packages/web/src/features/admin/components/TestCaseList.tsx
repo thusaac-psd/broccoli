@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import { useDebouncedValue } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -39,8 +39,6 @@ import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
 
 /** Test cases on a page of the list. */
 const PER_PAGE = 20;
-/** The most test cases one request lists. */
-const MAX_PER_PAGE = 100;
 
 type SampleFilter = 'all' | 'samples' | 'hidden';
 
@@ -104,7 +102,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
       const { data, error } = await apiClient.GET('/problems/{id}/test-cases', {
         params: {
           path: { id: problemId },
-          query: listQuery(next, MAX_PER_PAGE),
+          query: listQuery(next, API_LIMITS.pageMax),
         },
       });
       if (error) {
@@ -489,7 +487,7 @@ function SetScoreButton({
           <Input
             type="number"
             min={0}
-            max={10000}
+            max={API_LIMITS.testCaseScoreMax}
             value={score}
             onChange={(event) => setScore(event.target.value)}
             aria-label={t('admin.testCases.field.score')}

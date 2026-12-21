@@ -22,9 +22,6 @@ use crate::utils::contest::{
 
 use super::find_contest_for_update;
 
-/// The longest reason a pause keeps, in characters.
-const MAX_REASON_CHARS: usize = 500;
-
 fn pause_response(m: contest_pause::Model) -> ContestPauseResponse {
     ContestPauseResponse {
         id: m.id,
@@ -64,9 +61,9 @@ pub async fn pause_contest(
 ) -> Result<Json<ContestResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
     let reason = payload.reason.trim().to_string();
-    if reason.chars().count() > MAX_REASON_CHARS {
+    if reason.chars().count() > PAUSE_REASON_MAX_CHARS {
         return Err(AppError::Validation(format!(
-            "reason must be at most {MAX_REASON_CHARS} characters"
+            "reason must be at most {PAUSE_REASON_MAX_CHARS} characters"
         )));
     }
 

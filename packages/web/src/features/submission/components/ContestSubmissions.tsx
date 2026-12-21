@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
@@ -32,10 +32,7 @@ import { useSearchParams } from 'react-router';
 import { UserPicker } from '@/components/RecordPickers';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useSupportedLanguages } from '@/features/problem/hooks/use-supported-languages';
-import {
-  fetchAllPages,
-  MAX_PER_PAGE,
-} from '@/features/submission/api/fetch-all-pages';
+import { fetchAllPages } from '@/features/submission/api/fetch-all-pages';
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
 import type { SubmissionListPage } from '@/features/submission/api/fetch-submissions';
 import { useCursorPages } from '@/features/submission/hooks/use-cursor-pages';
@@ -244,7 +241,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
         fetchContestSubmissions(apiClient, {
           ...filters,
           cursor,
-          per_page: MAX_PER_PAGE,
+          per_page: API_LIMITS.pageMax,
           sort_by: 'created_at',
           sort_order: 'desc',
         }),

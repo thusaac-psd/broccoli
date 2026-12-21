@@ -160,6 +160,9 @@ pub struct CreatedUserResponse {
     pub password: String,
 }
 
+/// The longest display name an account may have, in characters.
+pub const DISPLAY_NAME_MAX_CHARS: usize = 64;
+
 /// Display-name rules shared by every write. Any script is allowed. U+FFFD is
 /// refused: it is what a client puts in place of letters it decoded with the
 /// wrong encoding (a GBK or Windows-1252 roster read as UTF-8), so a name
@@ -167,14 +170,14 @@ pub struct CreatedUserResponse {
 pub fn normalize_display_name(name: &str) -> Result<String, crate::error::AppError> {
     let name = name.trim();
     if name.is_empty()
-        || name.chars().count() > 64
+        || name.chars().count() > DISPLAY_NAME_MAX_CHARS
         || name
             .chars()
             .any(|c| c.is_control() || c == char::REPLACEMENT_CHARACTER)
     {
-        return Err(crate::error::AppError::Validation(
-            "Display name must be 1-64 characters without control characters or U+FFFD".into(),
-        ));
+        return Err(crate::error::AppError::Validation(format!(
+            "Display name must be 1-{DISPLAY_NAME_MAX_CHARS} characters without control characters or U+FFFD"
+        )));
     }
     Ok(name.to_owned())
 }
@@ -190,16 +193,19 @@ pub fn validate_account_credentials(
     Ok(())
 }
 
+/// The longest username an account may have.
+pub const USERNAME_MAX_CHARS: usize = 32;
+
 /// Username rules shared by registration, account creation and user update.
 /// Returns the trimmed name, which is what callers store: login trims its
 /// input, so a stored `" bob"` could never log in.
 pub fn normalize_username(username: &str) -> Result<String, crate::error::AppError> {
     use crate::error::AppError;
     let username = username.trim();
-    if username.is_empty() || username.chars().count() > 32 {
-        return Err(AppError::Validation(
-            "Username must be 1-32 characters".into(),
-        ));
+    if username.is_empty() || username.chars().count() > USERNAME_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "Username must be 1-{USERNAME_MAX_CHARS} characters"
+        )));
     }
     if !username
         .chars()
@@ -212,12 +218,17 @@ pub fn normalize_username(username: &str) -> Result<String, crate::error::AppErr
     Ok(username.to_owned())
 }
 
+/// The shortest and longest password an account may have, in bytes.
+pub const PASSWORD_BYTES: std::ops::RangeInclusive<usize> = 8..=128;
+
 /// Password rules shared by registration, account creation and user update.
 pub fn validate_password(password: &str) -> Result<(), crate::error::AppError> {
-    if password.len() < 8 || password.len() > 128 {
-        return Err(crate::error::AppError::Validation(
-            "Password must be 8-128 characters".into(),
-        ));
+    if !PASSWORD_BYTES.contains(&password.len()) {
+        return Err(crate::error::AppError::Validation(format!(
+            "Password must be {}-{} bytes",
+            PASSWORD_BYTES.start(),
+            PASSWORD_BYTES.end()
+        )));
     }
     Ok(())
 }

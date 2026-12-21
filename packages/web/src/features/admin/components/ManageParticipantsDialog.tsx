@@ -1,4 +1,5 @@
 import {
+  API_LIMITS,
   type ApiClient,
   useApiClient,
   useErrorMessage,
@@ -104,7 +105,6 @@ import {
   PROFILE_FIELDS,
   PROFILE_MAX_CHARS,
   type ProfileField,
-  SEAT_FIELD_MAX_CHARS,
   splitMembers,
 } from '@/features/user-management/lib/bulk-users';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
@@ -850,7 +850,7 @@ function SeatCell({
             autoFocus
             value={room}
             onChange={(e) => setRoom(e.target.value)}
-            maxLength={64}
+            maxLength={API_LIMITS.seatFieldMaxChars}
             className="h-8"
           />
         </div>
@@ -862,7 +862,7 @@ function SeatCell({
             id={`${formId}-seat`}
             value={seat}
             onChange={(e) => setSeat(e.target.value)}
-            maxLength={64}
+            maxLength={API_LIMITS.seatFieldMaxChars}
             className="h-8"
           />
         </div>
@@ -874,7 +874,7 @@ function SeatCell({
             id={`${formId}-machine`}
             value={machine}
             onChange={(e) => setMachine(e.target.value)}
-            maxLength={SEAT_FIELD_MAX_CHARS}
+            maxLength={API_LIMITS.seatFieldMaxChars}
             spellCheck={false}
             autoCapitalize="off"
             className="h-8 font-mono text-xs"

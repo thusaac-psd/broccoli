@@ -161,4 +161,7 @@ the code sits.
 - If you change server request/response shapes, check whether
   `packages/server-sdk` and `packages/web-sdk` need to move with them. A type a
   Rust client reads belongs in `packages/api-types`, never in a client-side
-  copy. Run `just gen-api` to regenerate the web SDK's API types.
+  copy. Run `just gen-api` to regenerate the web SDK's API types and limits.
+- A limit the browser checks too (a length, a count, a size) is a Rust constant
+  listed in `src/limits.rs`, and the browser reads it from `API_LIMITS` in
+  `@broccoli/web-sdk/api`. Never write the number in TypeScript.

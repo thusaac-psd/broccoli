@@ -1,3 +1,4 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
@@ -10,7 +11,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { Globe, Lock, Send } from 'lucide-react';
 import { type RefObject, useId } from 'react';
 
-import { isSendableMessage, MESSAGE_MAX_LENGTH } from '../../message';
+import { isSendableMessage } from '../../message';
 import type { AnswerDraft } from './answer-draft';
 import { CannedReplies } from './CannedReplies';
 
@@ -87,7 +88,7 @@ export function AnswerComposer({
         aria-label={t('clarification.desk.answerPlaceholder')}
         placeholder={t('clarification.desk.answerPlaceholder')}
         className="min-h-[120px] text-sm"
-        maxLength={MESSAGE_MAX_LENGTH}
+        maxLength={API_LIMITS.messageMaxChars}
         value={draft.content}
         disabled={sending}
         onChange={(e) => {
@@ -147,12 +148,12 @@ export function AnswerComposer({
         <span
           className={cn(
             'ml-auto text-xs tabular-nums',
-            length > MESSAGE_MAX_LENGTH
+            length > API_LIMITS.messageMaxChars
               ? 'text-destructive'
               : 'text-muted-foreground',
           )}
         >
-          {`${length}/${MESSAGE_MAX_LENGTH}`}
+          {`${length}/${API_LIMITS.messageMaxChars}`}
         </span>
         <Button onClick={send} disabled={!canSend} className="gap-1.5">
           <Send className="h-4 w-4" />

@@ -485,6 +485,9 @@ pub const MAX_EXTRA_SECONDS: i32 = 86_400;
 /// The most contestants one time adjustment names: a whole roster.
 pub const TIME_ADJUSTMENT_MAX_PARTICIPANTS: usize = BULK_ENROLL_USERNAMES_MAX;
 
+/// The longest reason a pause of the contest keeps, in characters.
+pub const PAUSE_REASON_MAX_CHARS: usize = 500;
+
 /// The longest reason a time adjustment keeps, in characters.
 pub const TIME_ADJUSTMENT_REASON_MAX_CHARS: usize = 500;
 
@@ -1257,10 +1260,19 @@ pub fn validate_update_contest(req: &UpdateContestRequest) -> Result<(), AppErro
     Ok(())
 }
 
+/// The longest label a problem may have in a contest, in characters.
+pub const PROBLEM_LABEL_MAX_CHARS: usize = 10;
+
+fn problem_label_refused() -> AppError {
+    AppError::Validation(format!(
+        "Label must be 1-{PROBLEM_LABEL_MAX_CHARS} characters"
+    ))
+}
+
 pub fn validate_add_contest_problem(req: &AddContestProblemRequest) -> Result<(), AppError> {
     let label = req.label.trim();
-    if label.is_empty() || label.chars().count() > 10 {
-        return Err(AppError::Validation("Label must be 1-10 characters".into()));
+    if label.is_empty() || label.chars().count() > PROBLEM_LABEL_MAX_CHARS {
+        return Err(problem_label_refused());
     }
     validate_optional_position(req.position)
 }
@@ -1370,8 +1382,8 @@ pub fn validate_bulk_add_participants(req: &BulkAddParticipantsRequest) -> Resul
 pub fn validate_update_contest_problem(req: &UpdateContestProblemRequest) -> Result<(), AppError> {
     if let Some(ref label) = req.label {
         let label = label.trim();
-        if label.is_empty() || label.chars().count() > 10 {
-            return Err(AppError::Validation("Label must be 1-10 characters".into()));
+        if label.is_empty() || label.chars().count() > PROBLEM_LABEL_MAX_CHARS {
+            return Err(problem_label_refused());
         }
     }
     validate_optional_position(req.position)

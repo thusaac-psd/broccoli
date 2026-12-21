@@ -4,8 +4,8 @@
 // are left out, so the report dialog over the page is not in it. Anything
 // under `data-private` is left out too.
 
-/** The largest picture a report attaches; the server takes up to 1 MiB. */
-export const SCREENSHOT_MAX_BYTES = 900 * 1024;
+import { API_LIMITS } from '@broccoli/web-sdk/api';
+
 /** The widest picture, in pixels: wide enough to read, small enough to send. */
 const MAX_WIDTH = 1600;
 
@@ -188,7 +188,7 @@ export async function capturePage({
     await yieldToPage();
     signal?.throwIfAborted();
     const blob = await toBlob(canvas, quality);
-    if (blob && blob.size <= SCREENSHOT_MAX_BYTES) {
+    if (blob && blob.size <= API_LIMITS.reportScreenshotMaxBytes) {
       onProgress?.(1);
       return blob;
     }

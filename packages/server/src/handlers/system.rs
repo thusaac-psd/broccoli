@@ -548,7 +548,7 @@ pub async fn place_judging_hold(
 }
 
 /// The longest reason a judging hold takes.
-const HOLD_REASON_MAX_CHARS: usize = 500;
+pub const HOLD_REASON_MAX_CHARS: usize = 500;
 
 #[utoipa::path(
     delete,

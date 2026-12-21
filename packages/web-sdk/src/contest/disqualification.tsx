@@ -1,8 +1,8 @@
 import { type FormEvent, useId, useState } from 'react';
 
+import { API_LIMITS } from '@/api/limits';
 import { useErrorMessage } from '@/api/use-error-message';
 import {
-  DISQUALIFICATION_REASON_MAX,
   type ParticipantDisqualification,
   useCanDisqualify,
   useParticipantDisqualification,
@@ -171,7 +171,7 @@ function DisqualifyDialog({
               id={reasonId}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              maxLength={DISQUALIFICATION_REASON_MAX}
+              maxLength={API_LIMITS.disqualificationReasonMaxChars}
               rows={3}
               required
               autoFocus

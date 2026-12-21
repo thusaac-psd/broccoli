@@ -246,9 +246,6 @@ export function publishedAbout(
   );
 }
 
-/** The most questions one answer can go to at once, as the server allows. */
-export const ANSWER_MANY_MAX = 100;
-
 // Words too common in a question to say what it is about.
 const STOP_WORDS = new Set([
   'a',

@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import {
   type SubmissionSummary,
@@ -6,7 +6,6 @@ import {
 } from '@broccoli/web-sdk/submission';
 import { useInfiniteQuery } from '@tanstack/react-query';
 
-import { MAX_PER_PAGE } from '@/features/submission/api/fetch-all-pages';
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
 import { fetchSubmissions } from '@/features/submission/api/fetch-submissions';
 
@@ -56,7 +55,7 @@ export function useSubmissionPages(
       if (!filter) throw new Error('useSubmissionPages ran without a filter');
       const page = {
         cursor: pageParam,
-        per_page: MAX_PER_PAGE,
+        per_page: API_LIMITS.pageMax,
         sort_by: 'created_at' as const,
         sort_order: 'desc' as const,
         userId: filter.userId,

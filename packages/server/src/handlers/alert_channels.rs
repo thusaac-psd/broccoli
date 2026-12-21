@@ -25,7 +25,8 @@ use crate::models::system::{
 use crate::services::alert_channels;
 use crate::state::AppState;
 
-const NAME_MAX: usize = 100;
+/// The longest name an alert channel may have, in characters.
+pub const NAME_MAX: usize = 100;
 const WEBHOOK_MAX: usize = 2048;
 
 fn response(model: alert_channel::Model) -> AlertChannelResponse {
