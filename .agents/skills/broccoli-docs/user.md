@@ -1,17 +1,7 @@
----
-name: broccoli-docs-user
-description:
-  Use when writing user-facing Broccoli docs for contestants and volunteers.
-  Lives in the Using Broccoli section. Read docs/authoring/house-style.md first.
----
-
 # User-facing docs
 
 For contestants and volunteers. The reader may be non technical and is often
 under time pressure.
-
-Read `docs/authoring/house-style.md` and `docs/authoring/diagrams.md` first.
-This skill adds only the user-facing specifics.
 
 ## Voice
 

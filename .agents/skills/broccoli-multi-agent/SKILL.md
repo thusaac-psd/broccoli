@@ -2,8 +2,8 @@
 name: broccoli-multi-agent
 description:
   Use when coordinating several agents on Broccoli at once (a release round, a
-  batch of fixes across areas): how to split the work into streams, review it,
-  merge it in order and decide what blocks a release.
+  batch of fixes across areas), to split the work into streams, review it, merge
+  it in order and decide what blocks a release.
 ---
 
 # Run several agents on Broccoli
@@ -12,36 +12,43 @@ The repository and GitHub are the only shared state: branches, draft pull
 requests and issues. Keep no status files; they go stale the moment two agents
 write them.
 
+## When to split
+
+One agent does one area's work from start to finish, its own tests included.
+Split when areas are independent (judging, web, release, a plugin) and each is
+big enough to repay an agent reading its way in. Two changes to the same files,
+or a change that waits on another's types, are one stream.
+
+Give each agent the goal, what is already known or ruled out, the files or issue
+to start from, which files it owns, and what done means. It knows nothing else
+about the work.
+
 ## Roles
 
-- **Fix streams.** One agent per area (judging, web, release, a plugin), each on
-  its own branch from the current `master`, one pull request per area. A stream
-  owns its area's files; when two streams must touch one file (a guard file,
-  `AGENTS.md`), the coordinator names who edits it and the other sends its
-  change to that stream.
+- **Fix streams.** One agent per area, each on its own branch from the current
+  `master`, one pull request per area. When two streams must touch one file (a
+  guard file, an `AGENTS.md`), the coordinator names who edits it and the other
+  sends its change to that stream.
 - **QA, black box.** Drives the running stack (`broccoli-run-stack`,
   `broccoli-web-screenshots`, `broccoli-load-test`) as a contestant, a volunteer
   and an admin would, without reading the diff. Reports what broke, with steps;
   fixes nothing.
-- **Code reviewers.** Read a stream's diff cold, without its author's reasoning,
-  for correctness, AGENTS.md's rules and the class each fix should have closed.
-  Report only; the stream fixes.
-- **Integrator.** Merges the streams' pull requests in a stated order (shared
-  foundations first: types, the SDK, guards; then the areas), resolves the seams
-  between them, and reruns CI on the merged result.
+- **Code review.** One reader per pull request sees the diff and the `AGENTS.md`
+  files that cover it, but not the author's reasoning, and looks for wrong
+  behavior and for the class each fix should have closed. It reports; the stream
+  fixes.
+- **Integrator.** Merges the pull requests in a stated order (shared foundations
+  first: types, the SDK, guards; then the areas), resolves the seams between
+  them, and reads CI on the merged result.
 
-## Flow
+A finding from another agent is a claim: check it against the code before acting
+on it, and answer it with a commit or a reason.
 
-1. Each stream opens a **draft** pull request as soon as it has a commit, so CI
-   runs on every push (`broccoli-ci-failures` reads it).
-2. Each fix starts with a failing test, and fixes the class: a guard, a type or
-   a single rule, not the one instance (AGENTS.md).
-3. Reviewers and QA report on the pull request or in issues. The stream answers
-   each finding with a commit or a reason.
-4. The integrator squash-merges in order, rebasing the next stream on each
-   merge, and only once every check on the pull request has finished green, not
-   only the required ones: a merge while checks still run can ship a build that
-   never passed.
+## Merging
+
+Squash-merge in order, rebasing the next stream on each merge, and only once
+every check on the pull request has finished green, not only the required ones:
+a merge while checks still run can ship a build that never passed.
 
 ## The release bar
 
@@ -52,7 +59,7 @@ write them.
 
 ## Handing off
 
-What the next agent needs is in the repository: `AGENTS.md` for the rules,
-`.agents/skills/` for the recipes, GitHub issues for open work and `docs/plans/`
-for designs in progress. Anything about a particular machine or account stays
-out of the repository.
+What the next agent needs is in the repository: the `AGENTS.md` files for the
+rules, `.agents/skills/` for the recipes, GitHub issues for open work and
+`docs/plans/` for designs in progress. Anything about a particular machine or
+account stays out of the repository.

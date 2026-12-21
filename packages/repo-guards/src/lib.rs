@@ -1,8 +1,8 @@
 //! Guards that read the repository itself, run by `cargo test`: scans of the
 //! source of every crate, plugin and script, and the crate graph. Each guard
 //! is one file under `tests/`, with planted violations that show it fires;
-//! this library holds the scanning they share. `AGENTS.md` lists every guard
-//! with the one-line fix for when it fires.
+//! this library holds the scanning they share. `AGENTS.md` lists every guard;
+//! each prints its fix when it fires.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
