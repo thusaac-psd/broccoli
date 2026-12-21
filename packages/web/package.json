@@ -10,7 +10,8 @@
     "gen:language-packs": "node --experimental-strip-types scripts/language-packs.ts",
     "check:asset-hashes": "node --experimental-strip-types scripts/check-asset-hashes.ts",
     "preview": "vite preview",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "frames": "playwright test -c playwright.frames.config.ts"
   },
   "dependencies": {
     "@broccoli/web-sdk": "workspace:*",

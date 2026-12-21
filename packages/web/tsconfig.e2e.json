@@ -6,6 +6,7 @@
   },
   "include": [
     "playwright.config.ts",
+    "playwright.frames.config.ts",
     "e2e/**/*.ts",
     "e2e/**/*.json",
     "../../plugins/*/frontend/e2e/**/*.ts"
