@@ -1,0 +1,728 @@
+import { readFileSync } from 'node:fs';
+
+import {
+  expect,
+  mockApi,
+  NOW,
+  type Page,
+  test,
+} from '../../../../../packages/web/e2e/api';
+import {
+  freeze,
+  type Limits,
+  type Marks,
+  Reel as Shot,
+} from '../../../../../packages/web/e2e/frames/capture';
+import { instantiate, TEMPLATES } from '../../src/slate/templates';
+import {
+  ACTIVITY,
+  board,
+  ceremony,
+  climbed,
+  FEED,
+  FEEDS,
+  FLOOR,
+  floor,
+  runs,
+  servePictures,
+  SHOW,
+  show,
+} from '../data';
+import { serveRelay } from '../relay';
+
+// The program screen's reels for the frame checker (`scripts/frame-check`):
+// every scene and every cut between them, each data change landing both
+// while something animates and once all is still, in both languages, every
+// frame of it at 60 fps.
+
+/** What the checker follows on the program screen. */
+const MARKS: Marks = {
+  screen: '.bc-screen',
+  sheet: ['.scene.in .board .sheet', '.board .sheet'],
+  row: '.row',
+  flying: '.flying',
+  lifted: '.lifted',
+  name: '.team',
+  cell: '.cell, .gap',
+  flourishes: [
+    {
+      group: '.ticker, .tc .runs',
+      kind: 'list',
+      parts: '.item',
+      animations: ['bc-open', 'bc-close', 'bc-award', 'bc-award-place'],
+    },
+    {
+      group: '.layer:has(> .scrim)',
+      kind: 'award',
+      parts: ':scope, .fs.award, .fs.award .letter',
+      animations: ['bc-open', 'bc-close', 'bc-award', 'bc-award-place'],
+      ownAnimations: ['bc-fade-in', 'bc-fade-out'],
+    },
+    {
+      group: '.reveal',
+      kind: 'reveal',
+      parts: ':scope',
+      transitions: ['grid-template-rows'],
+    },
+  ],
+};
+
+/** The board's 64 px rows, the most the sheet carries in a frame, and the
+    step and swap the screen's styles play. */
+const LIMITS: Limits = {
+  rowPx: 64,
+  maxFramePx: 32,
+  stepMs: 300,
+  stepEase: [0.3, 0, 0.7, 1],
+  swapRiseEm: 0.5,
+  swapMs: 300,
+  swapEase: [0.4, 0, 0.2, 1],
+};
+
+/** A reel of the program screen. */
+class Reel extends Shot {
+  constructor(page: Page, name: string) {
+    super(page, name, MARKS, LIMITS);
+  }
+}
+
+const KEY = 'bk_e2e_secret';
+const RELAY = 'http://relay.test:8889';
+const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
+const SLATE = SHOW.replace(/\/show$/, '/slates/7');
+const DESK = 'venue-desk';
+const DELIVERIES = `/p/${DESK}/api/plugins/${DESK}/contests/1/deliveries`;
+
+const words = (locale: string) => {
+  const pack = readFileSync(
+    new URL(`../../../i18n/${locale}.toml`, import.meta.url),
+    'utf8',
+  );
+  const table = new Map(
+    [...pack.matchAll(/^'([^']+)' = '(.*)'$/gm)].map((m) => [m[1], m[2]]),
+  );
+  return (key: string) => table.get(key) ?? key;
+};
+
+const anonymous = (locale: string) => (i: number) =>
+  locale === 'en'
+    ? `Team ${String(i + 1).padStart(3, '0')} University`
+    : `第 ${String(i + 1).padStart(3, '0')} 队`;
+
+type Rows = ReturnType<typeof board>['rows'];
+
+/** Everything the overlay reads, changed by the scenario as it runs. */
+class World {
+  shot: object = show('board');
+  live: ReturnType<typeof board>;
+  feed: object | null = null;
+  runList = runs(false);
+  working: number[] = [];
+  slate: object | null = null;
+  deliveries: object = { version: 'v1', colors: {}, deliveries: [] };
+  served: Record<string, number> = {};
+  readonly locale: string;
+  constructor(locale: string) {
+    this.locale = locale;
+    const name = anonymous(locale);
+    const b = board(false, { teams: 240 });
+    this.live = {
+      ...b,
+      rows: b.rows.map((r, i) => ({
+        ...r,
+        display_name: name(i),
+        organization: `School ${i % 30}`,
+      })),
+    };
+    this.runList = {
+      ...this.runList,
+      runs: this.runList.runs.map((r) => ({
+        ...r,
+        display_name: name(r.user_id - 1000),
+      })),
+    };
+  }
+  count(what: string) {
+    this.served[what] = (this.served[what] ?? 0) + 1;
+  }
+}
+
+async function open(page: Page, w: World) {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.addInitScript((lang) => {
+    if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+  }, w.locale);
+  await serveRelay(page, RELAY, KEY);
+  await servePictures(page, KEY, new Set());
+  await mockApi(page, 'guest', {
+    plugins: ['studio'],
+    pluginRoutes: [
+      ['GET', at(SHOW), () => (w.count('show'), w.shot)],
+      ['GET', at(`${FEED}/board`), () => (w.count('board'), w.live)],
+      ['GET', at(`${FEED}/runs`), () => (w.count('runs'), w.runList)],
+      ['GET', at(`${FEED}/ceremony`), () => (w.count('ceremony'), w.feed)],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      [
+        'GET',
+        at(ACTIVITY),
+        () => (w.count('activity'), { working: w.working }),
+      ],
+      ['GET', at(FLOOR), () => floor(240)],
+      ['GET', at(SLATE), () => (w.count('slate'), w.slate)],
+      [
+        'GET',
+        /^\/contests\/1\/feeds$/,
+        () => [
+          {
+            plugin_id: DESK,
+            kind: 'deliveries',
+            path: `/api/plugins/${DESK}/contests/1/deliveries`,
+            label: `${DESK}.feed.deliveries`,
+          },
+        ],
+      ],
+      ['GET', at(DELIVERIES), () => (w.count('deliveries'), w.deliveries)],
+    ],
+  });
+  await freeze(page);
+  await page.goto(`/screen/contests/1/program#key=${KEY}`);
+}
+
+/** Changes the world and waits, the animations held where they stand,
+    until `route` has been read again and the page has drawn the answer. */
+async function land(page: Page, w: World, route: string, change: () => void) {
+  const before = w.served[route] ?? 0;
+  change();
+  // Read twice: the answer to the read under way may predate the change.
+  await expect
+    .poll(() => w.served[route] ?? 0, { timeout: 20_000 })
+    .toBeGreaterThan(before + 1);
+  await page.evaluate(
+    () =>
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
+}
+
+/** Steps until nothing runs. */
+const settle = (reel: Reel) => reel.until(async () => true, 900);
+
+/** A team `from` places down climbing to `to`, taking the cells of the team it passes. */
+const solve = (w: World, from: number, to: number) => {
+  w.live = { ...w.live, rows: climbed(w.live.rows as Rows, from, to) as Rows };
+};
+
+/** A new run at the head of the ticker. */
+const run = (w: World, id: number, team: number, verdict: string) => {
+  const name = anonymous(w.locale);
+  w.runList = {
+    ...w.runList,
+    runs: [
+      {
+        id,
+        user_id: 1000 + team,
+        username: `team${team}`,
+        display_name: name(team),
+        problem_id: 102,
+        label: 'C',
+        contest_seconds: 3700,
+        submitted_at_ms: NOW,
+        status: 'judged',
+        judged_at_ms: NOW,
+        accepted: verdict === 'Accepted',
+        verdict,
+        first_solve: false,
+      } as (typeof w.runList.runs)[number],
+      ...w.runList.runs.slice(0, 11),
+    ],
+  };
+};
+
+const LOCALES = ['en', 'zh-CN'];
+
+for (const locale of LOCALES) {
+  const tag = locale === 'en' ? 'en' : 'zh';
+
+  test(`sweep board ${tag}`, async ({ page }) => {
+    test.setTimeout(1_800_000);
+    const w = new World(locale);
+    await open(page, w);
+    const reel = new Reel(page, `sweep-board-${tag}`);
+    reel.mark('load');
+    await settle(reel);
+    reel.mark('solve, still');
+    await land(page, w, 'board', () => solve(w, 9, 4));
+    await settle(reel);
+    reel.mark('run in ticker, still');
+    await land(page, w, 'runs', () => run(w, 6001, 9, 'Accepted'));
+    await settle(reel);
+    reel.mark('solve, then another mid-climb');
+    await land(page, w, 'board', () => solve(w, 12, 7));
+    await reel.run(8);
+    await land(page, w, 'board', () => solve(w, 11, 2));
+    await land(page, w, 'runs', () => run(w, 6002, 11, 'WrongAnswer'));
+    await settle(reel);
+    reel.mark('notice in');
+    await land(
+      page,
+      w,
+      'show',
+      () =>
+        (w.shot = show('board', {
+          notice:
+            locale === 'en'
+              ? 'Problem D statement corrected'
+              : 'D 题题面已更正',
+        })),
+    );
+    await reel.run(6);
+    reel.mark('notice changes mid-animation');
+    await land(
+      page,
+      w,
+      'show',
+      () =>
+        (w.shot = show('board', {
+          notice:
+            locale === 'en' ? 'Clarification on problem F' : 'F 题有新的澄清',
+        })),
+    );
+    await settle(reel);
+    reel.mark('notice out');
+    await land(page, w, 'show', () => (w.shot = show('board')));
+    await settle(reel);
+    reel.mark('chat in');
+    const chat = {
+      msg_id: 'm1',
+      name: locale === 'en' ? 'viewer42' : '今天也要AC',
+      text:
+        locale === 'en' ? 'that C solution was clever' : 'C 题这个做法太妙了',
+    };
+    await land(
+      page,
+      w,
+      'show',
+      () => (w.shot = { ...show('board', { chat }), on_air_at_ms: NOW }),
+    );
+    await reel.run(6);
+    reel.mark('solve mid chat');
+    await land(page, w, 'board', () => solve(w, 20, 15));
+    await settle(reel);
+    reel.mark('chat out');
+    await land(
+      page,
+      w,
+      'show',
+      () =>
+        (w.shot = { ...show('board', { chat }), on_air_at_ms: NOW - 13_000 }),
+    );
+    await settle(reel);
+    reel.mark('page turn');
+    await land(page, w, 'show', () => (w.shot = show('board', { page: 1 })));
+    await reel.run(6);
+    reel.mark('solve mid page turn');
+    await land(page, w, 'board', () => solve(w, 30, 22));
+    await settle(reel);
+    reel.mark('page back');
+    await land(page, w, 'show', () => (w.shot = show('board', { page: 0 })));
+    await settle(reel);
+  });
+
+  test(`sweep cuts ${tag}`, async ({ page }) => {
+    test.setTimeout(1_800_000);
+    const w = new World(locale);
+    await open(page, w);
+    const reel = new Reel(page, `sweep-cuts-${tag}`);
+    reel.mark('load board');
+    await settle(reel);
+    const steps: [string, object, (() => void) | null, string][] = [
+      ['team', show('team', { team: 1003 }), () => solve(w, 3, 1), 'board'],
+      [
+        'split',
+        show('split', { teams: [1000, 1001, 1002, 1003] }),
+        () => solve(w, 2, 0),
+        'board',
+      ],
+      [
+        'split of 8',
+        show('split', {
+          teams: [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007],
+        }),
+        () => solve(w, 6, 1),
+        'board',
+      ],
+      ['stats', show('stats'), () => solve(w, 40, 30), 'board'],
+      ['first-solve', show('first-solve', { problem: 'F' }), null, ''],
+      [
+        'lower-third',
+        show('lower-third', {
+          name: 'Li Hua',
+          role: locale === 'en' ? 'Head judge' : '裁判长',
+        }),
+        null,
+        '',
+      ],
+      [
+        'paused',
+        show('paused', {
+          reason: locale === 'en' ? 'Network issue' : '网络故障',
+          note: locale === 'en' ? 'Back in five minutes' : '五分钟后恢复',
+        }),
+        null,
+        '',
+      ],
+      [
+        'hold',
+        show('hold', { text: locale === 'en' ? 'Back shortly' : '稍后回来' }),
+        null,
+        '',
+      ],
+      ['board', show('board'), () => solve(w, 50, 44), 'board'],
+    ];
+    for (const [scene, shot, change, route] of steps) {
+      reel.mark(`cut to ${scene}`);
+      await land(page, w, 'show', () => (w.shot = shot));
+      await reel.run(10);
+      if (change) {
+        reel.mark(`data lands mid-cut to ${scene}`);
+        await land(page, w, route, change);
+      }
+      await settle(reel);
+      reel.mark(`still on ${scene}, data lands`);
+      if (scene === 'lower-third')
+        await land(
+          page,
+          w,
+          'show',
+          () =>
+            (w.shot = show('lower-third', {
+              name: 'Wang Fang',
+              role: locale === 'en' ? 'Commentator' : '解说',
+            })),
+        );
+      else if (scene === 'hold')
+        await land(
+          page,
+          w,
+          'show',
+          () =>
+            (w.shot = show('hold', {
+              text: locale === 'en' ? 'Awards at four' : '四点颁奖',
+            })),
+        );
+      else if (scene === 'team') {
+        await land(page, w, 'runs', () => run(w, 6100, 3, 'Accepted'));
+        w.working = [1003];
+      } else await land(page, w, 'board', () => solve(w, 60, 55));
+      await settle(reel);
+    }
+  });
+
+  test(`sweep ceremony ${tag}`, async ({ page }) => {
+    test.setTimeout(1_800_000);
+    const w = new World(locale);
+    const name = anonymous(locale);
+    const base = ceremony({ placed: 200 });
+    const rows = base.rows.map((r, i) => ({ ...r, display_name: name(i) }));
+    const team = rows[30]!;
+    w.shot = show('ceremony');
+    w.feed = {
+      ...base,
+      rows,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, w);
+    const reel = new Reel(page, `sweep-ceremony-${tag}`);
+    reel.mark('load armed');
+    await settle(reel);
+    reel.mark('revealed: climb 30 to 24');
+    const after = climbed(rows, 30, 24);
+    await land(
+      page,
+      w,
+      'ceremony',
+      () =>
+        (w.feed = {
+          ...base,
+          rows: after,
+          focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+        }),
+    );
+    await reel.run(20);
+    reel.mark('placed lands mid-climb');
+    await land(
+      page,
+      w,
+      'ceremony',
+      () =>
+        (w.feed = {
+          ...base,
+          rows: after,
+          focus: { user_id: team.user_id, moment: 'placed' },
+        }),
+    );
+    await settle(reel);
+    reel.mark('award');
+    const winner = {
+      ...after[0]!,
+      award: {
+        id: 'first',
+        tier: 1,
+        label_key: 'studio.console.scenes.ceremony',
+      },
+    };
+    await land(
+      page,
+      w,
+      'ceremony',
+      () =>
+        (w.feed = {
+          ...base,
+          rows: [winner, ...after.slice(1)],
+          focus: { user_id: winner.user_id, moment: 'awarded' },
+        }),
+    );
+    await settle(reel);
+    reel.mark('next armed, award leaves');
+    const next = after[5]!;
+    await land(
+      page,
+      w,
+      'ceremony',
+      () =>
+        (w.feed = {
+          ...base,
+          rows: after,
+          focus: { user_id: next.user_id, moment: 'armed', problem: 2 },
+        }),
+    );
+    await settle(reel);
+    reel.mark('cut to board');
+    await land(page, w, 'show', () => (w.shot = show('board')));
+    await settle(reel);
+  });
+
+  test(`sweep slate and floor ${tag}`, async ({ page }) => {
+    test.setTimeout(1_800_000);
+    const w = new World(locale);
+    const t = words(locale);
+    const plain = instantiate(TEMPLATES[0]!, t);
+    const map = instantiate(TEMPLATES.find((x) => x.id === 'floor')!, t);
+    w.slate = { id: 7, name: 'slate', version: 2, slate: plain };
+    const solvedOf = (row: Rows[number]) =>
+      row.cells.flatMap((c, j) => (c.status === 'solved' ? [j] : []));
+    const colours = Object.fromEntries(
+      w.live.problems.map((p, k) => [String(p.id), `hsl(${k * 27} 70% 50%)`]),
+    );
+    const deliveries = (n: number, version: string, flip = false) => ({
+      version,
+      colors: colours,
+      deliveries: (w.live.rows as Rows).slice(0, n).flatMap((row, i) =>
+        solvedOf(row)
+          .slice(0, 2)
+          .map((j, k) => ({
+            user_id: row.user_id,
+            problem_id: w.live.problems[j]!.id,
+            state: ((i + k) % 3 === 0) !== flip ? 'out' : 'handed',
+          })),
+      ),
+    });
+    w.deliveries = deliveries(30, 'v1');
+    await open(page, w);
+    const reel = new Reel(page, `sweep-slate-${tag}`);
+    reel.mark('load board');
+    await settle(reel);
+    reel.mark('cut to slate');
+    await land(
+      page,
+      w,
+      'show',
+      () => (w.shot = show('slate', { slate: 7, version: 2 })),
+    );
+    await settle(reel);
+    reel.mark('cut to floor map');
+    w.slate = { id: 8, name: 'floor', version: 1, slate: map };
+    await land(
+      page,
+      w,
+      'show',
+      () => (w.shot = show('slate', { slate: 8, version: 1 })),
+    );
+    await settle(reel);
+    reel.mark('deliveries land, still');
+    await land(
+      page,
+      w,
+      'deliveries',
+      () => (w.deliveries = deliveries(60, 'v2')),
+    );
+    await settle(reel);
+    reel.mark('solve lands on the map');
+    await land(page, w, 'board', () => solve(w, 8, 2));
+    await reel.run(6);
+    reel.mark('deliveries land mid-change');
+    await land(
+      page,
+      w,
+      'deliveries',
+      () => (w.deliveries = deliveries(90, 'v3')),
+    );
+    await settle(reel);
+    reel.mark('deliveries go out and land');
+    await land(
+      page,
+      w,
+      'deliveries',
+      () => (w.deliveries = deliveries(90, 'v4', true)),
+    );
+    await settle(reel);
+    reel.mark('cut to board');
+    await land(page, w, 'show', () => (w.shot = show('board')));
+    await settle(reel);
+  });
+
+  test(`sweep marks ${tag}`, async ({ page }) => {
+    test.setTimeout(1_800_000);
+    const w = new World(locale);
+    w.shot = show('team', { team: 1003 });
+    await open(page, w);
+    const reel = new Reel(page, `sweep-marks-${tag}`);
+    reel.mark('load team');
+    await settle(reel);
+    reel.mark('working mark comes');
+    w.working = [1003];
+    await page.clock.runFor(21_000);
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        ),
+    );
+    await settle(reel);
+    reel.mark('working mark goes');
+    w.working = [];
+    await page.clock.runFor(41_000);
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        ),
+    );
+    await settle(reel);
+    reel.mark('replay mark');
+    await land(page, w, 'show', () => {
+      w.shot = {
+        ...show('replay', { team: 1003, verdict_at_ms: NOW - 10_000 }, 7),
+        aired: {
+          team: 1003,
+          verdict_at_ms: NOW - 10_000,
+          why: { key: 'first-solve', team: 1003, problem: 'C' },
+          at_ms: NOW - 2_000,
+        },
+        replay: { at_ms: NOW - 1_000, back: { scene: 'board', params: {} } },
+      };
+    });
+    await settle(reel);
+    reel.mark('replay ends, back to team');
+    await land(page, w, 'show', () => (w.shot = show('team', { team: 1003 })));
+    await settle(reel);
+    reel.mark('back to board');
+    await land(page, w, 'show', () => (w.shot = show('board')));
+    await settle(reel);
+  });
+}
+
+// Seeded controls for the flourish windows: the ticker and the award card
+// each played in one frame must be caught.
+const INSTANT = (selectors: string) =>
+  `${selectors} { animation-timing-function: steps(1, start) !important; }`;
+
+test('flourish control: ticker in one frame', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  const w = new World('en');
+  await open(page, w);
+  await page.addStyleTag({
+    content: INSTANT('.bc-screen :is(.ticker, .tc .runs) .item'),
+  });
+  const reel = new Reel(page, 'control-ticker');
+  reel.mark('load');
+  await settle(reel);
+  reel.mark('run in ticker');
+  await land(page, w, 'runs', () => run(w, 6001, 9, 'Accepted'));
+  await settle(reel);
+});
+
+test('flourish control: award in one frame', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  const w = new World('en');
+  const name = anonymous('en');
+  const base = ceremony({ placed: 200 });
+  const rows = base.rows.map((r, i) => ({ ...r, display_name: name(i) }));
+  w.shot = show('ceremony');
+  w.feed = {
+    ...base,
+    rows,
+    focus: { user_id: rows[0]!.user_id, moment: 'placed' },
+  };
+  await open(page, w);
+  await page.addStyleTag({
+    content: INSTANT(
+      '.bc-screen .layer, .bc-screen .fs.award, .bc-screen .fs.award .letter',
+    ),
+  });
+  const reel = new Reel(page, 'control-award');
+  reel.mark('load');
+  await settle(reel);
+  reel.mark('award');
+  const winner = {
+    ...rows[0]!,
+    award: {
+      id: 'first',
+      tier: 1,
+      label_key: 'studio.console.scenes.ceremony',
+    },
+  };
+  await land(
+    page,
+    w,
+    'ceremony',
+    () =>
+      (w.feed = {
+        ...base,
+        rows: [winner, ...rows.slice(1)],
+        focus: { user_id: winner.user_id, moment: 'awarded' },
+      }),
+  );
+  await settle(reel);
+});
+
+test('list control: latest runs open in one frame', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  const w = new World('en');
+  w.shot = show('team', { team: 1003 });
+  await open(page, w);
+  await page.addStyleTag({
+    content: '.bc-screen .reveal { transition: none !important; }',
+  });
+  const reel = new Reel(page, 'control-list');
+  reel.mark('load team');
+  await settle(reel);
+  reel.mark('a run lands');
+  await land(page, w, 'runs', () => run(w, 6100, 3, 'Accepted'));
+  await settle(reel);
+});
+
+test('glow control: a glow reaching past the edge', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  const w = new World('en');
+  await open(page, w);
+  await page.addStyleTag({
+    content:
+      '.bc-screen .board .row:is(.flying, .lifted) { box-shadow: 0 0 120px 60px #a040ff !important; }',
+  });
+  const reel = new Reel(page, 'control-glow');
+  reel.mark('load');
+  await settle(reel);
+  reel.mark('a climb wholly out of view');
+  await land(page, w, 'board', () => solve(w, 50, 44));
+  await settle(reel);
+});
