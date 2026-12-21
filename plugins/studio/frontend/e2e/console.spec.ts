@@ -482,6 +482,39 @@ test.describe('director console', () => {
     ).toBeVisible();
   });
 
+  test('a preview the server is slow to answer is sent once, never again after the Take', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    await page.clock.pauseAt(NOW + 60_000);
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await page.getByTestId('take').click();
+    await expect.poll(() => asked).toBe(1);
+    // Well past the pause after which an edit is sent.
+    await page.clock.runFor(2_000);
+    await page.clock.resume();
+    letGo();
+    await expect.poll(() => state.program.scene).toBe('blank');
+    // Moves go one at a time in the order made, so Undo lands after any
+    // preview sent a second time.
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect.poll(() => state.moves.at(-1)?.action).toBe('undo');
+    expect(state.moves.map((m) => m.action)).toEqual([
+      'preview',
+      'take',
+      'undo',
+    ]);
+  });
+
   test('a team’s row readies its card, and the filter finds it by school', async ({
     page,
   }) => {
