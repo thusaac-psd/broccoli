@@ -817,6 +817,39 @@ test.describe('program overlay', () => {
     await expect(card.locator('.name')).toHaveText(team.display_name);
   });
 
+  test('team pictures that keep failing are asked for less often, and Operations hears how many', async ({
+    page,
+  }) => {
+    const photos = new Set(Array.from({ length: 12 }, (_, i) => photoHash(i)!));
+    const { pictures } = await open(
+      page,
+      [['GET', at(SHOW), () => show('board')]],
+      PAGE,
+      photos,
+    );
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    const reports: Record<string, unknown>[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/broadcast/issues'))
+        reports.push(request.postDataJSON());
+    });
+    // A minute of board reads every 2 s, each naming every picture.
+    for (let i = 0; i < 20; i += 1) await page.clock.runFor(3_000);
+    const asked = (hash: string) =>
+      pictures.filter((read) => read.hash === hash).length;
+    // Waiting 4, 8, 16 and 32 s: five tries a minute, not thirty.
+    expect(asked(photoHash(0)!)).toBeGreaterThan(1);
+    expect(asked(photoHash(0)!)).toBeLessThanOrEqual(6);
+    // A logo that loads is asked for once.
+    expect(asked(logoHash(0))).toBe(1);
+    await expect
+      .poll(() => reports.filter((r) => r.condition === 'pictures').length)
+      .toBe(1);
+    expect(reports.find((r) => r.condition === 'pictures')!.summary).toBe(
+      '12 team pictures fail: 503 ×12',
+    );
+  });
+
   test('a team the public board does not list keeps the board up', async ({
     page,
   }) => {

@@ -72,12 +72,19 @@ export function ProgramScreen() {
     checking ? null : (feed.feeds.data?.relay_url ?? null),
   );
   const noRelay = relayReached === false;
+  // Team pictures that keep failing leave plates and cards without them:
+  // Operations hears which, by count and status.
+  const picturesFailing = feed.picturesFailing;
   const standing = useMemo(
-    () =>
-      noRelay
+    () => [
+      ...(noRelay
         ? [{ condition: 'relay', summary: 'Team feeds relay unreachable' }]
-        : [],
-    [noRelay],
+        : []),
+      ...(picturesFailing
+        ? [{ condition: 'pictures', summary: picturesFailing }]
+        : []),
+    ],
+    [noRelay, picturesFailing],
   );
   useHeartbeat({
     contestId,
