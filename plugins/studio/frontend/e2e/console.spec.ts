@@ -2237,6 +2237,54 @@ test.describe('feed wall', () => {
     );
   });
 
+  test('with on-demand feeds, a cold team still plays its small copies, each tile says whether a cut plays the full feed at once, and the team rested on or picked warms', async ({
+    page,
+  }) => {
+    const LOOKING = CAPTURE.replace(/\/capture$/, '/feeds/looking');
+    const looks: { hovered: number | null; selected: number | null }[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        request.url().includes('/feeds/looking')
+      )
+        looks.push(request.postDataJSON());
+    });
+    const relay = relayStatus();
+    const cold = { state: 'cold', readers: 0, kbps: null };
+    // Team 1011's machine holds both full feeds back; its copies are up.
+    const team11 = relay.teams.find((team) => team.user_id === 1011)!;
+    Object.assign(team11, { cam: cold, screen: cold });
+    await openWall(page, {
+      extra: [
+        ['GET', at(RELAY), () => relay],
+        ['GET', at(CAPTURE), () => ({ ...capture(), on_demand: true })],
+        ['POST', at(LOOKING), () => ({ on: true, repeat_secs: 10, warm: [] })],
+      ],
+    });
+    await expect(tile(page, 1011)).toHaveAttribute('data-state', 'live');
+    await expect(tile(page, 1011)).toHaveAttribute('data-warmth', 'cold');
+    await expect(tile(page, 1010)).toHaveAttribute('data-warmth', 'warm');
+    await expect(
+      tile(page, 1010).getByRole('img', { name: /^Warm/ }),
+    ).toBeVisible();
+    // A pointer passing over a tile warms nothing; one resting on it does.
+    // The rest is told only after the pass would have been, had it counted.
+    await tile(page, 1012).hover();
+    await tile(page, 1013).hover();
+    await expect
+      .poll(() => looks.some((look) => look.hovered === 1013))
+      .toBe(true);
+    expect(looks.some((look) => look.hovered === 1012)).toBe(false);
+    // A team picked to preview stays warm after the pointer leaves.
+    await tile(page, 1013)
+      .getByRole('button', { name: /to preview$/ })
+      .click();
+    await page.mouse.move(0, 0);
+    await expect
+      .poll(() => looks.at(-1))
+      .toEqual({ hovered: null, selected: 1013 });
+  });
+
   test('with the small copies off, no tile asks the relay', async ({
     page,
   }) => {

@@ -753,8 +753,21 @@
   height: 50%;
   object-fit: contain;
 }
-.bc-screen .feed[data-state='playing'] video {
+.bc-screen .feed[data-state='playing'] video,
+.bc-screen .feed[data-state='small'] video {
   object-fit: contain;
+  background: #000;
+}
+/* The full feed fades in over its small copy, which plays scaled up under
+   it until then: a cut to a cold feed shows the small copy, never black. */
+.bc-screen .feed video.full {
+  opacity: 0;
+  transition: opacity var(--bc-base) var(--bc-ease-io);
+}
+.bc-screen .feed[data-state='playing'] video.full {
+  opacity: 1;
+}
+.bc-screen .feed[data-state='small'] video.small {
   background: #000;
 }
 /* A webcam over its team's screen in a split slot: framed, so it reads
@@ -766,7 +779,7 @@
 }
 /* Until it plays it is not drawn, but stays laid out: a muted video the
    page does not lay out is never started. */
-.bc-screen .feed.inset:not([data-state='playing']) {
+.bc-screen .feed.inset:not([data-state='playing']):not([data-state='small']) {
   opacity: 0;
 }
 .bc-screen .tc .photo.cam {

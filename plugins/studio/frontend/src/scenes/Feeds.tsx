@@ -4,7 +4,12 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { boardCell } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
-import { type FeedKind, type FeedState, playWhep } from '../feed/whep.ts';
+import {
+  type FeedKind,
+  type FeedState,
+  playWhep,
+  smallCopyOf,
+} from '../feed/whep.ts';
 import { Faces, Swap } from '../motion.tsx';
 import { insetOf, type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
 import { hasResult, placeOf } from '../standing.ts';
@@ -15,8 +20,12 @@ export type FeedAddress = (row: BoardRow, kind: FeedKind) => string | null;
 
 /**
  * One team feed in `slot`: the video once it plays, `fallback` (the team
- * photo or a tile) until then and whenever it drops. Nothing on air says
- * a feed is down; `data-state` tells the console.
+ * photo or a tile) until then and whenever it drops. Under the full feed
+ * its small copy plays, scaled up, until the full one has faded in over it:
+ * with on-demand feeds a cut to a cold team shows the small copy for the
+ * second its machine takes to warm, never black, and the full feed is
+ * asked for again quickly meanwhile. Nothing on air says a feed is down;
+ * `data-state` tells the console (`small` while the small copy stands in).
  */
 export function Feed({
   url,
@@ -36,24 +45,84 @@ export function Feed({
   /** A small feed drawn over another, framed. */
   inset?: boolean;
 }) {
-  const video = useRef<HTMLVideoElement>(null);
+  const full = useRef<HTMLVideoElement>(null);
+  const small = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<FeedState>('connecting');
+  const [smallState, setSmallState] = useState<FeedState>('connecting');
+  const [smallOn, setSmallOn] = useState(true);
   useEffect(() => {
-    const el = video.current;
+    const el = full.current;
     if (!url || !el) return;
-    return playWhep(url, el, setState, token);
+    return playWhep(url, el, setState, token, true);
   }, [url, token]);
-  const shown = url ? state : 'none';
+  // The small copy stands in until the full feed has faded in over it, and
+  // again whenever the full feed drops. A full feed drawn with no fade
+  // (no transition on its opacity) is in at once.
+  useEffect(() => {
+    if (state !== 'playing') {
+      setSmallOn(true);
+      return;
+    }
+    const el = full.current;
+    if (el && !fades(el)) setSmallOn(false);
+  }, [state]);
+  const smallUrl = url ? smallCopyOf(url) : null;
+  useEffect(() => {
+    const el = small.current;
+    if (!smallUrl || !smallOn || !el) return;
+    const stop = playWhep(smallUrl, el, setSmallState, token);
+    return () => {
+      stop();
+      setSmallState('connecting');
+    };
+  }, [smallUrl, smallOn, token]);
+  const shown = !url
+    ? 'none'
+    : state === 'playing'
+      ? 'playing'
+      : smallState === 'playing'
+        ? 'small'
+        : state;
   return (
     <div
       className={inset ? 'feed inset' : 'feed'}
       data-state={shown}
       style={{ left: slot.x, top: slot.y, width: slot.w, height: slot.h }}
     >
-      {url ? <video ref={video} muted autoPlay playsInline /> : null}
-      {shown !== 'playing' ? <div className="fallback">{fallback}</div> : null}
+      {url ? (
+        <>
+          <video ref={small} className="small" muted autoPlay playsInline />
+          <video
+            ref={full}
+            className="full"
+            muted
+            autoPlay
+            playsInline
+            onTransitionEnd={(event) => {
+              if (event.propertyName === 'opacity' && state === 'playing')
+                setSmallOn(false);
+            }}
+          />
+        </>
+      ) : null}
+      {shown !== 'playing' && shown !== 'small' ? (
+        <div className="fallback">{fallback}</div>
+      ) : null}
       {children}
     </div>
+  );
+}
+
+/** Whether `video` fades its opacity in: a transition on it that takes
+    time. */
+function fades(video: HTMLVideoElement): boolean {
+  const style = getComputedStyle(video);
+  const properties = style.transitionProperty.split(',').map((p) => p.trim());
+  const durations = style.transitionDuration.split(',');
+  return properties.some(
+    (property, i) =>
+      (property === 'opacity' || property === 'all') &&
+      parseFloat(durations[i % durations.length] ?? '0') > 0,
   );
 }
 

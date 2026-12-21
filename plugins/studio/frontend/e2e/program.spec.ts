@@ -45,6 +45,8 @@ const PAGE = `/screen/contests/1/program#key=${KEY}`;
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 const RELAY = 'http://relay.test:8889';
+/** A webcam's feed or its small copy, never a screen's. */
+const CAM_ONLY = /\/cam(-thumb)?\/whep$/;
 
 /** Waits for the shot's way in to finish, so a screenshot shows it whole. */
 /** A `#rrggbb` colour as computed styles write it. */
@@ -62,8 +64,10 @@ const settled = (page: Page) =>
     ).then(() => {}),
   );
 
-const serveRelay = (page: Page, refuse?: number) =>
-  serveFakeRelay(page, RELAY, KEY, refuse);
+const serveRelay = (
+  page: Page,
+  refuse?: number | ((path: string) => boolean),
+) => serveFakeRelay(page, RELAY, KEY, refuse);
 
 async function open(
   page: Page,
@@ -458,6 +462,47 @@ test.describe('program overlay', () => {
     expect(unanswered).toEqual([]);
   });
 
+  test('a cut to a cold team shows its small copy scaled up, never black, and the full feed fades in over it once it warms', async ({
+    page,
+  }) => {
+    const team = board(false).rows[3]!;
+    // The team's full screen is cold: the relay has no full feed for it
+    // until its machine warms, while its small copy is up all along.
+    let warm = false;
+    const offers = await serveRelay(
+      page,
+      (path) => path.endsWith('/screen/whep') && !warm,
+    );
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    ]);
+    const screen = page.locator('.bc-screen');
+    const focus = screen.locator('.feed').first();
+    await expect(focus).toHaveAttribute('data-state', 'small');
+    await expect(focus.locator('.fallback')).toHaveCount(0);
+    await expect(focus.locator('video.small')).toBeVisible();
+    // The full feed is asked for again every 250 ms while it is cold.
+    const fullAsks = () =>
+      offers.filter((offer) =>
+        offer.path.endsWith(`/u${team.user_id}/screen/whep`),
+      ).length;
+    await expect.poll(fullAsks).toBeGreaterThanOrEqual(3);
+    warm = true;
+    await expect(focus).toHaveAttribute('data-state', 'playing');
+    // The full feed fades in over the small copy, which stops once it has.
+    await expect(focus.locator('video.full')).toHaveCSS('opacity', '1');
+    const smallAsks = offers.filter((offer) =>
+      offer.path.endsWith(`/u${team.user_id}/screen-thumb/whep`),
+    ).length;
+    expect(smallAsks).toBeGreaterThanOrEqual(1);
+    await expect
+      .poll(() =>
+        focus.locator('video.small').evaluate((v) => v.srcObject === null),
+      )
+      .toBe(true);
+  });
+
   test('while results are held, the focus and every split slot play webcams, never a screen', async ({
     page,
   }) => {
@@ -478,12 +523,12 @@ test.describe('program overlay', () => {
     await page.reload();
     await expect(screen.locator('.split .feed')).toHaveCount(4);
     await expect(screen.locator('.split .plate .frozen')).toHaveCount(4);
+    // Each feed and the small copy that stands in for it until it plays:
+    // webcams only.
     await expect
       .poll(() => new Set(offers.map((offer) => offer.path)).size)
-      .toBe(5);
-    expect(offers.every((offer) => offer.path.endsWith('/cam/whep'))).toBe(
-      true,
-    );
+      .toBe(10);
+    expect(offers.every((offer) => CAM_ONLY.test(offer.path))).toBe(true);
   });
 
   test('with staff letting screens on air while results are hidden, the focus plays the screen', async ({
@@ -619,9 +664,7 @@ test.describe('program overlay', () => {
     await expect(screen.locator('.split .plate .frozen')).toHaveCount(4);
     await expect(screen.locator('.split .feed.inset')).toHaveCount(0);
     await expect.poll(() => offers.length).toBeGreaterThan(0);
-    expect(offers.every((offer) => offer.path.endsWith('/cam/whep'))).toBe(
-      true,
-    );
+    expect(offers.every((offer) => CAM_ONLY.test(offer.path))).toBe(true);
   });
 
   /** Checks every split panel: nothing see-through, and each team's

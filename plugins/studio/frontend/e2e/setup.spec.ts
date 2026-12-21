@@ -1487,6 +1487,46 @@ test.describe('team machines', () => {
     ]);
   });
 
+  test('turns on-demand feeds on and off, saying every feed blinks, and only with the small copies', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture());
+    const onDemand = page.getByTestId('capture-on-demand');
+    await expect(onDemand).not.toBeChecked();
+    await expect(
+      page.getByText(
+        'Switching restarts every machine’s capture and every feed on the relay: each feed blinks once, the one on air too.',
+      ),
+    ).toBeVisible();
+    // The contest runs: it asks, and says every feed blinks.
+    await onDemand.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Blink every team feed?');
+    await expect(dialog).toContainText('Best done before the show.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(onDemand).not.toBeChecked();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(onDemand).toBeChecked();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(onDemand).not.toBeChecked();
+    // Without the small copies nothing could stand in while a feed warms.
+    await page.getByTestId('capture-thumbs').click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(onDemand).toBeDisabled();
+    await expect(
+      page.getByText(
+        'Needs the small copies for the feed wall: they stand in for a feed while it warms.',
+      ),
+    ).toBeVisible();
+    expect(writes.map((w) => w.body)).toEqual([
+      { on_demand: true, confirm: true },
+      { on_demand: false, confirm: true },
+      { thumbs: false },
+    ]);
+  });
+
   test('names screen activity plainly in Chinese', async ({ page }) => {
     await machines(page, capture(), 'zh-CN');
     await expect(page.getByTestId('machines')).toContainText('屏幕活跃度');

@@ -76,6 +76,12 @@ export type Moved = { show: Show } | { unknown: true };
  * The studio's routes for one contest, as the signed-in director: the
  * moves, the show as staff read it, and its log.
  */
+/** The answer to what a console looks at: with on-demand feeds off, only
+    `on: false`. */
+export type Looking =
+  | { on: false }
+  | { on: true; repeat_secs: number; warm: unknown[] };
+
 export function useStudioApi(contestId: number) {
   const api = usePluginApi('studio');
   return useMemo(() => {
@@ -151,6 +157,17 @@ export function useStudioApi(contestId: number) {
         send<Capture>('PUT', `${base}/capture`, { paused }),
       setCaptureThumbs: (thumbs: boolean) =>
         send<Capture>('PUT', `${base}/capture`, { thumbs }),
+      /** Machines send a feed at full rate only while it may be shown, or
+          always. `confirm` once the contest runs: every feed blinks once. */
+      setCaptureOnDemand: (onDemand: boolean) =>
+        send<Capture>('PUT', `${base}/capture`, {
+          on_demand: onDemand,
+          confirm: true,
+        }),
+      /** What this console hovers and picks on its feed wall, so those
+          feeds warm; said again every `repeat_secs` while it holds. */
+      looking: (hovered: number | null, selected: number | null) =>
+        send<Looking>('POST', `${base}/feeds/looking`, { hovered, selected }),
       /** Machines count how much each screen changes, or stop. */
       setCaptureActivity: (activity: boolean) =>
         send<Capture>('PUT', `${base}/capture`, { activity }),

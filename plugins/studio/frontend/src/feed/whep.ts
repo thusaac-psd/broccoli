@@ -22,6 +22,12 @@ export const STALL_MS = 5_000;
 /** The longest an offer waits for its ICE candidates. */
 const GATHER_MS = 1_000;
 
+/** With on-demand feeds a cold full feed comes up within a second or so of
+    being asked for: an on-air player asks again this often for its first
+    `FAST_FOR_MS`, then on the waits above. */
+export const FAST_RETRY_MS = 250;
+export const FAST_FOR_MS = 3_000;
+
 /** The wait before try `attempt` (0 for the first retry). */
 export function retryDelay(attempt: number): number {
   return RETRY_MS[attempt] ?? RETRY_LAST_MS;
@@ -41,6 +47,14 @@ export function feedUrl(
 }
 
 /**
+ * The address of the small copy of the feed at `url`, which the machine
+ * sends all the time; `url` itself when it names no full feed.
+ */
+export function smallCopyOf(url: string): string {
+  return url.replace(/\/(cam|screen)\/whep$/, '/$1-thumb/whep');
+}
+
+/**
  * Plays `url` into `video`, reporting each change of state, until the
  * returned stop is called. Each ask carries the feed token `token` hands
  * out as a bearer token, as WHEP sends one; never in the address, which
@@ -51,7 +65,11 @@ export function playWhep(
   video: HTMLVideoElement,
   onState: (state: FeedState) => void,
   token: () => Promise<string | null> = () => Promise.resolve(null),
+  /** Ask again every `FAST_RETRY_MS` for the first `FAST_FOR_MS`: a player
+      on air, where a cold feed warms within a second. */
+  fast = false,
 ): () => void {
+  const begun = performance.now();
   let stopped = false;
   let attempt = 0;
   let pc: RTCPeerConnection | null = null;
@@ -80,8 +98,9 @@ export function playWhep(
     close();
     onState('down');
     if (document.hidden) return;
-    retry = setTimeout(connect, retryDelay(attempt));
-    attempt += 1;
+    const early = fast && performance.now() - begun < FAST_FOR_MS;
+    retry = setTimeout(connect, early ? FAST_RETRY_MS : retryDelay(attempt));
+    if (!early) attempt += 1;
   };
   // Each new frame puts off the stall.
   const alive = () => {

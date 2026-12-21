@@ -41,11 +41,13 @@ import {
   type WallFilter,
   wallTeams,
   type WallView,
+  warmth,
 } from '../feed/wall.ts';
 import { type FeedState, feedUrl, playWhep } from '../feed/whep.ts';
 import { useRelayStatus } from '../setup/TeamFeeds.tsx';
 import { placeOf } from '../standing.ts';
 import { useStudioApi } from './api.ts';
+import { dwell, useLooking } from './looking.ts';
 
 /** How often the wall reads whether machines send their small copies. */
 const CAPTURE_POLL_MS = 10_000;
@@ -150,6 +152,15 @@ export const FeedWall = memo(function FeedWall({
   // Until the setting is read, tiles try to play.
   const thumbs =
     captureState.status === 'data' ? captureState.data.thumbs : true;
+  const onDemand =
+    captureState.status === 'data' && captureState.data.on_demand;
+
+  // With on-demand feeds, the team the pointer rests on and the one picked
+  // warm, so a cut to either plays its full feed at once.
+  const [hovered, setHovered] = useState<number | null>(null);
+  const hover = useMemo(() => dwell(setHovered), []);
+  useEffect(() => () => hover.stop(), [hover]);
+  useLooking(studio.looking, hovered, inPreview, onDemand);
 
   const rows = useMemo(() => board?.rows ?? [], [board]);
   const shown = useMemo(
@@ -439,6 +450,8 @@ export const FeedWall = memo(function FeedWall({
                   live: live.has(row.user_id),
                 })}
                 seat={seatLabel(relayTeams.get(row.user_id))}
+                warmth={warmth(relayTeams.get(row.user_id), view, onDemand)}
+                onHover={hover}
                 reason={reasons.get(row.user_id)}
                 token={token}
                 pictures={pictures}
@@ -536,6 +549,8 @@ const Tile = memo(function Tile({
   live,
   why,
   seat,
+  warmth,
+  onHover,
   reason,
   token,
   pictures,
@@ -551,6 +566,9 @@ const Tile = memo(function Tile({
   live: boolean;
   why: TileWhy;
   seat: string | null;
+  /** With on-demand feeds: whether a cut plays the full feed at once. */
+  warmth: 'warm' | 'cold' | null;
+  onHover: { enter: (team: number) => void; leave: () => void };
   reason: string | undefined;
   token: FeedToken;
   pictures: Pictures;
@@ -578,6 +596,9 @@ const Tile = memo(function Tile({
       )}
       data-team={row.user_id}
       data-state={why ?? 'live'}
+      data-warmth={warmth ?? undefined}
+      onPointerEnter={() => onHover.enter(row.user_id)}
+      onPointerLeave={onHover.leave}
     >
       {photo ? (
         <img
@@ -654,6 +675,20 @@ const Tile = memo(function Tile({
           <span className="max-w-[40%] truncate text-white/70">{school}</span>
         ) : null}
         {seat ? <span className="text-white/70">{seat}</span> : null}
+        {warmth ? (
+          <span
+            className={cn(
+              'size-2 shrink-0 self-center rounded-full',
+              warmth === 'warm'
+                ? 'bg-emerald-400'
+                : 'border border-white/60 bg-transparent',
+            )}
+            title={t(`studio.console.wall.warmth.${warmth}`)}
+            aria-label={t(`studio.console.wall.warmth.${warmth}`)}
+            role="img"
+            data-testid="wall-warmth"
+          />
+        ) : null}
         <span className="tabular-nums">{count}</span>
       </div>
     </li>
