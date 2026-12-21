@@ -321,8 +321,9 @@ pub struct Replaying {
 /// What a replay needs that the show does not hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReplayNeeds {
-    /// When a post of the director's suggestions last found the contest's
-    /// results held, epoch milliseconds.
+    /// Until when verdicts count as held, epoch milliseconds: when a post
+    /// of the director's suggestions last found the contest's results held,
+    /// or the first that found them open after that.
     pub results_held_at_ms: Option<i64>,
     /// The last post of the director's suggestions could not tell whether
     /// the results were held: no replay is offered until one can.
@@ -335,27 +336,38 @@ pub struct ReplayNeeds {
 }
 
 /// What the posts of the director's suggestions have found of a contest's
-/// results: when one last found them held, and whether the last could not
-/// tell. `suggestions::note_results` keeps the same in the database.
+/// results: until when verdicts count as held, whether the last known
+/// answer was `Held`, and whether the last post could not tell.
+/// `suggestions::note_results` keeps the same in the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ResultsSeen {
     pub held_at_ms: Option<i64>,
+    pub was_held: bool,
     pub unknown: bool,
 }
 
 impl ResultsSeen {
-    /// What is known once a post at `now_ms` read `answer`. Only a known
-    /// `Held` marks the verdicts before it as held; an `Unknown` marks
-    /// nothing, and stops replays only until an answer is known again.
+    /// What is known once a post at `now_ms` read `answer`. A known `Held`
+    /// marks the verdicts before it as held, and so does the first `Open`
+    /// after one: the hold ended somewhere between the two posts, so every
+    /// verdict before the first post that knew the results open counts as
+    /// held. An `Unknown` marks nothing by itself and keeps the last known
+    /// answer; it stops replays only until an answer is known again.
     pub fn noted(self, answer: ResultsHeld, now_ms: i64) -> Self {
         match answer {
             ResultsHeld::Held => Self {
                 held_at_ms: Some(now_ms),
+                was_held: true,
                 unknown: false,
             },
             ResultsHeld::Open => Self {
+                held_at_ms: if self.was_held {
+                    Some(now_ms)
+                } else {
+                    self.held_at_ms
+                },
+                was_held: false,
                 unknown: false,
-                ..self
             },
             ResultsHeld::Unknown => Self {
                 unknown: true,
@@ -1640,17 +1652,52 @@ mod tests {
             ]),
             Err(Unoffered::ResultsHeld)
         );
-        // Held before the verdict, and unknown only before it too: offered
-        // once the results are known open.
-        assert!(offer_after(&[(8_000, held), (9_000, unknown), (14_000, open)]).is_ok());
         assert_eq!(
             ResultsSeen::default()
                 .noted(unknown, 9_000)
                 .noted(held, 12_000),
             ResultsSeen {
                 held_at_ms: Some(12_000),
+                was_held: true,
                 unknown: false,
             }
         );
+    }
+
+    #[test]
+    fn verdicts_until_the_first_post_that_knows_the_results_open_count_as_held() {
+        let unknown = ResultsHeld::Unknown;
+        let held = ResultsHeld::Held;
+        let open = ResultsHeld::Open;
+        // Held at 9 s, the verdict at 10 s while still held, the hold ends,
+        // and the next post reads Open at 11 s: held.
+        assert_eq!(
+            offer_after(&[(9_000, held), (11_000, open)]),
+            Err(Unoffered::ResultsHeld)
+        );
+        // An unknown stretch in between, the verdict inside it: held too,
+        // however long the stretch.
+        assert_eq!(
+            offer_after(&[(8_000, held), (9_000, unknown), (14_000, open)]),
+            Err(Unoffered::ResultsHeld)
+        );
+        // Only the first Open after a Held stamps: a later one moves
+        // nothing, and Open, Unknown, Open marks nothing at all.
+        let seen = ResultsSeen::default()
+            .noted(held, 1_000)
+            .noted(open, 2_000)
+            .noted(unknown, 3_000)
+            .noted(open, 4_000);
+        assert_eq!(seen.held_at_ms, Some(2_000));
+        assert!(
+            offer_after(&[
+                (1_000, held),
+                (2_000, open),
+                (9_000, unknown),
+                (14_000, open)
+            ])
+            .is_ok()
+        );
+        assert!(offer_after(&[(9_000, open), (12_000, unknown), (14_000, open)]).is_ok());
     }
 }
