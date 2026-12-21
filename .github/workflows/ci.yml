@@ -159,8 +159,11 @@ jobs:
       matrix:
         part:
           - name: workspace
+            cache: rust-workspace
           - name: server
+            cache: rust-server
           - name: server integration
+            cache: rust-server
     steps:
       - uses: actions/checkout@v4
 
@@ -177,8 +180,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.part.name }}
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          # The server's two parts compile the same crates, so they share one
+          # cache: the repository's quota holds little more than one copy of
+          # each, and a lockfile change needs room for the new ones beside the
+          # old. The integration part saves none.
+          shared-key: ${{ matrix.part.cache }}
+          save-if: ${{ github.ref == 'refs/heads/master' && matrix.part.name != 'server integration' }}
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
