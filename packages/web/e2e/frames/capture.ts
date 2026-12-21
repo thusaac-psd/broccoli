@@ -128,6 +128,8 @@ export async function step(page: Page, timers = false): Promise<number> {
       const timing = a.effect?.getComputedTiming();
       const end = Number(timing?.endTime ?? 0);
       if (!Number.isFinite(end)) {
+        // One the page holds (`animation-play-state: paused`) stays put.
+        if (a.playState === 'paused') continue;
         a.currentTime = Number(a.currentTime ?? 0) + frameMs;
         continue;
       }

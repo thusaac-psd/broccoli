@@ -1882,12 +1882,15 @@
 .bc-screen .bc-floor .legend {
   position: absolute;
   left: 0;
-  display: flex;
+  display: grid;
   height: 56px;
-  align-items: flex-end;
-  gap: var(--bc-4);
   font-size: var(--bc-size-s);
   color: var(--bc-paper-2);
+}
+.bc-screen .bc-floor .legend > .face {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--bc-4);
 }
 .bc-screen .bc-floor .legend span {
   display: flex;
@@ -1951,9 +1954,32 @@
 .bc-screen .bc-floor .marks i[data-state='out'] {
   border-width: max(2px, calc(var(--bc-mark) * 0.18));
   background-color: transparent;
-  animation:
-    bc-fade-in var(--bc-base) var(--bc-ease-io) both,
-    bc-floor-pulse 1.6s ease-in-out var(--bc-base) infinite;
+}
+/* A balloon on its way: a ring pulses over its mark. When the balloon
+   lands, the pulse holds where it stands as the ring fades, so it is never
+   cut in one frame; a mark drawn handed holds it unseen before it starts. */
+.bc-screen .bc-floor .marks i {
+  position: relative;
+}
+.bc-screen .bc-floor .marks i::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  box-sizing: border-box;
+  width: var(--bc-mark);
+  height: var(--bc-mark);
+  border: max(2px, calc(var(--bc-mark) * 0.18)) solid transparent;
+  border-radius: 50%;
+  content: '';
+  translate: -50% -50%;
+  animation: bc-floor-pulse 1.6s ease-in-out var(--bc-base) infinite;
+  transition: border-color var(--bc-base) var(--bc-ease-io);
+}
+.bc-screen .bc-floor .marks i[data-state='out']::after {
+  border-color: var(--bc-run, var(--bc-paper));
+}
+.bc-screen .bc-floor .marks i:not([data-state='out'])::after {
+  animation-play-state: paused;
 }
 .bc-screen .bc-floor .seat[data-top] .marks i {
   box-shadow: 0 0 0 1px rgb(18 11 38 / 0.8);
@@ -1982,7 +2008,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bc-screen .bc-floor .marks i[data-state='out'] {
+  .bc-screen .bc-floor .marks i::after {
     animation: none;
   }
 }

@@ -388,32 +388,44 @@ export function FloorBlock({
           </section>
         );
       })}
-      <div className="legend" style={{ top: roomsH }}>
-        {podiumShown ? (
-          <span>
-            <i data-top="1" />
-            {t('studio.slate.floor.top')}
-          </span>
-        ) : null}
-        {outShown && feedLabel ? (
-          <span>
-            <i data-run="out" />
-            {t('studio.slate.floor.runOut', { feed: feedLabel })}
-          </span>
-        ) : null}
-        {handedShown && feedLabel ? (
-          <span>
-            <i data-run="handed" />
-            {t('studio.slate.floor.runHanded', { feed: feedLabel })}
-          </span>
-        ) : null}
-        {figures ? (
-          <span>
-            {showsScore
-              ? t('studio.slate.floor.seatScore')
-              : t('studio.slate.floor.seatSolved')}
-          </span>
-        ) : null}
+      {/* The legend is one face: a key coming or going plays the whole
+          line out and the new one in, so no key appears in one frame. */}
+      <div className="swap legend" style={{ top: roomsH }}>
+        <Faces
+          id={[
+            podiumShown,
+            outShown && feedLabel,
+            handedShown && feedLabel,
+            figures && showsScore,
+          ].join('|')}
+          className="face"
+        >
+          {podiumShown ? (
+            <span>
+              <i data-top="1" />
+              {t('studio.slate.floor.top')}
+            </span>
+          ) : null}
+          {outShown && feedLabel ? (
+            <span>
+              <i data-run="out" />
+              {t('studio.slate.floor.runOut', { feed: feedLabel })}
+            </span>
+          ) : null}
+          {handedShown && feedLabel ? (
+            <span>
+              <i data-run="handed" />
+              {t('studio.slate.floor.runHanded', { feed: feedLabel })}
+            </span>
+          ) : null}
+          {figures ? (
+            <span>
+              {showsScore
+                ? t('studio.slate.floor.seatScore')
+                : t('studio.slate.floor.seatSolved')}
+            </span>
+          ) : null}
+        </Faces>
       </div>
     </div>
   );
