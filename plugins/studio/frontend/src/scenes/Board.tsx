@@ -14,6 +14,7 @@ import { BOARD_ROWS, boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
 import { Swap } from '../motion.tsx';
 import { figuresOf, isScored, standingOf } from '../standing.ts';
+import { steady } from '../steady.ts';
 import {
   FLIGHT_EASING,
   flightMs,
@@ -155,8 +156,15 @@ interface BoardProps {
  * the next carries on from where every row shows. A solve lights its cell
  * once.
  */
-export function Board({ board, page, around, armed = null }: BoardProps) {
+export function Board({ board: read, page, around, armed = null }: BoardProps) {
   const { t } = useTranslation();
+  // The feed is read every few seconds: what did not change stays the
+  // object already drawn, so an unchanged row is not drawn again.
+  const drawn = useRef<BoardFeed | null>(null);
+  const board = steady(drawn.current, read);
+  useLayoutEffect(() => {
+    drawn.current = board;
+  });
   const scored = isScored(board);
   const count = board.problems.length;
   const cellPx = Math.max(
