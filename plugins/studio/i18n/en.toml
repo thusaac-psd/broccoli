@@ -141,6 +141,8 @@
 'studio.mc.notesAtStart' = 'The title and notes show here once the contest starts.'
 'studio.mc.solvedOf' = '{solved}/{tried}'
 'studio.dock.canvas' = "OBS's base canvas is {width}×{height}, but the scenes are laid out for 1920×1080. In OBS: Settings → Video → Base (Canvas) Resolution, pick 1920x1080."
+'studio.dock.canvasFps' = "OBS's frame rate is {fps}, but the overlay's motion is planned for 60: a long climb on the board looks to stand still. In OBS: Settings → Video → Common FPS Values, pick 60."
+'studio.dock.sourceFps' = "The browser source {name} draws at {fps} frames a second of its own. In its properties, set FPS to 60, or turn off Use custom frame rate."
 'studio.dock.title' = 'Broccoli dock'
 'studio.dock.noKey' = 'This dock opens with the overlays’ key: copy its address from the broadcast setup into OBS under Docks → Custom Browser Docks.'
 'studio.dock.obs' = 'OBS'

@@ -406,10 +406,10 @@ test.describe('director console', () => {
   }) => {
     const { unanswered, keyed } = await open(page);
     await expect(
-      pane(page, 'program').locator('.board .row:not([aria-hidden])'),
+      pane(page, 'program').locator('.scene.in .board .row:not([aria-hidden])'),
     ).toHaveCount(13);
     await expect(
-      pane(page, 'preview').locator('.board .row:not([aria-hidden])'),
+      pane(page, 'preview').locator('.scene.in .board .row:not([aria-hidden])'),
     ).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
     // The show is the desk's own, read as staff: a keyed read would leave
@@ -458,9 +458,11 @@ test.describe('director console', () => {
     await page.locator('[role="radio"][data-scene="lower-third"]').click();
     await page.getByLabel('Name').fill('Li Hua');
     await page.getByLabel('Role').fill('Head judge');
-    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(pane(page, 'preview').locator('.scene.in .l3')).toContainText(
+      'Li Hua',
+    );
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.l3')).toContainText(
+    await expect(pane(page, 'program').locator('.scene.in .l3')).toContainText(
       'Head judge',
     );
     // Each move built on the one before it: no stale version refused.
@@ -473,7 +475,9 @@ test.describe('director console', () => {
       params: { name: 'Li Hua', role: 'Head judge' },
     });
     await page.getByRole('button', { name: /Undo/ }).click();
-    await expect(pane(page, 'program').locator('.board')).toBeVisible();
+    await expect(
+      pane(page, 'program').locator('.scene.in .board'),
+    ).toBeVisible();
   });
 
   test('a team’s row readies its card, and the filter finds it by school', async ({
@@ -484,7 +488,9 @@ test.describe('director console', () => {
     await expect(
       page.getByText('Pick a team in the standings: until then'),
     ).toBeVisible();
-    await expect(pane(page, 'preview').locator('.board')).toBeVisible();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
     // `/` goes to the filter; Enter readies the best-ranked match.
     await page.locator('body').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('/');
@@ -497,16 +503,18 @@ test.describe('director console', () => {
       '今天也要AC',
     );
     await page.keyboard.press('Enter');
-    await expect(pane(page, 'preview').locator('.tc .name')).toHaveText(
-      '今天也要AC',
-    );
-    await expect(pane(page, 'preview').locator('.tc img.photo')).toBeVisible();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .tc .name'),
+    ).toHaveText('今天也要AC');
+    await expect(
+      pane(page, 'preview').locator('.scene.in .tc img.photo'),
+    ).toBeVisible();
     // Before Take, the director sees where the team stands.
     await expect(page.getByTestId('team-brief')).toContainText('#4');
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.tc .name')).toHaveText(
-      '今天也要AC',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .tc .name'),
+    ).toHaveText('今天也要AC');
     expect(state.program).toEqual({ scene: 'team', params: { team: 1003 } });
     await expect(standings.locator('tr[aria-current="true"]')).toContainText(
       '今天也要AC',
@@ -568,12 +576,12 @@ test.describe('director console', () => {
     await expect(pin).toHaveText('Pinned');
     // Both monitors mark the pinned run on the ticker.
     await expect(
-      pane(page, 'program').locator('.ticker .item.pinned'),
+      pane(page, 'program').locator('.scene.in .ticker .item.pinned'),
     ).toHaveCount(1);
     await pin.click();
     await expect.poll(() => state.pinned_run).toBe(null);
     await expect(
-      pane(page, 'program').locator('.ticker .item.pinned'),
+      pane(page, 'program').locator('.scene.in .ticker .item.pinned'),
     ).toHaveCount(0);
   });
 
@@ -601,12 +609,14 @@ test.describe('director console', () => {
     const marks = page.getByRole('radiogroup', { name: 'Mark a problem' });
     await marks.getByRole('radio', { name: /^D/ }).click();
     await expect(
-      pane(page, 'preview').locator('.stats .row.featured .lbl'),
+      pane(page, 'preview').locator('.scene.in .stats .row.featured .lbl'),
     ).toHaveText('D');
     await marks.getByRole('radio', { name: /^D/ }).click();
-    await expect(pane(page, 'preview').locator('.stats .row')).toHaveCount(13);
     await expect(
-      pane(page, 'preview').locator('.stats .row.featured'),
+      pane(page, 'preview').locator('.scene.in .stats .row'),
+    ).toHaveCount(13);
+    await expect(
+      pane(page, 'preview').locator('.scene.in .stats .row.featured'),
     ).toHaveCount(0);
   });
 
@@ -710,7 +720,7 @@ test.describe('director console', () => {
       }).toPass();
       // Preview draws the team photo where the clip plays, under the mark.
       await expect(
-        pane(page, 'preview').getByTestId('replay-mark'),
+        pane(page, 'preview').locator('.scene.in').getByTestId('replay-mark'),
       ).toBeVisible();
       await page.keyboard.press('Space');
       await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
@@ -815,7 +825,9 @@ test.describe('director console', () => {
       page.getByText('Not solved on the public board yet'),
     ).toBeVisible();
     // The preview keeps the board up rather than name a solve it cannot.
-    await expect(pane(page, 'preview').locator('.board')).toBeVisible();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
   });
 
   test('lists the engine’s suggestions with why in a sentence, and one click readies it in preview', async ({
@@ -1013,9 +1025,9 @@ test.describe('director console', () => {
       'Edit slates',
     );
     await cards.getByRole('radio', { name: 'Opening' }).click();
-    await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
-      'Opening v3',
-    );
+    await expect(
+      pane(page, 'preview').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v3');
     await expect
       .poll(() => state.preview)
       .toEqual({
@@ -1027,27 +1039,27 @@ test.describe('director console', () => {
       'true',
     );
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
-      'Opening v3',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v3');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     // A save in the editor: the program keeps the version taken.
     state.slates[0]!.version = 4;
     await expect(page.getByTestId('slate-not-on-air')).toBeVisible({
       timeout: 10_000,
     });
-    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
-      'Opening v3',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v3');
     // Preview draws the latest save, and says it is not on air.
-    await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
-      'Opening v4',
-    );
+    await expect(
+      pane(page, 'preview').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v4');
     await expect(page.getByTestId('preview-latest-save')).toBeVisible();
     await page.getByTestId('slate-update-on-air').click();
-    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
-      'Opening v4',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v4');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     await expect(page.getByTestId('preview-latest-save')).toHaveCount(0);
     expect(state.moves.map((m) => m.action).at(-1)).toBe('update-on-air');
@@ -1134,7 +1146,9 @@ test.describe('director console', () => {
     await page
       .getByRole('button', { name: 'Li Hua · Head judge', exact: true })
       .click();
-    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(pane(page, 'preview').locator('.scene.in .l3')).toContainText(
+      'Li Hua',
+    );
     await page
       .getByRole('button', { name: 'Lunch is served', exact: true })
       .click();
@@ -1238,7 +1252,9 @@ test.describe('director console', () => {
     await open(other, { state });
     await page.locator('[role="radio"][data-scene="lower-third"]').click();
     await page.getByLabel('Name').fill('Li Hua');
-    await expect(pane(other, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(pane(other, 'preview').locator('.scene.in .l3')).toContainText(
+      'Li Hua',
+    );
     await expect(
       other.locator('[role="radio"][data-scene="lower-third"]'),
     ).toHaveAttribute('aria-checked', 'true');
@@ -1430,9 +1446,9 @@ test.describe('director console', () => {
     await expect
       .poll(() => state.preview)
       .toEqual({ scene: 'team', params: { team: team.user_id, view: 'cam' } });
-    await expect(pane(page, 'preview').locator('.focusbar .name')).toHaveText(
-      team.display_name,
-    );
+    await expect(
+      pane(page, 'preview').locator('.scene.in .focusbar .name'),
+    ).toHaveText(team.display_name);
   });
 
   test('with a relay, a split can show each screen with its webcam in the corner', async ({
@@ -1486,7 +1502,9 @@ test.describe('director console', () => {
         offers = await serveRelay(p, relay, KEY);
       },
     });
-    await expect(pane(page, 'program').locator('.split .feed')).toHaveCount(4);
+    await expect(
+      pane(page, 'program').locator('.scene.in .split .feed'),
+    ).toHaveCount(4);
     // The wall's small copies are for staff here, never on air.
     const onAir = () =>
       offers.map((o) => o.path).filter((path) => !path.includes('-thumb/'));
@@ -1564,12 +1582,16 @@ test.describe('danmaku', () => {
     );
     await panel.getByRole('button', { name: '小明' }).click();
     // In preview first, as plain text: markup reads as written.
-    const previewChat = pane(page, 'preview').locator('.chat');
+    const previewChat = pane(page, 'preview').locator('.layer.in .chat');
     await expect(previewChat.locator('.said')).toHaveText(said);
     await expect(previewChat.locator('.name')).toHaveText('小明');
-    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    await expect(pane(page, 'program').locator('.layer.in .chat')).toHaveCount(
+      0,
+    );
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.chat .said')).toHaveText(said);
+    await expect(
+      pane(page, 'program').locator('.layer.in .chat .said'),
+    ).toHaveText(said);
     expect(state.moves.map((m) => m.action).slice(-2)).toEqual([
       'chat-preview',
       'take',
@@ -1578,7 +1600,9 @@ test.describe('danmaku', () => {
       .getByTestId('danmaku-on-air')
       .getByRole('button', { name: 'Take off' })
       .click();
-    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    await expect(pane(page, 'program').locator('.layer.in .chat')).toHaveCount(
+      0,
+    );
     expect(state.moves.at(-1)?.action).toBe('chat-off');
   });
 
@@ -1590,9 +1614,15 @@ test.describe('danmaku', () => {
     state.preview = { scene: 'board', params: { chat } };
     state.onAirAt = NOW - 13_000;
     await open(page, { state, routes: [['GET', at(DANMAKU), () => on()]] });
-    await expect(pane(page, 'preview').locator('.chat')).toBeVisible();
-    await expect(pane(page, 'program').locator('.board')).toBeVisible();
-    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    await expect(
+      pane(page, 'preview').locator('.layer.in .chat'),
+    ).toBeVisible();
+    await expect(
+      pane(page, 'program').locator('.scene.in .board'),
+    ).toBeVisible();
+    await expect(pane(page, 'program').locator('.layer.in .chat')).toHaveCount(
+      0,
+    );
   });
 
   test('an agent that went silent or failed says so in the console', async ({

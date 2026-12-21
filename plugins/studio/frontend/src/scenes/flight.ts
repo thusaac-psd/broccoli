@@ -2,25 +2,49 @@
 // unit-tests: a row never jumps, it flies to its new place, and the rows it
 // passes step aside as it reaches them.
 
+/** A board row's height: one place. */
+export const ROW_PX = 64;
+
+/** The frames a second the overlay is drawn at, in the browser and in OBS's
+    browser source alike. Every motion's speed is planned for it: at half the
+    rate, a move covers twice as much in a frame. */
+export const FRAME_RATE = 60;
+
 /** The shortest move, one place. */
 export const FLIGHT_MIN_MS = 600;
-/** The longest move, however far: a climb from the foot of a 200-team board
-    still lands in two seconds. */
+/** The longest a move takes by its distance alone; a move further than
+    that lands in it allows only takes as long as [`MAX_FRAME_PX`] needs. */
 export const FLIGHT_MAX_MS = 2000;
+/** The most a move carries the board in one frame at [`FRAME_RATE`], at its
+    fastest: half a row. Further, and the rows, alike in their lines and
+    columns, look to stand still or run backwards while only their text
+    flickers: at a whole row a frame every row lands where its neighbour was.
+    It holds only when the output runs at [`FRAME_RATE`]; OBS at 30 fps
+    shows every other frame, a whole row apart. */
+export const MAX_FRAME_PX = ROW_PX / 2;
 /** A row stepping one place aside as a flying row passes it. */
 export const STEP_MS = 300;
 
-/** Slow out, slow in: a row lifts off, travels, and settles. */
-export const FLIGHT_EASE: [number, number, number, number] = [0.65, 0, 0.35, 1];
+/** Slow out, slow in: a row lifts off, travels, and settles, at its
+    fastest under one and a half times its mean speed, so a long climb
+    stays within [`MAX_FRAME_PX`] without taking long. */
+export const FLIGHT_EASE: [number, number, number, number] = [0.3, 0, 0.7, 1];
 
-export const FLIGHT_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
+export const FLIGHT_EASING = 'cubic-bezier(0.3, 0, 0.7, 1)';
 
 /** How long a move of `places` takes: longer the further, never longer than
-    [`FLIGHT_MAX_MS`]. */
+    [`FLIGHT_MAX_MS`] unless its fastest frame would go past
+    [`MAX_FRAME_PX`]. */
 export function flightMs(places: number): number {
   const far = Math.abs(places);
   if (far === 0) return 0;
-  return Math.min(FLIGHT_MAX_MS, FLIGHT_MIN_MS + 400 * Math.sqrt(far - 1));
+  const byWay = Math.min(
+    FLIGHT_MAX_MS,
+    FLIGHT_MIN_MS + 400 * Math.sqrt(far - 1),
+  );
+  const bySpeed =
+    ((far * ROW_PX * PEAK_SPEED) / MAX_FRAME_PX) * (1000 / FRAME_RATE);
+  return Math.max(byWay, bySpeed);
 }
 
 /** The cubic Bézier through (0,0), (x1,y1), (x2,y2), (1,1) at `t`. */
@@ -66,14 +90,24 @@ export function wayAt(
   return bezier((lo + hi) / 2, y1, y2);
 }
 
+/** How fast [`FLIGHT_EASE`] moves at its fastest, against its mean speed. */
+const PEAK_SPEED = (() => {
+  const steps = 2000;
+  let peak = 0;
+  for (let i = 0; i < steps; i += 1) {
+    peak = Math.max(peak, (wayAt((i + 1) / steps) - wayAt(i / steps)) * steps);
+  }
+  return peak;
+})();
+
 /** One row's move: from one place to another, after a delay. */
 export interface Move {
   id: number;
   from: number;
   to: number;
   /** Where the move starts and ends on screen, in places: a row coming from
-      or going to a place out of view starts or ends just past the edge, so
-      none of its time is spent unseen. */
+      or going to a place out of view starts or ends two places past the
+      edge, out of reach of its glow, so little of its time is spent unseen. */
   shownFrom: number;
   shownTo: number;
   delayMs: number;
@@ -95,8 +129,10 @@ export function plan(
   order: number[],
   view: [number, number] = [-Infinity, Infinity],
 ): Move[] {
+  // Two places past each edge: a row's glow while it flies reaches under
+  // a place past its box, so from there none of it shows in the window.
   const shown = (place: number) =>
-    Math.max(view[0] - 1, Math.min(view[1], place));
+    Math.max(view[0] - 2, Math.min(view[1] + 1, place));
   const moves: Move[] = [];
   order.forEach((id, to) => {
     const from = before.get(id);
@@ -134,5 +170,11 @@ export function plan(
     move.delayMs = Math.max(0, flier.ms * timeAt(share) - STEP_MS / 2);
   }
   // A row whose whole move is out of view has nothing to show.
-  return moves.filter((move) => move.flies || move.shownFrom !== move.shownTo);
+  return moves.filter(
+    (move) =>
+      move.flies ||
+      (move.shownFrom !== move.shownTo &&
+        Math.min(move.shownFrom, move.shownTo) < view[1] &&
+        Math.max(move.shownFrom, move.shownTo) > view[0] - 1),
+  );
 }

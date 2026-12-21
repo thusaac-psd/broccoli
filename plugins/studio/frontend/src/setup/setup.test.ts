@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import type { Show } from '../feed/types.ts';
+import { FRAME_RATE } from '../scenes/flight.ts';
 import {
   consoleAddress,
   directorInstallCommand,
@@ -107,6 +108,11 @@ test('the scene collection lays out every scene over one locked, full-frame over
     [overlay.settings.url, overlay.settings.width, overlay.settings.height],
     ['https://oj.example/p', 1920, 1080],
   );
+  // The overlay draws every frame its motion is planned for: at a lower
+  // rate a climbing board moves a whole row a frame and looks to stand still.
+  assert.equal(overlay.settings.fps_custom, true);
+  assert.equal(overlay.settings.fps, FRAME_RATE);
+  assert.equal(FRAME_RATE, 60);
   // The program page's sound, such as the audio check tone, reaches OBS's
   // mix; the check card stays silent.
   assert.equal(overlay.settings.reroute_audio, true);

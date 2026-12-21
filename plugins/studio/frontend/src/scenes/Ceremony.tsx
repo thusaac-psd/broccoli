@@ -2,6 +2,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 
 import { ceremonyBoard, stageLine, tierLook } from '../ceremony.ts';
 import type { CeremonyFeed } from '../feed/types.ts';
+import { Faces, Swap } from '../motion.tsx';
 import { Board } from './Board.tsx';
 
 /**
@@ -22,36 +23,58 @@ export function Ceremony({ feed }: { feed: CeremonyFeed }) {
   return (
     <>
       <Board board={board} around={focus?.user_id} armed={armed} />
-      {line && line.kind !== 'awarded' ? (
-        <div className="panel stage" data-moment={line.kind}>
-          <div className="kicker">
-            {line.kind === 'placed'
-              ? t('studio.screen.ceremony.placed', { rank: line.rank })
-              : t(`studio.screen.ceremony.${line.kind}`, { label: line.label })}
-          </div>
-          <div className="head">{line.row.display_name}</div>
-        </div>
-      ) : null}
-      {line?.kind === 'awarded' ? (
-        <>
-          <div className="scrim" />
-          <div className="panel fs award" data-tier={tierLook(line.tier)}>
-            <div className="letter">{line.rank}</div>
-            <div className="body">
-              <div className="kicker">{t(line.labelKey)}</div>
-              <div className="head">{line.row.display_name}</div>
-              {line.row.solved !== undefined ? (
-                <div className="sub">
-                  {t('studio.screen.ceremony.citation', {
-                    solved: line.row.solved,
-                    penalty: line.row.penalty_minutes ?? 0,
-                  })}
-                </div>
-              ) : null}
+      <Faces
+        id={line && line.kind !== 'awarded' ? 'stage' : null}
+        className="layer"
+      >
+        {line && line.kind !== 'awarded' ? (
+          <div className="panel stage" data-moment={line.kind}>
+            <div className="kicker">
+              <Swap
+                value={
+                  line.kind === 'placed'
+                    ? t('studio.screen.ceremony.placed', { rank: line.rank })
+                    : t(`studio.screen.ceremony.${line.kind}`, {
+                        label: line.label,
+                      })
+                }
+              />
+            </div>
+            <div className="head">
+              <Swap value={line.row.display_name} />
             </div>
           </div>
-        </>
-      ) : null}
+        ) : null}
+      </Faces>
+      <Faces
+        id={
+          line?.kind === 'awarded'
+            ? `award:${line.rank}:${line.row.user_id}`
+            : null
+        }
+        className="layer"
+      >
+        {line?.kind === 'awarded' ? (
+          <>
+            <div className="scrim" />
+            <div className="panel fs award" data-tier={tierLook(line.tier)}>
+              <div className="letter">{line.rank}</div>
+              <div className="body">
+                <div className="kicker">{t(line.labelKey)}</div>
+                <div className="head">{line.row.display_name}</div>
+                {line.row.solved !== undefined ? (
+                  <div className="sub">
+                    {t('studio.screen.ceremony.citation', {
+                      solved: line.row.solved,
+                      penalty: line.row.penalty_minutes ?? 0,
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </>
+        ) : null}
+      </Faces>
     </>
   );
 }

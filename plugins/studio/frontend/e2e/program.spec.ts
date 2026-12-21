@@ -51,12 +51,16 @@ const RELAY = 'http://relay.test:8889';
 const hexToRgb = (hex: string) =>
   `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
+/** Waits out every running animation on air, so a leaving scene has gone. */
 const settled = (page: Page) =>
-  page
-    .locator('.bc-screen .scene')
-    .evaluate((el) =>
-      Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {}),
-    );
+  page.locator('.bc-screen').evaluate((el) =>
+    Promise.all(
+      el
+        .getAnimations({ subtree: true })
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    ).then(() => {}),
+  );
 
 const serveRelay = (page: Page, refuse?: number) =>
   serveFakeRelay(page, RELAY, KEY, refuse);
@@ -141,8 +145,13 @@ test.describe('program overlay', () => {
       'Spring Training Contest 2026',
     );
     // Four hours left of five; the freeze at minute 240 is three hours off.
-    await expect(screen.locator('.bar .clock')).toContainText('4:00:00');
-    await expect(screen.locator('.bar .freeze')).toContainText('3:00:00');
+    // The bar's make-up may still be dissolving in as the board arrives.
+    await expect(screen.locator('.bar .fade.in .clock')).toContainText(
+      '4:00:00',
+    );
+    await expect(screen.locator('.bar .fade.in .freeze')).toContainText(
+      '3:00:00',
+    );
     expect(
       await page
         .locator('body')
@@ -227,7 +236,9 @@ test.describe('program overlay', () => {
       ['GET', at(`${FEED}/runs`), () => runs(true)],
     ]);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.bar .freeze.on')).toHaveText('Board frozen');
+    await expect(screen.locator('.bar .fade.in .freeze.on')).toHaveText(
+      'Board frozen',
+    );
     await expect(screen.locator('.board .head .frozen')).toBeVisible();
     await expect(screen.locator('.ticker .item .what')).toHaveText(
       Array(8).fill('Submitted'),
@@ -382,7 +393,7 @@ test.describe('program overlay', () => {
     await expect(marks.and(page.locator('.wait'))).toHaveCount(5);
     await expect(marks.and(page.locator('.ok'))).toHaveCount(6);
     await expect(
-      page.locator('.bc-screen .tc .timeline .frozen'),
+      page.locator('.bc-screen .tc .timeline .freeze'),
     ).toBeVisible();
   });
 
@@ -404,7 +415,8 @@ test.describe('program overlay', () => {
     const card = page.locator('.bc-screen .tc');
     await expect(card.locator('.problems')).toBeVisible();
     await expect(card.getByTestId('timeline')).toHaveCount(0);
-    await expect(card.locator('.runs')).toHaveCount(0);
+    await expect(card.locator('.runs .item')).toHaveCount(0);
+    await expect(card.locator('.reveal:has(.runs)')).not.toHaveClass(/open/);
   });
 
   test('a team focus plays the team’s screen big and its webcam on the card, asked again until the relay answers', async ({
@@ -861,11 +873,11 @@ test.describe('program overlay', () => {
       true,
     );
     const k = page.locator('.bc-screen .stats .row').nth(10);
-    await expect(k.locator('.none')).toHaveText('Not solved yet');
+    await expect(k.locator('.face.in .none')).toHaveText('Not solved yet');
     // Five hours after the start, which was an hour before NOW.
     await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
     await page.clock.runFor(1_500);
-    await expect(k.locator('.none')).toHaveText('Nobody solved it');
+    await expect(k.locator('.face.in .none')).toHaveText('Nobody solved it');
   });
 
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
@@ -1675,6 +1687,8 @@ test.describe('program overlay', () => {
       // there is none, and nothing travels.
       await expect(floorMap.locator('.desk')).toHaveCount(0);
       await expect(floorMap.locator('.marks i').first()).toBeVisible();
+      // Marks fade in as their seats make room: measured once they have.
+      await settled(page);
       const seats = await drawnMarks(page);
       const out = seats
         .flatMap((s) => s.marks)
@@ -2314,7 +2328,9 @@ test.describe('program overlay', () => {
       await page.clock.runFor(500);
       await expect(ring).toHaveCount(0);
       const under = locale === 'en' ? 'The contest is under way' : '比赛进行中';
-      await expect(page.getByText(under, { exact: true })).toBeVisible();
+      await expect(
+        page.locator('.bc-screen .scene.in').getByText(under, { exact: true }),
+      ).toBeVisible();
       await expect(page.getByText(label, { exact: true })).toHaveCount(0);
       await expect(page.getByText('00:00')).toHaveCount(0);
       await settled(page);
@@ -2329,13 +2345,17 @@ test.describe('program overlay', () => {
       await page.clock.setFixedTime(start + 5 * 60 * 60_000 + 60_000);
       await page.clock.runFor(1_500);
       const over = locale === 'en' ? 'The contest is over' : '比赛已结束';
-      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      await expect(
+        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+      ).toBeVisible();
       // So does a count to the start, once the contest is over too.
       style = { mode: 'to_start', style: 'digits' };
       version = 5;
       await page.clock.runFor(1_500);
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);
-      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      await expect(
+        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+      ).toBeVisible();
       style = {
         mode: 'to_end',
         style: 'units',
@@ -2344,7 +2364,9 @@ test.describe('program overlay', () => {
       version = 6;
       await page.clock.runFor(1_500);
       await expect(
-        page.getByText('See you at the awards', { exact: true }),
+        page
+          .locator('.bc-screen .scene.in')
+          .getByText('See you at the awards', { exact: true }),
       ).toBeVisible();
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);
     });
@@ -2855,7 +2877,9 @@ test.describe('program overlay', () => {
     const stats = await screen.locator('.stats').boundingBox();
     expect(stats!.y + stats!.height).toBeLessThanOrEqual(bar!.y);
     // A notice longer than the bar scrolls rather than being cut.
-    await expect(screen.locator('.bar .news .line')).toHaveClass(/moving/);
+    await expect(screen.locator('.bar .fade.in .news .line')).toHaveClass(
+      /moving/,
+    );
 
     shot = show('paused', {
       reason:
@@ -2961,6 +2985,8 @@ interface Watched {
     /** Each row's top on the board's sheet, which the window runs over. */
     onSheet: Record<string, number>;
     flying: string | null;
+    /** Every row lifted over the others, by team. */
+    lifted: string[];
     passing: string | null;
   }[];
 }
@@ -3003,6 +3029,7 @@ function watchBoard(page: Page): Promise<Watched> {
         tops: {},
         onSheet: {},
         flying: null,
+        lifted: [],
         passing: null,
       };
       for (const row of Array.from(
@@ -3012,6 +3039,13 @@ function watchBoard(page: Page): Promise<Watched> {
         const top = row.getBoundingClientRect().top;
         frame.tops[name] = top;
         frame.onSheet[name] = top - sheetTop;
+        // Lifted: flying, riding over others, or landing, still off the
+        // board until it has dropped.
+        if (
+          row.matches('.flying, .lifted') ||
+          parseFloat(getComputedStyle(row).top) < 0
+        )
+          frame.lifted.push(name);
         if (row.classList.contains('flying')) {
           frame.flying = name;
           frame.passing =
@@ -3132,10 +3166,820 @@ async function openBoard(page: Page, rows: () => unknown[], params = {}) {
   await settled(page);
 }
 
+test.describe('on-air motion', () => {
+  /** Holds every animation on air halfway, and reads each face's opacity. */
+  // Every animation from here on holds at its start, so a change lasting
+  // less than a read's interval is still there to read.
+  const hold = async (page: Page) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    return cdp;
+  };
+
+  const halfway = (page: Page, selector: string) =>
+    page.locator('.bc-screen').evaluate(async (screen, faces) => {
+      for (const a of screen.getAnimations({ subtree: true })) {
+        a.pause();
+        const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
+        if (Number.isFinite(end)) a.currentTime = end / 2;
+      }
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)),
+      );
+      return Array.from(screen.querySelectorAll(faces)).map((el) => ({
+        out: el.classList.contains('out'),
+        opacity: Number(getComputedStyle(el).opacity),
+      }));
+    }, selector);
+
+  test('a cut plays the scene on air out as the next plays in, never a frame of neither', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let shot = show('board');
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    await settled(page);
+    const cdp = await hold(page);
+    shot = show('stats', {});
+    await expect(page.locator('.bc-screen .scene.out')).toHaveCount(1);
+    const faces = await halfway(page, '.bc-screen > .scene');
+    expect(faces).toHaveLength(2);
+    for (const face of faces) {
+      expect(face.opacity).toBeGreaterThan(0.05);
+      expect(face.opacity).toBeLessThan(0.95);
+    }
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+    await page.locator('.bc-screen').evaluate((screen) => {
+      for (const a of screen.getAnimations({ subtree: true })) a.play();
+    });
+    await settled(page);
+    await expect(page.locator('.bc-screen .scene')).toHaveCount(1);
+    await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
+  });
+
+  test('a scene coming on air dissolves in whole: none of its figures plays its own way in', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let shot = show('stats', {});
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
+    await settled(page);
+    await hold(page);
+    shot = show('board');
+    await expect(page.locator('.bc-screen .scene.in .board')).toBeVisible();
+    await expect(
+      page.locator('.bc-screen .scene.in .board .row').first(),
+    ).toBeVisible();
+    // Only the scene coming in: the one going out may still be showing a
+    // figure change of its own.
+    const playing = await page
+      .locator('.bc-screen .scene.in')
+      .evaluate((scene) => {
+        const names = scene
+          .getAnimations({ subtree: true })
+          .map((a) => (a as CSSAnimation).animationName);
+        return {
+          faces: names.filter((n) => n === 'bc-swap-in').length,
+          scene: names.filter((n) => n === 'bc-fade-in').length,
+        };
+      });
+    expect(playing.faces).toBe(0);
+    expect(playing.scene).toBeGreaterThan(0);
+  });
+
+  test('a board whose rows arrive while its scene is still coming in brings them in with the scene', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let ready = false;
+    // Held from the first frame: the scene stays on its way in.
+    await hold(page);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => (ready ? live : null)],
+    ]);
+    await expect(page.locator('.bc-screen .scene.in')).toHaveCount(1);
+    ready = true;
+    await page.clock.runFor(5_000);
+    await expect(
+      page.locator('.bc-screen .scene.in .board .row').first(),
+    ).toBeAttached();
+    const playing = await page
+      .locator('.bc-screen .scene.in')
+      .evaluate((scene) => {
+        const names = scene
+          .getAnimations({ subtree: true })
+          .map((a) => (a as CSSAnimation).animationName);
+        return {
+          faces: names.filter((n) => n === 'bc-swap-in').length,
+          scene: names.filter((n) => n === 'bc-fade-in').length,
+        };
+      });
+    expect(playing.scene).toBe(1);
+    expect(playing.faces).toBe(0);
+  });
+
+  test('a figure that changes while its scene is part way in plays its change, not a cut', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    let shot = show('stats', {});
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
+    await settled(page);
+    await hold(page);
+    shot = show('board');
+    const penalty = page
+      .locator('.bc-screen .scene.in .board .row')
+      .first()
+      .locator('.pen');
+    await expect(penalty).toHaveText(String(rows[0]!.penalty_minutes));
+    // The scene shows, part drawn, when the figure changes.
+    await page.locator('.bc-screen .scene.in').evaluate((scene) => {
+      for (const a of scene.getAnimations()) {
+        a.pause();
+        const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
+        a.currentTime = end * 0.4;
+      }
+    });
+    rows = rows.map((row, i) =>
+      i === 0
+        ? { ...row, penalty_minutes: (row.penalty_minutes ?? 0) + 20 }
+        : row,
+    );
+    await expect(penalty.locator('.face.out')).toHaveCount(1);
+    await expect(penalty.locator('.face.in')).not.toHaveClass(/first/);
+  });
+
+  test("the freeze shade on a team's timeline grows in, never in one frame", async ({
+    page,
+  }) => {
+    const latest = runs(true);
+    const team = latest.runs[2]!.user_id;
+    const history = {
+      held_back: false,
+      runs: latest.runs.filter((run) => run.user_id === team),
+    };
+    let holds: number | undefined = undefined;
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () => ({ ...board(false), holds_from_seconds: holds }),
+      ],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) => (url.searchParams.has('user_id') ? history : latest),
+      ],
+    ]);
+    const track = page.locator('.bc-screen .tc .timeline .track');
+    await expect(track.locator('.mark').first()).toBeVisible();
+    await settled(page);
+    await hold(page);
+    holds = 120 * 60;
+    await expect
+      .poll(() =>
+        track.evaluate(
+          (el) => el.querySelector('.freeze')?.getAnimations().length ?? 0,
+        ),
+      )
+      .toBeGreaterThan(0);
+  });
+
+  test('a row that stops or starts being featured fades its highlight and edge, never in one frame', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let around = live.rows[0]!.user_id;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board', { around }, around)],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.board .row.featured')).toBeVisible();
+    await settled(page);
+    await hold(page);
+    around = live.rows[1]!.user_id;
+    const fading = (name: string) =>
+      page
+        .locator('.bc-screen .board .row', { hasText: name })
+        .evaluate((row) =>
+          row
+            .getAnimations({ subtree: true })
+            .map(
+              (a) =>
+                `${(a.effect as KeyframeEffect).pseudoElement ?? ''}${(a as CSSTransition).transitionProperty}`,
+            )
+            .sort(),
+        );
+    await expect
+      .poll(() => fading(live.rows[1]!.display_name))
+      .toEqual(['::beforeopacity', 'background-color']);
+    expect(await fading(live.rows[0]!.display_name)).toEqual([
+      '::beforeopacity',
+      'background-color',
+    ]);
+  });
+
+  test("a team's timeline opens when its first run lands, never in one frame", async ({
+    page,
+  }) => {
+    const latest = runs(true);
+    const team = latest.runs[2]!.user_id;
+    let history = { held_back: false, runs: [] as typeof latest.runs };
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      ['GET', at(`${FEED}/board`), () => board(false)],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) => (url.searchParams.has('user_id') ? history : latest),
+      ],
+    ]);
+    const card = page.locator('.bc-screen .tc');
+    await expect(card.locator('.problems')).toBeVisible();
+    await expect(card.locator('.runs .item')).toHaveCount(0);
+    await settled(page);
+    await hold(page);
+    history = {
+      held_back: false,
+      runs: latest.runs.filter((run) => run.user_id === team),
+    };
+    await expect(card.getByTestId('timeline')).toHaveCount(1);
+    // Held at its start, the timeline has yet to take any room or show.
+    const shown = await card.getByTestId('timeline').evaluate((el) => {
+      const open = el.closest('.reveal')!;
+      return {
+        height: open.getBoundingClientRect().height,
+        opacity: Number(getComputedStyle(open).opacity),
+      };
+    });
+    expect(shown.height).toBeLessThan(1);
+    expect(shown.opacity).toBeLessThan(0.05);
+  });
+
+  test("a team's latest runs open when its first run lands, never in one frame", async ({
+    page,
+  }) => {
+    const latest = runs(true);
+    const team = latest.runs[2]!.user_id;
+    let history = { held_back: false, runs: [] as typeof latest.runs };
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      ['GET', at(`${FEED}/board`), () => board(false)],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) => (url.searchParams.has('user_id') ? history : latest),
+      ],
+    ]);
+    const card = page.locator('.bc-screen .tc');
+    await expect(card.locator('.problems')).toBeVisible();
+    await expect(card.locator('.runs .item')).toHaveCount(0);
+    await settled(page);
+    await hold(page);
+    history = {
+      held_back: false,
+      runs: latest.runs.filter((run) => run.user_id === team),
+    };
+    await expect(card.locator('.runs .item').first()).toBeAttached();
+    // Held at its start, the list has yet to take any room or show.
+    const shown = await card.locator('.runs').evaluate((el) => {
+      const open = el.closest('.reveal') ?? el;
+      return {
+        height: open.getBoundingClientRect().height,
+        opacity: Number(getComputedStyle(open).opacity),
+      };
+    });
+    expect(shown.height).toBeLessThan(1);
+    expect(shown.opacity).toBeLessThan(0.05);
+  });
+
+  test('rows a page turn brings in come with their figures drawn, none playing its own way in', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let shot = show('board', { page: 0 });
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.bc-screen .board .row').first()).toBeVisible();
+    await settled(page);
+    await hold(page);
+    shot = show('board', { page: 1 }, 2);
+    await expect(
+      page.locator('.bc-screen .board .row', {
+        hasText: live.rows[20]!.display_name,
+      }),
+    ).toBeAttached();
+    const playing = await page
+      .locator('.bc-screen .board')
+      .evaluate(
+        (board) =>
+          board
+            .getAnimations({ subtree: true })
+            .filter((a) => (a as CSSAnimation).animationName === 'bc-swap-in')
+            .length,
+      );
+    expect(playing).toBe(0);
+  });
+
+  test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const penalty = page
+      .locator('.bc-screen .board .row')
+      .first()
+      .locator('.pen');
+    await expect(penalty).toHaveText(String(rows[0]!.penalty_minutes));
+    await settled(page);
+    await hold(page);
+    rows = rows.map((row, i) =>
+      i === 0
+        ? { ...row, penalty_minutes: (row.penalty_minutes ?? 0) + 20 }
+        : row,
+    );
+    await expect(penalty.locator('.face.out')).toHaveCount(1);
+    const faces = await halfway(page, '.board .row:first-child .pen .face');
+    expect(faces.map((face) => face.out)).toEqual([true, false]);
+    for (const face of faces) {
+      expect(face.opacity).toBeGreaterThan(0.05);
+      expect(face.opacity).toBeLessThan(0.95);
+    }
+  });
+
+  test('a figure that changes again while it is still coming in leaves from where it shows', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const penalty = page
+      .locator('.bc-screen .board .row')
+      .first()
+      .locator('.pen');
+    await expect(penalty).toHaveText(String(rows[0]!.penalty_minutes));
+    await settled(page);
+    await hold(page);
+    const bump = (by: number) =>
+      (rows = rows.map((row, i) =>
+        i === 0
+          ? { ...row, penalty_minutes: (row.penalty_minutes ?? 0) + by }
+          : row,
+      ));
+    bump(20);
+    await expect(penalty.locator('.face.out')).toHaveCount(1);
+    // Halfway in, the rest of the frame left as it is.
+    const was = await penalty.locator('.face.in').evaluate(async (el) => {
+      for (const a of el.getAnimations()) {
+        a.currentTime = Number(a.effect?.getComputedTiming().endTime) / 2;
+      }
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)),
+      );
+      return Number(getComputedStyle(el).opacity);
+    });
+    expect(was).toBeGreaterThan(0.05);
+    expect(was).toBeLessThan(0.95);
+    // Changed again halfway in: the half-drawn number starts its way out
+    // as it shows, not drawn whole for a frame.
+    bump(20);
+    const leaving = penalty.locator('.face.out', {
+      hasText: String(live.rows[0]!.penalty_minutes! + 20),
+    });
+    await expect(leaving).toHaveCount(1);
+    const opacity = await leaving.evaluate((el) =>
+      Number(getComputedStyle(el).opacity),
+    );
+    expect(Math.abs(opacity - was)).toBeLessThan(0.05);
+  });
+
+  test('a cell whose result is taken back empties over a dissolve, its sign leaving with it', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const row = page.locator('.bc-screen .board .row').first();
+    const j = rows[0]!.cells.findIndex((cell) => cell.status === 'solved');
+    const cell = row.locator(`:is(.cell, .gap):nth-child(${5 + j})`);
+    await expect(cell.locator('.face.in')).toHaveCount(1);
+    await settled(page);
+    await hold(page);
+    rows = rows.map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            cells: r.cells.map((c, k) =>
+              k === j ? { status: 'untried' as const } : c,
+            ),
+          }
+        : r,
+    );
+    await expect(cell).toHaveClass(/gap/);
+    await expect(cell.locator('.face.out')).toHaveCount(1);
+    await expect(cell.locator('.face.out')).toHaveCSS('opacity', '1');
+  });
+
+  test('an untried cell that gets a result fills in from nothing, never a frame with only its outline', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    const j = rows[0]!.cells.findIndex((cell) => cell.status === 'untried');
+    expect(j).toBeGreaterThanOrEqual(0);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const row = page.locator('.bc-screen .board .row').first();
+    await expect(row).toBeVisible();
+    await settled(page);
+    // Its first frame is read with every animation held at its start.
+    await hold(page);
+    rows = rows.map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            cells: r.cells.map((cell, k) =>
+              k === j ? { ...cell, status: 'solved' as const } : cell,
+            ),
+          }
+        : r,
+    );
+    await expect(row.locator(':scope > .gap')).toHaveCount(
+      live.rows[0]!.cells.filter((c) => c.status === 'untried').length - 1,
+    );
+    // Its first frame: the result has not started to show, and no outline
+    // stands in for it.
+    const first = await page
+      .locator('.bc-screen')
+      .evaluate(async (screen, at) => {
+        const row = screen.querySelector('.board .row')!;
+        const el = row.querySelectorAll(':scope > .cell, :scope > .gap')[at]!;
+        return getComputedStyle(el).outlineColor;
+      }, j);
+    expect(first).toBe('rgba(0, 0, 0, 0)');
+  });
+});
+
 test.describe('board motion', () => {
+  test('a long climb asks the page about running animations a bounded number of times per row it brings in', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    await settled(page);
+    // Each call reads the page's styles afresh; asked once per figure a row
+    // mounts, a long climb stalls the screen for seconds.
+    await page.evaluate(() => {
+      const w = window as unknown as { asked: number; mounted: number };
+      w.asked = 0;
+      w.mounted = 0;
+      const own = Element.prototype.getAnimations;
+      Element.prototype.getAnimations = function (this: Element, ...args) {
+        w.asked += 1;
+        return own.apply(this, args);
+      };
+      new MutationObserver((records) => {
+        for (const r of records)
+          for (const n of Array.from(r.addedNodes))
+            if (n instanceof Element && n.matches('.board .row'))
+              w.mounted += 1;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 150, 2),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(page.locator('.board .row.flying')).toHaveCount(1);
+    await expect(page.locator('.board .row.flying')).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    const { asked, mounted } = await page.evaluate(() => {
+      const w = window as unknown as { asked: number; mounted: number };
+      return { asked: w.asked, mounted: w.mounted };
+    });
+    expect(mounted).toBeGreaterThan(20);
+    expect(asked / mounted).toBeLessThan(4);
+  });
+
+  test('figures a long climb brings in are drawn as plain faces, with nothing of a change until one comes', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    await settled(page);
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 150, 2),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(page.locator('.board .row.flying')).toHaveCount(1);
+    await expect(page.locator('.board .row.flying')).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    // What the page draws a figure with: its face straight inside its
+    // swap, or with the parts that play a change wrapped around it. Each
+    // part is work for every figure of every row the climb brings in.
+    const wrapped = await page.evaluate(() => {
+      const fiberOf = (el: Element) => {
+        const key = Object.keys(el).find((k) => k.startsWith('__reactFiber'));
+        return key
+          ? (el as unknown as Record<string, { return: unknown }>)[key]
+          : undefined;
+      };
+      const faces = Array.from(
+        document.querySelectorAll('.board .row .swap > .face'),
+      );
+      return {
+        faces: faces.length,
+        // Each wrapped face: whether its figure is one that changed, the
+        // place of a row the climber passed or a figure of the climber.
+        wrapped: faces
+          .filter((face) => {
+            const parent = fiberOf(face.parentElement!);
+            return fiberOf(face)?.return !== parent;
+          })
+          .map(
+            (face) =>
+              face.closest('.rank') !== null ||
+              face.closest('.row.featured') !== null,
+          ),
+      };
+    });
+    expect(wrapped.faces).toBeGreaterThan(100);
+    // Only the figures that changed play their change; every other figure
+    // is drawn plain.
+    expect(wrapped.wrapped.length).toBeGreaterThan(0);
+    expect(wrapped.wrapped.every(Boolean)).toBe(true);
+  });
+
+  test('a row drawn plain shows the same pixels as after its figures changed and came back', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const row = page.locator('.bc-screen .board .row').first();
+    await expect(row).toContainText(live.rows[0]!.display_name);
+    await settled(page);
+    // The row as drawn for good: its type loaded, and two shots alike.
+    await page.evaluate(() => document.fonts.ready.then(() => {}));
+    const shoot = () => row.screenshot({ animations: 'disabled' });
+    let plain = await shoot();
+    for (let again = await shoot(); !again.equals(plain); again = await shoot())
+      plain = again;
+    // Every figure of the row but its place changes, and then changes
+    // back: each now plays its changes, showing the value it came with.
+    const changed = live.rows.map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            penalty_minutes: (r.penalty_minutes ?? 0) + 20,
+            cells: r.cells.map((cell) =>
+              cell.status === 'untried'
+                ? cell
+                : { ...cell, rejected: (cell.rejected ?? 0) + 1 },
+            ),
+          }
+        : r,
+    );
+    const penalty = String(live.rows[0]!.penalty_minutes);
+    rows = changed;
+    await expect(row.locator('.pen')).toHaveText(
+      String(changed[0]!.penalty_minutes),
+    );
+    await settled(page);
+    rows = live.rows;
+    await expect(row.locator('.pen')).toHaveText(penalty);
+    await settled(page);
+    await expect(row.locator('.face.out')).toHaveCount(0);
+    expect(await row.locator('.face:not(.first)').count()).toBeGreaterThan(5);
+    // Nothing holds a face that came in: an animation held at its end draws
+    // the face on a path of its own, its type shaded unlike a plain one.
+    expect(
+      await row.evaluate((el) => el.getAnimations({ subtree: true }).length),
+    ).toBe(0);
+    const swapped = await row.screenshot({ animations: 'disabled' });
+    if (!swapped.equals(plain)) {
+      // Where the two differ, and what is drawn there, to say why.
+      const diff = await page.evaluate(
+        async ([a, b]) => {
+          const load = async (src: string) => {
+            const img = await createImageBitmap(
+              await (await fetch(`data:image/png;base64,${src}`)).blob(),
+            );
+            const canvas = new OffscreenCanvas(img.width, img.height);
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(img, 0, 0);
+            return ctx.getImageData(0, 0, img.width, img.height);
+          };
+          const [x, y] = await Promise.all([load(a), load(b)]);
+          let count = 0;
+          let worst = 0;
+          const box = [Infinity, Infinity, -1, -1];
+          for (let i = 0; i < x.data.length; i += 4) {
+            const d = Math.max(
+              ...[0, 1, 2, 3].map((k) =>
+                Math.abs(x.data[i + k]! - y.data[i + k]!),
+              ),
+            );
+            if (d === 0) continue;
+            count += 1;
+            worst = Math.max(worst, d);
+            const p = i / 4;
+            const px = p % x.width;
+            const py = Math.floor(p / x.width);
+            box[0] = Math.min(box[0]!, px);
+            box[1] = Math.min(box[1]!, py);
+            box[2] = Math.max(box[2]!, px);
+            box[3] = Math.max(box[3]!, py);
+          }
+          return {
+            size: [x.width, x.height, y.width, y.height],
+            count,
+            worst,
+            box,
+          };
+        },
+        [plain.toString('base64'), swapped.toString('base64')],
+      );
+      const html = await row.evaluate((el) => el.outerHTML);
+      console.log(`plain row ${plain.toString('base64')}`);
+      console.log(`swapped row ${swapped.toString('base64')}`);
+      expect(swapped.equals(plain), `${JSON.stringify(diff)} ${html}`).toBe(
+        true,
+      );
+    }
+  });
+
+  test('a long climb compares each board read with the last once, not at every frame it draws', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    await settled(page);
+    // Comparing a read with the last writes out every row; the travelling
+    // window draws the board dozens of times a climb.
+    await page.evaluate(() => {
+      const w = window as unknown as { written: number; reads: number };
+      w.written = 0;
+      w.reads = 0;
+      const write = JSON.stringify;
+      JSON.stringify = ((...args: Parameters<typeof write>) => {
+        w.written += 1;
+        return write(...args);
+      }) as typeof write;
+      const fetch = window.fetch;
+      window.fetch = (...args) => {
+        if (String(args[0]).includes('/ceremony')) w.reads += 1;
+        return fetch(...args);
+      };
+    });
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 150, 2),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(page.locator('.board .row.flying')).toHaveCount(1);
+    await expect(page.locator('.board .row.flying')).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    const { written, reads } = await page.evaluate(() => {
+      const w = window as unknown as { written: number; reads: number };
+      return { written: w.written, reads: w.reads };
+    });
+    expect(reads).toBeGreaterThan(0);
+    // Each read: its own rows, once each (the rows it is compared with
+    // were written out when they were read), and the little else the
+    // screen writes out.
+    expect(written / reads).toBeLessThan(2 * base.rows.length);
+  });
+
+  test('a team that climbs hovers lifted at its place, then drops onto the board', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[40]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    const row = page.locator('.board .row.featured');
+    await expect(row).toContainText(team.display_name);
+    await settled(page);
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 40, 10),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(row).toHaveClass(/flying/);
+    await expect(row).toHaveClass(/landing/, { timeout: 15_000 });
+    // As it lands: still lifted, its fall waiting out the hover.
+    const fall = await row.evaluate((el) => {
+      const shadow = el
+        .getAnimations()
+        .find(
+          (a) =>
+            a instanceof CSSTransition && a.transitionProperty === 'box-shadow',
+        );
+      const timing = shadow?.effect?.getComputedTiming();
+      return {
+        delay: Number(shadow?.effect?.getTiming().delay ?? 0),
+        duration: Number(timing?.duration ?? 0),
+        lifted: getComputedStyle(el).boxShadow,
+        above: getComputedStyle(el).zIndex,
+        raised: parseFloat(getComputedStyle(el).top),
+      };
+    });
+    expect(fall.delay).toBeGreaterThanOrEqual(400);
+    expect(fall.duration).toBeGreaterThanOrEqual(300);
+    expect(fall.lifted).toContain('32px');
+    expect(fall.above).toBe('1');
+    expect(fall.raised).toBeLessThan(0);
+    await settled(page);
+    expect(
+      await row.evaluate((el) => [
+        getComputedStyle(el).boxShadow,
+        getComputedStyle(el).top,
+      ]),
+    ).toEqual(['none', '0px']);
+  });
+
   test('a team climbing on stage flies the whole way, the window travelling with it', async ({
     page,
   }) => {
+    // Every frame of a climb up 148 places is stepped and read.
+    test.setTimeout(120_000);
     const base = ceremony({ placed: 20 });
     const team = base.rows[150]!;
     let feed: object = {
@@ -3406,7 +4250,9 @@ test.describe('board motion', () => {
         row.getBoundingClientRect().top +
         row.getBoundingClientRect().height / 2 -
         sheet.getBoundingClientRect().top;
-      return shown - (moved + held + row.offsetHeight / 2);
+      // Its rise off the board is its own, apart from the move.
+      const rise = parseFloat(style.top);
+      return shown - (moved + held + rise + row.offsetHeight / 2);
     });
     expect(Math.abs(off)).toBeLessThan(1);
   });
@@ -3450,6 +4296,117 @@ test.describe('board motion', () => {
       page.locator('.board .row', { hasText: team.display_name }),
       9,
     );
+  });
+
+  test('a climb that lands while another climb runs starts every row from where it shows', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    // Every move holds where it is from here on.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    const first = rows[12]!;
+    rows = climbed(rows, 12, 7);
+    await expect(
+      page.locator('.board .row.flying', { hasText: first.display_name }),
+    ).toBeVisible();
+    // A tenth of a second into the climb: the rows it has yet to reach
+    // still wait in their places.
+    const tops = (advance: boolean) =>
+      page.locator('.board').evaluate((board, advance) => {
+        for (const a of advance ? board.getAnimations({ subtree: true }) : []) {
+          if (Number(a.currentTime) < 100) a.currentTime = 100;
+        }
+        return Object.fromEntries(
+          Array.from(board.querySelectorAll('.row')).map((row) => [
+            row.querySelector('.team')?.textContent ?? '',
+            Math.round(row.getBoundingClientRect().top),
+          ]),
+        );
+      }, advance);
+    const before = await tops(true);
+    // The team just below the climber climbs to third.
+    const second = rows[11]!;
+    rows = climbed(rows, 11, 2);
+    await expect(
+      page.locator('.board .row.flying', { hasText: second.display_name }),
+    ).toBeVisible();
+    const after = await tops(false);
+    for (const [name, top] of Object.entries(before)) {
+      if (name in after)
+        expect({ name, top: after[name] }).toEqual({ name, top });
+    }
+    // From there no row but the flier moves faster than a step aside,
+    // however far from its new place the first climb left it: a row
+    // eased one place over STEP_MS moves at most 5.06 px a frame.
+    const { frames } = await watchBoard(page);
+    for (let k = 1; k < frames.length; k++) {
+      for (const [name, y] of Object.entries(frames[k]!.onSheet)) {
+        const was = frames[k - 1]!.onSheet[name];
+        if (name === frames[k]!.flying || was === undefined) continue;
+        expect(Math.abs(y - was), `${name} in frame ${k}`).toBeLessThan(6);
+      }
+    }
+  });
+
+  test('a row the first climb left far from its place rides lifted over the rows it passes when a second lands', async ({
+    page,
+  }) => {
+    let rows = board(false).rows;
+    const live = board(false);
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    await expect(page.locator('.board .row').first()).toBeVisible();
+    await settled(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    const first = rows[12]!;
+    rows = climbed(rows, 12, 7);
+    await expect(
+      page.locator('.board .row.flying', { hasText: first.display_name }),
+    ).toBeVisible();
+    await page.locator('.board').evaluate((board) => {
+      for (const a of board.getAnimations({ subtree: true })) {
+        if (Number(a.currentTime) < 100) a.currentTime = 100;
+      }
+    });
+    const second = rows[11]!;
+    rows = climbed(rows, 11, 2);
+    await expect(
+      page.locator('.board .row.flying', { hasText: second.display_name }),
+    ).toBeVisible();
+    // No two rows on the board's level ever show over each other: a row
+    // that passes others is lifted over them.
+    const { frames } = await watchBoard(page);
+    for (const [k, frame] of frames.entries()) {
+      // Only the two climbers ride lifted: the rows that step aside
+      // together stay on the board's level.
+      expect(frame.lifted.length, `lifted in frame ${k}`).toBeLessThanOrEqual(
+        2,
+      );
+      const level = Object.entries(frame.onSheet).filter(
+        ([name]) => !frame.lifted.includes(name),
+      );
+      for (const [i, [a, ya]] of level.entries()) {
+        for (const [b, yb] of level.slice(i + 1)) {
+          expect(
+            Math.abs(ya - yb),
+            `${a} over ${b} in frame ${k}`,
+          ).toBeGreaterThan(ROW - 2);
+        }
+      }
+    }
   });
 
   test('a board shorter than the window moves its rows in place', async ({

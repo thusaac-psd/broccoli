@@ -30,9 +30,33 @@ never the desk notes.
    switch to the new collection.
 
 The collection holds two scenes. **Program** carries the overlay, a 1920 by
-1080 browser source at 30 frames a second. **Check card** carries a test card
+1080 browser source at 60 frames a second. **Check card** carries a test card
 that shows whether the page reached the server, accepted the key and receives
 live updates. Look at the check card first on each OBS machine.
+
+Set OBS itself to 60 frames a second too: in **Settings → Video**, choose
+**60** under **Common FPS Values**. The overlay's motion is planned for 60
+frames a second. At 30, a long climb on the board moves a whole row between
+frames, and the rows look to stand still while only their text flickers. The
+OBS dock warns, and tells Operations, when OBS or a Broccoli browser source
+draws under 60.
+
+60 frames a second takes about half again the bitrate of 30 for the same
+picture, and twice the encoding work. In **Settings → Output**, with
+**Output Mode** set to **Advanced**, use these for a 1080p60 stream:
+
+| Setting           | Value                                                                    |
+| ----------------- | ------------------------------------------------------------------------ |
+| Encoder           | The machine's hardware H.264 encoder (NVENC, QuickSync, AMF or Apple VT) |
+| Rate control      | CBR                                                                      |
+| Bitrate           | 6000 Kbps; up to 8000 if the upload holds it                             |
+| Keyframe interval | 2 s                                                                      |
+
+Streamers' guides for Bilibili give 8000 Kbps as the most to send and a 2
+second keyframe interval; check your room's limits in Bilibili's live centre
+before the day. At
+30 frames a second the same picture needs about 4000 Kbps. Keep the upload
+link at least twice the bitrate.
 
 The key is shown only once. Download the scene collection or copy the
 addresses before you close the dialog. The dialog gives an overlay address for
