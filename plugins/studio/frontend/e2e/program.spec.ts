@@ -3697,6 +3697,109 @@ test.describe('board motion', () => {
     expect(asked / mounted).toBeLessThan(4);
   });
 
+  test('figures a long climb brings in are drawn as plain faces, with nothing of a change until one comes', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[150]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    await expect(page.locator('.row.featured')).toContainText(
+      team.display_name,
+    );
+    await settled(page);
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 150, 2),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(page.locator('.board .row.flying')).toHaveCount(1);
+    await expect(page.locator('.board .row.flying')).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    // What the page draws a figure with: its face straight inside its
+    // swap, or with the parts that play a change wrapped around it. Each
+    // part is work for every figure of every row the climb brings in.
+    const wrapped = await page.evaluate(() => {
+      const fiberOf = (el: Element) => {
+        const key = Object.keys(el).find((k) => k.startsWith('__reactFiber'));
+        return key
+          ? (el as unknown as Record<string, { return: unknown }>)[key]
+          : undefined;
+      };
+      const faces = [...document.querySelectorAll('.board .row .swap > .face')];
+      return {
+        faces: faces.length,
+        // Each wrapped face: whether its figure is one that changed, the
+        // place of a row the climber passed or a figure of the climber.
+        wrapped: faces
+          .filter((face) => {
+            const parent = fiberOf(face.parentElement!);
+            return fiberOf(face)?.return !== parent;
+          })
+          .map(
+            (face) =>
+              face.closest('.rank') !== null ||
+              face.closest('.row.featured') !== null,
+          ),
+      };
+    });
+    expect(wrapped.faces).toBeGreaterThan(100);
+    // Only the figures that changed play their change; every other figure
+    // is drawn plain.
+    expect(wrapped.wrapped.length).toBeGreaterThan(0);
+    expect(wrapped.wrapped.every(Boolean)).toBe(true);
+  });
+
+  test('a row drawn plain shows the same pixels as after its figures changed and came back', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const row = page.locator('.bc-screen .board .row').first();
+    await expect(row).toContainText(live.rows[0]!.display_name);
+    await settled(page);
+    const plain = await row.screenshot({ animations: 'disabled' });
+    // Every figure of the row but its place changes, and then changes
+    // back: each now plays its changes, showing the value it came with.
+    const changed = live.rows.map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            penalty_minutes: (r.penalty_minutes ?? 0) + 20,
+            cells: r.cells.map((cell) =>
+              cell.status === 'untried'
+                ? cell
+                : { ...cell, rejected: (cell.rejected ?? 0) + 1 },
+            ),
+          }
+        : r,
+    );
+    const penalty = String(live.rows[0]!.penalty_minutes);
+    rows = changed;
+    await expect(row.locator('.pen')).toHaveText(
+      String(changed[0]!.penalty_minutes),
+    );
+    await settled(page);
+    rows = live.rows;
+    await expect(row.locator('.pen')).toHaveText(penalty);
+    await settled(page);
+    await expect(row.locator('.face.out')).toHaveCount(0);
+    expect(await row.locator('.face:not(.first)').count()).toBeGreaterThan(5);
+    const swapped = await row.screenshot({ animations: 'disabled' });
+    expect(swapped.equals(plain)).toBe(true);
+  });
+
   test('a team climbing on stage flies the whole way, the window travelling with it', async ({
     page,
   }) => {

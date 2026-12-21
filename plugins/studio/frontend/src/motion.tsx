@@ -165,20 +165,24 @@ export function Faces({
   className,
   as: Tag = 'div',
   style,
+  from,
 }: {
   id: string | null;
   children: ReactNode;
   className: string;
   as?: 'div' | 'span';
   style?: CSSProperties;
+  /** The face drawn before this took over, already on air: what the first
+      change plays out from. */
+  from?: { id: string | null; node: ReactNode };
 }) {
   const shown = useRef<{
     id: string | null;
     node: ReactNode;
     style?: CSSProperties;
-  }>({ id, node: children, style });
+  }>(from ? { ...from, style } : { id, node: children, style });
   const [leaving, setLeaving] = useState<Leaving[]>([]);
-  const [showing, setShowing] = useState(id);
+  const [showing, setShowing] = useState(from ? from.id : id);
   // The face showing now, read when it is replaced.
   const current = useRef<HTMLElement | null>(null);
   // The face it is drawn with comes in with whatever brings it on air (its
@@ -248,6 +252,12 @@ export function Faces({
  * A value on air, text or a number, that never changes in one frame: the
  * old value plays its way out as the new one plays its way in, in the same
  * place (`.swap`, laid out so the two overlap).
+ *
+ * A value comes on air with whatever brings it (its scene, its row, its
+ * list), and most never change while they show, so until its first change
+ * it is drawn as the face it would show at rest and nothing more: a board
+ * that brings in dozens of rows mounts their figures, not the parts that
+ * play a change. The first change plays out from that face.
  */
 export function Swap({
   value,
@@ -260,11 +270,25 @@ export function Swap({
   render?: (text: string) => ReactNode;
 }) {
   const text = value === null || value === undefined ? '' : String(value);
+  const draw = (shown: string) => (render ? render(shown) : shown);
+  const [first] = useState(text);
+  const [changed, setChanged] = useState(false);
+  if (!changed && text !== first) setChanged(true);
   return (
     <span className={`swap ${className}`.trim()}>
-      <Faces id={text === '' ? null : text} className="face" as="span">
-        {render ? render(text) : text}
-      </Faces>
+      {changed || text !== first ? (
+        <Faces
+          id={text === '' ? null : text}
+          className="face"
+          as="span"
+          from={{ id: first === '' ? null : first, node: draw(first) }}
+        >
+          {draw(text)}
+        </Faces>
+      ) : text === '' ? null : (
+        // The face `Faces` draws for a value it shows from the start.
+        <span className="face in first">{draw(text)}</span>
+      )}
     </span>
   );
 }
