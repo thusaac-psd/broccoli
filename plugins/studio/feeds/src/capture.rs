@@ -652,13 +652,10 @@ impl Feed {
 /// Starts ffmpeg for `want`, publishing with `token`, counting the frames
 /// it sends into `sent`.
 ///
-/// ffmpeg runs at the agent's own CPU priority, which is the contestant's:
-/// niced, it yields to a contestant's program on every core and the feed
-/// starves (a 4-core machine with 4 busy loops sends the webcam at under
-/// 2 frames a second at nice 19, 10 at nice 10, 25 at nice 5, and 30 only
-/// at nice 0). At nice 0 it takes the share it needs, about 0.4 of a core,
-/// which costs a run only while every core is busy. The measurements are
-/// in the studio runbook.
+/// ffmpeg runs at the agent's own CPU priority, the contestant's: niced, it
+/// yields to a team's programs on every core and the feed starves, while at
+/// the same priority it takes the share it needs, a cost only while every
+/// core is busy.
 fn spawn(
     ffmpeg: &Path,
     want: &Want,

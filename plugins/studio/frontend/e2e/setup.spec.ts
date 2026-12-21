@@ -1184,8 +1184,8 @@ test.describe('team machines', () => {
       const section = page.getByTestId('machines');
       await expect(section.getByTestId('machines-summary')).toHaveText(
         locale === 'en'
-          ? '200 machines · 191 capturing · 8 need attention'
-          : '200 台机器 · 191 台采集中 · 8 台需处理',
+          ? '200 machines · 190 capturing · 9 need attention'
+          : '200 台机器 · 190 台采集中 · 9 台需处理',
       );
       const rows = section.getByTestId('machine');
       await expect(rows).toHaveCount(200);
@@ -1193,7 +1193,7 @@ test.describe('team machines', () => {
       // team or enrolled again, then stopped, then the rest by hostname.
       const order = await rows.evaluateAll((all) =>
         all
-          .slice(0, 10)
+          .slice(0, 11)
           .map(
             (row) =>
               `${row.getAttribute('data-state')}${row.hasAttribute('data-reenrolled') ? '+again' : ''}`,
@@ -1204,6 +1204,7 @@ test.describe('team machines', () => {
         'silent',
         'failing',
         'screenOnly',
+        'behind',
         'behind',
         'unassigned',
         'unassigned',
@@ -1224,11 +1225,17 @@ test.describe('team machines', () => {
           ? 'Webcam 10 of 30 fps · CPU 99% busy'
           : '摄像头 10/30 帧每秒 · CPU 占用 99%',
       );
+      // The screen behind with the CPU idle: the row says the CPU is not it.
+      await expect(rows.nth(5).getByTestId('machine-behind')).toHaveText(
+        locale === 'en'
+          ? 'Screen 2 of 5 fps · CPU only 21% busy'
+          : '屏幕 2/5 帧每秒 · CPU 仅占用 21%',
+      );
       // The contest is under way, so the machine enrolled again is held.
-      await expect(rows.nth(7)).toContainText(
+      await expect(rows.nth(8)).toContainText(
         locale === 'en' ? 'Held, confirm it' : '待确认',
       );
-      await expect(rows.nth(7)).toContainText(
+      await expect(rows.nth(8)).toContainText(
         locale === 'en' ? 'Enrolled again' : '重新登记过',
       );
       // 200 rows get the page's whole width, not a column beside the QR.
@@ -1282,7 +1289,7 @@ test.describe('team machines', () => {
     await page
       .getByRole('switch', { name: 'Only those needing attention' })
       .click();
-    await expect(rows).toHaveCount(8);
+    await expect(rows).toHaveCount(9);
     await rows
       .nth(3)
       .getByRole('button', { name: 'Details of lab-a-07' })

@@ -516,7 +516,16 @@ export function capture({
                     ],
                     cpu_busy: 0.99,
                   }
-                : report(true, true, null),
+                : i === 13
+                  ? {
+                      ...report(true, true, null),
+                      rates: [
+                        { feed: 'cam' as const, fps: 30, want: 30 },
+                        { feed: 'screen' as const, fps: 1.6, want: 5 },
+                      ],
+                      cpu_busy: 0.21,
+                    }
+                  : report(true, true, null),
     };
   });
   return {

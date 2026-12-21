@@ -942,7 +942,7 @@
 'studio.setup.machines.rate.cam' = 'Webcam {fps} of {want} fps'
 'studio.setup.machines.rate.screen' = 'Screen {fps} of {want} fps'
 'studio.setup.machines.cpuBusy' = 'CPU {pct}% busy'
-'studio.setup.machines.cpuIdle' = 'CPU only {pct}% busy: check the webcam’s light and USB'
+'studio.setup.machines.cpuIdle' = 'CPU only {pct}% busy'
 'studio.setup.machines.stop' = 'Stop'
 'studio.setup.machines.start' = 'Start'
 'studio.setup.machines.forget' = 'Forget'

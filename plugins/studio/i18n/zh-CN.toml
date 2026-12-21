@@ -942,7 +942,7 @@
 'studio.setup.machines.rate.cam' = '摄像头 {fps}/{want} 帧每秒'
 'studio.setup.machines.rate.screen' = '屏幕 {fps}/{want} 帧每秒'
 'studio.setup.machines.cpuBusy' = 'CPU 占用 {pct}%'
-'studio.setup.machines.cpuIdle' = 'CPU 仅占用 {pct}%：检查摄像头光线和 USB'
+'studio.setup.machines.cpuIdle' = 'CPU 仅占用 {pct}%'
 'studio.setup.machines.stop' = '停止'
 'studio.setup.machines.start' = '开始'
 'studio.setup.machines.forget' = '移除'

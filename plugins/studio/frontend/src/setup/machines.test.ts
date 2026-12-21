@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { CaptureMachine, MachineReport } from '../feed/types.ts';
 import {
+  cpuLoad,
   expiresIn,
   machineNeedsAttention,
   machineState,
@@ -193,6 +194,14 @@ test('a machine whose feed sends under its rate is behind and needs someone', ()
   assert.equal(machineState(rated(10, 5), switches), 'behind');
   assert.equal(machineState(rated(30, 1.7), switches), 'behind');
   assert.equal(needsAttention('behind'), true);
+  // The screen behind on an idle CPU is behind too; its row says the CPU
+  // is not the cause.
+  const idle = rated(30, 2);
+  idle.report!.cpu_busy = 0.2;
+  assert.equal(machineState(idle, switches), 'behind');
+  assert.equal(cpuLoad(0.2), 'idle');
+  assert.equal(cpuLoad(0.9), 'busy');
+  assert.equal(cpuLoad(null), null);
   // A missing feed comes before a slow one.
   const sorted = troubleFirst(
     [

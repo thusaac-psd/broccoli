@@ -123,6 +123,10 @@ Run it with the teams at their machines, before the contest starts.
       of a core more than with it off (`top`, the agent's `ffmpeg`); an idle
       desktop with a blinking cursor and a clock gets no **Working** mark; a
       minute of typing gets one.
+- [ ] On one lab machine, fill every core (`stress-ng --cpu $(nproc)`, or as
+      many busy loops as cores) for a minute: its feeds stay smooth in the
+      console and its row in **Team machines** stays **Capturing**. Also note
+      whether `/sys/fs/cgroup/cgroup.subtree_control` lists `cpu`.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
 - [ ] On the broadcast machine, with OBS streaming or recording, put the
@@ -168,7 +172,7 @@ Run it with the teams at their machines, before the contest starts.
 | What you see                                        | What to do                                                                                                                                                                                                                  |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A team's machine is **Silent** or **Not capturing** | Open its details under **Team machines** for the reason. A Wayland desktop needs an Xorg sign-in; a machine without a webcam shows **Screen only** and **No webcam found**. The feed shows the team photo until it is back. |
-| A team's machine shows **Dropping frames**          | A feed goes out under its frame rate. With the CPU near 100% busy, the team's own programs fill every core: the feed runs at the same priority as their programs, so it keeps most of its rate and takes about half a core from them while every core is busy. With the CPU not busy, the webcam itself sends fewer frames: more light or another USB port. |
+| A team's machine shows **Dropping frames**          | A feed's ffmpeg cannot keep up with its frame rate. With the CPU near 100% busy, the team's own programs fill every core; the feed runs at their priority, so this is rare and needs nothing from you. With the CPU not busy, open its details and check its last error and its network to the relay. |
 | Every feed shows team photos                        | Check the relay machine is up and that **Team feeds** has its address. The relay restarts by itself.                                                                                                                        |
 | **Recording stopped: disk full**                    | Free space on the relay or delete recordings. Live feeds keep running.                                                                                                                                                      |
 | Operations shows **Too many suggestions**           | The relay is newer than the server. Update the server to the relay's version.                                                                                                                                               |

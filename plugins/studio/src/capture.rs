@@ -175,8 +175,7 @@ pub struct AgentReport {
     /// latest is kept.
     pub activity: Option<f64>,
     /// Each running feed's measured frames a second against its encoded
-    /// rate: under it, the feed falls behind, from a busy CPU or a webcam
-    /// that sends fewer frames.
+    /// rate: under it, ffmpeg cannot keep up, as when the CPU is busy.
     pub rates: Vec<FeedRate>,
     /// The share of the machine's cores busy since its last beat, 0 to 1.
     pub cpu_busy: Option<f64>,
@@ -1369,6 +1368,22 @@ mod tests {
         assert_eq!(activity(Some(-1.0)), Some(0.0));
         assert_eq!(activity(Some(f64::NAN)), None);
         assert_eq!(activity(None), None);
+    }
+
+    #[test]
+    fn a_report_stored_before_rates_lists_with_none() {
+        // A row as the list reads it, its report stored by an older agent.
+        let row = json!({
+            "id": 1, "hostname": "lab-a-01", "user_id": null, "username": null,
+            "display_name": null, "room": null, "seat": null, "stopped": false,
+            "seen_secs_ago": 900.0, "reenrolled": false,
+            "report": {"cameras": [], "screen": true, "cam_running": true,
+                       "screen_running": true, "restarts": 0, "version": "0.1.0"},
+        });
+        let view: AgentView = serde_json::from_value(row).unwrap();
+        let listed = serde_json::to_value(&view).unwrap();
+        assert_eq!(listed["report"]["rates"], json!([]));
+        assert_eq!(listed["report"]["cpu_busy"], Value::Null);
     }
 
     #[test]

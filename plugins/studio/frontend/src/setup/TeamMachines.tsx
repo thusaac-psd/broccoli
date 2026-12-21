@@ -38,7 +38,7 @@ import {
 } from './addresses.ts';
 import {
   behind,
-  CPU_BUSY_SHARE,
+  cpuLoad,
   expiresIn,
   machineNeedsAttention,
   type MachineState,
@@ -1008,10 +1008,10 @@ function Detail({
           data-testid="machine-behind"
         >
           {format.list(slow.map((rate) => rateText(t, rate)))}
-          {report.cpu_busy == null
+          {report.cpu_busy === null
             ? ''
             : ` · ${t(
-                report.cpu_busy >= CPU_BUSY_SHARE
+                cpuLoad(report.cpu_busy) === 'busy'
                   ? 'studio.setup.machines.cpuBusy'
                   : 'studio.setup.machines.cpuIdle',
                 { pct: Math.round(report.cpu_busy * 100) },

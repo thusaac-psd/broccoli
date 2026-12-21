@@ -25,8 +25,8 @@ export interface Switches {
 }
 
 /**
- * A feed sending under this share of its frame rate is behind: its machine's
- * CPU is too busy to encode it, or its webcam sends fewer frames.
+ * A feed sending under this share of its frame rate is behind: its ffmpeg
+ * cannot keep up, as when the machine's CPU is busy.
  */
 export const BEHIND_SHARE = 0.9;
 
@@ -36,6 +36,15 @@ export const CPU_BUSY_SHARE = 0.9;
 /** The feeds of a report that fall behind their frame rate. */
 export function behind(rates: FeedRate[]): FeedRate[] {
   return rates.filter(({ fps, want }) => fps < want * BEHIND_SHARE);
+}
+
+/**
+ * How busy a machine's CPU was, as its slow feeds' row says it: `busy` when
+ * the team's programs fill it, `idle` otherwise, none when not reported.
+ */
+export function cpuLoad(cpuBusy: number | null): 'busy' | 'idle' | null {
+  if (cpuBusy === null) return null;
+  return cpuBusy >= CPU_BUSY_SHARE ? 'busy' : 'idle';
 }
 
 export type MachineState =

@@ -6,8 +6,9 @@
 //! it has encoded so far. [`Sent`] keeps those counts over the last
 //! [`WINDOW`] and turns them into frames a second. A feed that gets less CPU
 //! than it needs, as when every core runs a contestant's busy program and
-//! ffmpeg yields to them, sends fewer frames than its rate; a webcam that
-//! sends fewer by itself (dim light) shows the same with an idle CPU.
+//! ffmpeg yields to them, sends fewer frames than its rate. A webcam that
+//! sends fewer frames by itself does not show here: the output's constant
+//! rate repeats frames to fill the gaps.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
