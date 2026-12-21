@@ -19,6 +19,8 @@ pub mod clics;
 pub mod danmaku;
 pub mod devices;
 pub mod director;
+pub mod gate;
+pub mod hub;
 #[cfg(target_os = "linux")]
 pub mod install;
 pub mod notice;

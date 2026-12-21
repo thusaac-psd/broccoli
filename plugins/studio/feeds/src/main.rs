@@ -262,6 +262,17 @@ enum RelayCommand {
         #[arg(long)]
         director_key_file: Option<PathBuf>,
     },
+    /// Hold a demand for a cold feed on the relay's order hub until
+    /// stopped: what MediaMTX runs for a path someone reads while nobody
+    /// publishes it, naming the path in MTX_PATH.
+    Demand {
+        /// The order hub's port, on this machine.
+        #[arg(long)]
+        port: u16,
+        /// The feed's path; MediaMTX's MTX_PATH unless given.
+        #[arg(long, env = "MTX_PATH")]
+        path: String,
+    },
     /// Install the relay as a service that starts at boot and restarts
     /// when it exits. Run with sudo; the key is asked for, or read from
     /// BROCCOLI_RELAY_KEY.
@@ -610,6 +621,7 @@ async fn run(
         take_over,
         source: name,
         director,
+        demand: None,
     };
     let stop = broccoli_feeds::shutdown::on_stop();
     match relay::run(options, stop).await {
@@ -761,6 +773,7 @@ async fn capture_run(agent: Agent, server: Option<String>) -> ExitCode {
             ffmpeg: ffmpeg.clone(),
         }),
         ffmpeg,
+        hub_spread: None,
     };
     match capture::run(options, enrolment, stop).await {
         Ok(capture::Ended::Stopped) => ExitCode::SUCCESS,
@@ -875,6 +888,9 @@ async fn main() -> ExitCode {
             }
             Err(e) => logged(Err(e)),
         },
+        RelayCommand::Demand { port, path } => {
+            logged(broccoli_feeds::hub::hold_demand(port, &path).await)
+        }
         #[cfg(target_os = "linux")]
         RelayCommand::Install { target } => logged(install(target)),
         #[cfg(target_os = "linux")]

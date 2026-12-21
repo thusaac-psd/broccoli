@@ -23,6 +23,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use tracing::{Level, debug, error, info, warn};
 
+use crate::hub::Hub;
 use crate::operations::{Conditions, Operations};
 use crate::recording::{self, DiskReport, RecordAnswer};
 
@@ -70,6 +71,10 @@ pub struct RelayOptions {
     /// The file a director key of the contest is kept in: while it holds
     /// one, the relay runs the director beside it ([`crate::director`]).
     pub director: Option<PathBuf>,
+    /// The command MediaMTX runs when someone reads a cold feed; none runs
+    /// this program's `relay demand` ([`demand_command`]). A test, which is
+    /// not this program, gives its own.
+    pub demand: Option<String>,
 }
 
 /// The exit code of a relay whose key the server refused: no restart
@@ -107,6 +112,10 @@ struct RelayConfig {
     mediamtx: String,
     auth_path: String,
     report_path: String,
+    /// Where the relay reads the warm set (`crate::hub`).
+    warm_path: String,
+    /// The port the order hub listens on.
+    hub_port: u16,
 }
 
 /// A refusal's body, as the server sends it.
@@ -282,7 +291,52 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
         .with_context(|| format!("writing {}", config_file.display()))?;
     let auth = format!("{server}{}", config.auth_path);
     let report = format!("{server}{}", config.report_path);
+    let warm = format!("{server}{}", config.warm_path);
 
+    // The order hub, the event stream that tells it to read the warm set
+    // again, and the reads. They stop with the relay.
+    let hub = Hub::new(options.contest);
+    let hub_stop = stop.child_token();
+    let _hub = hub_stop.clone().drop_guard();
+    let mut hub_down = None;
+    match tokio::net::TcpListener::bind(("0.0.0.0", config.hub_port)).await {
+        Ok(listener) => {
+            let (hub, stop) = (hub.clone(), hub_stop.clone());
+            tokio::spawn(async move {
+                if let Err(e) = crate::hub::serve(hub, listener, stop).await {
+                    error!("the order hub stopped: {e:#}");
+                }
+            });
+        }
+        Err(e) => {
+            let summary = format!(
+                "The order hub cannot listen on port {}: {e}. Machines send every feed at full rate",
+                config.hub_port
+            );
+            error!("{summary}");
+            hub_down = Some(summary);
+        }
+    }
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    tokio::spawn(crate::hub::listen(
+        server.clone(),
+        options.contest,
+        options.key.clone(),
+        wake.clone(),
+        hub_stop.clone(),
+    ));
+    tokio::spawn(crate::hub::follow(
+        client.clone(),
+        warm,
+        hub.clone(),
+        wake,
+        hub_stop.clone(),
+    ));
+
+    let demand = match &options.demand {
+        Some(demand) => demand.clone(),
+        None => demand_command(config.hub_port)?,
+    };
     let (errors, mut error_lines) = unbounded_channel();
     let mut child = start(&options, &config_file, &auth, &errors)?;
     info!(contest = options.contest, "the relay is running");
@@ -308,8 +362,13 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
             director_stop,
         ));
     }
+    if let Some(summary) = hub_down {
+        let ops = ops.clone();
+        tokio::spawn(async move { ops.issue("hub", &summary).await });
+    }
     let mut seen = std::collections::BTreeSet::new();
     let mut recorder = Recorder::default();
+    let mut demand_paths = DemandPaths::default();
     loop {
         tokio::select! {
             () = stop.cancelled() => {
@@ -329,6 +388,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                 tokio::time::sleep(RESTART_AFTER).await;
                 child = start(&options, &config_file, &auth, &errors)?;
                 recorder.applied = None;
+                demand_paths = DemandPaths::default();
             }
             Some(line) = error_lines.recv() => {
                 if raised.due("media", Instant::now()) {
@@ -370,6 +430,11 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                                 recorder.deleted = None;
                             }
                             if let Some(new) = &new {
+                                if let Some(set) = new.warm.clone() {
+                                    hub.set_warm(set);
+                                }
+                                let on = hub.warm().is_some_and(|set| set.on);
+                                demand_paths.set(&client, options.contest, &demand, on).await;
                                 drop_publishers(&client, feeds, &new.drop).await;
                                 if let Some(record) = &new.record {
                                     recorder.follow(&client, &options, record).await;
@@ -388,7 +453,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         }
                     }
                 }
-                heartbeat(&ops, feeds.as_deref(), answer.as_ref(), last_read).await;
+                heartbeat(&ops, feeds.as_deref(), answer.as_ref(), &hub, last_read).await;
             }
         }
     }
@@ -487,6 +552,19 @@ fn new_instance_id() -> String {
         hasher.finish()
     };
     format!("{:016x}{:016x}", half(), half())
+}
+
+/// What MediaMTX runs for a path someone reads while nobody publishes it:
+/// this program, holding a demand on the order hub, so a reader of a cold
+/// feed warms it (`crate::hub`). MediaMTX names the path in `MTX_PATH`.
+fn demand_command(hub_port: u16) -> anyhow::Result<String> {
+    let exe = std::env::current_exe().context("finding this program")?;
+    let exe = exe.to_str().context("this program's path is not UTF-8")?;
+    anyhow::ensure!(
+        !exe.contains([' ', '"', '\'']),
+        "this program's path {exe} has a space or a quote; install it where it has none"
+    );
+    Ok(format!("{exe} relay demand --port {hub_port}"))
 }
 
 /// Starts MediaMTX on `config`, asking `auth` before every read and
@@ -623,6 +701,9 @@ pub struct ReportAnswer {
     /// What to record now, and what to delete.
     #[serde(default)]
     pub record: Option<RecordAnswer>,
+    /// Which feeds each machine sends at full rate, for the order hub.
+    #[serde(default)]
+    pub warm: Option<crate::hub::WarmSet>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -670,6 +751,19 @@ async fn report_feeds(
             Reported::Failed
         }
     }
+}
+
+/// What Operations is told of on-demand feeds: how many go at full rate, and
+/// how many machines hear the hub. None while on-demand is off.
+pub fn on_demand_line(hub: &Hub) -> Option<String> {
+    if !hub.warm().is_some_and(|set| set.on) {
+        return None;
+    }
+    let (full, all) = hub.full_count()?;
+    Some(format!(
+        "{full} of {all} feeds full, {} machines on the hub",
+        hub.listening()
+    ))
 }
 
 /// Interfaces that are never the lab network: containers and VM bridges.
@@ -843,6 +937,71 @@ impl Recorder {
     }
 }
 
+/// Whether a read of a full feed nobody publishes runs [`demand_command`].
+/// With on-demand feeds on, a reader of a cold feed waits for it while its
+/// machine warms it, rather than being refused, and a feed whose machine is
+/// down fails the read after the wait. With them off every feed is full
+/// already, so a read of a missing feed is refused at once.
+///
+/// MediaMTX starts with it off, as its config file says, and a change
+/// restarts the feeds' paths, so every feed reconnects once when the switch
+/// is turned.
+#[derive(Default)]
+struct DemandPaths {
+    on: bool,
+}
+
+/// How long a demanded read waits for its feed to come up.
+const DEMAND_WAIT: &str = "4s";
+/// How long a demand holds after its last reader leaves.
+const DEMAND_CLOSE_AFTER: &str = "10s";
+
+impl DemandPaths {
+    async fn set(&mut self, client: &reqwest::Client, contest: i32, demand: &str, on: bool) {
+        if self.on == on {
+            return;
+        }
+        let body = demand_patch(demand, on);
+        let mut ok = true;
+        for kind in ["cam", "screen"] {
+            let route = recording::patch_route(&recording::path_name(contest, kind));
+            match client
+                .patch(format!("{MEDIAMTX_API}{route}"))
+                .json(&body)
+                .send()
+                .await
+            {
+                Ok(res) if res.status().is_success() => {}
+                Ok(res) => {
+                    warn!(
+                        kind,
+                        "MediaMTX answered {} to an on-demand change",
+                        res.status()
+                    );
+                    ok = false;
+                }
+                Err(e) => {
+                    warn!(kind, "changing on-demand reads: {}", e.without_url());
+                    ok = false;
+                }
+            }
+        }
+        if ok {
+            info!(on, "on-demand reads set");
+            self.on = on;
+        }
+    }
+}
+
+/// The patch that turns on-demand reads of one path entry on or off.
+fn demand_patch(demand: &str, on: bool) -> serde_json::Value {
+    serde_json::json!({
+        "runOnDemand": if on { demand } else { "" },
+        "runOnDemandStartTimeout": DEMAND_WAIT,
+        "runOnDemandCloseAfter": DEMAND_CLOSE_AFTER,
+    })
+}
+
 /// Tells Broccoli the relay is up, as a broadcast source of kind `relay`
 /// that Operations watches, degraded when studio says too many feeds are
 /// down.
@@ -852,13 +1011,18 @@ async fn heartbeat(
     ops: &Operations,
     feeds: Option<&[FeedReport]>,
     answer: Option<&ReportAnswer>,
+    hub: &Hub,
     last_read: Instant,
 ) {
-    let showing = match (answer, feeds) {
+    let mut showing = match (answer, feeds) {
         (Some(answer), _) => format!("{} of {} feeds up", answer.up, answer.expected),
         (None, Some(feeds)) => showing(feeds),
         (None, None) => String::new(),
     };
+    if let Some(warm) = on_demand_line(hub) {
+        showing.push_str(", ");
+        showing.push_str(&warm);
+    }
     // Watched by Operations: its silence, or too many feeds down, alerts.
     ops.heartbeat(
         "relay",
@@ -1089,5 +1253,17 @@ mod tests {
         assert_ne!(fresh, first);
         assert_eq!(instance_id(&dir).unwrap(), fresh);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_feed_waits_for_its_machine_only_with_on_demand_on() {
+        let on = demand_patch("/opt/broccoli-feeds relay demand --port 8890", true);
+        assert_eq!(
+            on["runOnDemand"],
+            "/opt/broccoli-feeds relay demand --port 8890"
+        );
+        assert_eq!(on["runOnDemandStartTimeout"], "4s");
+        let off = demand_patch("/opt/broccoli-feeds relay demand --port 8890", false);
+        assert_eq!(off["runOnDemand"], "");
     }
 }
