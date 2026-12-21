@@ -180,7 +180,7 @@ export function SubmissionsTable({
 
   const px = compact ? 'px-2' : 'px-3';
   const py = compact ? 'py-1.5' : 'py-2';
-  const textSize = compact ? 'text-2xs' : 'text-sm';
+  const textSize = compact ? 'text-xs' : 'text-sm';
 
   if (submissions.length === 0) {
     return (
@@ -316,7 +316,7 @@ function SubmissionRow({
 
   const px = compact ? 'px-2' : 'px-3';
   const py = 'py-1.5';
-  const badgeSize = compact ? 'text-2xs px-1.5 py-0 h-4' : 'text-xs';
+  const badgeSize = compact ? 'text-xs px-1.5 py-0 h-4' : 'text-xs';
 
   const cellRenderers: Record<
     SubmissionsTableColumn['key'],
@@ -345,7 +345,7 @@ function SubmissionRow({
               <ExternalLink className="h-2.5 w-2.5 opacity-0 group-hover:opacity-100 transition-opacity" />
             </Link>
           ) : (
-            <span className="text-2xs font-mono text-muted-foreground">
+            <span className="text-xs font-mono text-muted-foreground">
               #{submission.id}
             </span>
           )}
@@ -381,7 +381,7 @@ function SubmissionRow({
             {customVerdict ?? defaultVerdict}
             {submission.target_worker_id ? (
               <span
-                className="inline-flex items-center gap-0.5 text-2xs font-mono text-primary bg-primary/10 px-1 py-0.5 rounded"
+                className="inline-flex items-center gap-0.5 text-xs font-mono text-primary bg-primary/10 px-1 py-0.5 rounded"
                 title={t('submissions.pinnedTo', {
                   worker: submission.target_worker_id,
                 })}
@@ -399,13 +399,13 @@ function SubmissionRow({
                     onClick={(event) =>
                       onSubmissionClick(event, linkBuilder(submission))
                     }
-                    className="inline-flex items-center gap-0.5 text-2xs font-mono text-primary hover:text-primary transition-colors group"
+                    className="inline-flex items-center gap-0.5 text-xs font-mono text-primary hover:text-primary transition-colors group"
                   >
                     #{submission.id}
                     <ExternalLink className="h-2.5 w-2.5 opacity-0 group-hover:opacity-100 transition-opacity" />
                   </Link>
                 ) : (
-                  <span className="text-2xs font-mono text-muted-foreground">
+                  <span className="text-xs font-mono text-muted-foreground">
                     #{submission.id}
                   </span>
                 )}

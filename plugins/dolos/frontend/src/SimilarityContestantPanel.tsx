@@ -147,7 +147,7 @@ function Panel({
             className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm hover:text-primary"
             title={t('dolos.pairs.compare')}
           >
-            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-mono text-2xs font-semibold">
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-mono text-xs font-semibold">
               {pair.label ?? '?'}
             </span>
             <span className="min-w-0 flex-1 truncate">

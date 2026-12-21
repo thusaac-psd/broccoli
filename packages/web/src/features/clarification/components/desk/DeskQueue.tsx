@@ -258,7 +258,7 @@ export function DeskQueue({
         total={items.length}
         onPageChange={setPage}
       />
-      <p className="hidden shrink-0 border-t px-3 py-1.5 text-2xs text-muted-foreground md:block">
+      <p className="hidden shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground md:block">
         {t('clarification.desk.keys')}
       </p>
     </div>
@@ -388,7 +388,7 @@ function QueueRow({
           {c.content}
         </p>
         {(claimant != null || (last && !waiting && isQuestion)) && (
-          <div className="mt-1 flex items-center gap-2 text-2xs text-muted-foreground">
+          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
             {claimant != null && (
               <span
                 className={cn(

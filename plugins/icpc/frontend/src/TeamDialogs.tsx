@@ -47,7 +47,7 @@ function Stat({ label, value }: { label: string; value: string | number }) {
       <span className="font-mono text-lg font-semibold tabular-nums">
         {value}
       </span>
-      <span className="text-2xs text-muted-foreground">{label}</span>
+      <span className="text-xs text-muted-foreground">{label}</span>
     </div>
   );
 }
@@ -157,7 +157,7 @@ function AttemptRow({
         {badge.label}
       </Badge>
       {attempt.result !== 'pending' && !attempt.counts && (
-        <span className="text-2xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t('icpc.attempts.notCounted')}
         </span>
       )}

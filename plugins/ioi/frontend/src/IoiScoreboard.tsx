@@ -383,7 +383,7 @@ function Rankings({
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <PhaseBar phase={phase} />
         <div className="flex items-center gap-3">
-          <span className="text-2xs text-muted-foreground">{updated}</span>
+          <span className="text-xs text-muted-foreground">{updated}</span>
           {phase === 'during' && (
             <Label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer font-normal">
               <Switch

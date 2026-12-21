@@ -342,7 +342,7 @@ export function AdditionalFilesSection({
                 />
 
                 {/* Size */}
-                <span className="text-2xs text-muted-foreground shrink-0 w-14 text-right">
+                <span className="text-xs text-muted-foreground shrink-0 w-14 text-right">
                   {formatBytes(item.file.size)}
                 </span>
 

@@ -32,7 +32,7 @@ const INK = 'var(--color-muted-foreground)';
 
 const AXIS = {
   stroke: GRID,
-  tick: { fill: INK, fontSize: 11 },
+  tick: { fill: INK, fontSize: 12 },
   tickLine: false,
 } as const;
 
@@ -189,7 +189,7 @@ export function TrendCharts({ trend }: { trend: readonly TrendMinute[] }) {
                 }),
                 position: 'insideBottomRight',
                 fill: WARNING,
-                fontSize: 11,
+                fontSize: 12,
               }}
             />
             <Tooltip

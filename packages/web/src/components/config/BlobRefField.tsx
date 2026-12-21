@@ -76,7 +76,7 @@ export function BlobRefField({
         <div className="flex items-center gap-2">
           <Label className="text-sm font-medium">{label}</Label>
           {!isExplicit && (
-            <span className="inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-2xs font-medium text-muted-foreground">
+            <span className="inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-xs font-medium text-muted-foreground">
               {t('config.blob.default')}
             </span>
           )}

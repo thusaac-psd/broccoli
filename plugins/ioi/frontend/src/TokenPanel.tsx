@@ -304,14 +304,14 @@ export function TokenPanel({
       {/* Tokened submissions list */}
       {tokenStatus.tokened_submission_ids.length > 0 && (
         <div className="mt-3">
-          <div className="text-2xs text-muted-foreground mb-1">
+          <div className="text-xs text-muted-foreground mb-1">
             {t('ioi.tokenPanel.tokenedSubmissions')}
           </div>
           <div className="flex gap-1.5 flex-wrap">
             {tokenStatus.tokened_submission_ids.map((sid: number) => (
               <span
                 key={sid}
-                className="font-mono tabular-nums px-2 py-0.5 rounded text-2xs bg-muted text-foreground"
+                className="font-mono tabular-nums px-2 py-0.5 rounded text-xs bg-muted text-foreground"
               >
                 #{sid}
               </span>

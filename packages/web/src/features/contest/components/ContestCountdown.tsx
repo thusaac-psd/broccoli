@@ -129,7 +129,7 @@ export function ContestCountdown() {
                   >
                     {String(seg.value).padStart(2, '0')}
                   </span>
-                  <span className="mt-1 text-2xs text-muted-foreground">
+                  <span className="mt-1 text-xs text-muted-foreground">
                     {seg.label}
                   </span>
                 </div>
@@ -159,7 +159,7 @@ export function ContestCountdown() {
                   }}
                 />
               </div>
-              <div className="mt-0.5 text-right text-2xs tabular-nums text-muted-foreground">
+              <div className="mt-0.5 text-right text-xs tabular-nums text-muted-foreground">
                 {Math.round(progress)}%
               </div>
             </div>
@@ -242,7 +242,7 @@ export function ContestCountdownMini() {
                 >
                   {String(seg.value).padStart(2, '0')}
                 </span>
-                <span className="text-2xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {seg.label}
                 </span>
               </div>

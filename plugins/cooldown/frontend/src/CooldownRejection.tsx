@@ -112,7 +112,7 @@ function CooldownCountdown({ details }: { details?: Record<string, unknown> }) {
               <p className="text-sm font-medium text-emerald-500">
                 {t('cooldown.readyToSubmit')}
               </p>
-              <p className="text-2xs text-muted-foreground mt-1">
+              <p className="text-xs text-muted-foreground mt-1">
                 {t('cooldown.canSubmitNow')}
               </p>
             </>
@@ -121,7 +121,7 @@ function CooldownCountdown({ details }: { details?: Record<string, unknown> }) {
               <p className="text-sm font-medium text-foreground">
                 {t('cooldown.cooldownActive')}
               </p>
-              <p className="text-2xs text-muted-foreground mt-1">
+              <p className="text-xs text-muted-foreground mt-1">
                 {t('cooldown.waitSeconds', { seconds: remaining })}
               </p>
             </>
