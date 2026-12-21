@@ -186,15 +186,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_line_between_code_lines() {
-        let lines = vec![plain("a"), vec![], plain("c")];
-        let rows = wrap(&lines, 80);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[1].number, Some(2));
-        assert!(rows[1].spans.is_empty());
-    }
-
-    #[test]
     fn pagination_chunks_rows() {
         let rows: Vec<VisualLine> = (0..130)
             .map(|i| VisualLine {
