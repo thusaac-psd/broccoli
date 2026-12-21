@@ -68,6 +68,9 @@ export function playWhep(
   /** Ask again every `FAST_RETRY_MS` for the first `FAST_FOR_MS`: a player
       on air, where a cold feed warms within a second. */
   fast = false,
+  /** Called while the picture is still in `video`, just before a feed that
+      dropped or stalled is cleared from it: a player on air keeps it. */
+  onLeave?: () => void,
 ): () => void {
   const begun = performance.now();
   let stopped = false;
@@ -95,6 +98,7 @@ export function playWhep(
   };
   const again = () => {
     if (stopped) return;
+    onLeave?.();
     close();
     onState('down');
     if (document.hidden) return;

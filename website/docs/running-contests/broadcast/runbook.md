@@ -56,7 +56,8 @@ stops. The mark shows only while screens may go on air, so it is gone while
 the freeze holds screens back. Nothing else uses the number, and nothing of
 the screen is kept: no picture, no keystroke, no history.
 
-- It needs **Small copies for the feed wall** on.
+- It needs **Small copies for the feed wall** on, and they stay on until it is
+  off again.
 - Switching it restarts every machine's capture, as the small copies' switch
   does. Set it before the contest.
 - Contestants are told: the notice atop the contest's pages and the desktop
@@ -81,10 +82,13 @@ every feed at full rate.
 - A cut to a cold team shows its small copy scaled up for about a second, and
   the full feed fades in over it once it arrives. A player of your own pointed
   at a cold feed waits up to 4 seconds while the machine warms it.
+- A full feed that drops on air holds its last picture for up to a second,
+  then fades to the team's small copy or photo. Nothing on air cuts.
 - Auto cuts only to a team whose full feed is up. On the feed wall a filled dot
   marks a team a cut plays at full rate at once, and a ring a team that shows
   its small copy first.
-- It needs **Small copies for the feed wall** on.
+- It needs **Small copies for the feed wall** on, and they stay on until it is
+  off again.
 - Switching it restarts every machine's capture and every feed on the relay,
   so every feed blinks once, the one on air too. Set it before the show. Once
   the contest has started the page asks before it switches.

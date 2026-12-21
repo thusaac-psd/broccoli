@@ -1,6 +1,12 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Faces, Swap } from '@broccoli/web-sdk/motion';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type TransitionEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { boardCell } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
@@ -18,13 +24,28 @@ import { WorkingMark } from './TeamCard.tsx';
 /** A team feed's address, or null where no relay is set. */
 export type FeedAddress = (row: BoardRow, kind: FeedKind) => string | null;
 
+/** A warm feed plays within this of being asked for, on the relay's LAN:
+    only after it does a slot ask for the small copy, so a cut to a warm
+    team never shows it. */
+export const SMALL_GRACE_MS = 300;
+/** How long the last picture of a full feed that dropped holds for its
+    small copy before it fades to whatever is under it. */
+export const HOLD_MS = 1_000;
+
 /**
- * One team feed in `slot`: the video once it plays, `fallback` (the team
- * photo or a tile) until then and whenever it drops. Under the full feed
- * its small copy plays, scaled up, until the full one has faded in over it:
- * with on-demand feeds a cut to a cold team shows the small copy for the
- * second its machine takes to warm, never black, and the full feed is
- * asked for again quickly meanwhile. Nothing on air says a feed is down;
+ * One team feed in `slot`, layered over `fallback` (the team photo or a
+ * tile), which stays under it until a video has faded in over it. No layer
+ * ever comes or goes in one frame: each video fades in from nothing once it
+ * plays, and a feed that drops leaves its last picture, which fades out
+ * over what is under it.
+ *
+ * Where the machines send small copies (`copies`), a slot whose full feed
+ * has not played within `SMALL_GRACE_MS` plays its small copy, scaled up,
+ * until the full one has faded in over it: with on-demand feeds a cut to a
+ * cold team shows the small copy for the second its machine takes to warm,
+ * and the full feed is asked for again quickly meanwhile. A full feed that
+ * drops on air asks for its small copy at once and holds its last picture
+ * until the small copy is in. Nothing on air says a feed is down;
  * `data-state` tells the console (`small` while the small copy stands in).
  */
 export function Feed({
@@ -34,6 +55,7 @@ export function Feed({
   fallback,
   children,
   inset = false,
+  copies = false,
 }: {
   url: string | null;
   /** The feed token to show the relay. */
@@ -44,73 +66,164 @@ export function Feed({
   children?: ReactNode;
   /** A small feed drawn over another, framed. */
   inset?: boolean;
+  /** The machines send each feed's small copy. */
+  copies?: boolean;
 }) {
   const full = useRef<HTMLVideoElement>(null);
   const small = useRef<HTMLVideoElement>(null);
+  const still = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<FeedState>('connecting');
   const [smallState, setSmallState] = useState<FeedState>('connecting');
-  const [smallOn, setSmallOn] = useState(true);
+  const [smallOn, setSmallOn] = useState(false);
+  // Each video has faded all the way in: whatever is under it is hidden.
+  const [fullIn, setFullIn] = useState(false);
+  const [smallIn, setSmallIn] = useState(false);
+  const [held, setHeld] = useState(false);
+  const smallUrl = url && copies ? smallCopyOf(url) : null;
+  const fullShown = state === 'playing';
+  // The small copy was on when the full feed began to play: it stays under
+  // the full one's fade. One that comes later is never shown.
+  const [smallUnder, setSmallUnder] = useState(false);
+  const smallShown =
+    smallOn &&
+    smallState === 'playing' &&
+    !fullIn &&
+    (!fullShown || smallUnder);
+
   useEffect(() => {
     const el = full.current;
     if (!url || !el) return;
-    return playWhep(url, el, setState, token, true);
+    return playWhep(url, el, setState, token, true, () => {
+      if (el.classList.contains('in')) setHeld(keep(el, still.current));
+    });
   }, [url, token]);
-  // The small copy stands in until the full feed has faded in over it, and
-  // again whenever the full feed drops. A full feed drawn with no fade
-  // (no transition on its opacity) is in at once.
+  // The small copy is asked for once the full feed is late, at once when it
+  // drops, and stopped once the full one is in over it.
+  const played = useRef(false);
+  const smallPlaying = smallOn && smallState === 'playing';
+  // Read only as the full feed starts or stops: a small copy that plays
+  // after it started stays out.
   useEffect(() => {
-    if (state !== 'playing') {
+    setSmallUnder(fullShown && smallPlaying);
+  }, [fullShown]);
+  useEffect(() => {
+    if (fullShown) {
+      played.current = true;
+      if (fullIn || !(smallUnder || smallPlaying)) setSmallOn(false);
+      return;
+    }
+    if (!smallUrl) return;
+    if (played.current) {
       setSmallOn(true);
       return;
     }
-    const el = full.current;
-    if (el && !fades(el)) setSmallOn(false);
-  }, [state]);
-  const smallUrl = url ? smallCopyOf(url) : null;
+    const timer = setTimeout(() => setSmallOn(true), SMALL_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [fullShown, fullIn, smallUnder, smallUrl]);
   useEffect(() => {
     const el = small.current;
     if (!smallUrl || !smallOn || !el) return;
-    const stop = playWhep(smallUrl, el, setSmallState, token);
+    const stop = playWhep(smallUrl, el, setSmallState, token, false, () => {
+      if (
+        el.classList.contains('in') &&
+        !full.current?.classList.contains('in')
+      )
+        setHeld(keep(el, still.current));
+    });
     return () => {
       stop();
       setSmallState('connecting');
     };
   }, [smallUrl, smallOn, token]);
+  // A video that leaves is no longer in; one drawn with no fade is in at
+  // once.
+  useEffect(() => {
+    if (!fullShown) setFullIn(false);
+    else if (full.current && !fades(full.current)) setFullIn(true);
+  }, [fullShown]);
+  useEffect(() => {
+    if (!smallShown) setSmallIn(false);
+    else if (small.current && !fades(small.current)) setSmallIn(true);
+  }, [smallShown]);
+  // A held picture fades once a video is in over or under it, or once its
+  // small copy has had its time.
+  useEffect(() => {
+    if (!held) return;
+    if ((fullShown && fullIn) || smallIn || !smallUrl) {
+      setHeld(false);
+      return;
+    }
+    const timer = setTimeout(() => setHeld(false), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [held, fullShown, fullIn, smallIn, smallUrl]);
+
   const shown = !url
     ? 'none'
-    : state === 'playing'
+    : fullShown
       ? 'playing'
-      : smallState === 'playing'
+      : smallState === 'playing' && smallOn
         ? 'small'
         : state;
+  // A video is in once its fade to full has ended.
+  const fadedIn =
+    (on: boolean, set: (value: boolean) => void) =>
+    (event: TransitionEvent<HTMLVideoElement>) => {
+      if (event.propertyName === 'opacity' && on) set(true);
+    };
   return (
     <div
       className={inset ? 'feed inset' : 'feed'}
       data-state={shown}
       style={{ left: slot.x, top: slot.y, width: slot.w, height: slot.h }}
     >
+      {fullIn || smallIn ? null : <div className="fallback">{fallback}</div>}
       {url ? (
         <>
-          <video ref={small} className="small" muted autoPlay playsInline />
+          {smallUrl ? (
+            <video
+              ref={small}
+              className={smallShown ? 'small in' : 'small'}
+              muted
+              autoPlay
+              playsInline
+              onTransitionEnd={fadedIn(smallShown, setSmallIn)}
+            />
+          ) : null}
+          <canvas ref={still} className={held ? 'still held' : 'still'} />
           <video
             ref={full}
-            className="full"
+            className={fullShown ? 'full in' : 'full'}
             muted
             autoPlay
             playsInline
-            onTransitionEnd={(event) => {
-              if (event.propertyName === 'opacity' && state === 'playing')
-                setSmallOn(false);
-            }}
+            onTransitionEnd={fadedIn(fullShown, setFullIn)}
           />
         </>
-      ) : null}
-      {shown !== 'playing' && shown !== 'small' ? (
-        <div className="fallback">{fallback}</div>
       ) : null}
       {children}
     </div>
   );
+}
+
+/** Draws the picture in `video` onto `still` as the slot shows it,
+    contained on black, and shows it at once; true once drawn. */
+function keep(video: HTMLVideoElement, still: HTMLCanvasElement | null) {
+  if (!still || !video.videoWidth) return false;
+  const w = Math.max(1, still.offsetWidth);
+  const h = Math.max(1, still.offsetHeight);
+  still.width = w;
+  still.height = h;
+  const draw = still.getContext('2d');
+  if (!draw) return false;
+  draw.fillStyle = '#000';
+  draw.fillRect(0, 0, w, h);
+  const scale = Math.min(w / video.videoWidth, h / video.videoHeight);
+  const vw = video.videoWidth * scale;
+  const vh = video.videoHeight * scale;
+  draw.drawImage(video, (w - vw) / 2, (h - vh) / 2, vw, vh);
+  // Shown in this frame, before the video is cleared.
+  still.classList.add('held');
+  return true;
 }
 
 /** Whether `video` fades its opacity in: a transition on it that takes
@@ -198,6 +311,7 @@ export function Split({
   pictures,
   withCam = false,
   working,
+  copies = false,
 }: {
   board: BoardFeed;
   teams: number[];
@@ -212,6 +326,8 @@ export function Split({
   /** The teams at work on their screens, marked in the top corner of
       their panels, where the plate's names keep their room. */
   working?: ReadonlySet<number>;
+  /** The machines send each feed's small copy. */
+  copies?: boolean;
 }) {
   const cells = splitSlots(teams.length);
   const size = cells.length === 4 ? 4 : 8;
@@ -245,6 +361,7 @@ export function Split({
               key={kind}
               url={address(row, kind)}
               token={token}
+              copies={copies}
               slot={video}
               fallback={<FeedFallback row={row} pictures={pictures} />}
             />
@@ -260,6 +377,7 @@ export function Split({
                 key="cam"
                 url={address(row, 'cam')}
                 token={token}
+                copies={copies}
                 slot={insetOf(video)}
                 fallback={null}
                 inset

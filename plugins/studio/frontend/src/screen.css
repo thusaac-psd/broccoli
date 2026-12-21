@@ -735,6 +735,7 @@
   background: var(--bc-ink-2);
 }
 .bc-screen .feed video,
+.bc-screen .feed canvas.still,
 .bc-screen .feed .fallback,
 .bc-screen .feed .fallback img {
   position: absolute;
@@ -743,9 +744,6 @@
   height: 100%;
   object-fit: cover;
 }
-.bc-screen .feed video {
-  background: transparent;
-}
 /* A logo standing in for a feed sits small in the middle of the panel. */
 .bc-screen .feed .fallback img.emblem {
   inset: 25%;
@@ -753,26 +751,32 @@
   height: 50%;
   object-fit: contain;
 }
-.bc-screen .feed[data-state='playing'] video,
-.bc-screen .feed[data-state='small'] video {
+/* Each video fades in over what is under it once it plays: the photo, the
+   small copy or a held picture. Until then it paints nothing, so a video
+   that is not playing never shows black. */
+.bc-screen .feed video {
   object-fit: contain;
-  background: #000;
-}
-/* The full feed fades in over its small copy, which plays scaled up under
-   it until then: a cut to a cold feed shows the small copy, never black. */
-.bc-screen .feed video.full {
   opacity: 0;
   transition: opacity var(--bc-base) var(--bc-ease-io);
 }
-.bc-screen .feed[data-state='playing'] video.full {
+.bc-screen .feed video.in {
   opacity: 1;
-}
-.bc-screen .feed[data-state='small'] video.small {
   background: #000;
+}
+/* The last picture of a feed that dropped: shown in the frame the feed
+   leaves, then faded out over what is under it. */
+.bc-screen .feed canvas.still {
+  opacity: 0;
+  transition: opacity var(--bc-base) var(--bc-ease-io);
+}
+.bc-screen .feed canvas.still.held {
+  opacity: 1;
+  transition: none;
 }
 /* A webcam over its team's screen in a split slot: framed, so it reads
    as its own picture. */
 .bc-screen .feed.inset {
+  transition: opacity var(--bc-base) var(--bc-ease-io);
   border: 3px solid var(--bc-paper, #fff);
   border-radius: 6px;
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
