@@ -448,6 +448,12 @@ test('a test case chip at full feedback names its verdict, never its raw points'
   await expect(chip.getByText('0', { exact: true })).toHaveCount(0);
   const partialChip = page.getByText('#2', { exact: true }).locator('..');
   await expect(partialChip).toContainText('Partial credit');
+  // The verdict is whole, never cut short beside empty room.
+  expect(
+    await partialChip
+      .getByText('Partial credit')
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(0);
   await expect(partialChip.getByText('0.5', { exact: true })).toHaveCount(0);
   const failedChip = page.getByText('#3', { exact: true }).locator('..');
   await expect(failedChip).toContainText('Wrong Answer');
