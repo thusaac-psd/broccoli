@@ -757,6 +757,7 @@
 'studio.console.replay.none.no-story' = 'No big story on air yet'
 'studio.console.replay.none.expired' = 'Last story was over 2 minutes ago'
 'studio.console.replay.none.results-held' = 'Verdict came while results were hidden'
+'studio.console.replay.none.results-unknown' = 'Cannot tell whether results are hidden'
 'studio.console.replay.none.not-recorded' = 'Webcams are not being recorded'
 'studio.console.replay.none.feed-dropped' = 'Team webcam dropped around the verdict'
 'studio.console.sources.behindBy' = 'Behind {seconds}s'

@@ -341,6 +341,9 @@ const STATEMENTS: &[&str] = &[
     // When a post last found the contest's results held: a verdict given
     // before it is never replayed.
     "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS results_held_at TIMESTAMPTZ",
+    // Whether the last post could not tell if the results were held: no
+    // replay is offered until a post can.
+    "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS results_unknown BOOLEAN NOT NULL DEFAULT false",
     // Each suggestion as it was first shown and as it went (expired, or
     // dropped from a later list), apart from the show's log so a director
     // re-ranking twice a second never pushes a move out of it.

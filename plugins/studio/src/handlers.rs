@@ -99,11 +99,14 @@ fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayN
     #[derive(Deserialize)]
     struct Row {
         results_held_at_ms: Option<i64>,
+        results_unknown: Option<bool>,
         cam_up_since_ms: Option<i64>,
     }
     let row: Option<Row> = host.db.query_one_with_args(
         "SELECT (SELECT (extract(epoch FROM s.results_held_at) * 1000)::bigint \
                  FROM studio_suggestion s WHERE s.contest_id = $1) AS results_held_at_ms, \
+                (SELECT s.results_unknown \
+                 FROM studio_suggestion s WHERE s.contest_id = $1) AS results_unknown, \
                 (SELECT (e.v->>'up_since_ms')::bigint \
                  FROM studio_feed f, jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) e(v) \
                  WHERE f.contest_id = $1 AND e.v->>'path' = $2 \
@@ -119,6 +122,10 @@ fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayN
         .is_some_and(|secs| secs <= suggestions::RELAY_FRESH_SECS);
     Ok(show::ReplayNeeds {
         results_held_at_ms: row.as_ref().and_then(|row| row.results_held_at_ms),
+        results_unknown: row
+            .as_ref()
+            .and_then(|row| row.results_unknown)
+            .unwrap_or(false),
         webcams_recorded: recording.recording_webcams && heard,
         cam_up_since_ms: row.and_then(|row| row.cam_up_since_ms),
     })
@@ -1977,10 +1984,11 @@ pub fn handle_post_suggestions(
         announce(host, info.id, ON_AIR_TOPIC);
     }
     let Taken { version, changed } = suggestions::store(host, info.id, &post)?;
-    let results_open = info.results_held.is_some_and(|held| held.is_open());
-    if !results_open {
-        suggestions::note_held(host, info.id)?;
-    }
+    suggestions::note_results(
+        host,
+        info.id,
+        info.results_held.unwrap_or(ResultsHeld::Unknown),
+    )?;
     if changed
         && let Err(error) = host
             .live
