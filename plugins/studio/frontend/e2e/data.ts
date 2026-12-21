@@ -469,6 +469,8 @@ export function capture({
     fallback: null,
     no_meter: false,
     activity: null,
+    rates: [],
+    cpu_busy: null,
   });
   const agents = teams.map((team, i) => {
     const hostname =
@@ -507,7 +509,25 @@ export function capture({
                   screen: false,
                   wayland: true,
                 }
-              : report(true, true, null),
+              : i === 12
+                ? {
+                    ...report(true, true, null),
+                    rates: [
+                      { feed: 'cam' as const, fps: 9.8, want: 30 },
+                      { feed: 'screen' as const, fps: 5, want: 5 },
+                    ],
+                    cpu_busy: 0.99,
+                  }
+                : i === 13
+                  ? {
+                      ...report(true, true, null),
+                      rates: [
+                        { feed: 'cam' as const, fps: 30, want: 30 },
+                        { feed: 'screen' as const, fps: 1.6, want: 5 },
+                      ],
+                      cpu_busy: 0.21,
+                    }
+                  : report(true, true, null),
     };
   });
   return {

@@ -263,7 +263,6 @@ async fn a_feed_goes_full_only_while_it_may_be_shown_and_everything_goes_full_wi
                 devices: Box::new(Generated),
                 tee: true,
                 meter: false,
-                lowest_priority: false,
                 // No random spread: the waits are the fallback's own five
                 // seconds each way.
                 hub_spread: Some(Duration::ZERO),

@@ -27,6 +27,7 @@ import type {
   Capture,
   CaptureMachine,
   CaptureTeam,
+  FeedRate,
   SeatsApplied,
 } from '../feed/types.ts';
 import { Address } from './Address.tsx';
@@ -36,6 +37,8 @@ import {
   captureInstallCommand,
 } from './addresses.ts';
 import {
+  behind,
+  cpuLoad,
   expiresIn,
   machineNeedsAttention,
   type MachineState,
@@ -598,6 +601,7 @@ const STATE_CLASS: Record<MachineState, string> = {
   unassigned: 'text-amber-700 dark:text-amber-400',
   screenOnly: 'text-amber-700 dark:text-amber-400',
   camOnly: 'text-amber-700 dark:text-amber-400',
+  behind: 'text-amber-700 dark:text-amber-400',
   stopped: 'text-muted-foreground',
   unconfirmed: 'font-semibold text-amber-700 dark:text-amber-400',
   paused: 'text-muted-foreground',
@@ -889,6 +893,19 @@ function MachineRow({
   );
 }
 
+/** One feed's measured rate against its own, as staff read it. */
+function rateText(
+  t: ReturnType<typeof useTranslation>['t'],
+  { feed, fps, want }: FeedRate,
+): string {
+  return t(
+    feed === 'cam'
+      ? 'studio.setup.machines.rate.cam'
+      : 'studio.setup.machines.rate.screen',
+    { fps: Math.round(fps), want },
+  );
+}
+
 /** Everything a machine last reported, uncut. */
 function Facts({ machine }: { machine: CaptureMachine }) {
   const { t } = useTranslation();
@@ -915,6 +932,20 @@ function Facts({ machine }: { machine: CaptureMachine }) {
         : t('studio.setup.machines.facts.screenMissing'),
     ],
     [t('studio.setup.machines.facts.restarts'), String(report?.restarts ?? 0)],
+    [
+      t('studio.setup.machines.facts.rates'),
+      report && report.rates.length > 0
+        ? format.list(report.rates.map((rate) => rateText(t, rate)))
+        : t('studio.setup.machines.facts.noRate'),
+    ],
+    [
+      t('studio.setup.machines.facts.cpu'),
+      report?.cpu_busy == null
+        ? t('studio.setup.machines.facts.cpuUnknown')
+        : t('studio.setup.machines.facts.cpuBusy', {
+            pct: Math.round(report.cpu_busy * 100),
+          }),
+    ],
     [t('studio.setup.machines.facts.version'), report?.version ?? ''],
     [
       t('studio.setup.machines.facts.error'),
@@ -946,7 +977,10 @@ function Detail({
   const report = machine.report;
   const seen = machine.seen_secs_ago;
   const error =
-    report?.last_error && state !== 'capturing' ? report.last_error : null;
+    report?.last_error && state !== 'capturing' && state !== 'behind'
+      ? report.last_error
+      : null;
+  const slow = state === 'behind' && report ? behind(report.rates) : [];
   return (
     <>
       {state === 'silent' ? (
@@ -966,6 +1000,22 @@ function Detail({
           {report.restarts > 0
             ? ` · ${t('studio.setup.machines.restarts', { n: report.restarts })}`
             : ''}
+        </span>
+      ) : null}
+      {slow.length > 0 && report ? (
+        <span
+          className="truncate text-xs text-amber-700 dark:text-amber-400"
+          data-testid="machine-behind"
+        >
+          {format.list(slow.map((rate) => rateText(t, rate)))}
+          {report.cpu_busy === null
+            ? ''
+            : ` · ${t(
+                cpuLoad(report.cpu_busy) === 'busy'
+                  ? 'studio.setup.machines.cpuBusy'
+                  : 'studio.setup.machines.cpuIdle',
+                { pct: Math.round(report.cpu_busy * 100) },
+              )}`}
         </span>
       ) : null}
       {error ? (
