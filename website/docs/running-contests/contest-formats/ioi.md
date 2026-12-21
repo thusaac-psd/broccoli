@@ -29,13 +29,14 @@ name, a scoring method, a max score, and the test labels it covers.
 
 A test case's label is the one set on the test case, or its numeric ID when
 it has none. Validation, scoring and the scoreboard all read a subtask's
-labels the same way, so they always agree on which test cases it covers. Saving
-the config fails when a label names no test case, or names more than one (one
-test case's label is another's ID). When a test data change forced through
-(`force=true`) leaves such a label behind, that entry counts as a failed test
-worth 0 points. It fails a `group_min`, `all_or_nothing` or `group_mul` subtask, and adds nothing
+labels the same way, so they always agree on which test cases it covers. An
+entry names the test case with that label, and only when none has it, the test
+case with that ID, so a label that happens to be another test case's ID still
+names its own. An entry that names no test case, or a label that two test cases
+share, is listed as a config issue and counts as a failed test worth 0 points.
+It fails a `group_min`, `all_or_nothing` or `group_mul` subtask, and adds nothing
 to a `sum` subtask, which the subtask's other tests score as if it were not
-there. The problem's config issues list the entry until the config is fixed.
+there. The issue stays listed until the config or the test data is fixed.
 
 - `group_min` (shown in the subtask editor as "Lowest share"), the subtask
   scores its max score times its lowest test's share, as CMS GroupMin does. A

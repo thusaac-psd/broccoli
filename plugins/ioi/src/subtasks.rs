@@ -31,9 +31,9 @@ pub fn test_case_reference_keys(tc: &TestCaseRow) -> Vec<String> {
 /// What a subtask member key (a test case's label, or its numeric id) names.
 #[derive(Debug, Clone, Copy)]
 pub enum Member<'a> {
-    /// Exactly one test case has the key.
+    /// The one test case the key names.
     One(&'a TestCaseRow),
-    /// No test case has it.
+    /// No test case has it, as label or id.
     Unknown,
     /// This many test cases share it as their label.
     Ambiguous(usize),
@@ -41,29 +41,37 @@ pub enum Member<'a> {
 
 /// Resolves subtask members to test cases, by the one rule every reader of a
 /// subtask uses (the validator, scoring, weights, the short-circuit and the
-/// scoring set): a key names a test case only when exactly one test case has
-/// it. A label two test cases share names none of them. The validator
-/// refuses such a member ("refer to one by its id"); when a test-data change
-/// is forced past that check, the member counts as missing everywhere, never
-/// as one of the cases that happen to share the label.
+/// scoring set): a key names the test case with that label, and only when no
+/// test case has the label, the one with that id. Labels come first because
+/// they count from 1 as ids do on a new install, so one case's label is often
+/// another's id. A label two test cases share names none of them. The
+/// validator refuses such a member ("refer to one by its id"); when a
+/// test-data change is forced past that check, the member counts as missing
+/// everywhere, never as one of the cases that happen to share the label.
 pub struct MemberIndex<'a> {
-    by_key: HashMap<String, Vec<&'a TestCaseRow>>,
+    by_label: HashMap<String, Vec<&'a TestCaseRow>>,
+    by_id: HashMap<String, &'a TestCaseRow>,
 }
 
 impl<'a> MemberIndex<'a> {
     pub fn new(test_cases: &'a [TestCaseRow]) -> Self {
-        let mut by_key: HashMap<String, Vec<&'a TestCaseRow>> = HashMap::new();
+        let mut by_label: HashMap<String, Vec<&'a TestCaseRow>> = HashMap::new();
         for tc in test_cases {
-            for key in test_case_reference_keys(tc) {
-                by_key.entry(key).or_default().push(tc);
-            }
+            by_label.entry(resolve_tc_label(tc)).or_default().push(tc);
         }
-        Self { by_key }
+        let by_id = test_cases
+            .iter()
+            .map(|tc| (tc.id.to_string(), tc))
+            .collect();
+        Self { by_label, by_id }
     }
 
     pub fn resolve(&self, key: &str) -> Member<'a> {
-        match self.by_key.get(key).map(Vec::as_slice) {
-            None | Some([]) => Member::Unknown,
+        match self.by_label.get(key).map(Vec::as_slice) {
+            None | Some([]) => self
+                .by_id
+                .get(key)
+                .map_or(Member::Unknown, |tc| Member::One(tc)),
             Some([tc]) => Member::One(tc),
             Some(several) => Member::Ambiguous(several.len()),
         }
@@ -434,8 +442,8 @@ fn build_default_subtasks(test_cases: &[TestCaseRow]) -> Vec<SubtaskDef> {
         return vec![];
     }
     let max_score = total_score(scoring_test_cases.iter().map(|tc| tc.score));
-    // A label can be another case's id, so each case goes by a key that
-    // names it alone: its label, else its id.
+    // Each case goes by its label, or by its id when another case has the
+    // same label.
     let members = MemberIndex::new(test_cases);
     vec![SubtaskDef {
         name: DEFAULT_SUBTASK_NAME.into(),
@@ -805,9 +813,8 @@ mod tests {
     }
 
     /// The default subtask names every case it scores by a key that names
-    /// exactly that case, so a label that is another case's id (labels start
-    /// from a position, ids from 1) never drops a case from the subtask, its
-    /// score or the problem's maximum.
+    /// exactly that case, so a label that is another case's id never drops a
+    /// case from the subtask, its score or the problem's maximum.
     #[test]
     fn the_default_subtask_names_each_case_by_a_key_only_it_has() {
         let test_cases = vec![
@@ -819,6 +826,37 @@ mod tests {
         let ratios: HashMap<i32, f64> = [(2, 1.0)].into_iter().collect();
         let results = score_all_subtasks(&subtasks, &test_cases, &ratios);
         assert_eq!(results[0].score, 90.0);
+    }
+
+    /// Labels and ids count from 1 alike on a new install, so a label is often
+    /// another case's id. Whatever ids the cases of a problem got, the label
+    /// of each names it, and the default subtask scores every one of them.
+    #[test]
+    fn every_case_is_scored_whatever_ids_its_labels_look_like() {
+        for n in 0..4 * 4 * 4 {
+            let ids = [n % 4 + 1, n / 4 % 4 + 1, n / 16 + 1];
+            if ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] {
+                continue;
+            }
+            let cases = [(ids[0], "1"), (ids[1], "2"), (ids[2], "3")]
+                .map(|(id, label)| test_case(id, 10.0, false, Some(label)));
+            let members = MemberIndex::new(&cases);
+            for case in &cases {
+                let named = members.test_case(case.label.as_deref().unwrap());
+                assert_eq!(named.map(|tc| tc.id), Some(case.id), "ids {ids:?}");
+            }
+            let subtasks = effective_subtasks(&[], &cases);
+            assert_eq!(
+                compute_scoring_test_case_ids(&Counting::new(&subtasks, &cases), &cases),
+                ids,
+                "every case is judged"
+            );
+            for failed in ids {
+                let ratios = ids.map(|id| (id, if id == failed { 0.0 } else { 1.0 }));
+                let results = score_all_subtasks(&subtasks, &cases, &ratios.into());
+                assert_eq!(results[0].score, 20.0, "ids {ids:?} without {failed}");
+            }
+        }
     }
 
     /// Subtask `name` over the weight-10 cases `members` (each a case id),

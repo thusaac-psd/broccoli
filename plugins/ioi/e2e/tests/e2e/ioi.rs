@@ -707,6 +707,104 @@ async fn a_judged_ioi_submission_reads_back_the_subtask_scores_it_was_judged_wit
     );
 }
 
+/// On a new install, test case ids count from 1 as labels do, so a case's
+/// label is another case's id. Every case is still judged and scored, by the
+/// default subtask and by one whose members are written as labels.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_case_whose_label_is_another_cases_id_is_judged_and_scored() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_label_admin", "password", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user("ioi_label_user", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Labels").await;
+    // The sample takes the first id, so each label is the id of the case
+    // before. The solution fails the case labelled "2" alone.
+    let mut ids = Vec::new();
+    for (label, expected, is_sample) in [
+        ("sample", "3\n", true),
+        ("1", "3\n", false),
+        ("2", "4\n", false),
+        ("3", "3\n", false),
+    ] {
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/problems/{problem_id}/test-cases"),
+                &json!({
+                    "input": "2\n1 2",
+                    "expected_output": expected,
+                    "score": if is_sample { 0 } else { 10 },
+                    "is_sample": is_sample,
+                    "label": label,
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+        ids.push(res.id());
+    }
+    assert_eq!(ids, [1, 2, 3, 4], "a new install's ids count from 1");
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Labels Contest", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+
+    let by_labels = json!([{
+        "name": "All",
+        "scoring_method": "sum",
+        "max_score": 30,
+        "test_cases": ["1", "2", "3"],
+    }]);
+    for configured in [None, Some(by_labels)] {
+        if let Some(subtasks) = &configured {
+            let res = app
+                .put_with_token(
+                    &format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/ioi/task"),
+                    &json!({ "config": { "subtasks": subtasks } }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            let issues = app
+                .get_with_token(
+                    &format!("/api/v1/problems/{problem_id}/config/issues"),
+                    &admin,
+                )
+                .await;
+            assert!(
+                task_issue_keys(&issues.body, contest_id, problem_id).is_empty(),
+                "{}",
+                issues.text
+            );
+        }
+        let sub_id = app
+            .create_contest_submission(contest_id, problem_id, &contestant, "cpp", CPP_SUM)
+            .await;
+        let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+        assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
+        app.judging_idle().await;
+        let scores = app
+            .get_with_token(
+                &format!(
+                    "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/subtask-scores"
+                ),
+                &admin,
+            )
+            .await;
+        assert_eq!(scores.status, 200, "{}", scores.text);
+        assert_eq!(
+            scores.body["subtasks"][0]["score"].as_f64(),
+            Some(20.0),
+            "configured: {configured:?}, {}",
+            scores.text
+        );
+    }
+}
+
 /// Applying an earlier judgement makes its result the submission's again,
 /// with everything it was scored with: its results stay keyed by the epoch
 /// they were judged at, so the subtask-scores route and the scoreboard read
