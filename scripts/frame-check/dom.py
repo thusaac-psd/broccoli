@@ -68,6 +68,7 @@ def check_motion(frames, flags):
     page, and colours in a transition."""
     prev = {}
     prev_acc = {}
+    prev_len = {}
     for i, fr in enumerate(frames):
         n = fr['n']
         now = {s['id']: s for s in fr.get('swaps', [])}
@@ -118,6 +119,22 @@ def check_motion(frames, flags):
                 if x and y and max(abs(i - j) for i, j in zip(x, y)) > COLOUR:
                     flags.append((n, 'accent step', key[0], f"{q['value']} -> {a['value']}"))
         prev_acc = acc
+        # A length in a transition (a ring's weight, a padding) steps by
+        # less than a pixel, or a quarter of its span, in a frame: from where
+        # it starts, frame to frame, and onto where it ends.
+        lens = {(l['id'], l['prop']): l for l in fr.get('lengths', [])}
+        for key, l in lens.items():
+            q = prev_len.get(key)
+            was = q['value'] if q else l['from']
+            step = abs(l['value'] - was)
+            if step >= 1 and step > 0.25 * abs(l['to'] - l['from']):
+                flags.append((n, 'length step', key[0], f"{key[1]} {was:g} -> {l['value']:g}px"))
+        for key, q in prev_len.items():
+            if key not in lens:
+                step = abs(q['to'] - q['value'])
+                if step >= 1 and step > 0.25 * abs(q['to'] - q['from']):
+                    flags.append((n, 'length step', key[0], f"{key[1]} {q['value']:g} -> {q['to']:g}px"))
+        prev_len = lens
 
 
 NAMED = {'ease': (0.25, 0.1, 0.25, 1), 'linear': (0, 0, 1, 1), 'ease-in': (0.42, 0, 1, 1), 'ease-out': (0, 0, 0.58, 1), 'ease-in-out': (0.42, 0, 0.58, 1)}

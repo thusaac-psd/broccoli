@@ -59,6 +59,13 @@ const MARKS: Marks = {
       ownAnimations: ['bc-fade-in', 'bc-fade-out'],
     },
     {
+      // A cut to or from a slate: the scenes dissolve, one over the other.
+      group: '.scene:has(.bc-slate)',
+      kind: 'award',
+      parts: ':scope',
+      ownAnimations: ['bc-fade-in', 'bc-fade-out'],
+    },
+    {
       group: '.reveal',
       kind: 'reveal',
       parts: ':scope',
@@ -784,5 +791,129 @@ test('floor control: a seat reaching the podium in one frame', async ({
     page,
     'control-floor-podium',
     INSTANT('.bc-screen .bc-floor .lead > .face'),
+  );
+});
+
+/** The floor map with every delivery on its way, then landed: each mark's
+    pulsing ring fades where it stands. With `style`, the seeded control. */
+async function handedReel(page: Page, name: string, style?: string) {
+  const w = new World('en');
+  const map = instantiate(
+    TEMPLATES.find((x) => x.id === 'floor')!,
+    words('en'),
+  )!;
+  Object.assign(map.blocks.find((b) => b.kind === 'floor')!.props, {
+    room: 'Hall A',
+    deliveries: DESK,
+    desk_row: 1,
+    desk_col: 1,
+  });
+  w.slates[8] = { id: 8, name: 'floor', version: 1, slate: map };
+  w.shot = show('slate', { slate: 8, version: 1 });
+  const all = (version: string, state: 'out' | 'handed') => ({
+    version,
+    colors: {},
+    deliveries: (w.live.rows as Rows).slice(0, 60).flatMap((row) =>
+      row.cells
+        .flatMap((c, j) =>
+          c.status === 'solved'
+            ? [
+                {
+                  user_id: row.user_id,
+                  problem_id: w.live.problems[j]!.id,
+                  state,
+                },
+              ]
+            : [],
+        )
+        .slice(0, 2),
+    ),
+  });
+  w.deliveries = all('v1', 'out');
+  await open(page, w);
+  if (style) await page.addStyleTag({ content: style });
+  const reel = new Reel(page, name);
+  reel.mark('load floor map, balloons on their way');
+  await settle(reel);
+  // On to the height of the pulse (its delay and half its 1.6 s), so the
+  // balloons land with every ring at its widest.
+  const at = await page.evaluate(() =>
+    Math.max(
+      ...document
+        .getAnimations()
+        .filter((a) => (a as CSSAnimation).animationName === 'bc-floor-pulse')
+        .map((a) => Number(a.currentTime ?? 0)),
+    ),
+  );
+  await reel.run(
+    Math.round(((((1_100 - at) % 1_600) + 1_600) % 1_600) / (1000 / 60)),
+  );
+  reel.mark('the balloons land');
+  await land(page, w, 'deliveries', () => (w.deliveries = all('v2', 'handed')));
+  await settle(reel);
+}
+
+test('floor map: balloons landing mid-pulse', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  await handedReel(page, 'floor-handed');
+});
+
+test('floor control: a pulse cut off as its balloon lands', async ({
+  page,
+}) => {
+  test.setTimeout(1_800_000);
+  await handedReel(
+    page,
+    'control-floor-handed',
+    // The mark itself pulses while out, and the pulse is dropped as it lands.
+    `.bc-screen .bc-floor .marks i::after { display: none !important; }
+     .bc-screen .bc-floor .marks i[data-state='out'] { animation: bc-fade-in var(--bc-base) var(--bc-ease-io) both, bc-floor-pulse 1.6s ease-in-out var(--bc-base) infinite !important; }`,
+  );
+});
+
+test('slate control: a cut between slates in one frame', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  const w = new World('en');
+  const t = words('en');
+  w.slates[7] = {
+    id: 7,
+    name: 'slate',
+    version: 2,
+    slate: instantiate(TEMPLATES[0]!, t),
+  };
+  w.slates[8] = {
+    id: 8,
+    name: 'floor',
+    version: 1,
+    slate: instantiate(TEMPLATES.find((x) => x.id === 'floor')!, t)!,
+  };
+  w.shot = show('slate', { slate: 7, version: 2 });
+  await open(page, w);
+  await page.addStyleTag({ content: INSTANT('.bc-screen .scene') });
+  const reel = new Reel(page, 'control-slate-cut');
+  reel.mark('load slate');
+  await settle(reel);
+  reel.mark('cut to floor map');
+  await land(
+    page,
+    w,
+    'show',
+    () => (w.shot = show('slate', { slate: 8, version: 1 })),
+  );
+  await settle(reel);
+});
+
+test('floor control: a ring that thins in one frame as its balloon lands', async ({
+  page,
+}) => {
+  test.setTimeout(1_800_000);
+  await handedReel(
+    page,
+    'control-floor-ring',
+    // The ring drawn as the mark's own border, its width eased to nothing:
+    // a border width draws in whole pixels, so the ring thins in steps.
+    `.bc-screen .bc-floor .marks i::before { display: none !important; }
+     .bc-screen .bc-floor .marks i { border: 0 solid var(--bc-run, var(--bc-paper)); transition: background-color var(--bc-base) var(--bc-ease-io), border-width var(--bc-base) var(--bc-ease-io) !important; }
+     .bc-screen .bc-floor .marks i[data-state='out'] { border-width: max(2px, calc(var(--bc-mark) * 0.18)); }`,
   );
 });
