@@ -28,7 +28,7 @@ pub fn postgres_image() -> ContainerRequest<Postgres> {
 
 /// [`postgres_image`] with server settings (`name=value`) of the test's own.
 /// A command given to the container replaces the image's, so settings go
-/// through here to keep [`THROWAWAY`]'s.
+/// through here to keep `THROWAWAY`'s.
 pub fn postgres_image_with(settings: &[&str]) -> ContainerRequest<Postgres> {
     let command = THROWAWAY
         .iter()
