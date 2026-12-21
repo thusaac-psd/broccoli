@@ -105,6 +105,9 @@ export interface ScreenFeed {
   liveReason: LiveReason | undefined;
   /** The board's team pictures, fetched with the key. */
   pictures: Pictures;
+  /** The team pictures that fail to load, by count and status, or null
+      while none does. */
+  picturesFailing: string | null;
   /** One team's runs, read on demand (the team timeline). */
   teamRuns: TeamRuns;
   /** The feed token to show the relay, or null when none could be had. */
@@ -207,7 +210,12 @@ export function useScreenFeed(
   const [feed, setFeed] = useState<
     Omit<
       ScreenFeed,
-      'pictures' | 'teamRuns' | 'feedToken' | 'slates' | 'studio'
+      | 'pictures'
+      | 'picturesFailing'
+      | 'teamRuns'
+      | 'feedToken'
+      | 'slates'
+      | 'studio'
     >
   >(() => ({
     contest: empty(),
@@ -251,6 +259,7 @@ export function useScreenFeed(
   const [cache, setCache] = useState<PictureCache | null>(null);
   // A new lookup each time pictures arrive, so the screen redraws with them.
   const [pictures, setPictures] = useState<Pictures>(() => NO_PICTURES);
+  const [picturesFailing, setPicturesFailing] = useState<string | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const next = new PictureCache({
@@ -264,7 +273,9 @@ export function useScreenFeed(
       },
       toUrl: (blob) => URL.createObjectURL(blob),
       revoke: (url) => URL.revokeObjectURL(url),
+      now: () => performance.now(),
       onChange: () => {
+        setPicturesFailing(next.failing());
         timer ??= setTimeout(() => {
           timer = undefined;
           setPictures(
@@ -275,6 +286,7 @@ export function useScreenFeed(
     });
     setCache(next);
     setPictures(() => NO_PICTURES);
+    setPicturesFailing(null);
     return () => {
       clearTimeout(timer);
       next.close();
@@ -297,6 +309,7 @@ export function useScreenFeed(
       },
       toUrl: (blob) => URL.createObjectURL(blob),
       revoke: (url) => URL.revokeObjectURL(url),
+      now: () => performance.now(),
       onChange: () => {
         timer ??= setTimeout(() => {
           timer = undefined;
@@ -581,8 +594,16 @@ export function useScreenFeed(
     [keyedFetch, base, contestId],
   );
   return useMemo(
-    () => ({ ...feed, pictures, teamRuns, feedToken, slates, studio }),
-    [feed, pictures, teamRuns, feedToken, slates, studio],
+    () => ({
+      ...feed,
+      pictures,
+      picturesFailing,
+      teamRuns,
+      feedToken,
+      slates,
+      studio,
+    }),
+    [feed, pictures, picturesFailing, teamRuns, feedToken, slates, studio],
   );
 }
 
