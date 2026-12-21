@@ -604,6 +604,14 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
 
   const flying = moving ? change.flier?.id : undefined;
   const riding = moving && lifted?.change === change ? lifted.ids : null;
+  // Rows that flew or rode lifted and have reached their places: they
+  // hover there a moment, then drop onto the board.
+  const settling =
+    !moving && landed === change
+      ? (id: number) =>
+          id === change.flier?.id ||
+          (lifted?.change === change && lifted.ids.has(id))
+      : () => false;
   return (
     <div className="panel board">
       <div className="head" style={{ gridTemplateColumns: columns }}>
@@ -646,6 +654,7 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
               featured={row.user_id === around}
               flying={row.user_id === flying}
               lifted={riding?.has(row.user_id) ?? false}
+              landing={settling(row.user_id)}
               armed={armed?.userId === row.user_id ? armed.problem : null}
               lit={lit.get(row.user_id) ?? ''}
               bind={bind}
@@ -668,6 +677,8 @@ interface LineProps {
   flying: boolean;
   /** Passing rows at rest on its way to its place, lifted over them. */
   lifted: boolean;
+  /** At its place after flying or riding lifted: it hovers, then drops. */
+  landing: boolean;
   /** The index of this row's cell about to open, if any. */
   armed: number | null;
   /** The ids of this row's cells that light, space-separated. */
@@ -687,6 +698,7 @@ const Line = memo(function Line({
   featured,
   flying,
   lifted,
+  landing,
   armed,
   lit,
   bind,
@@ -707,6 +719,7 @@ const Line = memo(function Line({
         featured ? 'featured' : '',
         flying ? 'flying' : '',
         lifted ? 'lifted' : '',
+        landing ? 'landing' : '',
         row.disqualified ? 'out' : '',
       ].join(' ')}
       style={{ gridTemplateColumns: columns, transform: at(place) }}

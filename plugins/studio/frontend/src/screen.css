@@ -242,7 +242,8 @@
   top: 0;
   transition:
     box-shadow var(--bc-base) var(--bc-ease),
-    background-color var(--bc-base) var(--bc-ease);
+    background-color var(--bc-base) var(--bc-ease),
+    top var(--bc-base) var(--bc-ease);
   /* Each row is laid out on its own, so one entering the page as the
      window travels costs only itself. */
   contain: layout style;
@@ -257,11 +258,27 @@
    the row hundreds of pixels from its place. */
 .bc-screen .board .row:is(.flying, .lifted) {
   z-index: 1;
+  /* Off the board: raised over the edge of the row above it. Its own
+     offset, apart from the move, so the move's sums never see it. */
+  top: calc(-1 * var(--bc-rise));
   background: var(--bc-ink-3);
   box-shadow:
     0 0 0 2px var(--bc-brand),
     0 0 32px 6px color-mix(in srgb, var(--bc-brand) 70%, transparent),
     0 16px 36px rgb(0 0 0 / 0.6);
+}
+/* A row that flew or rode lifted, at its place: it hovers there, still
+   lifted over its neighbours, then drops onto the board, its shadow and
+   glow falling away faster as it nears it. */
+.bc-screen .board .row.landing:not(.flying, .lifted) {
+  z-index: 1;
+  transition:
+    box-shadow var(--bc-drop) var(--bc-drop-ease) var(--bc-hover),
+    background-color var(--bc-drop) var(--bc-drop-ease) var(--bc-hover),
+    top var(--bc-drop) var(--bc-drop-ease) var(--bc-hover);
+}
+.bc-screen .board .row.landing:not(.flying, .lifted)::before {
+  transition-delay: var(--bc-hover);
 }
 /* The place a flying row is passing, counted while it flies. */
 .bc-screen .board .rank[data-passing] {

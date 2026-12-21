@@ -3039,7 +3039,13 @@ function watchBoard(page: Page): Promise<Watched> {
         const top = row.getBoundingClientRect().top;
         frame.tops[name] = top;
         frame.onSheet[name] = top - sheetTop;
-        if (row.matches('.flying, .lifted')) frame.lifted.push(name);
+        // Lifted: flying, riding over others, or landing, still off the
+        // board until it has dropped.
+        if (
+          row.matches('.flying, .lifted') ||
+          parseFloat(getComputedStyle(row).top) < 0
+        )
+          frame.lifted.push(name);
         if (row.classList.contains('flying')) {
           frame.flying = name;
           frame.passing =
@@ -3854,6 +3860,60 @@ test.describe('board motion', () => {
     expect(written / reads).toBeLessThan(2 * base.rows.length);
   });
 
+  test('a team that climbs hovers lifted at its place, then drops onto the board', async ({
+    page,
+  }) => {
+    const base = ceremony({ placed: 20 });
+    const team = base.rows[40]!;
+    let feed: object = {
+      ...base,
+      focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    const row = page.locator('.board .row.featured');
+    await expect(row).toContainText(team.display_name);
+    await settled(page);
+    feed = {
+      ...base,
+      rows: climbed(base.rows, 40, 10),
+      focus: { user_id: team.user_id, moment: 'revealed', problem: 0 },
+    };
+    await expect(row).toHaveClass(/flying/);
+    await expect(row).toHaveClass(/landing/, { timeout: 15_000 });
+    // As it lands: still lifted, its fall waiting out the hover.
+    const fall = await row.evaluate((el) => {
+      const shadow = el
+        .getAnimations()
+        .find(
+          (a) =>
+            a instanceof CSSTransition && a.transitionProperty === 'box-shadow',
+        );
+      const timing = shadow?.effect?.getComputedTiming();
+      return {
+        delay: Number(shadow?.effect?.getTiming().delay ?? 0),
+        duration: Number(timing?.duration ?? 0),
+        lifted: getComputedStyle(el).boxShadow,
+        above: getComputedStyle(el).zIndex,
+        raised: parseFloat(getComputedStyle(el).top),
+      };
+    });
+    expect(fall.delay).toBeGreaterThanOrEqual(400);
+    expect(fall.duration).toBeGreaterThanOrEqual(300);
+    expect(fall.lifted).toContain('32px');
+    expect(fall.above).toBe('1');
+    expect(fall.raised).toBeLessThan(0);
+    await settled(page);
+    expect(
+      await row.evaluate((el) => [
+        getComputedStyle(el).boxShadow,
+        getComputedStyle(el).top,
+      ]),
+    ).toEqual(['none', '0px']);
+  });
+
   test('a team climbing on stage flies the whole way, the window travelling with it', async ({
     page,
   }) => {
@@ -4129,7 +4189,9 @@ test.describe('board motion', () => {
         row.getBoundingClientRect().top +
         row.getBoundingClientRect().height / 2 -
         sheet.getBoundingClientRect().top;
-      return shown - (moved + held + row.offsetHeight / 2);
+      // Its rise off the board is its own, apart from the move.
+      const rise = parseFloat(style.top);
+      return shown - (moved + held + rise + row.offsetHeight / 2);
     });
     expect(Math.abs(off)).toBeLessThan(1);
   });
