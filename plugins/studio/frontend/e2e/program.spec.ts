@@ -3810,7 +3810,56 @@ test.describe('board motion', () => {
     await expect(row.locator('.face.out')).toHaveCount(0);
     expect(await row.locator('.face:not(.first)').count()).toBeGreaterThan(5);
     const swapped = await row.screenshot({ animations: 'disabled' });
-    expect(swapped.equals(plain)).toBe(true);
+    if (!swapped.equals(plain)) {
+      // Where the two differ, and what is drawn there, to say why.
+      const diff = await page.evaluate(
+        async ([a, b]) => {
+          const load = async (src: string) => {
+            const img = await createImageBitmap(
+              await (await fetch(`data:image/png;base64,${src}`)).blob(),
+            );
+            const canvas = new OffscreenCanvas(img.width, img.height);
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(img, 0, 0);
+            return ctx.getImageData(0, 0, img.width, img.height);
+          };
+          const [x, y] = await Promise.all([load(a), load(b)]);
+          let count = 0;
+          let worst = 0;
+          const box = [Infinity, Infinity, -1, -1];
+          for (let i = 0; i < x.data.length; i += 4) {
+            const d = Math.max(
+              ...[0, 1, 2, 3].map((k) =>
+                Math.abs(x.data[i + k]! - y.data[i + k]!),
+              ),
+            );
+            if (d === 0) continue;
+            count += 1;
+            worst = Math.max(worst, d);
+            const p = i / 4;
+            const px = p % x.width;
+            const py = Math.floor(p / x.width);
+            box[0] = Math.min(box[0]!, px);
+            box[1] = Math.min(box[1]!, py);
+            box[2] = Math.max(box[2]!, px);
+            box[3] = Math.max(box[3]!, py);
+          }
+          return {
+            size: [x.width, x.height, y.width, y.height],
+            count,
+            worst,
+            box,
+          };
+        },
+        [plain.toString('base64'), swapped.toString('base64')],
+      );
+      const html = await row.evaluate((el) => el.outerHTML);
+      console.log(`plain row ${plain.toString('base64')}`);
+      console.log(`swapped row ${swapped.toString('base64')}`);
+      expect(swapped.equals(plain), `${JSON.stringify(diff)} ${html}`).toBe(
+        true,
+      );
+    }
   });
 
   test('a long climb compares each board read with the last once, not at every frame it draws', async ({
