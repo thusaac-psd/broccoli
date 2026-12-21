@@ -259,6 +259,16 @@ function domFrame(page: Page, marks: Marks) {
 
     // Every Swap while a face of it runs, followed to the frame it stops or
     // leaves the page: each face's box, opacity, rise and timing.
+    const ownText = (face: Element) => {
+      let text = '';
+      const walk = document.createTreeWalker(face, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        if (n.parentElement?.closest('.swap') === face.parentElement) {
+          text += n.textContent ?? '';
+        }
+      }
+      return text.trim();
+    };
     const swaps = [];
     const gone = [];
     for (const swap of Array.from(w.__framesRunning)) {
@@ -300,7 +310,9 @@ function domFrame(page: Page, marks: Marks) {
               st.transform === 'none'
                 ? 0
                 : new DOMMatrixReadOnly(st.transform).m42,
-            text: (f.textContent ?? '').trim(),
+            // Its own text: a swap inside it plays its own faces, judged
+            // as that swap's.
+            text: ownText(f),
             em: parseFloat(st.fontSize),
             ms: Number(t?.duration ?? 0),
           };

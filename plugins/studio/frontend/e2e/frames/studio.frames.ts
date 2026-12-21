@@ -89,7 +89,7 @@ class Reel extends Shot {
 const KEY = 'bk_e2e_secret';
 const RELAY = 'http://relay.test:8889';
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
-const SLATE = SHOW.replace(/\/show$/, '/slates/7');
+const SLATES = SHOW.replace(/\/show$/, '/slates');
 const DESK = 'venue-desk';
 const DELIVERIES = `/p/${DESK}/api/plugins/${DESK}/contests/1/deliveries`;
 
@@ -118,7 +118,8 @@ class World {
   feed: object | null = null;
   runList = runs(false);
   working: number[] = [];
-  slate: object | null = null;
+  /** The slates the studio serves, by id. */
+  slates: Record<string, object> = {};
   deliveries: object = { version: 'v1', colors: {}, deliveries: [] };
   served: Record<string, number> = {};
   readonly locale: string;
@@ -168,7 +169,14 @@ async function open(page: Page, w: World) {
         () => (w.count('activity'), { working: w.working }),
       ],
       ['GET', at(FLOOR), () => floor(240)],
-      ['GET', at(SLATE), () => (w.count('slate'), w.slate)],
+      [
+        'GET',
+        new RegExp(`${at(SLATES).source.slice(0, -1)}\\/\\d+$`),
+        (url: URL) => (
+          w.count('slate'),
+          w.slates[url.pathname.split('/').pop()!]
+        ),
+      ],
       [
         'GET',
         /^\/contests\/1\/feeds$/,
@@ -506,8 +514,15 @@ for (const locale of LOCALES) {
     const w = new World(locale);
     const t = words(locale);
     const plain = instantiate(TEMPLATES[0]!, t);
-    const map = instantiate(TEMPLATES.find((x) => x.id === 'floor')!, t);
-    w.slate = { id: 7, name: 'slate', version: 2, slate: plain };
+    const map = instantiate(TEMPLATES.find((x) => x.id === 'floor')!, t)!;
+    // The map reads its deliveries from the desk's feed.
+    Object.assign(map.blocks.find((b) => b.kind === 'floor')!.props, {
+      room: 'Hall A',
+      deliveries: DESK,
+      desk_row: 1,
+      desk_col: 1,
+    });
+    w.slates[7] = { id: 7, name: 'slate', version: 2, slate: plain };
     const solvedOf = (row: Rows[number]) =>
       row.cells.flatMap((c, j) => (c.status === 'solved' ? [j] : []));
     const colours = Object.fromEntries(
@@ -540,7 +555,7 @@ for (const locale of LOCALES) {
     );
     await settle(reel);
     reel.mark('cut to floor map');
-    w.slate = { id: 8, name: 'floor', version: 1, slate: map };
+    w.slates[8] = { id: 8, name: 'floor', version: 1, slate: map };
     await land(
       page,
       w,
@@ -645,6 +660,10 @@ test('flourish control: ticker in one frame', async ({ page }) => {
   });
   const reel = new Reel(page, 'control-ticker');
   reel.mark('load');
+  await settle(reel);
+  // The ticker fades in with its first run; the second opens its row.
+  reel.mark('first run shows the ticker');
+  await land(page, w, 'runs', () => run(w, 6000, 8, 'Accepted'));
   await settle(reel);
   reel.mark('run in ticker');
   await land(page, w, 'runs', () => run(w, 6001, 9, 'Accepted'));
