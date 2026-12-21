@@ -293,7 +293,9 @@ function domFrame(page: Page, marks: Marks) {
                 ? 'out'
                 : '',
             ...box(f),
-            o: opacityOf(f),
+            // Its own: a board or scene fading round it is judged as that
+            // group's fade, not as the face's.
+            o: Number(st.opacity),
             ty:
               st.transform === 'none'
                 ? 0
@@ -478,7 +480,6 @@ function domFrame(page: Page, marks: Marks) {
     ];
     const flying = marks.flying ?? '.flying';
     const lifted = marks.lifted ?? '.lifted';
-    const flier = sheet.querySelector<HTMLElement>(`${marks.row}${flying}`);
     // The flier and every row lifted with it: each glows over the rows it
     // passes.
     for (const up of rowEls.filter(
@@ -534,7 +535,7 @@ function domFrame(page: Page, marks: Marks) {
         : 0;
       rows.push({
         id: idOf(row),
-        flying: row === flier,
+        flying: row.matches(flying),
         inBand,
         shown,
         glow,
@@ -545,6 +546,8 @@ function domFrame(page: Page, marks: Marks) {
       });
     }
     return {
+      // Which sheet: a cut changes it, and rows on two sheets are not one.
+      sheet: idOf(sheet),
       sheetTop: sheet.getBoundingClientRect().top,
       bands,
       rows,

@@ -176,13 +176,14 @@ def check_lists_appear(frames, flags):
 def check_glow(frames, flags):
     """A glowing row that enters or leaves the page with its glow showing in
     the window."""
-    prev = None
+    prev = sheet = None
     for fr in frames:
         if 'rows' not in fr:
             prev = None
             continue
         now = {r['id']: r for r in fr['rows']}
-        if prev is not None:
+        # A cut to another sheet is judged as the cut's fade.
+        if prev is not None and fr.get('sheet') == sheet:
             for rid, r in now.items():
                 if rid not in prev and r.get('glow', 0) > 2:
                     flags.append((fr['n'], 'glow appears', rid, f"{r['glow']:.0f} px"))
@@ -190,6 +191,7 @@ def check_glow(frames, flags):
                 if rid not in now and r.get('glow', 0) > 2:
                     flags.append((fr['n'], 'glow leaves', rid, f"{r['glow']:.0f} px"))
         prev = now
+        sheet = fr.get('sheet')
 
 
 def check_flourishes(frames, flags):

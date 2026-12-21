@@ -97,8 +97,19 @@ const key = (team: number, cells: (ProblemCell | null)[]) => {
 const before = (a: number[], b: number[]) =>
   a[0] !== b[0] ? a[0]! < b[0]! : a[1] !== b[1] ? a[1]! < b[1]! : a[2]! < b[2]!;
 
-export function resolver(): ResolverResponse {
+/**
+ * The board, or with `tied` Team 018 given Team 118's results, so the two
+ * share fourth place on the final board: with
+ * four golds and one silver, the gold line moves down a place and no team
+ * wins silver, so its line leaves.
+ */
+export function resolver(tied = false): ResolverResponse {
   const all = teams();
+  if (tied) {
+    const [from, to] = [all[117]!, all[17]!];
+    to.cells = from.cells.map((c) => (c ? { ...c } : null));
+    to.frozen = new Map(from.frozen);
+  }
   const cells = all.map((t) => [...t.cells]);
   const order = all.map((_, i) => i);
   order.sort((a, b) => (before(key(a, cells[a]!), key(b, cells[b]!)) ? -1 : 1));

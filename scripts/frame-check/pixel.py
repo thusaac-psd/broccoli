@@ -247,9 +247,15 @@ SHEET = {}
 WINDOWS = {}
 
 
+# A row easing to rest under this many px a frame lands on screen a whole
+# pixel at a time: the DOM rule judges its way there.
+CREEP = 3
+
+
 def bands_of(reel):
     out = {}
     last_overlays = {}
+    last_rows = {}
     path = f'{reel}/dom.jsonl'
     if os.path.exists(path):
         for line in open(path):
@@ -265,12 +271,15 @@ def bands_of(reel):
             boxes += [p for g in fr.get('flourishes', []) if g.get('running') for p in g['parts']]
             if boxes:
                 WINDOWS.setdefault(fr['n'], []).extend([(b['top'], b['bottom'], b['left'], b['right']) for b in boxes])
-            # A part over the board moving from one frame to the next is
-            # judged by the DOM rule, over all it covers on the way.
+            # A part over the board moving from one frame to the next, on
+            # screen or against the sheet, is judged by the DOM rule, over
+            # all it covers on the way.
             now = {o['id']: o for o in fr.get('overlays', [])}
             for oid, o in now.items():
                 q = last_overlays.get(oid)
-                if q and (abs(o['top'] - q['top']) > 0.05 or abs(o['o'] - q['o']) > 0.005):
+                # On screen or against the sheet: a band holding still on
+                # screen while the sheet runs under it sweeps what it passes.
+                if q and (abs(o['top'] - q['top']) > 0.05 or abs(o['rel'] - q['rel']) > 0.05 or abs(o['o'] - q['o']) > 0.005):
                     WINDOWS.setdefault(fr['n'], []).append((min(o['top'], q['top']), max(o['bottom'], q['bottom']), min(o['left'], q['left']), max(o['right'], q['right'])))
             last_overlays = now
             # Particles are left to the eye: what they cover in this frame
@@ -280,6 +289,17 @@ def bands_of(reel):
                 w = (b['top'] - pad, b['bottom'] + pad, b['left'] - pad, b['right'] + pad)
                 WINDOWS.setdefault(fr['n'], []).append(w)
                 WINDOWS.setdefault(fr['n'] + 1, []).append(w)
+            now_rows = {r['id']: r for r in fr.get('rows', [])}
+            edge = [b for b in fr.get('bands', []) if b['kind'] == 'top']
+            if edge:
+                l, r = edge[0]['left'], edge[0]['right']
+                for rid, row in now_rows.items():
+                    q = last_rows.get(rid)
+                    if q and 0.05 < abs(row['top'] - q['top']) <= CREEP:
+                        top = min(row['top'], q['top'])
+                        bottom = max(row['top'], q['top']) + row['height']
+                        WINDOWS.setdefault(fr['n'], []).append((top, bottom, l, r))
+            last_rows = now_rows
             if fr.get('sheetTop') is not None and 'bands' in fr:
                 SHEET[fr['n']] = fr['sheetTop']
             if 'bands' in fr:
