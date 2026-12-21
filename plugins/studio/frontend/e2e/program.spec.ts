@@ -3463,6 +3463,36 @@ test.describe('on-air motion', () => {
     expect(shown.opacity).toBeLessThan(0.05);
   });
 
+  test('rows a page turn brings in come with their figures drawn, none playing its own way in', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let shot = show('board', { page: 0 });
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => live],
+    ]);
+    await expect(page.locator('.bc-screen .board .row').first()).toBeVisible();
+    await settled(page);
+    await hold(page);
+    shot = show('board', { page: 1 }, 2);
+    await expect(
+      page.locator('.bc-screen .board .row', {
+        hasText: live.rows[20]!.display_name,
+      }),
+    ).toBeAttached();
+    const playing = await page
+      .locator('.bc-screen .board')
+      .evaluate(
+        (board) =>
+          board
+            .getAnimations({ subtree: true })
+            .filter((a) => (a as CSSAnimation).animationName === 'bc-swap-in')
+            .length,
+      );
+    expect(playing).toBe(0);
+  });
+
   test('a figure on the board changes over a dissolve, the old and new number both drawn on the way', async ({
     page,
   }) => {

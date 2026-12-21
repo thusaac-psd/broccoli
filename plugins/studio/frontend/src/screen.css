@@ -72,7 +72,7 @@
 .bc-screen .swap > .face.in {
   animation: bc-swap-in var(--bc-base) var(--bc-ease-io) both;
 }
-/* A value drawn with its scene comes in with it. */
+/* A value drawn with what brings it on air comes in with it. */
 .bc-screen .swap > .face.in.first {
   animation: none;
 }

@@ -181,12 +181,11 @@ export function Faces({
   const [showing, setShowing] = useState(id);
   // The face showing now, read when it is replaced.
   const current = useRef<HTMLElement | null>(null);
-  // Drawn while the face around it is still coming in, a face comes in with
-  // that face and plays nothing of its own (`first`); once that face is in,
-  // every new one plays its way in.
-  const around = useContext(Entering);
+  // The face it is drawn with comes in with whatever brings it on air (its
+  // scene, a row coming into the window, a list opening), so it plays
+  // nothing of its own (`first`); every change after plays its way in.
   const unseen = useContext(Unseen);
-  const [first, setFirst] = useState(() => around?.() ?? false);
+  const [first, setFirst] = useState(true);
   if (showing !== id) {
     // A change before anything of the face around is drawn is part of its
     // coming in: the new face takes the old one's place with it. Once the
