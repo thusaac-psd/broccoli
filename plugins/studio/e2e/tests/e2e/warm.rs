@@ -334,14 +334,17 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     assert_eq!(res.body["warm"]["on"], true, "{}", res.text);
 
     // A set that cannot be read never fails the relay's report or the
-    // director's post: the relay is told to have everything sent.
+    // director's post, and is never answered as off: the report carries no
+    // set, so the relay keeps the one it has, and the relay's own read
+    // fails.
     as_owner(&app, "DROP TABLE plugin_studio.studio_warm_full;").await;
     let res = app
         .post_without_token(&report_path, &json!({ "feeds": [], "addresses": [] }))
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["warm"]["on"], false, "{}", res.text);
-    assert_eq!(read().await["on"], false);
+    assert!(res.body["warm"].is_null(), "{}", res.text);
+    let res = app.get_without_token(&warm_route).await;
+    assert_eq!(res.status, 500, "{}", res.text);
     let director = make_key(&app, &admin, contest, "director").await;
     let res = send(
         &app,

@@ -662,7 +662,8 @@ pub struct ReportAnswer {
     pub drop: Vec<String>,
     /// What it records now, and what it deletes.
     pub record: Option<crate::recording::RecordAnswer>,
-    /// Which feeds each machine sends at full rate, for the order hub.
+    /// Which feeds each machine sends at full rate, for the order hub; none
+    /// when the set could not be read, and the relay keeps the one it has.
     pub warm: Option<crate::warm::WarmSet>,
 }
 

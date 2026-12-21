@@ -456,6 +456,8 @@ test('the machines line names Wayland desktops before other trouble', () => {
     wayland: number;
     noTee: number;
     copyLost: number;
+    fullRate?: number;
+    fullRateWhy?: string;
   }) =>
     preflight({
       overlayKeys: 1,
@@ -465,7 +467,7 @@ test('the machines line names Wayland desktops before other trouble', () => {
       runs: { data: {} },
       show: { data: show('board') },
       relay: noFeeds,
-      machines,
+      machines: machines && { fullRate: 0, ...machines },
     }).find((c) => c.id === 'machines');
   assert.equal(lines(), undefined);
   assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 0, copyLost: 0 }), {
@@ -490,6 +492,28 @@ test('the machines line names Wayland desktops before other trouble', () => {
     reason: 'noTee',
     values: { count: 4 },
   });
+  // With on-demand on, machines sending everything are named before a lost
+  // copy, with the first one's reason.
+  assert.deepEqual(
+    lines({
+      attention: 0,
+      wayland: 0,
+      noTee: 4,
+      copyLost: 1,
+      fullRate: 7,
+      fullRateWhy:
+        'the relay’s order hub at http://10.0.0.5:8890 cannot be reached',
+    }),
+    {
+      id: 'machines',
+      state: 'warn',
+      reason: 'fullRate',
+      values: {
+        count: 7,
+        why: 'the relay’s order hub at http://10.0.0.5:8890 cannot be reached',
+      },
+    },
+  );
   // A copy given up on is named before a missing tee muxer.
   assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 4, copyLost: 1 }), {
     id: 'machines',

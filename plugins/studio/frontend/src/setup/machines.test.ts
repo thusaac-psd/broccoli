@@ -21,6 +21,8 @@ const report = (cam: boolean, screen: boolean): MachineReport => ({
   version: '1.0.0',
   no_tee: false,
   copy_lost: [],
+  hub: false,
+  fallback: null,
   no_meter: false,
   activity: null,
 });

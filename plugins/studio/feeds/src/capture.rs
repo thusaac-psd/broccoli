@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,11 +19,13 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::activity::{self, Blame, Meter};
 use crate::devices::{Devices, Input};
+use crate::gate::{self, Gate, Heard};
 use crate::notice::{self, Telling, Told};
 use crate::relay::{Refusal, Refused};
 
@@ -37,7 +40,7 @@ const SUPERVISE_EVERY: Duration = Duration::from_secs(1);
 
 /// The waits before restarting a feed that stopped, by how many times in a
 /// row it has.
-const RESTART_WAITS: [Duration; 5] = [
+pub(crate) const RESTART_WAITS: [Duration; 5] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -46,7 +49,7 @@ const RESTART_WAITS: [Duration; 5] = [
 ];
 
 /// A feed that ran this long was healthy: its next stop waits the least.
-const HEALTHY_AFTER: Duration = Duration::from_secs(30);
+pub(crate) const HEALTHY_AFTER: Duration = Duration::from_secs(30);
 
 /// A webcam that stops within this long of starting refused what it was
 /// asked for; after two such stops it is taken as it comes.
@@ -142,6 +145,10 @@ pub struct Orders {
     /// copy also goes through the meter, and the beat carries its value.
     #[serde(default)]
     pub activity: bool,
+    /// With on-demand feeds on, the relay's order hub: the full feeds go
+    /// only while it says so ([`crate::gate`]).
+    #[serde(default)]
+    pub hub: Option<String>,
     pub beat_secs: u32,
 }
 
@@ -172,7 +179,19 @@ pub struct Report {
     /// the screen or its small copy is not sent, the first minute fills
     /// the baseline, or steady motion such as a video is held.
     pub activity: Option<f64>,
+    /// It holds its long poll on the relay's order hub.
+    pub hub: bool,
+    /// Why it sends every feed full though on-demand is on.
+    pub fallback: Option<String>,
 }
+
+/// Whether this platform follows on-demand feeds: the gate is checked on
+/// Linux lab machines; elsewhere every feed goes at full rate.
+pub const ON_DEMAND: bool = cfg!(target_os = "linux");
+
+/// What a machine that cannot follow on-demand feeds says in its beat.
+pub const ON_DEMAND_UNSUPPORTED: &str =
+    "on-demand feeds run on Linux machines; this one sends every feed at full rate";
 
 /// The two feeds a machine sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,6 +234,10 @@ pub struct CaptureOptions {
     /// are not starved.
     pub lowest_priority: bool,
     pub devices: Box<dyn Devices>,
+    /// The wait added before falling back to every feed full and before
+    /// cooling again ([`gate::SPREAD`]); none draws it at random, as every
+    /// machine does. A test sets it so its waits are known.
+    pub hub_spread: Option<Duration>,
 }
 
 /// Reads the enrolment kept in `dir`, if the machine has enrolled.
@@ -435,7 +458,11 @@ pub fn output_args(
         let mut args = vec!["-vf".to_string(), filter(encode)];
         args.extend(common);
         args.extend(rate_args(encode, None));
-        args.extend(["-f", "rtsp", "-rtsp_transport", "tcp", url].map(String::from));
+        if url.starts_with("tcp://") {
+            args.extend(["-f", "mpegts", url].map(String::from));
+        } else {
+            args.extend(["-f", "rtsp", "-rtsp_transport", "tcp", url].map(String::from));
+        }
         return args;
     };
     let mut args = vec![
@@ -462,11 +489,18 @@ pub fn output_args(
     args.extend(common);
     args.extend(rate_args(encode, Some(0)));
     args.extend(rate_args(small, Some(1)));
+    // The full feed goes to the relay, or with on-demand feeds to the
+    // agent's own loopback socket ([`crate::gate`]) as MPEG-TS.
+    let main = if url.starts_with("tcp://") {
+        "f=mpegts"
+    } else {
+        "f=rtsp:rtsp_transport=tcp"
+    };
     args.extend([
         "-f".to_string(),
         "tee".to_string(),
         format!(
-            "[select=\\'v:0\\':f=rtsp:rtsp_transport=tcp]{url}|\
+            "[select=\\'v:0\\':{main}]{url}|\
              [select=\\'v:1\\':f=rtsp:rtsp_transport=tcp:onfail=ignore]{thumb_url}"
         ),
     ]);
@@ -553,6 +587,9 @@ struct Want {
     /// The orders ask for the activity meter; the feed runs it unless it
     /// is blamed for the feed stopping at once ([`Blame`]).
     meter: bool,
+    /// On-demand: the full feed goes to the agent's gate, which passes it to
+    /// the relay only while it is warm ([`crate::gate`]).
+    gated: bool,
 }
 
 /// One feed and the ffmpeg that sends it.
@@ -575,6 +612,14 @@ struct Feed {
     /// Whether the meter is to blame for the screen stopping at once, and
     /// so whether it runs: the feed still goes when it is.
     blame: Blame,
+    /// With on-demand feeds, the gate the full feed goes through.
+    gate: Option<Gate>,
+    /// Where the gate publishes: the relay's address with the latest
+    /// publish token.
+    target: watch::Sender<Option<String>>,
+    /// ffmpeg said its small copy's output failed and it carries on
+    /// without it ([`COPY_FAILED`]).
+    copy_failed: Arc<AtomicBool>,
 }
 
 impl Feed {
@@ -594,6 +639,9 @@ impl Feed {
             copy: CopyRetry::default(),
             meter: Arc::new(Mutex::new(Meter::default())),
             blame: Blame::default(),
+            gate: None,
+            target: watch::channel(None).0,
+            copy_failed: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -632,17 +680,35 @@ impl Feed {
     }
 }
 
+/// What ffmpeg's tee says when the small copy's output fails (the relay
+/// restarted, or dropped the path) and it carries on with the full feed
+/// alone: the second output, `[select='v:1']`.
+const COPY_FAILED: &str = "Slave muxer #1 failed";
+
+/// Where a feed keeps what its ffmpeg says: its last error line, and
+/// whether the small copy's output failed.
+struct Said {
+    error: Arc<Mutex<Option<String>>>,
+    copy_failed: Arc<AtomicBool>,
+}
+
 /// Starts ffmpeg for `want`, publishing with `token`, at the lowest
 /// priority with `lowest_priority`.
 fn spawn(
     ffmpeg: &Path,
     want: &Want,
     token: &str,
-    error: Arc<Mutex<Option<String>>>,
+    gate: Option<&Gate>,
+    said: Said,
     meter: Option<Arc<Mutex<Meter>>>,
     lowest_priority: bool,
 ) -> anyhow::Result<Child> {
-    let url = publish_url(&want.base, &want.path, token);
+    let Said { error, copy_failed } = said;
+    copy_failed.store(false, Ordering::Relaxed);
+    let url = match gate {
+        Some(gate) => gate.url(),
+        None => publish_url(&want.base, &want.path, token),
+    };
     let thumb = want
         .thumb
         .as_ref()
@@ -692,6 +758,9 @@ fn spawn(
                     continue;
                 }
                 warn!(target: "ffmpeg", "{line}");
+                if line.contains(COPY_FAILED) {
+                    copy_failed.store(true, Ordering::Relaxed);
+                }
                 if let Ok(mut slot) = error.lock() {
                     *slot = Some(line);
                 }
@@ -746,7 +815,13 @@ fn priority(_command: &mut Command, _lowest: bool) {}
 
 /// The wait before restarting a feed that has stopped `stops` times in a row.
 fn restart_wait(stops: usize) -> Duration {
-    RESTART_WAITS[stops.saturating_sub(1).min(RESTART_WAITS.len() - 1)]
+    wait_after(&RESTART_WAITS, stops)
+}
+
+/// The wait in `waits` after `stops` stops in a row: the last one once
+/// they run out.
+pub(crate) fn wait_after(waits: &[Duration], stops: usize) -> Duration {
+    waits[stops.saturating_sub(1).min(waits.len() - 1)]
 }
 
 /// Why the agent stopped.
@@ -770,7 +845,8 @@ pub async fn run(
     );
     let mut feeds = [Feed::new(Kind::Cam), Feed::new(Kind::Screen)];
     let mut token: Option<String> = None;
-    let mut restarts: u32 = 0;
+    // Restarts of every feed's ffmpeg and of its on-demand publisher.
+    let restarts = Arc::new(AtomicU32::new(0));
     let mut note: Option<String> = None;
     let mut cameras: Vec<String> = Vec::new();
     let mut screen_ok = false;
@@ -779,6 +855,23 @@ pub async fn run(
     let mut supervise = tokio::time::interval(SUPERVISE_EVERY);
     // The desktop last told that capture is on.
     let mut told: Option<Telling> = None;
+    // On-demand: what the hub says, and its poll while there is a hub. The
+    // spread is drawn once, so this machine falls back and returns at its
+    // own moment, apart from the others.
+    let spread = options.hub_spread.unwrap_or_else(|| {
+        Duration::from_millis(rand::random_range(0..=gate::SPREAD.as_millis() as u64))
+    });
+    // Why the hub's last poll failed, for the beat.
+    let hub_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let all_full = Heard {
+        cam: true,
+        screen: true,
+        held: false,
+        fallback: false,
+    };
+    let (heard_tx, heard) = watch::channel(all_full);
+    let mut hub: Option<(String, CancellationToken)> = None;
+    let mut unsupported = false;
     info!(
         contest = enrolment.contest_id,
         "the capture agent is running"
@@ -788,6 +881,10 @@ pub async fn run(
             () = stop.cancelled() => {
                 for feed in &mut feeds {
                     feed.stop().await;
+                    feed.gate = None;
+                }
+                if let Some((_, poll)) = hub.take() {
+                    poll.cancel();
                 }
                 tell_stopped(options.devices.as_ref(), told.take());
                 return Ok(Ended::Stopped);
@@ -798,6 +895,28 @@ pub async fn run(
         // A feed whose ffmpeg exited waits, then starts again; one that has
         // run a while is healthy, and its last error is done with.
         for feed in &mut feeds {
+            // With on-demand, the small copy is the feed's one link to the
+            // relay while it is cold, and the full feed goes to the agent's
+            // own gate, which never fails: a small copy the relay lost
+            // brings the feed's ffmpeg back at once while the feed is cold.
+            // A warm feed may be on air, so it keeps running, and studio
+            // asks for its copy back once it is off air.
+            let warm = match feed.kind {
+                Kind::Cam => heard.borrow().cam,
+                Kind::Screen => heard.borrow().screen,
+            };
+            if feed.gate.is_some()
+                && feed.running()
+                && !warm
+                && feed.copy_failed.swap(false, Ordering::Relaxed)
+            {
+                info!(
+                    feed = feed.kind.name(),
+                    "its small copy was lost while cold; starting the feed again"
+                );
+                feed.stop().await;
+                feed.retry_at = now;
+            }
             if feed.running() && feed.stops > 0 && now.duration_since(feed.started) >= HEALTHY_AFTER
             {
                 feed.stops = 0;
@@ -851,7 +970,7 @@ pub async fn run(
                         feed.meter = Arc::new(Mutex::new(Meter::default()));
                     }
                 }
-                restarts += 1;
+                restarts.fetch_add(1, Ordering::Relaxed);
                 let wait = restart_wait(feed.stops);
                 warn!(feed = feed.kind.name(), %status, ?wait, "the feed stopped; starting it again");
                 if feed.last_error().is_none() {
@@ -871,7 +990,7 @@ pub async fn run(
                 wayland: note.as_deref() == Some(crate::devices::WAYLAND),
                 cam_running: feeds[0].running(),
                 screen_running: feeds[1].running(),
-                restarts,
+                restarts: restarts.load(Ordering::Relaxed),
                 last_error: note
                     .clone()
                     .or_else(|| {
@@ -890,6 +1009,15 @@ pub async fn run(
                     .collect(),
                 activity: feeds[1].activity(),
                 no_meter: !options.meter || feeds[1].blame.proven(),
+                hub: hub.is_some() && heard.borrow().held,
+                fallback: if unsupported {
+                    Some(ON_DEMAND_UNSUPPORTED.to_string())
+                } else if let Some((url, _)) = hub.as_ref().filter(|_| heard.borrow().fallback) {
+                    let why = hub_error.lock().ok().and_then(|e| e.clone());
+                    Some(gate::fallback_why(url, why.as_deref()))
+                } else {
+                    None
+                },
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -903,6 +1031,33 @@ pub async fn run(
                     screen_ok = screen.is_ok();
                     note = screen.as_ref().err().cloned();
                     let publish = orders.publish_base.clone().zip(token.clone());
+                    // On-demand: follow the hub the orders name, on a
+                    // platform that can; without one every feed goes full.
+                    unsupported = orders.hub.is_some() && !ON_DEMAND;
+                    let wanted_hub = orders.hub.clone().filter(|_| ON_DEMAND && options.tee);
+                    if hub.as_ref().map(|(url, _)| url) != wanted_hub.as_ref() {
+                        if let Some((_, poll)) = hub.take() {
+                            poll.cancel();
+                        }
+                        heard_tx.send_replace(all_full);
+                        if let Some(url) = wanted_hub.clone() {
+                            info!(
+                                hub = url,
+                                "on-demand feeds: following the relay's order hub"
+                            );
+                            let poll = stop.child_token();
+                            tokio::spawn(gate::follow_hub(
+                                url.clone(),
+                                enrolment.secret.clone(),
+                                spread,
+                                heard_tx.clone(),
+                                hub_error.clone(),
+                                poll.clone(),
+                            ));
+                            hub = Some((url, poll));
+                        }
+                    }
+                    let gated = hub.is_some();
                     // The webcam: the first one found, asked for the feed's
                     // size unless it refused that.
                     let camera = found.first();
@@ -929,6 +1084,7 @@ pub async fn run(
                                 .zip(orders.cam_thumb_path.clone())
                                 .filter(|_| options.tee),
                             meter: false,
+                            gated,
                         });
                     let screen_want = publish
                         .as_ref()
@@ -945,10 +1101,17 @@ pub async fn run(
                                 base: base.clone(),
                                 path,
                                 meter: orders.activity && thumb.is_some() && options.meter,
+                                gated: gated && thumb.is_some(),
                                 thumb,
                             }
                         });
                     for (feed, want) in feeds.iter_mut().zip([cam_want, screen_want]) {
+                        // The gate publishes with the latest token.
+                        feed.target.send_replace(
+                            want.as_ref()
+                                .zip(token.as_ref())
+                                .map(|(want, token)| publish_url(&want.base, &want.path, token)),
+                        );
                         if feed.want != want {
                             feed.stop().await;
                             // A meter turned off keeps nothing of what it
@@ -1034,11 +1197,42 @@ pub async fn run(
                 continue;
             };
             let meter = feed.metering().then(|| feed.meter.clone());
+            if !want.gated {
+                feed.gate = None;
+            } else if feed.gate.is_none() {
+                let pick: fn(&Heard) -> bool = match feed.kind {
+                    Kind::Cam => |heard| heard.cam,
+                    Kind::Screen => |heard| heard.screen,
+                };
+                match Gate::open(
+                    options.ffmpeg.clone(),
+                    feed.kind.name(),
+                    heard.clone(),
+                    pick,
+                    feed.target.subscribe(),
+                    feed.error.clone(),
+                    restarts.clone(),
+                )
+                .await
+                {
+                    Ok(gate) => feed.gate = Some(gate),
+                    Err(e) => {
+                        feed.set_error(Some(format!("opening the on-demand gate: {e}")));
+                        feed.stops += 1;
+                        feed.retry_at = now + restart_wait(feed.stops);
+                        continue;
+                    }
+                }
+            }
             match spawn(
                 &options.ffmpeg,
                 want,
                 token,
-                feed.error.clone(),
+                feed.gate.as_ref(),
+                Said {
+                    error: feed.error.clone(),
+                    copy_failed: feed.copy_failed.clone(),
+                },
                 meter,
                 options.lowest_priority,
             ) {
@@ -1409,6 +1603,7 @@ mod tests {
             path: "screen".into(),
             thumb: Some((small, "screen-small".into())),
             meter: true,
+            gated: false,
         };
         let error = Arc::new(Mutex::new(None));
         let meter = Arc::new(Mutex::new(Meter::default()));
@@ -1416,7 +1611,11 @@ mod tests {
             &ffmpeg,
             &want,
             "token",
-            error.clone(),
+            None,
+            Said {
+                error: error.clone(),
+                copy_failed: Arc::new(AtomicBool::new(false)),
+            },
             Some(meter.clone()),
             false,
         )
