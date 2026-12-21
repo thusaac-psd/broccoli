@@ -64,8 +64,8 @@ done
 mkdir -p "$work/bin"
 cat > "$work/bin/ssh" <<SSH
 #!/usr/bin/env bash
-host="\$1"; shift
-if [ "\$*" = "bash -s" ]; then sed "s#/srv/node#$work/\$host#g" | bash -s; else bash -c "\$*"; fi
+n="\$1"; shift
+if [ "\$*" = "bash -s" ]; then sed "s#/srv/node#$work/\$n#g;s#NODE_PROJECT#$tag-\$n#g" | bash -s; else bash -c "\$*"; fi
 SSH
 cat > "$work/bin/curl" <<'CURL'
 #!/usr/bin/env bash
@@ -75,7 +75,7 @@ chmod +x "$work/bin/ssh" "$work/bin/curl"
 cat > "$work/hotfix.env" <<ENV
 HOTFIX_HOSTS="node1 node2"
 HOTFIX_DIR=/srv/node
-HOTFIX_COMPOSE="docker compose -p $tag-\$(basename \$PWD) --env-file .env.server -f docker-compose.yaml"
+HOTFIX_COMPOSE="docker compose -p NODE_PROJECT --env-file .env.server -f docker-compose.yaml"
 HOTFIX_ENV_FILE=.env.server
 HOTFIX_DELIVERY=copy
 HOTFIX_HEALTH_TIMEOUT=30
