@@ -745,3 +745,44 @@ test('glow control: a glow reaching past the edge', async ({ page }) => {
   await land(page, w, 'board', () => solve(w, 50, 44));
   await settle(reel);
 });
+
+/** The floor map as a team climbs onto the podium, pushing the third team
+    off it: each seat's rank and name trade places. With `style`, the
+    seeded control. */
+async function podiumReel(page: Page, name: string, style?: string) {
+  const w = new World('en');
+  const map = instantiate(
+    TEMPLATES.find((x) => x.id === 'floor')!,
+    words('en'),
+  )!;
+  map.blocks.find((b) => b.kind === 'floor')!.props.room = 'Hall A';
+  w.slates[8] = { id: 8, name: 'floor', version: 1, slate: map };
+  w.shot = show('slate', { slate: 8, version: 1 });
+  await open(page, w);
+  if (style) await page.addStyleTag({ content: style });
+  const reel = new Reel(page, name);
+  reel.mark('load floor map');
+  await settle(reel);
+  reel.mark('a team climbs onto the podium');
+  await land(page, w, 'board', () => solve(w, 8, 2));
+  await settle(reel);
+  reel.mark('another climbs past it');
+  await land(page, w, 'board', () => solve(w, 9, 1));
+  await settle(reel);
+}
+
+test('floor map: seats reaching and leaving the podium', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  await podiumReel(page, 'floor-podium');
+});
+
+test('floor control: a seat reaching the podium in one frame', async ({
+  page,
+}) => {
+  test.setTimeout(1_800_000);
+  await podiumReel(
+    page,
+    'control-floor-podium',
+    INSTANT('.bc-screen .bc-floor .lead > .face'),
+  );
+});
