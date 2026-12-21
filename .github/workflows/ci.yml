@@ -353,10 +353,9 @@ jobs:
 
   # The plugins' end-to-end crates (`plugins/<plugin>/e2e`), listed from the
   # workspace by scripts/plugin-e2e-crates.sh and dealt into a few shards (the
-  # contest-day scenarios in one of their own, as they alone take a shard): a
-  # job's fixed cost (building the plugins and the test binaries) outweighs
-  # most crates' tests, and a new plugin's crate joins a shard without a
-  # workflow edit.
+  # longest crates in one or two of their own): a job's fixed cost (building
+  # the test binaries) outweighs most crates' tests, and a new plugin's crate
+  # joins a shard without a workflow edit.
   plugin-e2e-crates:
     name: Plugin e2e crates
     runs-on: ubuntu-latest
@@ -370,7 +369,7 @@ jobs:
 
       - id: list
         name: Shard the crates
-        run: echo "shards=$(./scripts/plugin-e2e-crates.sh --shards 3)" >> "$GITHUB_OUTPUT"
+        run: echo "shards=$(./scripts/plugin-e2e-crates.sh --shards 2)" >> "$GITHUB_OUTPUT"
 
   # One job per shard, each with its own Postgres and Redis containers, on the
   # mock sandbox; the sandbox job runs their isolate tests.
@@ -422,7 +421,9 @@ jobs:
         timeout-minutes: 45
         env:
           E2E_SANDBOX_BACKEND: mock
-        run: cargo test ${{ matrix.shard.packages }} --locked -- --test-threads=4
+        run:
+          cargo test ${{ matrix.shard.packages }} --locked --
+          --test-threads=4 ${{ matrix.shard.filter }}
 
   # The suites that judge real programs: the worker's isolate suite and the
   # e2e tests, the server's and every plugin's, marked `#[ignore]` for needing
@@ -432,9 +433,10 @@ jobs:
   # runner image ships the C++, Python and Java toolchains the tests compile
   # with.
   #
-  # Two jobs on their own runners, so isolate box ids are never shared: the
-  # contest-day cut (plugin-e2e-support) alone takes about as long as every
-  # other suite together.
+  # Three jobs on their own runners, so isolate box ids are never shared: each
+  # of the contest day's two cuts (plugin-e2e-support) alone takes about as
+  # long as every other suite together. The first cut's job skips just what the
+  # second's runs, so every other test of the crate is in it.
   sandbox:
     name: Sandbox (isolate, ${{ matrix.part.name }})
     needs: plugins
@@ -446,9 +448,14 @@ jobs:
           - name: suites
             worker: true
             e2e: --workspace --exclude stress-test --exclude plugin-e2e-support
-          - name: contest day
+          - name: contest day 1
             worker: false
             e2e: -p plugin-e2e-support
+            filter: --skip second_cut
+          - name: contest day 2
+            worker: false
+            e2e: -p plugin-e2e-support
+            filter: second_cut
     env:
       ISOLATE_VERSION: v2.0
     steps:
@@ -496,7 +503,7 @@ jobs:
           E2E_SANDBOX_BACKEND: isolate
         run:
           cargo test ${{ matrix.part.e2e }} --locked --test e2e --
-          --ignored --test-threads=1
+          --ignored --test-threads=1 ${{ matrix.part.filter }}
 
   frontend:
     name: Frontend
