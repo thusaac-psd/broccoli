@@ -1420,18 +1420,25 @@ interface RowProps {
 }
 
 /**
- * The wait a figure's change starts after, as it was when the figure last
- * changed: a press that comes before the change has played leaves it
- * playing on its own time.
+ * The wait a figure's change starts after. The wait is the faces' own CSS
+ * delay, read from their box: changing it moves every face in the box, so
+ * while faces from a change still wait or play, a later change keeps the
+ * wait they have rather than cutting them short or pulling them back.
  */
 function useHeldDelay(delay: number, value: unknown): number {
-  const [held, setHeld] = useState({ value, delay });
+  const [held, setHeld] = useState({ value, delay, at: -Infinity });
   if (!Object.is(held.value, value)) {
-    setHeld({ value, delay });
-    return delay;
+    const now = performance.now();
+    const busy = now < held.at + held.delay + SWAP_MS;
+    const wait = busy ? held.delay : delay;
+    setHeld({ value, delay: wait, at: now });
+    return wait;
   }
   return held.delay;
 }
+
+/** How long a figure's face takes to cross, as the stage's CSS plays it. */
+const SWAP_MS = 300;
 
 const waits = (ms: number) => ({ '--icpc-delay': `${ms}ms` }) as CSSProperties;
 
