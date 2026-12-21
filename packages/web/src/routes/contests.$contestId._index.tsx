@@ -8,6 +8,7 @@ import { useParams } from 'react-router';
 import { PageLayout } from '@/components/PageLayout';
 import { ContestAdminActions } from '@/features/contest/components/ContestAdminActions';
 import { ContestAttachmentsCard } from '@/features/contest/components/ContestAttachmentsCard';
+import { ContestAttentionCard } from '@/features/contest/components/ContestAttentionCard';
 import { ContestCountdown } from '@/features/contest/components/ContestCountdown';
 import { ContestEnrollCard } from '@/features/contest/components/ContestEnrollCard';
 import { ContestProblemsCard } from '@/features/contest/components/ContestProblemsCard';
@@ -30,6 +31,7 @@ export default function ContestOverviewPage() {
   // their overview leaves those sections out rather than showing them empty.
   const assistsOnly =
     !canManageContest && !!user?.permissions.includes(CONTEST_ASSIST);
+  const isStaff = canManageContest || assistsOnly;
   const enrollState = useContestEnroll({
     contestId: id,
     contest,
@@ -66,6 +68,7 @@ export default function ContestOverviewPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_20rem]">
         <div className="min-w-0 space-y-4">
           <PluginOutageNotice outage={contest?.plugin_outage} />
+          {isStaff && contest && <ContestAttentionCard contest={contest} />}
           {!assistsOnly && <ContestProblemsCard contestId={id} />}
         </div>
         <div className="h-fit space-y-4">
