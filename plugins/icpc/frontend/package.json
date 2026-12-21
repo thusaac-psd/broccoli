@@ -37,6 +37,7 @@
         "@broccoli/web-sdk/contest",
         "@broccoli/web-sdk/i18n",
         "@broccoli/web-sdk/live",
+        "@broccoli/web-sdk/motion",
         "@broccoli/web-sdk/slot",
         "@broccoli/web-sdk/submission",
         "@broccoli/web-sdk/ui",

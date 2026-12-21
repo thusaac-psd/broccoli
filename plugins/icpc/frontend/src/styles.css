@@ -180,7 +180,13 @@
     background-position: 250% 0;
   }
 }
-.icpc-pending {
+/* On its own layer, so the cell's own animations (picked, it closes a ring
+   and pulses) never cut the glint short. */
+.icpc-pending::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   background-image: linear-gradient(
     105deg,
     transparent 35%,
@@ -207,24 +213,6 @@
 }
 .icpc-medal-in {
   animation: icpc-medal-in 0.6s cubic-bezier(0.3, 0.9, 0.35, 1) both;
-}
-@keyframes icpc-roll-out {
-  to {
-    opacity: 0;
-    transform: translateY(-0.7em);
-  }
-}
-@keyframes icpc-roll-in {
-  from {
-    opacity: 0;
-    transform: translateY(0.7em);
-  }
-}
-.icpc-roll-out {
-  animation: icpc-roll-out 0.35s ease-in both;
-}
-.icpc-roll-in {
-  animation: icpc-roll-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
 }
 @keyframes icpc-award-out {
   to {
@@ -382,7 +370,7 @@
   .icpc-aurora,
   .icpc-sweep,
   .icpc-shake,
-  .icpc-pending,
+  .icpc-pending::after,
   .icpc-line-in,
   .icpc-medal-in,
   .icpc-rank-in,
@@ -390,14 +378,123 @@
   .icpc-badge-in,
   .icpc-award-out,
   .icpc-dim-in,
-  .icpc-roll-in,
   .icpc-first-glow,
   .icpc-shimmer {
     animation: none;
   }
-  .icpc-roll-out,
   .icpc-spark,
   .icpc-confetti {
     display: none;
+  }
+}
+
+/* Nothing on the stage appears, changes or goes in one frame
+   (`@broccoli/web-sdk/motion`): a value's old face leaves upwards as the new
+   one comes up into its place, after the row's `--icpc-delay` (a rank waits
+   for its row to land). */
+.icpc-stage .swap {
+  display: inline-grid;
+  vertical-align: top;
+}
+.icpc-stage .swap > .face {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.icpc-stage .swap > .face.in {
+  animation: icpc-face-in 300ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+  animation-delay: var(--icpc-delay, 0ms);
+}
+.icpc-stage .swap > .face.in.first {
+  animation: none;
+}
+.icpc-stage .swap > .face.out {
+  animation: icpc-face-out 300ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  animation-delay: var(--icpc-delay, 0ms);
+}
+@keyframes icpc-face-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5em);
+  }
+}
+@keyframes icpc-face-out {
+  from {
+    opacity: var(--bc-from-opacity, 1);
+    transform: translateY(var(--bc-from-y, 0px));
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.5em);
+  }
+}
+/* A cell's result and a rank's look cross where they stand, with no rise;
+   a cell fills its slot. */
+.icpc-stage .swap.icpc-still > .face {
+  animation-name: icpc-fade-in;
+  animation-delay: 0ms;
+}
+.icpc-stage .swap.icpc-still > .face.out {
+  animation-name: icpc-fade-out;
+}
+.icpc-stage .swap.icpc-still > .face.in.first {
+  animation: none;
+}
+.icpc-stage .swap.icpc-still {
+  display: grid;
+}
+.icpc-stage .swap.icpc-rank > .face {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+/* A climb's words stand at the foot of the board until the next press. */
+.icpc-stage .icpc-caption {
+  grid-area: 1 / 1;
+}
+.icpc-stage .icpc-caption.out {
+  animation: icpc-fade-out 300ms ease both;
+}
+/* A cut: the board a jump lands on dissolves in over the one it leaves. */
+.icpc-stage .icpc-cut {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.icpc-stage .icpc-cut.in {
+  animation: icpc-fade-in 300ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+}
+.icpc-stage .icpc-cut.in.first {
+  animation: none;
+}
+.icpc-stage .icpc-cut.out {
+  animation: icpc-fade-out 300ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+@keyframes icpc-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes icpc-fade-out {
+  from {
+    opacity: var(--bc-from-opacity, 1);
+  }
+  to {
+    opacity: 0;
+  }
+}
+.icpc-fade-in {
+  animation: icpc-fade-in 300ms ease both;
+}
+.icpc-fade-out {
+  animation: icpc-fade-out 300ms ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Values still cross, without rising: a face leaves once its fade ends. */
+  .icpc-stage .swap > .face.in {
+    animation-name: icpc-fade-in;
+  }
+  .icpc-stage .swap > .face.out {
+    animation-name: icpc-fade-out;
   }
 }

@@ -1,4 +1,12 @@
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  Faces,
+  FLIGHT_EASING,
+  flightMs,
+  plan,
+  Swap,
+  useKept,
+} from '@broccoli/web-sdk/motion';
 import { cn } from '@broccoli/web-sdk/utils';
 import {
   type CSSProperties,
@@ -89,15 +97,19 @@ export function holdMs(
   if (kind === 'arm') ms = selects + DELAY_MS.selectProblem;
   else if (kind === 'resolve' && step.kind === 'reveal') {
     const climb = step.from - step.to;
+    if (step.cell?.solved && climb > 0) {
+      // The climb as the board plays it: it flies only the places on
+      // screen, and never faster than half a row a frame, so at speed its
+      // time shrinks less than the pauses around it.
+      return Math.max(
+        (DELAY_MS.solvedMove + DELAY_MS.deselect) / speed,
+        (LAND_MS + 300 + DELAY_MS.deselect) / speed +
+          moveDuration(Math.min(climb, SHOWN_ROWS), speed),
+      );
+    }
     ms =
-      (!step.cell?.solved
-        ? DELAY_MS.failed
-        : climb > 0
-          ? Math.max(
-              DELAY_MS.solvedMove,
-              LAND_MS + moveDuration(climb, 1) + 300,
-            )
-          : DELAY_MS.solvedStay) + DELAY_MS.deselect;
+      (!step.cell?.solved ? DELAY_MS.failed : DELAY_MS.solvedStay) +
+      DELAY_MS.deselect;
   } else {
     // A team with nothing pending is still visited, as the resolver does.
     ms = selects
@@ -108,22 +120,24 @@ export function holdMs(
 }
 
 /**
- * How long a move across `rows` rows takes at `speed`: about the square
- * root of the rows in seconds, as the ICPC resolver moves its rows, so one
- * row takes a second and a long climb stays easy to follow.
+ * How long a move across `rows` rows takes at `speed`: the pace every
+ * moving board keeps, longer the further, and never so fast that a frame
+ * carries the board or a row more than half a row, so nothing on the board
+ * ever jumps, however far it goes or however fast the show runs.
  */
 export function moveDuration(rows: number, speed: number): number {
-  return Math.min(3200, 1000 * Math.sqrt(Math.max(1, Math.abs(rows)))) / speed;
+  return flightMs(Math.max(1, Math.abs(rows)), speed);
 }
 
-/** One easing for every move, slow in and slow out, so nothing lurches. */
-const EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
+/** About this many rows fill the screen, whatever its resolution. */
+const SHOWN_ROWS = 13;
+
+/** One easing for every move, slow off and slow in, the one the moves are
+    timed by. */
+const EASE = FLIGHT_EASING;
 
 /** How far ahead of the camera's window rows are kept in the page. */
 const OVERSCAN = 4;
-
-/** Above this many rows, a pan jumps instead of gliding past every row. */
-const MAX_GLIDE_ROWS = 200;
 /** The smallest an award card's team name shrinks to before it wraps. */
 const MIN_NAME_SCALE = 0.6;
 
@@ -582,9 +596,13 @@ export function StageView({
   const progress =
     total === 0 ? 1 : Math.max(0, Math.min(1, (beat + 1) / total));
 
+  // Every board the show lands on without a press is a cut.
+  const [cut, setCut] = useState({ beat, n: 0 });
+  if (cut.beat !== beat) setCut({ beat, n: animate ? cut.n : cut.n + 1 });
+
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-[#0b0d12] text-white select-none"
+      className="icpc-stage relative h-full w-full overflow-hidden bg-[#0b0d12] text-white select-none"
       style={{ containerType: 'size' }}
     >
       <div className="icpc-aurora pointer-events-none absolute inset-[-25%]" />
@@ -607,59 +625,69 @@ export function StageView({
           </div>
         </header>
 
-        <BoardView
-          data={data}
-          board={board}
-          ranks={ranks}
-          medals={medals}
-          cursor={finished ? null : position}
-          lines={lines}
-          settling={
-            animate && current?.kind === 'finalize' && step?.kind === 'finalize'
-              ? step.team
-              : null
-          }
-          armed={
-            current?.kind === 'arm' &&
-            step?.kind === 'reveal' &&
-            armedBeat === beat
-              ? { team: step.team, problem: step.problem }
-              : null
-          }
-          resolved={
-            current?.kind === 'resolve' && step?.kind === 'reveal'
-              ? { team: step.team, problem: step.problem, beat }
-              : null
-          }
-          movingTeam={
-            animate && current?.kind === 'resolve' && step?.kind === 'reveal'
-              ? step.team
-              : null
-          }
-          cameraAt={position}
-          climb={
-            animate &&
-            current?.kind === 'resolve' &&
-            step?.kind === 'reveal' &&
-            step.to < step.from
-              ? { from: step.from, to: step.to }
-              : null
-          }
-          animate={animate}
-          speed={speed}
-          caption={
-            climbed && (
-              <span key={beat}>
-                {t('icpc.results.stage.solvedClimbs', {
-                  team: climbed.name,
-                  label: climbed.label,
-                  rank: climbed.rank,
-                  places: climbed.places,
-                })}
-              </span>
-            )
-          }
-        />
+        {/* A press plays on the board; a jump or a step back cuts to the
+            board it lands on, the old one dissolving into the new. */}
+        <div className="grid min-h-0 flex-1">
+          <Faces id={String(cut.n)} className="icpc-cut" as="div">
+            <BoardView
+              data={data}
+              board={board}
+              ranks={ranks}
+              medals={medals}
+              cursor={finished ? null : position}
+              lines={lines}
+              settling={
+                animate &&
+                current?.kind === 'finalize' &&
+                step?.kind === 'finalize'
+                  ? step.team
+                  : null
+              }
+              armed={
+                current?.kind === 'arm' &&
+                step?.kind === 'reveal' &&
+                armedBeat === beat
+                  ? { team: step.team, problem: step.problem }
+                  : null
+              }
+              resolved={
+                current?.kind === 'resolve' && step?.kind === 'reveal'
+                  ? { team: step.team, problem: step.problem, beat }
+                  : null
+              }
+              movingTeam={
+                animate &&
+                current?.kind === 'resolve' &&
+                step?.kind === 'reveal'
+                  ? step.team
+                  : null
+              }
+              cameraAt={position}
+              climb={
+                animate &&
+                current?.kind === 'resolve' &&
+                step?.kind === 'reveal' &&
+                step.to < step.from
+                  ? { from: step.from, to: step.to }
+                  : null
+              }
+              animate={animate}
+              speed={speed}
+              caption={
+                climbed && (
+                  <span key={beat}>
+                    {t('icpc.results.stage.solvedClimbs', {
+                      team: climbed.name,
+                      label: climbed.label,
+                      rank: climbed.rank,
+                      places: climbed.places,
+                    })}
+                  </span>
+                )
+              }
+            />
+          </Faces>
+        </div>
 
         <div className="h-[0.5cqh] w-full bg-white/5" aria-hidden="true">
           <div
@@ -866,23 +894,40 @@ const LIFT_FADES =
   'background-color 280ms ease-out, box-shadow 450ms ease-out, border-color 600ms ease';
 
 /**
- * A row's transitions: its move, and its colours' fades on a press. A
- * climbing row turns opaque at once, so the rows it passes never show
- * through it, and fades back once it has landed.
+ * A row's colours' fades on a press. A climbing row lights up while its
+ * result lands, opaque well before the climb starts, so the rows it passes
+ * never show through it, and fades back once it has landed.
  */
-function rowTransitions(move: string, fade: boolean, lifting: boolean): string {
-  // Lifting, the row lights up while its result lands, and is opaque well
-  // before the climb starts.
-  const colours = lifting ? LIFT_FADES : COLOUR_FADES;
-  if (move === 'none') return fade ? colours : 'none';
-  return fade ? `${move}, ${colours}` : move;
+function rowTransitions(fade: boolean, lifting: boolean): string {
+  if (!fade) return 'none';
+  return lifting ? LIFT_FADES : COLOUR_FADES;
 }
 
 /**
- * The board: absolutely placed rows on a sheet the camera moves, so every
- * motion is a transform with one easing: rows sliding, a team climbing and
- * the camera panning glide together. Only the rows in or near view are in
- * the page, plus those the camera passes on its way.
+ * How long a thing that moves between places takes to get to its place
+ * now: by how far it goes from the place it had, at the board's pace. A
+ * move that is not animated takes none.
+ */
+function useMoveMs(place: number, animate: boolean, speed: number): number {
+  const [last, setLast] = useState({ place, ms: 0 });
+  if (last.place !== place) {
+    setLast({
+      place,
+      ms: animate ? moveDuration(place - last.place, speed) : 0,
+    });
+  }
+  return last.place === place ? last.ms : 0;
+}
+
+/**
+ * The board: absolutely placed rows on a sheet the camera moves. A climb
+ * plays as the moving boards plan it (`plan`): the team flies from its
+ * place to its new one, lifted over the rows it passes, each of which
+ * steps down a place as the climber reaches it; a climb past the top of
+ * the screen flies on until it is out of view. Every move keeps one pace
+ * and one easing, at most half a row a frame, so no row ever jumps. Only
+ * the rows in or near view are in the page, plus those the camera passes
+ * on its way.
  */
 function BoardView({
   data,
@@ -918,8 +963,9 @@ function BoardView({
     return () => observer.disconnect();
   }, []);
 
-  // About thirteen rows fill a projector, whatever its resolution.
-  const rowHeight = Math.round(Math.max(16, Math.min(84, size.height / 13)));
+  const rowHeight = Math.round(
+    Math.max(16, Math.min(84, size.height / SHOWN_ROWS)),
+  );
   // On a row's edge too, so the last screen leaves its spare space below.
   const maxTop = Math.max(
     0,
@@ -950,9 +996,8 @@ function BoardView({
   if (top < span.lo || top > span.hi) {
     setSpan({ lo: Math.min(span.lo, top), hi: Math.max(span.hi, top) });
   }
-  const panRows = Math.max(top - span.lo, span.hi - top) / rowHeight;
-  const glide = animate && panRows > 0 && panRows <= MAX_GLIDE_ROWS;
-  const panMs = glide ? moveDuration(panRows, speed) : 0;
+  const panMs = useMoveMs(top / rowHeight, animate, speed);
+  const glide = animate && span.lo !== span.hi;
   const still = span.lo === span.hi;
   useEffect(() => {
     if (still) return;
@@ -960,7 +1005,6 @@ function BoardView({
     return () => clearTimeout(id);
   }, [top, still, panMs]);
 
-  const climbMs = climb ? moveDuration(climb.from - climb.to, speed) : 0;
   const lo = glide ? span.lo : top;
   const hi = (glide ? span.hi : top) + size.height;
   const first = Math.max(0, Math.floor(lo / rowHeight) - OVERSCAN);
@@ -972,9 +1016,75 @@ function BoardView({
     visible.push(movingTeam);
   }
   // In the page in a fixed order, whatever their places: a row the page
-  // moves among its siblings loses its transition and jumps, so a team
-  // passed by a climber would snap down instead of sliding.
+  // moves among its siblings starts its animations again.
   visible.sort((a, b) => a - b);
+
+  // The result lands first, then the team climbs.
+  const landMs = LAND_MS / speed;
+  const elements = useRef(new Map<number, HTMLElement>());
+  const flights = useRef<Animation[]>([]);
+  const [flierMs, setFlierMs] = useState(0);
+  const climbKey = climb && resolved ? resolved.beat : null;
+  useLayoutEffect(() => {
+    if (!animate) {
+      // A jump or a step back lands at once: nothing flies on to a place
+      // the board no longer has.
+      for (const flight of flights.current) flight.cancel();
+      flights.current = [];
+      return;
+    }
+    if (climbKey === null || !climb) return;
+    // The places every row had before the climb: the climber its old one,
+    // each row it passed the one above its own.
+    const before = new Map<number, number>();
+    for (let p = climb.to + 1; p <= climb.from; p++) {
+      before.set(board.order[p], p - 1);
+    }
+    before.set(board.order[climb.to], climb.from);
+    const moves = plan(
+      before,
+      board.order,
+      [top / rowHeight, (top + size.height) / rowHeight],
+      speed,
+    );
+    for (const move of moves) {
+      const el = elements.current.get(move.id);
+      if (!el) continue;
+      // Its style holds its new place; the flight plays it there from where
+      // it was, and before it starts shows it at its old place.
+      flights.current.push(
+        el.animate(
+          [
+            {
+              transform: `translate3d(0, ${move.shownFrom * rowHeight}px, 0)`,
+            },
+            { transform: `translate3d(0, ${move.shownTo * rowHeight}px, 0)` },
+          ],
+          {
+            duration: move.ms,
+            delay: landMs + move.delayMs,
+            easing: EASE,
+            fill: 'backwards',
+          },
+        ),
+      );
+      if (move.flies) setFlierMs(move.ms);
+    }
+    flights.current = flights.current.filter(
+      (flight) => flight.playState !== 'finished',
+    );
+    // Only a new climb plays: the board as it stands is read when it
+    // starts.
+  }, [climbKey, animate]);
+  const register = useCallback((team: number, el: HTMLElement | null) => {
+    if (el) elements.current.set(team, el);
+    else elements.current.delete(team);
+  }, []);
+
+  // The cursor band and the medal lines move from place to place at the
+  // board's pace.
+  const cursorMs = useMoveMs(cursor ?? 0, animate, speed);
+  const keptLines = useKept(lines, (line) => line.tier);
 
   // The type fits the row's height and, with every problem's column at its
   // narrowest, the board's width (in ems: rank, team, solved, penalty, the
@@ -990,11 +1100,6 @@ function BoardView({
     gridTemplateColumns: `${em(3.4)} minmax(${em(10)}, 1fr) ${em(3.2)} ${em(4.4)} repeat(${problems}, minmax(${em(2.2)}, ${em(3.3)}))`,
   };
   const label: CSSProperties = { fontSize: Math.max(8, fontSize * 0.6) };
-  const ease = EASE;
-  // The result lands first, then the team climbs.
-  const landMs = LAND_MS / speed;
-  const rowTransition =
-    animate && climb ? `transform ${climbMs}ms ${ease} ${landMs}ms` : 'none';
 
   return (
     // Isolated, so a climbing row never rises above the award card.
@@ -1023,68 +1128,58 @@ function BoardView({
       </div>
       <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
         <div
-          className="relative will-change-transform"
+          className="icpc-sheet relative will-change-transform"
           style={{
             height: count * rowHeight,
             transform: `translate3d(0, ${-top}px, 0)`,
-            transition: glide ? `transform ${panMs}ms ${ease}` : 'none',
+            transition: glide ? `transform ${panMs}ms ${EASE}` : 'none',
             // Stripes belong to the places, not the teams: rows slide over
             // them.
             backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0 ${rowHeight}px, transparent ${rowHeight}px ${2 * rowHeight}px)`,
           }}
         >
           {/* The cursor is a place, not a team: a climbing team leaves the
-              band and the next one slides into it, so the band never jumps. */}
-          {cursor !== null && (
-            <div
-              className="pointer-events-none absolute inset-x-0 border-l-[0.3em] border-l-sky-400 bg-sky-400/[0.16]"
-              style={{
-                height: rowHeight,
-                transform: `translate3d(0, ${cursor * rowHeight}px, 0)`,
-                // The climbing row carries the highlight while it moves; the
-                // empty place it leaves stays plain until the next team.
-                opacity: climb ? 0 : 1,
-                transition: animate
-                  ? `transform ${moveDuration(1, speed)}ms ${ease}, opacity 300ms ease ${climb ? landMs : 0}ms`
-                  : 'none',
-              }}
-              aria-hidden="true"
+              band and the next one slides into it, so the band never jumps.
+              It fades in and out where it stands. */}
+          <div
+            className="icpc-cursor pointer-events-none absolute inset-x-0 border-l-[0.3em] border-l-sky-400 bg-sky-400/[0.16]"
+            style={{
+              height: rowHeight,
+              transform: `translate3d(0, ${(cursor ?? 0) * rowHeight}px, 0)`,
+              // The climbing row carries the highlight while it moves; the
+              // empty place it leaves stays plain until the next team.
+              opacity: cursor === null || climb ? 0 : 1,
+              transition: animate
+                ? `transform ${cursorMs}ms ${EASE}, opacity 300ms ease ${climb ? landMs : 0}ms`
+                : 'none',
+            }}
+            aria-hidden="true"
+          />
+          {/* The medal lines: the places the audience watches teams cross.
+              A line moves as the places above it settle, and one nobody
+              wins fades where it stands. */}
+          {keptLines.map(({ item: { tier, places }, leaving, gone }) => (
+            <MedalLineView
+              key={tier}
+              tier={tier}
+              places={places}
+              count={count}
+              rowHeight={rowHeight}
+              fontSize={fontSize}
+              animate={animate}
+              speed={speed}
+              leaving={leaving}
+              onGone={gone}
             />
-          )}
-          {/* The medal lines: the places the audience watches teams cross. */}
-          {lines.map(({ tier, places }) => {
-            if (places >= count) return null;
-            return (
-              <div
-                key={tier}
-                className={cn(
-                  // Over the rows, so a row sliding past or the band
-                  // never hides the line; under the climbing team only.
-                  'pointer-events-none absolute inset-x-0 z-10 h-[2px]',
-                  MEDAL_STYLE[tier].line,
-                )}
-                style={{ top: places * rowHeight - 1, fontSize }}
-                aria-hidden="true"
-              >
-                <span
-                  className={cn(
-                    // In the rank column's margin, clear of the ranks and names above
-                    // and below it.
-                    'absolute left-[0.15em] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-full px-[0.6em] py-[0.12em] text-[0.55em] font-bold leading-tight text-[#1a1408] shadow-[0_0.1em_0.4em_rgba(0,0,0,0.5)]',
-                    MEDAL_STYLE[tier].tag,
-                  )}
-                >
-                  {t(`icpc.results.line.${tier}`)}
-                </span>
-              </div>
-            );
-          })}
+          ))}
           {visible.map((team) => {
             const position = board.position[team];
             const finalRank = board.finalRank[team];
             return (
               <Row
                 key={team}
+                team={team}
+                register={register}
                 name={data.teams[team].display_name}
                 username={data.teams[team].username}
                 rank={ranks[position]}
@@ -1111,9 +1206,8 @@ function BoardView({
                   resolved?.team === team ? resolved.problem : null
                 }
                 resolvedKey={resolved?.team === team ? resolved.beat : null}
-                transition={rowTransition}
                 fade={animate}
-                rankDelay={climb ? landMs + climbMs * 0.8 : 0}
+                rankDelay={climb ? landMs + flierMs * 0.8 : 0}
               />
             );
           })}
@@ -1131,27 +1225,97 @@ function BoardView({
           aria-hidden="true"
         />
       </div>
+      {/* The climb in words, for a screen reader on every climb. */}
+      <div aria-live="polite" className="sr-only">
+        {caption}
+      </div>
+      {/* On screen when the team lands above it; it rises in once the team
+          is on its way and fades when the next press comes. */}
       <div
-        aria-live="polite"
-        className={cn(
-          'pointer-events-none absolute inset-x-0 bottom-[2.5cqh] z-30 flex justify-center',
-          !(climb && climb.to * rowHeight < top) && 'sr-only',
-        )}
+        className="pointer-events-none absolute inset-x-0 bottom-[2.5cqh] z-30 grid justify-center"
+        aria-hidden="true"
       >
-        {caption && (
+        <Faces
+          id={
+            caption && climb && resolved && climb.to * rowHeight < top
+              ? String(resolved.beat)
+              : null
+          }
+          className="icpc-caption"
+        >
           <div
-            style={{ animationDelay: `${landMs + climbMs / 2}ms` }}
+            style={{ animationDelay: `${landMs + flierMs / 2}ms` }}
             className="icpc-rise max-w-[90cqw] truncate rounded-[0.5em] bg-emerald-950/95 px-[1em] py-[0.4em] text-[clamp(13px,2cqw,34px)] font-semibold text-emerald-50 shadow-2xl ring-1 ring-emerald-400/40"
           >
             {caption}
           </div>
-        )}
+        </Faces>
       </div>
     </div>
   );
 }
 
+/** A medal line across the board at `places`, its tag in the rank
+    column's margin, clear of the ranks and names above and below it. */
+function MedalLineView({
+  tier,
+  places,
+  count,
+  rowHeight,
+  fontSize,
+  animate,
+  speed,
+  leaving,
+  onGone,
+}: {
+  tier: Medal;
+  places: number;
+  count: number;
+  rowHeight: number;
+  fontSize: number;
+  animate: boolean;
+  speed: number;
+  leaving: boolean;
+  onGone: () => void;
+}) {
+  const { t } = useTranslation();
+  const ms = useMoveMs(places, animate, speed);
+  if (places >= count) return null;
+  return (
+    <div
+      className={cn(
+        // Over the rows, so a row sliding past or the band never hides the
+        // line; under the climbing team only.
+        'icpc-line pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px]',
+        leaving ? 'icpc-fade-out' : 'icpc-fade-in',
+        MEDAL_STYLE[tier].line,
+      )}
+      style={{
+        transform: `translate3d(0, ${places * rowHeight - 1}px, 0)`,
+        transition: animate ? `transform ${ms}ms ${EASE}` : 'none',
+        fontSize,
+      }}
+      onAnimationEnd={(event) => {
+        if (leaving && event.target === event.currentTarget) onGone();
+      }}
+      aria-hidden="true"
+    >
+      <span
+        className={cn(
+          'absolute left-[0.15em] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-full px-[0.6em] py-[0.12em] text-[0.55em] font-bold leading-tight text-[#1a1408] shadow-[0_0.1em_0.4em_rgba(0,0,0,0.5)]',
+          MEDAL_STYLE[tier].tag,
+        )}
+      >
+        {t(`icpc.results.line.${tier}`)}
+      </span>
+    </div>
+  );
+}
+
 interface RowProps {
+  team: number;
+  /** Told the row's element, which a climb flies. */
+  register: (team: number, el: HTMLElement | null) => void;
   name: string;
   username: string;
   rank: number;
@@ -1170,14 +1334,15 @@ interface RowProps {
   armedProblem: number | null;
   resolvedProblem: number | null;
   resolvedKey: number | null;
-  transition: string;
   /** Whether colour changes fade, as on a press, or land at once. */
   fade: boolean;
-  /** How long a new rank waits to roll in: until the rows have moved. */
+  /** How long a new rank waits to come in: until the rows have moved. */
   rankDelay: number;
 }
 
 const Row = memo(function Row({
+  team,
+  register,
   name,
   username,
   rank,
@@ -1195,35 +1360,41 @@ const Row = memo(function Row({
   armedProblem,
   resolvedProblem,
   resolvedKey,
-  transition,
   fade,
   rankDelay,
 }: RowProps) {
   const { t } = useTranslation();
   const solved =
     resolvedProblem !== null && (cells[resolvedProblem]?.solved ?? false);
+  const bind = useCallback(
+    (el: HTMLDivElement | null) => register(team, el),
+    [register, team],
+  );
   return (
     <div
+      ref={bind}
       className={cn(
-        'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1 transition-colors duration-300',
+        'icpc-row absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1',
+        lifting && 'flying',
         medal && MEDAL_STYLE[medal].edge,
         medal && !lifting && MEDAL_STYLE[medal].tint,
         settling && 'icpc-settle',
         lifting &&
           'z-20 bg-[#10283a] shadow-[0_0_0_1px_rgba(56,189,248,0.45),0_0.3em_1.2em_rgba(56,189,248,0.25)]',
       )}
-      style={{
-        ...columns,
-        height,
-        fontSize,
-        transform: `translate3d(0, ${top}px, 0)`,
-        // Its own layer while it moves, so the sliding rows never repaint
-        // the board under them.
-        willChange: transition === 'none' ? undefined : 'transform',
-        // The lift's colours fade in and out instead of snapping, whatever
-        // the move's own transition.
-        transition: rowTransitions(transition, fade, lifting),
-      }}
+      style={
+        {
+          ...columns,
+          height,
+          fontSize,
+          transform: `translate3d(0, ${top}px, 0)`,
+          // Its own layer while it flies, so the rows it passes never
+          // repaint the board under it.
+          willChange: lifting ? 'transform' : undefined,
+          transition: rowTransitions(fade, lifting),
+          '--icpc-delay': `${rankDelay}ms`,
+        } as CSSProperties
+      }
     >
       {resolvedKey !== null && (
         <span
@@ -1242,27 +1413,37 @@ const Row = memo(function Row({
         </span>
       )}
       <span className="flex justify-center">
-        {medal ? (
-          <span
-            className={cn(
-              'flex aspect-square h-[1.7em] items-center justify-center rounded-full font-extrabold',
-              settling && 'icpc-medal-in',
-            )}
-            style={medalDisc(medal)}
+        {/* A place turning final firms up its rank, or turns it into its
+            medal: the one look crosses into the other. */}
+        <span className="swap icpc-rank">
+          <Faces
+            id={medal ?? (final ? 'final' : 'so-far')}
+            className="face"
+            as="span"
           >
-            <Rolling value={rank} roll={fade} delay={rankDelay} />
-          </span>
-        ) : (
-          <span
-            className={cn(
-              'font-mono tabular-nums transition-colors duration-500',
-              final ? 'font-semibold text-white' : 'text-white/55',
-              settling && 'icpc-rank-in',
+            {medal ? (
+              <span
+                className={cn(
+                  'flex aspect-square h-[1.7em] items-center justify-center rounded-full font-extrabold',
+                  settling && 'icpc-medal-in',
+                )}
+                style={medalDisc(medal)}
+              >
+                <Swap value={rank} />
+              </span>
+            ) : (
+              <span
+                className={cn(
+                  'font-mono tabular-nums',
+                  final ? 'font-semibold text-white' : 'text-white/55',
+                  settling && 'icpc-rank-in',
+                )}
+              >
+                <Swap value={rank} />
+              </span>
             )}
-          >
-            <Rolling value={rank} roll={fade} delay={rankDelay} />
-          </span>
-        )}
+          </Faces>
+        </span>
       </span>
       <span className="flex min-w-0 items-center gap-[0.35em]">
         <RowName name={name} username={username} />
@@ -1272,7 +1453,7 @@ const Row = memo(function Row({
           <span
             className={cn(
               'flex aspect-square h-[1.15em] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950',
-              settling && 'icpc-badge-in',
+              settling ? 'icpc-badge-in' : 'icpc-fade-in',
             )}
           >
             <Bolt />
@@ -1281,10 +1462,10 @@ const Row = memo(function Row({
         )}
       </span>
       <span className="text-center font-mono text-[1.1em] font-bold tabular-nums">
-        <Rolling value={score.solved} roll={fade} />
+        <Swap value={score.solved} />
       </span>
       <span className="text-center font-mono tabular-nums text-white/60">
-        <Rolling value={score.penalty} roll={fade} />
+        <Swap value={score.penalty} />
       </span>
       {cells.map((cell, i) => (
         <Cell
@@ -1300,66 +1481,13 @@ const Row = memo(function Row({
 });
 
 /**
- * A number that rolls to its new value instead of jumping: the old one
- * slides out, the new one slides in, after `delay` ms (a rank waits for its
- * row to land). Still when `roll` is off, as on a jump.
- */
-function Rolling({
-  value,
-  roll,
-  delay = 0,
-}: {
-  value: number;
-  roll: boolean;
-  delay?: number;
-}) {
-  const [shown, setShown] = useState<{
-    value: number;
-    prev: number | null;
-    key: number;
-  }>({ value, prev: null, key: 0 });
-  if (shown.value !== value) {
-    setShown({ value, prev: shown.value, key: shown.key + 1 });
-  }
-  if (!roll || shown.prev === null) return <>{value}</>;
-  const timing: CSSProperties = { animationDelay: `${delay}ms` };
-  // Both values centred in one cell while they roll; once the old one is
-  // gone, the new one takes its own width, so a "6" after an "11" sits as
-  // centred as any other single digit.
-  return (
-    <span className="relative inline-grid justify-items-center overflow-hidden">
-      <span
-        key={`out-${shown.key}`}
-        className="icpc-roll-out col-start-1 row-start-1"
-        style={timing}
-        onAnimationEnd={() =>
-          setShown((now) =>
-            now.key === shown.key ? { ...now, prev: null } : now,
-          )
-        }
-        aria-hidden="true"
-      >
-        {shown.prev}
-      </span>
-      <span
-        key={`in-${shown.key}`}
-        className="icpc-roll-in col-start-1 row-start-1"
-        style={timing}
-      >
-        {value}
-      </span>
-    </span>
-  );
-}
-
-/**
  * A team's name in its row, at the row's one size: a long name takes a
  * second line rather than shrinking, so it reads as large as any other.
  */
 function RowName({ name, username }: { name: string; username: string }) {
   return (
     <span
-      className="line-clamp-2 min-w-0 leading-[1.1] [overflow-wrap:anywhere]"
+      className="icpc-team line-clamp-2 min-w-0 leading-[1.1] [overflow-wrap:anywhere]"
       title={username}
     >
       {name}
@@ -1377,6 +1505,13 @@ const SPARKS = Array.from({ length: 10 }, (_, i) => {
   } as CSSProperties;
 });
 
+/** What a cell shows: a result that changes crosses into the new one. */
+function cellFace(cell: ProblemCell | null): string {
+  if (!cell) return 'none';
+  if (cell.solved) return 'solved';
+  return cell.pending ? 'pending' : `failed-${cell.attempts}`;
+}
+
 function Cell({
   cell,
   glow,
@@ -1389,8 +1524,30 @@ function Cell({
   armed: boolean;
   flashKey: number | null;
 }) {
+  return (
+    // The old result leaves as the new one comes in, in the same place: a
+    // frozen cell flips into its result, never swapped in one frame.
+    <span className="swap icpc-still h-[82%]">
+      <Faces id={cellFace(cell)} className="face flex" as="span">
+        <CellFace cell={cell} glow={glow} armed={armed} flashKey={flashKey} />
+      </Faces>
+    </span>
+  );
+}
+
+function CellFace({
+  cell,
+  glow,
+  armed,
+  flashKey,
+}: {
+  cell: ProblemCell | null;
+  glow: boolean;
+  armed: boolean;
+  flashKey: number | null;
+}) {
   const base =
-    'relative flex h-[82%] flex-col items-center justify-center rounded-[0.3em] font-mono leading-none tabular-nums';
+    'icpc-cell relative flex h-full w-full flex-col items-center justify-center rounded-[0.3em] font-mono leading-none tabular-nums';
   if (!cell) return <span className={cn(base, 'bg-white/[0.03]')} />;
   if (cell.solved) {
     return (
@@ -1431,9 +1588,10 @@ function Cell({
       <span
         className={cn(
           base,
-          'overflow-hidden bg-amber-400 text-amber-950',
-          // One animation each: picked, the cell pulses instead of glinting.
-          armed ? 'icpc-armed ring-[0.15em] ring-white' : 'icpc-pending',
+          // The glint runs on its own layer, so picking the cell, which
+          // closes a ring on it and pulses it, never cuts the glint short.
+          'icpc-pending overflow-hidden bg-amber-400 text-amber-950',
+          armed && 'icpc-armed',
         )}
       >
         <span className="text-[0.9em] font-bold">?</span>
@@ -1596,7 +1754,7 @@ function AwardCard({
     // camera keeps the team low on the screen, so its row stays in view.
     <div
       className={cn(
-        'absolute inset-0 z-[5] bg-gradient-to-b from-black/90 via-black/60 to-black/20',
+        'icpc-award-layer absolute inset-0 z-[5] bg-gradient-to-b from-black/90 via-black/60 to-black/20',
         leaving ? 'icpc-award-out' : 'icpc-dim-in',
       )}
       aria-hidden={leaving || undefined}
@@ -1614,7 +1772,7 @@ function AwardCard({
         className={cn(
           // The wipe is the entrance only: leaving, the bar fades whole.
           !leaving && 'icpc-award',
-          'absolute inset-x-0 top-[15cqh] z-[6] flex flex-wrap items-center gap-x-[3cqw] gap-y-[2cqh] overflow-hidden bg-[#0d1016] py-[3.4cqh] pl-[5cqw] pr-[4cqw] shadow-[0_2cqh_8cqh_rgba(0,0,0,0.55)]',
+          'icpc-award-card absolute inset-x-0 top-[15cqh] z-[6] flex flex-wrap items-center gap-x-[3cqw] gap-y-[2cqh] overflow-hidden bg-[#0d1016] py-[3.4cqh] pl-[5cqw] pr-[4cqw] shadow-[0_2cqh_8cqh_rgba(0,0,0,0.55)]',
           champion && 'py-[4.6cqh]',
         )}
         style={{
