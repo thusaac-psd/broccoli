@@ -10,6 +10,7 @@ import {
   runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
+import { HOVER_DWELL_MS } from '../src/console/looking';
 import {
   board,
   CAPTURE,
@@ -2268,12 +2269,18 @@ test.describe('feed wall', () => {
       tile(page, 1010).getByRole('img', { name: /^Warm/ }),
     ).toBeVisible();
     // A pointer passing over a tile warms nothing; one resting on it does.
-    // The rest is told only after the pass would have been, had it counted.
+    // The page's timers hold between the hovers, so the pass stays a pass
+    // however slow the machine. The rest is told only after the pass would
+    // have been, had it counted.
+    await page.clock.pauseAt(NOW + 60_000);
     await tile(page, 1012).hover();
+    await page.clock.runFor(HOVER_DWELL_MS - 1);
     await tile(page, 1013).hover();
+    await page.clock.runFor(HOVER_DWELL_MS);
     await expect
       .poll(() => looks.some((look) => look.hovered === 1013))
       .toBe(true);
+    await page.clock.resume();
     expect(looks.some((look) => look.hovered === 1012)).toBe(false);
     // A team picked to preview stays warm after the pointer leaves.
     await tile(page, 1013)
