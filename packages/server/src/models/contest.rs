@@ -11,8 +11,9 @@ pub use broccoli_api_types::contest::{
     AddContestProblemRequest, AssignSeatsRequest, AssignSeatsResponse, BulkAddParticipantsRequest,
     BulkAddParticipantsResponse, BulkParticipantAdded, BulkParticipantCreated, ContestListItem,
     ContestListResponse, ContestPauseResponse, ContestProblemResponse, ContestResponse,
-    ContestTimeline, ContestUserContextResponse, ContestWindow, CreateContestRequest,
-    CreateUserEntry, PauseContestRequest, SeatAssignment,
+    ContestTimeline, ContestUserContextResponse, ContestWindow, CopyContestRequest,
+    CopyContestResponse, CreateContestRequest, CreateUserEntry, PauseContestRequest,
+    SeatAssignment,
 };
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]

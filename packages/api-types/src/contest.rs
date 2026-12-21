@@ -40,6 +40,28 @@ pub struct CreateContestRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CopyContestRequest {
+    #[schema(example = "Weekly Contest #43")]
+    pub title: String,
+    /// When the copy starts. Its other times keep their distance from it.
+    #[schema(example = "2025-10-08T14:00:00Z")]
+    pub start_time: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CopyContestResponse {
+    pub contest: ContestResponse,
+    /// Ids of the plugins with secrets in their settings, which the copy has
+    /// none of until someone sets them.
+    #[schema(example = json!(["my-plugin"]))]
+    pub secrets_unset: Vec<String>,
+    /// Ids of the plugins with settings the copy does not have, because this
+    /// server does not serve the plugin that declares them.
+    #[schema(example = json!([]))]
+    pub settings_left_out: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AddContestProblemRequest {
     #[schema(example = 1)]
     pub problem_id: i32,
