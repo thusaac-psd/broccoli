@@ -960,43 +960,69 @@ struct Switch {
 /// Turning on-demand feeds restarts every machine's capture and every feed
 /// path on the relay, so every feed blinks once: once the contest has
 /// started it is refused unless confirmed. It needs the small copies,
-/// which stand in for a feed while it warms.
+/// which stand in for a feed while it warms: they cannot be turned off
+/// while it is on.
 pub fn handle_capture_switch(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = contest_id(req)?;
     let switch: Switch = parse_body(req)?;
+    // Everything is checked before anything is written, against the
+    // switches as they stand once this request is applied.
+    let now = capture::read(host, contest_id)?;
+    let on_demand = switch.on_demand.filter(|on| *on != now.on_demand);
+    let thumbs = switch.thumbs.unwrap_or(now.thumbs);
+    if !thumbs && switch.on_demand.unwrap_or(now.on_demand) {
+        return Err(if on_demand.is_some() {
+            PluginHttpResponse::refuse(
+                409,
+                Refusal::OnDemandNeedsCopies,
+                "On-demand feeds need the small copies on",
+            )
+        } else {
+            PluginHttpResponse::refuse(
+                409,
+                Refusal::CopiesHoldOnDemand,
+                "The small copies stay on while on-demand feeds are on",
+            )
+        }
+        .into());
+    }
+    if on_demand.is_some() && now.started && !switch.confirm {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::OnDemandBlinks,
+            "Turning on-demand feeds restarts every feed once; confirm it during the contest",
+        )
+        .into());
+    }
     if let Some(paused) = switch.paused {
         capture::set_paused(host, contest_id, paused, by(req))?;
     }
+    // On-demand goes off before the small copies do, and on after they
+    // are on, so the machines never see it on without them.
+    if on_demand == Some(false) {
+        capture::set_on_demand(host, contest_id, false, by(req))?;
+    }
     if let Some(thumbs) = switch.thumbs {
         capture::set_thumbs(host, contest_id, thumbs, by(req))?;
+        // The overlays ask for a feed's small copy only while it is sent.
+        if thumbs != now.thumbs
+            && let Err(error) = host
+                .live
+                .publish(contest_id, FEEDS_TOPIC, LiveAudience::Contest)
+        {
+            let _ = host
+                .log
+                .info(&format!("Could not announce the feed settings: {error}"));
+        }
     }
     if let Some(activity) = switch.activity {
         capture::set_activity(host, contest_id, activity, by(req))?;
     }
-    if let Some(on) = switch.on_demand {
-        let now = capture::read(host, contest_id)?;
-        if now.on_demand != on {
-            if on && !now.thumbs {
-                return Err(PluginHttpResponse::refuse(
-                    409,
-                    Refusal::OnDemandNeedsCopies,
-                    "On-demand feeds need the small copies on",
-                )
-                .into());
-            }
-            if now.started && !switch.confirm {
-                return Err(PluginHttpResponse::refuse(
-                    409,
-                    Refusal::OnDemandBlinks,
-                    "Turning on-demand feeds restarts every feed once; confirm it during the contest",
-                )
-                .into());
-            }
-            capture::set_on_demand(host, contest_id, on, by(req))?;
-        }
+    if on_demand == Some(true) {
+        capture::set_on_demand(host, contest_id, true, by(req))?;
     }
     json(&capture::read(host, contest_id)?)
 }

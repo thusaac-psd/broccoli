@@ -63,6 +63,10 @@ broccoli_server_sdk::refusal_codes! {
         /// On-demand feeds asked for with the small copies off: a cut to a
         /// cold feed would have nothing to show while it warms.
         OnDemandNeedsCopies = "ON_DEMAND_NEEDS_COPIES",
+        /// The small copies turned off while on-demand feeds are on: the
+        /// feed wall would go dark and a cut to a cold feed would have
+        /// nothing to show while it warms.
+        CopiesHoldOnDemand = "COPIES_HOLD_ON_DEMAND",
         /// On-demand feeds turned on or off once the contest has started,
         /// without confirming: every machine's capture and every feed path
         /// on the relay restart, so every feed, the one on air included,

@@ -72,16 +72,16 @@ function movePath(version: number, mv: Move): [string, object] {
 /** A move's outcome: the show after it, or `unknown` when the answer was lost. */
 export type Moved = { show: Show } | { unknown: true };
 
-/**
- * The studio's routes for one contest, as the signed-in director: the
- * moves, the show as staff read it, and its log.
- */
 /** The answer to what a console looks at: with on-demand feeds off, only
     `on: false`. */
 export type Looking =
   | { on: false }
   | { on: true; repeat_secs: number; warm: unknown[] };
 
+/**
+ * The studio's routes for one contest, as the signed-in director: the
+ * moves, the show as staff read it, and its log.
+ */
 export function useStudioApi(contestId: number) {
   const api = usePluginApi('studio');
   return useMemo(() => {
@@ -158,11 +158,19 @@ export function useStudioApi(contestId: number) {
       setCaptureThumbs: (thumbs: boolean) =>
         send<Capture>('PUT', `${base}/capture`, { thumbs }),
       /** Machines send a feed at full rate only while it may be shown, or
-          always. `confirm` once the contest runs: every feed blinks once. */
-      setCaptureOnDemand: (onDemand: boolean) =>
+          always. Once the contest runs it is refused (409
+          ON_DEMAND_BLINKS) unless `confirmed`: every feed blinks once. Only
+          a person who accepted the dialog saying so confirms. */
+      setCaptureOnDemand: ({
+        on,
+        confirmed,
+      }: {
+        on: boolean;
+        confirmed: boolean;
+      }) =>
         send<Capture>('PUT', `${base}/capture`, {
-          on_demand: onDemand,
-          confirm: true,
+          on_demand: on,
+          ...(confirmed ? { confirm: true } : {}),
         }),
       /** What this console hovers and picks on its feed wall, so those
           feeds warm; said again every `repeat_secs` while it holds. */

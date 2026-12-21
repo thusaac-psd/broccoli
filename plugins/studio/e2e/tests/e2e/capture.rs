@@ -797,9 +797,28 @@ async fn on_demand_feeds_need_the_small_copies_and_a_confirm_once_the_contest_ru
     // Asking for what it already is changes nothing and needs no confirm.
     let res = switch(json!({ "on_demand": true })).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    // While it is on, the small copies stay on: the overlays read that
+    // they are sent.
+    let res = switch(json!({ "thumbs": false })).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.COPIES_HOLD_ON_DEMAND");
+    let feeds = app.get_with_token(&studio(contest, "feeds"), &admin).await;
+    assert_eq!(feeds.status, 200, "{}", feeds.text);
+    assert_eq!(feeds.body["small_copies"], true);
     let res = switch(json!({ "on_demand": false })).await;
     assert_eq!(res.status, 409, "{}", res.text);
     let res = switch(json!({ "on_demand": false, "confirm": true })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["on_demand"], false);
+
+    // Turning both off in one go turns on-demand off first; with the small
+    // copies off the overlays ask for none.
+    let res = switch(json!({ "on_demand": true, "confirm": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = switch(json!({ "on_demand": false, "thumbs": false, "confirm": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["on_demand"], false);
+    assert_eq!(res.body["thumbs"], false);
+    let feeds = app.get_with_token(&studio(contest, "feeds"), &admin).await;
+    assert_eq!(feeds.body["small_copies"], false);
 }

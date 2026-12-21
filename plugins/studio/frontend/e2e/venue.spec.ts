@@ -127,11 +127,8 @@ test.describe('venue screen', () => {
       screen.given = false;
       await page.reload();
       await expect(page.locator('.bc-screen .split .feed')).toHaveCount(4);
-      // Each webcam and the small copy that stands in until it plays.
-      await expect.poll(() => new Set(offers.map((o) => o.path)).size).toBe(10);
-      expect(offers.every((o) => /\/cam(-thumb)?\/whep$/.test(o.path))).toBe(
-        true,
-      );
+      await expect.poll(() => new Set(offers.map((o) => o.path)).size).toBe(5);
+      expect(offers.every((o) => o.path.endsWith('/cam/whep'))).toBe(true);
     });
   }
 

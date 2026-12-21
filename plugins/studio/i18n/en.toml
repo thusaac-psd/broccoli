@@ -28,6 +28,7 @@
 'studio.apiError.AGENT_UNKNOWN' = 'This machine is not enrolled. It was forgotten on the setup page: enrol it again.'
 'studio.apiError.NO_SUCH_MACHINE' = 'That machine is not enrolled in this contest.'
 'studio.apiError.ON_DEMAND_NEEDS_COPIES' = 'Turn on the small copies for the feed wall first: they stand in for a feed while it warms.'
+'studio.apiError.COPIES_HOLD_ON_DEMAND' = 'The small copies stay on while on-demand feeds are on: turn on-demand feeds off first.'
 'studio.apiError.ON_DEMAND_BLINKS' = 'The contest has started: switching this blinks every team feed once, so confirm it first.'
 'studio.apiError.NO_SUCH_TEAM' = 'That team is not in this contest.'
 'studio.apiError.NO_RELAY' = "Set the relay's address on the Team feeds tab first."
@@ -898,6 +899,7 @@
 'studio.setup.machines.running' = 'Assigned machines capture unless stopped one by one below.'
 'studio.setup.machines.thumbs' = 'Small copies for the feed wall'
 'studio.setup.machines.thumbsOn' = 'Each machine also sends a 320×180 copy at 2 frames a second, about 60 kbps, so the console can show every team at once.'
+'studio.setup.machines.thumbsHeldOnDemand' = 'Each machine sends a 320×180 copy at 2 frames a second, about 60 kbps. On-demand feeds play it while a feed warms, so it stays on until they are off.'
 'studio.setup.machines.thumbsOff' = "The console's feed wall shows team photos only. Turn it on to see every team live; machines follow within 10 s."
 'studio.setup.machines.thumbsRestart' = 'Switching restarts every machine’s capture: each feed drops for a moment, the one on air too.'
 'studio.setup.machines.thumbsConfirmTitle' = 'Restart every team’s capture?'
