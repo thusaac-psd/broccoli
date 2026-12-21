@@ -17,7 +17,7 @@ const MARKS: Record<
 > = {
   solved: {
     icon: CheckCircle2,
-    tone: 'text-green-600 dark:text-green-400',
+    tone: 'text-green-700 dark:text-green-400',
     label: 'contests.progress.solved',
   },
   tried: {
