@@ -1,5 +1,7 @@
 //! Real-Postgres tests of the judging transitions.
 
+mod walks;
+
 use chrono::Utc;
 use common::db::DatabaseConnection;
 use common::worker::OperationFault;
@@ -1594,6 +1596,38 @@ async fn applying_a_judgement_keeps_its_epoch_and_its_results() {
         .await
         .unwrap();
     assert_eq!(kept, 1);
+}
+
+/// Applying a judgement that ended in a system error takes the error as the
+/// submission's result: the submission shows it at once, and the system-error
+/// retry, which decides the errors of judgements nobody chose, leaves it.
+#[tokio::test]
+async fn an_applied_system_error_shows_at_once_and_is_never_retried() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, first) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv").await.judgement;
+    assert_eq!(claimed.id, first.id);
+    finish(&db, &claimed, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+    let deferred = rejudge(&db, s.id, false).await;
+    finish(&db, &deferred, Verdict::SystemError).await;
+
+    let txn = db.begin().await.unwrap();
+    let applied = apply_judgement(&txn, s.id, deferred.id, false)
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    let ApplyJudgement::Applied { submission, .. } = applied else {
+        panic!("a finalized judgement is applied");
+    };
+    assert_eq!(submission.judge_epoch, deferred.judge_epoch);
+    assert_eq!(submission.verdict, Some(Verdict::SystemError));
+
+    let pass = retry_system_errors(&db, RetryBudget::new(3), 10, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(pass, SystemErrorPass::default());
+    assert_eq!(sub(&db, s.id).await, *submission);
 }
 
 async fn new_code_run(db: &DatabaseConnection) -> code_run::Model {

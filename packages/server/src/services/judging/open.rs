@@ -298,7 +298,9 @@ pub(crate) enum ApplyJudgement {
 /// nothing to apply; a superseded judgement never had a result and is
 /// refused, and so, unless `force`, is one judged against inputs the problem
 /// has changed since (`judging::inputs`); a forced one is marked
-/// `judged_on_earlier_inputs`. The applied judgement is the submission's
+/// `judged_on_earlier_inputs`. An applied system error stands: whoever applies
+/// it takes it as the result, so the system-error retry leaves it alone and
+/// the submission shows it at once. The applied judgement is the submission's
 /// result from then on: a replacement still waiting to replace it is
 /// withdrawn, and the applied one no longer waits.
 ///
@@ -381,6 +383,13 @@ pub(crate) async fn apply_judgement(
         .col_expr(
             submission_judgement::Column::JudgedOnEarlierInputs,
             Expr::value(earlier_inputs),
+        )
+        .col_expr(
+            submission_judgement::Column::ErrorStands,
+            Expr::cust(format!(
+                "error_stands OR {}",
+                super::unit::system_error("submission_judgement")
+            )),
         )
         .filter(submission_judgement::Column::Id.eq(judgement_id))
         .exec(txn)
