@@ -1,4 +1,4 @@
-import type { CaptureMachine } from '../feed/types.ts';
+import type { CaptureMachine, FeedRate } from '../feed/types.ts';
 
 /** A machine silent this long has stopped: it beats every 10 seconds. */
 export const SILENT_AFTER_SECS = 30;
@@ -12,7 +12,9 @@ export const SILENT_AFTER_SECS = 30;
  *   sends nothing until staff confirm it is theirs;
  * - `failing`: it should capture and neither feed runs;
  * - `screenOnly` / `camOnly`: one of its two feeds runs;
- * - `capturing`: both run.
+ * - `behind`: both run, and one sends under {@link BEHIND_SHARE} of its
+ *   frame rate;
+ * - `capturing`: both run at their rate.
  */
 /** The contest-wide facts a machine's state depends on. */
 export interface Switches {
@@ -20,6 +22,20 @@ export interface Switches {
   paused: boolean;
   /** The contest has started, so a re-enrolled machine is held. */
   started: boolean;
+}
+
+/**
+ * A feed sending under this share of its frame rate is behind: its machine's
+ * CPU is too busy to encode it, or its webcam sends fewer frames.
+ */
+export const BEHIND_SHARE = 0.9;
+
+/** A machine's busy CPU starves its feeds once this share of it is busy. */
+export const CPU_BUSY_SHARE = 0.9;
+
+/** The feeds of a report that fall behind their frame rate. */
+export function behind(rates: FeedRate[]): FeedRate[] {
+  return rates.filter(({ fps, want }) => fps < want * BEHIND_SHARE);
 }
 
 export type MachineState =
@@ -31,6 +47,7 @@ export type MachineState =
   | 'failing'
   | 'screenOnly'
   | 'camOnly'
+  | 'behind'
   | 'capturing';
 
 export function machineState(
@@ -45,7 +62,8 @@ export function machineState(
   if (machine.reenrolled && started) return 'unconfirmed';
   if (paused) return 'paused';
   const { cam_running: cam, screen_running: screen } = machine.report;
-  if (cam && screen) return 'capturing';
+  if (cam && screen)
+    return behind(machine.report.rates).length > 0 ? 'behind' : 'capturing';
   if (screen) return 'screenOnly';
   if (cam) return 'camOnly';
   return 'failing';
@@ -59,7 +77,8 @@ export function needsAttention(state: MachineState): boolean {
     state === 'unconfirmed' ||
     state === 'failing' ||
     state === 'screenOnly' ||
-    state === 'camOnly'
+    state === 'camOnly' ||
+    state === 'behind'
   );
 }
 
@@ -69,11 +88,12 @@ const RANK: Record<MachineState, number> = {
   failing: 1,
   screenOnly: 2,
   camOnly: 2,
-  unassigned: 3,
-  unconfirmed: 4,
-  stopped: 5,
-  paused: 6,
-  capturing: 7,
+  behind: 3,
+  unassigned: 4,
+  unconfirmed: 5,
+  stopped: 6,
+  paused: 7,
+  capturing: 8,
 };
 
 /** Whether a machine needs someone: its state, or a re-enrolment to confirm. */
@@ -94,7 +114,7 @@ export function troubleFirst(
   switches: Switches,
 ): { machine: CaptureMachine; state: MachineState }[] {
   const rank = (machine: CaptureMachine, state: MachineState) =>
-    machine.reenrolled ? Math.min(RANK[state], 4) : RANK[state];
+    machine.reenrolled ? Math.min(RANK[state], RANK.unconfirmed) : RANK[state];
   return machines
     .map((machine) => ({ machine, state: machineState(machine, switches) }))
     .sort(

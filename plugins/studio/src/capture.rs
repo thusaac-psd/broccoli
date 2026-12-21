@@ -174,6 +174,23 @@ pub struct AgentReport {
     /// to [`ACTIVITY_MAX`]; none when the agent has no value. Only the
     /// latest is kept.
     pub activity: Option<f64>,
+    /// Each running feed's measured frames a second against its encoded
+    /// rate: under it, the feed falls behind, from a busy CPU or a webcam
+    /// that sends fewer frames.
+    pub rates: Vec<FeedRate>,
+    /// The share of the machine's cores busy since its last beat, 0 to 1.
+    pub cpu_busy: Option<f64>,
+}
+
+/// One feed's measured rate, as an agent reports it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedRate {
+    /// `cam` or `screen`.
+    pub feed: String,
+    pub fps: f64,
+    /// The rate it is encoded at.
+    pub want: u32,
 }
 
 /// The most cameras, and the longest names and error, a report keeps.
@@ -181,6 +198,8 @@ const CAMERAS_MAX: usize = 8;
 const NAME_MAX: usize = 100;
 const ERROR_MAX: usize = 300;
 const VERSION_MAX: usize = 32;
+/// The highest frame rate a report keeps.
+const FPS_MAX: u32 = 240;
 /// The highest activity value: the agent's clamp.
 pub const ACTIVITY_MAX: f64 = 10.0;
 
@@ -221,6 +240,24 @@ impl AgentReport {
                 .activity
                 .filter(|value| value.is_finite())
                 .map(|value| value.clamp(0.0, ACTIVITY_MAX)),
+            rates: self
+                .rates
+                .into_iter()
+                .filter(|rate| {
+                    (rate.feed == "cam" || rate.feed == "screen")
+                        && rate.fps.is_finite()
+                        && (1..=FPS_MAX).contains(&rate.want)
+                })
+                .take(2)
+                .map(|rate| FeedRate {
+                    fps: rate.fps.clamp(0.0, f64::from(FPS_MAX)),
+                    ..rate
+                })
+                .collect(),
+            cpu_busy: self
+                .cpu_busy
+                .filter(|value| value.is_finite())
+                .map(|value| value.clamp(0.0, 1.0)),
         }
     }
 }
@@ -1332,6 +1369,43 @@ mod tests {
         assert_eq!(activity(Some(-1.0)), Some(0.0));
         assert_eq!(activity(Some(f64::NAN)), None);
         assert_eq!(activity(None), None);
+    }
+
+    #[test]
+    fn rates_keep_the_two_feeds_and_sane_numbers() {
+        let rate = |feed: &str, fps: f64, want: u32| FeedRate {
+            feed: feed.into(),
+            fps,
+            want,
+        };
+        let report = AgentReport {
+            rates: vec![
+                rate("cam", 9.9, 30),
+                rate("mic", 1.0, 30),
+                rate("screen", f64::NAN, 5),
+                rate("screen", 1e9, 5),
+                rate("cam", 30.0, 0),
+                rate("cam", 1.0, 30),
+            ],
+            cpu_busy: Some(1.7),
+            ..AgentReport::default()
+        }
+        .trimmed();
+        assert_eq!(
+            report.rates,
+            vec![rate("cam", 9.9, 30), rate("screen", f64::from(FPS_MAX), 5)]
+        );
+        assert_eq!(report.cpu_busy, Some(1.0));
+        let busy = |value| {
+            AgentReport {
+                cpu_busy: Some(value),
+                ..AgentReport::default()
+            }
+            .trimmed()
+            .cpu_busy
+        };
+        assert_eq!(busy(f64::INFINITY), None);
+        assert_eq!(busy(-0.5), Some(0.0));
     }
 
     #[test]

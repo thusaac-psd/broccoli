@@ -328,6 +328,21 @@ export interface MachineReport {
    * null when it has no value.
    */
   activity: number | null;
+  /**
+   * Each running feed's frames a second over its last 10 s against the rate
+   * it is encoded at, once it has run that long.
+   */
+  rates: FeedRate[];
+  /** The share of its cores busy since its last beat, 0 to 1. */
+  cpu_busy: number | null;
+}
+
+/** One feed's measured frame rate. */
+export interface FeedRate {
+  feed: 'cam' | 'screen';
+  fps: number;
+  /** The rate it is encoded at. */
+  want: number;
 }
 
 /** A contestant machine enrolled to capture its team. */
