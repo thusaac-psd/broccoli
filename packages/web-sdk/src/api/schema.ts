@@ -1840,6 +1840,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/copy': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Copy a contest
+     * @description Creates a contest with the settings, problems and plugin settings of another, starting at `start_time`: its end, activation and deactivation move by as much. The copy is private, whatever the contest it comes from, and has no contestants, submissions, questions or attachments. A plugin's secrets (a print station's token) are never copied, and the settings of a plugin this server does not serve are left out; the response names both. Requires `contest:create` and `contest:manage`.
+     */
+    post: operations['copyContest'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/enablement/{plugin_id}': {
     parameters: {
       query?: never;
@@ -6263,6 +6283,33 @@ export interface components {
       window_from: string;
       /** Format: date-time */
       window_to: string;
+    };
+    CopyContestRequest: {
+      /**
+       * Format: date-time
+       * @description When the copy starts. Its other times keep their distance from it.
+       * @example 2025-10-08T14:00:00Z
+       */
+      start_time: string;
+      /** @example Weekly Contest #43 */
+      title: string;
+    };
+    CopyContestResponse: {
+      contest: components['schemas']['ContestResponse'];
+      /**
+       * @description Ids of the plugins with secrets in their settings, which the copy has
+       *     none of until someone sets them.
+       * @example [
+       *       "my-plugin"
+       *     ]
+       */
+      secrets_unset: string[];
+      /**
+       * @description Ids of the plugins with settings the copy does not have, because this
+       *     server does not serve the plugin that declares them.
+       * @example []
+       */
+      settings_left_out: string[];
     };
     /** @description `POST /admin/alert-channels`. */
     CreateAlertChannelRequest: {
@@ -16566,6 +16613,69 @@ export interface operations {
         };
       };
       /** @description Config not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  copyContest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The contest to copy */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CopyContestRequest'];
+      };
+    };
+    responses: {
+      /** @description Contest created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CopyContestResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
