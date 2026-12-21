@@ -2,6 +2,8 @@
 //! relay's order hub reads it, from the show, the director's list, what a
 //! console looks at, and recording.
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use crate::common::E2eTestApp;
@@ -366,4 +368,144 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
         )
         .await;
     assert_eq!(res.body["on"], false);
+}
+
+/// Reads `stream` until a change of `topic` arrives, and says whether a
+/// change of `studio.warm` came first.
+async fn warm_before(stream: &mut reqwest::Response, buffer: &mut String, topic: &str) -> bool {
+    let mut warm = false;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(end) = buffer.find("\n\n") {
+                let block: String = buffer.drain(..end + 2).collect();
+                if block.contains("event: change") {
+                    if block.contains("\"studio.warm\"") {
+                        warm = true;
+                    }
+                    if block.contains(topic) {
+                        return;
+                    }
+                }
+                continue;
+            }
+            let chunk = stream.chunk().await.unwrap().expect("the stream is open");
+            buffer.push_str(std::str::from_utf8(&chunk).unwrap());
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{topic} is heard"));
+    warm
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_warm_set_is_announced_at_most_once_a_window() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("window_admin", "pass1234", "admin")
+        .await;
+    let res = app
+        .put_with_token(
+            "/api/v1/admin/settings/live-updates",
+            &json!({ "on": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.live_updates_serving().await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let mut ids = Vec::new();
+    for name in ["window_a", "window_b"] {
+        let token = app.create_authenticated_user(name, "pass1234").await;
+        app.register_for_contest(contest, &token).await;
+        let me = app.get_with_token("/api/v1/auth/me", &token).await;
+        ids.push(me.body["id"].as_i64().unwrap());
+    }
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    as_owner(
+        &app,
+        &format!(
+            "UPDATE plugin_studio.studio_capture SET on_demand = true \
+             WHERE contest_id = {contest};"
+        ),
+    )
+    .await;
+    let look = |hovered: i64| {
+        let app = &app;
+        let admin = admin.clone();
+        async move {
+            let res = app
+                .post_with_token(
+                    &studio(contest, "feeds/looking"),
+                    &json!({ "hovered": hovered, "selected": null }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+        }
+    };
+    // A board preview publishes a studio change and warms no team: the
+    // mark that everything before it has been heard.
+    let mark = |version: i64| {
+        let app = &app;
+        let admin = admin.clone();
+        async move {
+            let res = app
+                .post_with_token(
+                    &studio(contest, "preview"),
+                    &json!({ "version": version, "shot": { "scene": "board" } }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+        }
+    };
+
+    let relay_key = make_key(&app, &admin, contest, "relay").await;
+    let mut stream = app
+        .client
+        .get(format!("{}/api/v1/contests/{contest}/events", app.base_url))
+        .header("X-Broadcast-Key", &relay_key)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    let mut buffer = String::new();
+
+    // The relay's key hears a change of the set.
+    look(ids[0]).await;
+    mark(0).await;
+    assert!(warm_before(&mut stream, &mut buffer, "\"studio.preview\"").await);
+
+    // A change inside the window after an announce is not announced; the
+    // relay reads it with its next report.
+    as_owner(
+        &app,
+        &format!(
+            "UPDATE plugin_studio.studio_warm_state SET announced_at = now() + interval '1 hour' \
+             WHERE contest_id = {contest};"
+        ),
+    )
+    .await;
+    look(ids[1]).await;
+    mark(1).await;
+    assert!(!warm_before(&mut stream, &mut buffer, "\"studio.preview\"").await);
+
+    // Past the window, the next change is announced again.
+    as_owner(
+        &app,
+        &format!(
+            "UPDATE plugin_studio.studio_warm_state SET announced_at = now() - interval '1 hour' \
+             WHERE contest_id = {contest};"
+        ),
+    )
+    .await;
+    look(ids[0]).await;
+    mark(2).await;
+    assert!(warm_before(&mut stream, &mut buffer, "\"studio.preview\"").await);
 }

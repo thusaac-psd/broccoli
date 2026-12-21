@@ -521,8 +521,11 @@ pub fn last_teams(host: &Host, contest_id: i32) -> Result<Vec<WarmTeam>, SdkErro
     }
 }
 
-/// How often at most a change of the set is announced to the contest.
-pub const ANNOUNCE_EVERY_MS: i64 = 1_000;
+/// How often at most a change of the set is announced to the contest: no
+/// more often than a console's debounced hover (300 ms), so one console's
+/// stop on a tile is never held back, and several together send at most
+/// four empty ticks a second.
+pub const ANNOUNCE_EVERY_MS: i64 = 250;
 
 /// The set's version: the one stored while the set is the same, else the
 /// next. A change is announced to the contest at most once per
