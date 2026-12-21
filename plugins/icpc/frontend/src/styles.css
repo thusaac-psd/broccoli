@@ -87,7 +87,7 @@
 }
 .icpc-armed {
   animation:
-    icpc-lock 0.55s cubic-bezier(0.3, 0.7, 0.3, 1) both,
+    icpc-lock 0.55s cubic-bezier(0.4, 0, 0.2, 1) both,
     icpc-armed 1.1s ease-in-out 0.55s infinite;
 }
 .icpc-flip {
@@ -245,17 +245,25 @@
   display: inline-block;
   animation: icpc-rank-in 0.5s ease-out;
 }
+/* A flash over the row's own wash, on a layer of its own under the row's
+   text: the wash a medal brings fades in on the row as it always does. */
 @keyframes icpc-settle {
   0%,
   100% {
-    background-color: transparent;
+    opacity: 0;
   }
   25% {
-    background-color: rgba(255, 255, 255, 0.12);
+    opacity: 1;
   }
 }
-.icpc-settle {
-  animation: icpc-settle 1.2s ease-in-out;
+.icpc-settle::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: rgba(255, 255, 255, 0.12);
+  animation: icpc-settle 1.2s ease-in-out both;
 }
 @keyframes icpc-badge-in {
   0% {
@@ -374,7 +382,6 @@
   .icpc-line-in,
   .icpc-medal-in,
   .icpc-rank-in,
-  .icpc-settle,
   .icpc-badge-in,
   .icpc-award-out,
   .icpc-dim-in,
@@ -383,7 +390,8 @@
     animation: none;
   }
   .icpc-spark,
-  .icpc-confetti {
+  .icpc-confetti,
+  .icpc-settle::before {
     display: none;
   }
 }

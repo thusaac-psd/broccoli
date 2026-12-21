@@ -1011,9 +1011,12 @@ function BoardView({
   const last = Math.min(count - 1, Math.ceil(hi / rowHeight) + OVERSCAN);
   const visible: number[] = [];
   for (let p = first; p <= last; p++) visible.push(board.order[p]);
+  // Climbers still in the air, each until its flights land.
+  const [aloft, setAloft] = useState<ReadonlySet<number>>(new Set());
+  const aloftUntil = useRef(new Map<number, symbol>());
   // A climbing team stays in the page all the way up, even off screen.
-  if (movingTeam !== null && !visible.includes(movingTeam)) {
-    visible.push(movingTeam);
+  for (const team of [movingTeam, ...aloft]) {
+    if (team !== null && !visible.includes(team)) visible.push(team);
   }
   // In the page in a fixed order, whatever their places: a row the page
   // moves among its siblings starts its animations again.
@@ -1031,6 +1034,8 @@ function BoardView({
       // the board no longer has.
       for (const flight of flights.current) flight.cancel();
       flights.current = [];
+      aloftUntil.current.clear();
+      setAloft(new Set());
       return;
     }
     if (climbKey === null || !climb) return;
@@ -1047,32 +1052,106 @@ function BoardView({
       [top / rowHeight, (top + size.height) / rowHeight],
       speed,
     );
+    // A row still flying from a press before lands first and flies on from
+    // where it lands: how long until then, and where.
+    const pending = new Map<Element, Animation[]>();
+    for (const flight of flights.current) {
+      const target = (flight.effect as KeyframeEffect | null)?.target;
+      if (!target || flight.playState === 'finished') continue;
+      pending.set(target, [...(pending.get(target) ?? []), flight]);
+    }
+    const landing = (el: Element) => {
+      let left = 0;
+      let at: number | null = null;
+      for (const flight of pending.get(el) ?? []) {
+        const timing = flight.effect?.getComputedTiming();
+        const end = Number(timing?.endTime ?? 0);
+        const now = Number(flight.currentTime ?? 0);
+        if (end - now < left) continue;
+        left = end - now;
+        const frames = (flight.effect as KeyframeEffect).getKeyframes();
+        at = new DOMMatrixReadOnly(
+          String(frames[frames.length - 1]?.transform ?? 'none'),
+        ).m42;
+      }
+      return { left, at };
+    };
+    // The rows the climber passes keep its time: all wait for it to land.
+    const flier = moves.find((move) => move.flies);
+    const flierEl = flier && elements.current.get(flier.id);
+    const wait = flierEl ? Math.max(0, landing(flierEl).left - landMs) : 0;
+    const next: Animation[] = [];
     for (const move of moves) {
       const el = elements.current.get(move.id);
       if (!el) continue;
+      const { left, at } = landing(el);
+      const from = at ?? move.shownFrom * rowHeight;
+      const to = move.shownTo * rowHeight;
+      const ms = Math.max(
+        move.ms,
+        moveDuration((to - from) / rowHeight, speed),
+      );
       // Its style holds its new place; the flight plays it there from where
       // it was, and before it starts shows it at its old place.
-      flights.current.push(
+      next.push(
         el.animate(
           [
-            {
-              transform: `translate3d(0, ${move.shownFrom * rowHeight}px, 0)`,
-            },
-            { transform: `translate3d(0, ${move.shownTo * rowHeight}px, 0)` },
+            { transform: `translate3d(0, ${from}px, 0)` },
+            { transform: `translate3d(0, ${to}px, 0)` },
           ],
           {
-            duration: move.ms,
-            delay: landMs + move.delayMs,
+            duration: ms,
+            delay: Math.max(landMs + wait + move.delayMs, left),
             easing: EASE,
             fill: 'backwards',
           },
         ),
       );
-      if (move.flies) setFlierMs(move.ms);
+      if (move.flies) setFlierMs(ms);
     }
-    flights.current = flights.current.filter(
-      (flight) => flight.playState !== 'finished',
-    );
+    // A flight still to land plays over the one that follows it: played
+    // again, as far in as it was, it is drawn above the new one.
+    const kept: Animation[] = [];
+    for (const flights of pending.values()) {
+      for (const flight of flights) {
+        const effect = flight.effect as KeyframeEffect;
+        const again = effect.target?.animate(
+          effect.getKeyframes(),
+          effect.getTiming(),
+        );
+        if (!again) continue;
+        again.currentTime = flight.currentTime;
+        if (flight.playState === 'paused') again.pause();
+        flight.cancel();
+        kept.push(again);
+      }
+    }
+    flights.current = [...next, ...kept];
+    // The climber, and a climber an earlier press sent that is still in
+    // the air, stay lifted until every flight they have now has landed,
+    // whatever later presses do to the board meanwhile.
+    const all = [...next, ...kept];
+    const fliers = new Set(aloftUntil.current.keys());
+    if (flier) fliers.add(flier.id);
+    for (const team of fliers) {
+      const el = elements.current.get(team);
+      const its = all.filter(
+        (flight) => (flight.effect as KeyframeEffect | null)?.target === el,
+      );
+      if (el === undefined || its.length === 0) continue;
+      const token = Symbol(team);
+      aloftUntil.current.set(team, token);
+      setAloft((now) => new Set(now).add(team));
+      void Promise.allSettled(its.map((flight) => flight.finished)).then(() => {
+        if (aloftUntil.current.get(team) !== token) return;
+        aloftUntil.current.delete(team);
+        setAloft((now) => {
+          const left = new Set(now);
+          left.delete(team);
+          return left;
+        });
+      });
+    }
     // Only a new climb plays: the board as it stands is read when it
     // starts.
   }, [climbKey, animate]);
@@ -1200,7 +1279,7 @@ function BoardView({
                 fontSize={fontSize}
                 height={rowHeight}
                 top={position * rowHeight}
-                lifting={team === movingTeam}
+                lifting={team === movingTeam || aloft.has(team)}
                 armedProblem={armed?.team === team ? armed.problem : null}
                 resolvedProblem={
                   resolved?.team === team ? resolved.problem : null
@@ -1340,6 +1419,22 @@ interface RowProps {
   rankDelay: number;
 }
 
+/**
+ * The wait a figure's change starts after, as it was when the figure last
+ * changed: a press that comes before the change has played leaves it
+ * playing on its own time.
+ */
+function useHeldDelay(delay: number, value: unknown): number {
+  const [held, setHeld] = useState({ value, delay });
+  if (!Object.is(held.value, value)) {
+    setHeld({ value, delay });
+    return delay;
+  }
+  return held.delay;
+}
+
+const waits = (ms: number) => ({ '--icpc-delay': `${ms}ms` }) as CSSProperties;
+
 const Row = memo(function Row({
   team,
   register,
@@ -1366,6 +1461,9 @@ const Row = memo(function Row({
   const { t } = useTranslation();
   const solved =
     resolvedProblem !== null && (cells[resolvedProblem]?.solved ?? false);
+  const rankWait = useHeldDelay(rankDelay, `${medal}:${final}:${rank}`);
+  const solvedWait = useHeldDelay(rankDelay, score.solved);
+  const penaltyWait = useHeldDelay(rankDelay, score.penalty);
   const bind = useCallback(
     (el: HTMLDivElement | null) => register(team, el),
     [register, team],
@@ -1392,7 +1490,6 @@ const Row = memo(function Row({
           // repaint the board under it.
           willChange: lifting ? 'transform' : undefined,
           transition: rowTransitions(fade, lifting),
-          '--icpc-delay': `${rankDelay}ms`,
         } as CSSProperties
       }
     >
@@ -1415,7 +1512,7 @@ const Row = memo(function Row({
       <span className="flex justify-center">
         {/* A place turning final firms up its rank, or turns it into its
             medal: the one look crosses into the other. */}
-        <span className="swap icpc-rank">
+        <span className="swap icpc-rank" style={waits(rankWait)}>
           <Faces
             id={medal ?? (final ? 'final' : 'so-far')}
             className="face"
@@ -1461,10 +1558,16 @@ const Row = memo(function Row({
           </span>
         )}
       </span>
-      <span className="text-center font-mono text-[1.1em] font-bold tabular-nums">
+      <span
+        className="text-center font-mono text-[1.1em] font-bold tabular-nums"
+        style={waits(solvedWait)}
+      >
         <Swap value={score.solved} />
       </span>
-      <span className="text-center font-mono tabular-nums text-white/60">
+      <span
+        className="text-center font-mono tabular-nums text-white/60"
+        style={waits(penaltyWait)}
+      >
         <Swap value={score.penalty} />
       </span>
       {cells.map((cell, i) => (
