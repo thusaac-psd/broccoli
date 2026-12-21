@@ -405,7 +405,7 @@ export function useScreenFeed(
   const boardRows = feed.board.data?.rows;
   useEffect(() => {
     if (withPictures && cache && boardRows) {
-      cache.want(pictureHashes(boardRows));
+      cache.want(pictureHashes(boardRows), { every: true });
     }
   }, [withPictures, cache, boardRows]);
 

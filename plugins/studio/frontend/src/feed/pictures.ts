@@ -72,11 +72,23 @@ export class PictureCache {
     return `${count} team picture${count === 1 ? '' : 's'} fail${count === 1 ? 's' : ''}: ${how}`;
   }
 
-  /** Loads every one of `hashes` not loaded or loading yet, and not
-      waiting after a failure. */
-  want(hashes: Iterable<string>) {
+  /**
+   * Loads every one of `hashes` not loaded or loading yet, and not waiting
+   * after a failure. With `every`, they are every picture wanted now: one
+   * that failed and is not among them (a team's picture replaced or taken
+   * away) is forgotten, so `failing` tells only of pictures still wanted.
+   */
+  want(hashes: Iterable<string>, { every = false } = {}) {
     const now = this.#deps.now();
-    for (const hash of hashes) {
+    const named = new Set(hashes);
+    if (every) {
+      const told = this.failing();
+      for (const hash of [...this.#failed.keys()]) {
+        if (!named.has(hash)) this.#failed.delete(hash);
+      }
+      if (this.failing() !== told) this.#deps.onChange();
+    }
+    for (const hash of named) {
       if (this.#urls.has(hash) || this.#busy.has(hash)) continue;
       if ((this.#failed.get(hash)?.until ?? -Infinity) > now) continue;
       this.#busy.add(hash);

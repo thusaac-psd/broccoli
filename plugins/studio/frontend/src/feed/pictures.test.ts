@@ -162,3 +162,34 @@ test('the pictures that fail are told by count and status until they load', asyn
   assert.equal(cache.url('a'), 'blob:a');
   assert.equal(cache.failing(), null);
 });
+
+test('a failed picture the board no longer names is no longer told as failing', async () => {
+  const l = failing(503);
+  let changes = 0;
+  const cache = new PictureCache({
+    load: l.load,
+    toUrl: () => 'blob:x',
+    revoke: () => {},
+    onChange: () => (changes += 1),
+    now: () => 0,
+  });
+  cache.want(['a', 'b'], { every: true });
+  await settle();
+  assert.equal(cache.failing(), '2 team pictures fail: 503 ×2');
+  const told = changes;
+  // The team's picture was replaced: the board names `c` in place of `b`.
+  cache.want(['a', 'c'], { every: true });
+  await settle();
+  assert.equal(cache.failing(), '2 team pictures fail: 503 ×2');
+  cache.want(['a'], { every: true });
+  assert.equal(cache.failing(), '1 team picture fails: 503 ×1');
+  assert.ok(changes > told);
+  cache.want([], { every: true });
+  assert.equal(cache.failing(), null);
+  // A list that names only some of what is wanted forgets nothing.
+  cache.want(['d']);
+  await settle();
+  cache.want(['e']);
+  await settle();
+  assert.equal(cache.failing(), '2 team pictures fail: 503 ×2');
+});
