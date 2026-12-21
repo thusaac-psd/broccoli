@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::common::E2eTestApp;
-use crate::suggestions::{as_owner, make_key, send};
+use crate::suggestions::{as_owner, make_key, post, send};
 
 fn studio(contest: i32, name: &str) -> String {
     format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/{name}")
@@ -177,19 +177,17 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
         .await;
     assert_eq!(res.status, 403, "{}", res.text);
 
-    // Off by default: every machine sends everything, and hears no hub.
+    // Off by default: the set says to send everything, names no machine
+    // (the hub then orders every feed full), and machines hear no hub.
     let set = read().await;
     assert_eq!(set["on"], false);
-    for user in [a, b, c] {
-        assert_eq!(full(&set, user), (true, true));
-    }
+    assert_eq!(set["machines"], json!([]));
     assert_eq!(
         beat(secrets[0].clone(), json!({})).await["hub"],
         Value::Null
     );
 
-    // Staff turn it on: nothing may be shown yet, so nothing goes full,
-    // and each machine is told the hub.
+    // The switch is not offered yet: staff cannot turn it on.
     let res = app
         .put_with_token(
             &studio(contest, "capture"),
@@ -198,7 +196,25 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["on_demand"], true);
+    assert_eq!(res.body["on_demand"], false);
+    assert_eq!(read().await["on"], false);
+
+    // Turned on: nothing may be shown yet, so nothing goes full, and each
+    // machine is told the hub.
+    let switch = |on: bool| {
+        let app = &app;
+        async move {
+            as_owner(
+                app,
+                &format!(
+                    "UPDATE plugin_studio.studio_capture SET on_demand = {on} \
+                     WHERE contest_id = {contest};"
+                ),
+            )
+            .await;
+        }
+    };
+    switch(true).await;
     assert_eq!(
         beat(secrets[0].clone(), json!({})).await["hub"],
         "http://10.0.0.5:8890"
@@ -231,6 +247,17 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["on"], true);
+    assert_eq!(res.body["warm"][1]["user_id"], b, "{}", res.text);
+    // Saying the same again only keeps the word fresh, and answers the
+    // same teams.
+    let again = app
+        .post_with_token(
+            &studio(contest, "feeds/looking"),
+            &json!({ "hovered": b, "selected": null }),
+            &admin,
+        )
+        .await;
+    assert_eq!(again.body["warm"], res.body["warm"], "{}", again.text);
     let set = read().await;
     assert_eq!(
         warm(&set),
@@ -275,8 +302,8 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     assert_eq!(full(&set, a), (true, true));
     assert_eq!(full(&set, b), (true, true));
 
-    // Replays: a machine keeping its own buffer sends a cold webcam small;
-    // one that keeps none sends it full for the relay to record.
+    // Replays record every webcam, so every webcam stays full, even a
+    // team whose linger ran out.
     let res = app
         .put_with_token(
             &studio(contest, "recording"),
@@ -293,11 +320,9 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
         ),
     )
     .await;
-    beat(secrets[1].clone(), json!({ "buffer": true, "hub": true })).await;
     let set = read().await;
-    assert_eq!(full(&set, b), (false, false), "{set}");
-    beat(secrets[1].clone(), json!({ "buffer": false, "hub": true })).await;
-    assert_eq!(full(&read().await, b), (true, false));
+    assert!(!warm(&set).iter().any(|(team, _)| *team == b), "{set}");
+    assert_eq!(full(&set, b), (true, false), "{set}");
 
     // The relay's report carries the same set.
     let res = app
@@ -306,19 +331,33 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["warm"]["on"], true, "{}", res.text);
 
-    // Turned off, everything goes full again.
+    // A set that cannot be read never fails the relay's report or the
+    // director's post: the relay is told to have everything sent.
+    as_owner(&app, "DROP TABLE plugin_studio.studio_warm_full;").await;
     let res = app
-        .put_with_token(
-            &studio(contest, "capture"),
-            &json!({ "on_demand": false }),
-            &admin,
-        )
+        .post_without_token(&report_path, &json!({ "feeds": [], "addresses": [] }))
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    let set = read().await;
-    for user in [a, b, c] {
-        assert_eq!(full(&set, user), (true, true));
-    }
+    assert_eq!(res.body["warm"]["on"], false, "{}", res.text);
+    assert_eq!(read().await["on"], false);
+    let director = make_key(&app, &admin, contest, "director").await;
+    let res = send(
+        &app,
+        "POST",
+        &studio(contest, "suggestions"),
+        &director,
+        &post(json!([])),
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // Turned off, the warm path is not read at all: everything is sent.
+    switch(false).await;
+    let res = app
+        .post_without_token(&report_path, &json!({ "feeds": [], "addresses": [] }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["warm"]["on"], false, "{}", res.text);
     let res = app
         .post_with_token(
             &studio(contest, "feeds/looking"),

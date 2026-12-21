@@ -181,9 +181,6 @@ pub struct AgentReport {
     /// line: the hub cannot be reached, or its platform does not follow
     /// on-demand.
     pub fallback: Option<String>,
-    /// It keeps the last minutes of its webcam on its own disk for replays,
-    /// so in Replays mode its webcam need not go full to the relay.
-    pub buffer: bool,
 }
 
 /// The most cameras, and the longest names and error, a report keeps.
@@ -236,7 +233,6 @@ impl AgentReport {
                 .fallback
                 .filter(|why| !why.trim().is_empty())
                 .map(|why| cut(why.trim(), ERROR_MAX)),
-            buffer: self.buffer,
         }
     }
 }
@@ -754,20 +750,6 @@ pub fn set_activity(
          ON CONFLICT (contest_id) DO UPDATE \
            SET activity = EXCLUDED.activity, changed_at = now(), changed_by = EXCLUDED.changed_by",
         &[Value::from(contest_id), Value::from(activity), Value::from(by)],
-    )?;
-    Ok(())
-}
-
-/// Turns on-demand feeds on or off for contest `contest_id` (`warm`):
-/// machines follow through the relay's order hub, and a machine that cannot
-/// hear it sends everything.
-pub fn set_on_demand(host: &Host, contest_id: i32, on: bool, by: &str) -> Result<(), SdkError> {
-    host.db.execute_with_args(
-        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, on_demand, changed_at, changed_by) \
-         VALUES ($1, NULL, NULL, false, $2, now(), $3) \
-         ON CONFLICT (contest_id) DO UPDATE \
-           SET on_demand = EXCLUDED.on_demand, changed_at = now(), changed_by = EXCLUDED.changed_by",
-        &[Value::from(contest_id), Value::from(on), Value::from(by)],
     )?;
     Ok(())
 }

@@ -405,11 +405,7 @@ pub fn recorded_now(host: &Host, contest_id: i32) -> Result<crate::warm::Recorde
             disk_of(&row)?.as_ref(),
         )
     };
-    Ok(crate::warm::Recorded {
-        mode,
-        webcams,
-        screens,
-    })
+    Ok(crate::warm::Recorded { webcams, screens })
 }
 
 /// Recording as the setup page shows it.

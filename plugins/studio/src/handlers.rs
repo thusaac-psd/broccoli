@@ -816,7 +816,7 @@ pub fn handle_relay_report(
             report.disk.as_ref(),
             report.deleted.as_deref(),
         )?);
-        answer.warm = Some(warm::refresh(host, contest_id)?);
+        answer.warm = Some(warm::current(host, contest_id));
         ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
     } else {
         Err(PluginHttpResponse::refuse(
@@ -843,7 +843,7 @@ pub fn handle_relay_warm(
         )
         .into());
     };
-    json(&warm::refresh(host, contest_id)?)
+    json(&warm::current(host, contest_id))
 }
 
 #[derive(Deserialize)]
@@ -867,12 +867,18 @@ pub fn handle_feeds_looking(
     if !warm::is_on(host, contest_id)? {
         return json(&serde_json::json!({ "on": false }));
     }
-    warm::look(host, contest_id, &viewer, looking.hovered, looking.selected)?;
-    let set = warm::refresh(host, contest_id)?;
+    // A repeat of the same word only keeps it fresh; a change reads the
+    // set again so the relay hears of it at once.
+    let changed = warm::look(host, contest_id, &viewer, looking.hovered, looking.selected)?;
+    let teams = if changed {
+        warm::current(host, contest_id).teams
+    } else {
+        warm::last_teams(host, contest_id)?
+    };
     json(&serde_json::json!({
         "on": true,
         "repeat_secs": warm::LOOKING_REPEAT_SECS,
-        "warm": set.teams,
+        "warm": teams,
     }))
 }
 
@@ -932,7 +938,6 @@ struct Switch {
     paused: Option<bool>,
     thumbs: Option<bool>,
     activity: Option<bool>,
-    on_demand: Option<bool>,
 }
 
 /// Pauses capture on every machine, or resumes it, and turns the small
@@ -952,10 +957,6 @@ pub fn handle_capture_switch(
     }
     if let Some(activity) = switch.activity {
         capture::set_activity(host, contest_id, activity, by(req))?;
-    }
-    if let Some(on) = switch.on_demand {
-        capture::set_on_demand(host, contest_id, on, by(req))?;
-        warm::refresh(host, contest_id)?;
     }
     json(&capture::read(host, contest_id)?)
 }
@@ -2063,10 +2064,8 @@ pub fn handle_post_suggestions(
             .info(&format!("Could not announce the suggestions: {error}"));
     }
     // Auto's list and the board's top warm their teams; the relay hears of a
-    // change at once.
-    if warm::is_on(host, info.id)? {
-        warm::refresh(host, info.id)?;
-    }
+    // change at once. A set that cannot be read never fails the post.
+    warm::current(host, info.id);
     let auto = run_auto(host, req, info.id, roster.teams.len(), post.screens)?;
     ok(serde_json::json!({ "version": version, "changed": changed, "auto": auto }))
 }

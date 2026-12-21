@@ -22,7 +22,7 @@ use broccoli_server_sdk::types::host_io::LiveAudience;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::recording::{self, Mode};
+use crate::recording;
 use crate::show::Shot;
 use crate::suggestions::{self, Suggestion};
 use crate::venue::Item;
@@ -42,13 +42,20 @@ pub const TOP: usize = 10;
 pub const LOOKING_FRESH_SECS: f64 = 20.0;
 pub const LOOKING_REPEAT_SECS: u32 = 10;
 
+/// How long a feed ordered full may take to come up before it reads as
+/// down rather than cold: the warm-up target (under a second at p95) plus
+/// the agent's hub poll, the relay's 2 s report and a margin.
+pub const WARMING_SECS: f64 = 5.0;
+
 /// How many of Auto's list warm their team: as many as a reader is served.
 pub const AUTO_WARM: usize = broccoli_studio_engine::SERVED;
 
 /// The live topic a change of the warm set announces to the contest:
-/// `studio.warm`. It goes to the whole contest, since the relay hears the
-/// contest's stream with its broadcast key; it is announced only when the
-/// set changes, not on every hover.
+/// `studio.warm`. It goes to the whole contest, the one audience the
+/// relay's broadcast key hears (a key is no user and not staff), so it is
+/// announced only when the set changes and at most once per
+/// [`ANNOUNCE_EVERY_MS`]. The event carries nothing, and contest pages
+/// read nothing on it.
 pub const TOPIC: &str = "warm";
 
 /// Why a team is warm, from kept longest to dropped first past the ceiling.
@@ -138,63 +145,53 @@ pub struct Full {
 /// What is recorded now, as the relay is told.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Recorded {
-    pub mode: Mode,
     pub webcams: bool,
     pub screens: bool,
 }
 
 /// The feeds a machine sends at full rate: a warm team's webcam, and its
-/// screen while screens may go on air; and whatever the relay records now.
-/// In Replays mode a machine that keeps its own buffer
-/// (`buffers`) sends the clip when a replay asks, so its webcam need not
-/// be full for the relay to record.
-pub fn full_feeds(warm: bool, screens_on: bool, recorded: Recorded, buffers: bool) -> Full {
-    let cam_recorded = recorded.webcams && !(recorded.mode == Mode::Replays && buffers);
+/// screen while screens may go on air; and whatever the relay records now,
+/// in every mode, Replays included.
+pub fn full_feeds(warm: bool, screens_on: bool, recorded: Recorded) -> Full {
     Full {
-        cam: warm || cam_recorded,
+        cam: warm || recorded.webcams,
         screen: (warm && screens_on) || recorded.screens,
     }
 }
 
-/// Every team `value` names among `teams`, in the order it names them: a
-/// shot's params, or any part of them, read the way the capture agent's
-/// orders read them, so a scene that shows several teams warms each.
-pub fn teams_named(value: &Value, teams: &HashSet<i32>, out: &mut Vec<i32>) {
+/// A team id as a shot's params give it: a whole number or its digits.
+fn team_id(value: &Value) -> Option<i32> {
     match value {
-        Value::Number(n) => {
-            if let Some(id) = n.as_i64().and_then(|id| i32::try_from(id).ok())
-                && teams.contains(&id)
-                && !out.contains(&id)
-            {
-                out.push(id);
-            }
-        }
-        Value::String(s) => {
-            if let Ok(id) = s.parse::<i32>()
-                && teams.contains(&id)
-                && !out.contains(&id)
-            {
-                out.push(id);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                teams_named(item, teams, out);
-            }
-        }
-        Value::Object(map) => {
-            for item in map.values() {
-                teams_named(item, teams, out);
-            }
-        }
-        _ => {}
+        Value::Number(n) => n.as_i64().and_then(|id| i32::try_from(id).ok()),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
     }
 }
 
-fn shot_teams(shot: &Shot, teams: &HashSet<i32>) -> Vec<i32> {
+/// The teams of `teams` whose live feeds `shot` plays: a team shot's
+/// `team`, and a split's `teams`. No other scene plays a live feed (a
+/// replay plays a recording), and only these keys name teams, so a page,
+/// a count or a problem never warms a team. A rotating split cycles
+/// through the whole board and names no team here.
+pub fn shot_teams(shot: &Shot, teams: &HashSet<i32>) -> Vec<i32> {
+    let named: Vec<i32> = match shot.scene.as_str() {
+        "team" => shot
+            .params
+            .get("team")
+            .and_then(team_id)
+            .into_iter()
+            .collect(),
+        "split" => match shot.params.get("teams") {
+            Some(Value::Array(items)) => items.iter().filter_map(team_id).collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
     let mut out = Vec::new();
-    for value in shot.params.values() {
-        teams_named(value, teams, &mut out);
+    for id in named {
+        if teams.contains(&id) && !out.contains(&id) {
+            out.push(id);
+        }
     }
     out
 }
@@ -266,7 +263,6 @@ struct Last {
 struct MachineRow {
     secret_hash: String,
     user_id: i32,
-    buffers: bool,
 }
 
 #[derive(Deserialize)]
@@ -297,14 +293,26 @@ pub fn is_on(host: &Host, contest_id: i32) -> Result<bool, SdkError> {
     Ok(row.is_some_and(|row| row.on_demand))
 }
 
-/// Records what console `viewer` hovers and selects on its feed wall now.
+/// Records what console `viewer` hovers and selects on its feed wall now,
+/// and says whether that changed its word (a word gone stale counts as
+/// changed).
 pub fn look(
     host: &Host,
     contest_id: i32,
     viewer: &str,
     hovered: Option<i32>,
     selected: Option<i32>,
-) -> Result<(), SdkError> {
+) -> Result<bool, SdkError> {
+    let before: Option<Intent> = host.db.query_one_with_args(
+        "SELECT hovered, selected FROM studio_warm_intent \
+         WHERE contest_id = $1 AND viewer = $2 \
+           AND at > now() - make_interval(secs => $3::float8)",
+        &[
+            Value::from(contest_id),
+            Value::from(viewer),
+            Value::from(LOOKING_FRESH_SECS),
+        ],
+    )?;
     host.db.execute_with_args(
         "INSERT INTO studio_warm_intent (contest_id, viewer, hovered, selected, at) \
          VALUES ($1, $2, $3::int, $4::int, now()) \
@@ -317,21 +325,55 @@ pub fn look(
             selected.map_or(Value::Null, Value::from),
         ],
     )?;
-    Ok(())
+    Ok(before.is_none_or(|b| b.hovered != hovered || b.selected != selected))
 }
 
-/// Contest `contest_id`'s warm set as of now: read from the show, the
-/// venue, the director's last post, the consoles' word and the recording,
-/// with each team that has a reason now marked so it lingers. Announces
-/// `studio.warm` when the set changed since the last read.
+/// The set that sends everything at full rate: on-demand is off, or the
+/// set could not be read. Machines then behave as without on-demand.
+pub fn everything() -> WarmSet {
+    WarmSet {
+        version: 0,
+        on: false,
+        teams: Vec::new(),
+        machines: Vec::new(),
+    }
+}
+
+/// Contest `contest_id`'s warm set for the relay: [`everything`] while
+/// on-demand is off, without reading anything more, else [`refresh`]. A set
+/// that cannot be read is logged and answered as [`everything`], the safe
+/// side, so the warm set never fails a report or a post.
+pub fn current(host: &Host, contest_id: i32) -> WarmSet {
+    let read = is_on(host, contest_id).and_then(|on| {
+        if on {
+            refresh(host, contest_id).map(Some)
+        } else {
+            Ok(None)
+        }
+    });
+    match read {
+        Ok(Some(set)) => set,
+        Ok(None) => everything(),
+        Err(error) => {
+            let _ = host.log.info(&format!(
+                "Could not read the warm feeds, so every machine sends everything: {error}"
+            ));
+            everything()
+        }
+    }
+}
+
+/// Contest `contest_id`'s warm set as of now, with on-demand on: read from
+/// the show, the venue, the director's last post, the consoles' word and
+/// the recording, with each team that has a reason now marked so it
+/// lingers. Notes when each feed was last ordered full ([`ordered_full`])
+/// and announces `studio.warm` when the set changed since the last read.
 pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
-    let on = is_on(host, contest_id)?;
     let roster = suggestions::contest_roster(host, contest_id)?;
     let teams: HashSet<i32> = roster.teams.iter().copied().collect();
     let machines: Vec<MachineRow> = host.db.query_with_args(
         &format!(
-            "SELECT a.secret_hash, a.user_id, \
-                    COALESCE((a.report->>'buffer')::boolean, false) AS buffers \
+            "SELECT a.secret_hash, a.user_id \
              FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
@@ -341,99 +383,171 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
         ),
         &[Value::from(contest_id)],
     )?;
-    let (reasons, screens_on, now_ms) = if on {
-        reasons(host, contest_id, &teams)?
-    } else {
-        (Reasons::default(), true, 0)
-    };
-    let last: BTreeMap<i32, i64> = if on {
-        // Every team with a reason now is marked, so it lingers once the
-        // reason ends; marks past the linger are dropped.
-        let marked: Vec<i32> = reasons
-            .by_why()
-            .iter()
-            .flat_map(|(_, teams)| teams.iter().copied())
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        host.db.execute_with_args(
-            "INSERT INTO studio_warm (contest_id, user_id, last_at) \
-             SELECT $1, t::int, now() FROM jsonb_array_elements_text($2::jsonb) AS j(t) \
-             ON CONFLICT (contest_id, user_id) DO UPDATE SET last_at = now()",
-            &[
-                Value::from(contest_id),
-                Value::from(
-                    serde_json::to_string(&marked)
-                        .map_err(|e| SdkError::Other(format!("the warm teams: {e}")))?,
-                ),
-            ],
-        )?;
-        host.db.execute_with_args(
-            "DELETE FROM studio_warm WHERE contest_id = $1 \
-               AND last_at < now() - make_interval(secs => $2::float8)",
-            &[
-                Value::from(contest_id),
-                Value::from(LINGER_MS as f64 / 1000.0),
-            ],
-        )?;
-        let rows: Vec<Last> = host.db.query_with_args(
-            "SELECT user_id, (extract(epoch FROM last_at) * 1000)::bigint AS last_ms \
-             FROM studio_warm WHERE contest_id = $1",
-            &[Value::from(contest_id)],
-        )?;
-        rows.into_iter()
-            .map(|row| (row.user_id, row.last_ms))
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
-    let warm = if on {
-        warm_teams(&reasons, &last, now_ms)
-    } else {
-        Vec::new()
-    };
+    let (reasons, screens_on, now_ms) = reasons(host, contest_id, &teams)?;
+    // Every team with a reason now is marked, so it lingers once the
+    // reason ends; marks past the linger are dropped.
+    let marked: Vec<i32> = reasons
+        .by_why()
+        .iter()
+        .flat_map(|(_, teams)| teams.iter().copied())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    host.db.execute_with_args(
+        "INSERT INTO studio_warm (contest_id, user_id, last_at) \
+         SELECT $1, t::int, now() FROM jsonb_array_elements_text($2::jsonb) AS j(t) \
+         ON CONFLICT (contest_id, user_id) DO UPDATE SET last_at = now()",
+        &[Value::from(contest_id), Value::from(json_text(&marked)?)],
+    )?;
+    host.db.execute_with_args(
+        "DELETE FROM studio_warm WHERE contest_id = $1 \
+           AND last_at < now() - make_interval(secs => $2::float8)",
+        &[
+            Value::from(contest_id),
+            Value::from(LINGER_MS as f64 / 1000.0),
+        ],
+    )?;
+    let rows: Vec<Last> = host.db.query_with_args(
+        "SELECT user_id, (extract(epoch FROM last_at) * 1000)::bigint AS last_ms \
+         FROM studio_warm WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    let last: BTreeMap<i32, i64> = rows
+        .into_iter()
+        .map(|row| (row.user_id, row.last_ms))
+        .collect();
+    let warm = warm_teams(&reasons, &last, now_ms);
     let recorded = recording::recorded_now(host, contest_id)?;
     let warm_ids: HashSet<i32> = warm.iter().map(|team| team.user_id).collect();
     let machines: Vec<Machine> = machines
         .into_iter()
         .map(|row| Machine {
-            full: if on {
-                full_feeds(
-                    warm_ids.contains(&row.user_id),
-                    screens_on,
-                    recorded,
-                    row.buffers,
-                )
-            } else {
-                Full {
-                    cam: true,
-                    screen: true,
-                }
-            },
+            full: full_feeds(warm_ids.contains(&row.user_id), screens_on, recorded),
             secret_hash: row.secret_hash,
             user_id: row.user_id,
         })
         .collect();
-    let digest = serde_json::to_string(&(on, &warm, &machines))
-        .map_err(|e| SdkError::Other(format!("the warm set: {e}")))?;
-    let version = keep_version(host, contest_id, &digest)?;
+    note_ordered(host, contest_id, &machines)?;
+    let version = keep_version(host, contest_id, &warm, &machines)?;
     Ok(WarmSet {
         version,
-        on,
+        on: true,
         teams: warm,
         machines,
     })
 }
 
-/// The set's version: the one stored while `digest` matches, else the next,
-/// announced to the contest.
-fn keep_version(host: &Host, contest_id: i32, digest: &str) -> Result<i64, SdkError> {
+fn json_text(value: &impl Serialize) -> Result<String, SdkError> {
+    serde_json::to_string(value).map_err(|e| SdkError::Other(format!("the warm set: {e}")))
+}
+
+/// Notes, per team and feed, since when it has been ordered full: kept
+/// while it stays full, cleared once it is not.
+fn note_ordered(host: &Host, contest_id: i32, machines: &[Machine]) -> Result<(), SdkError> {
+    let orders: Vec<Value> = machines
+        .iter()
+        .map(|m| serde_json::json!({ "u": m.user_id, "cam": m.full.cam, "screen": m.full.screen }))
+        .collect();
+    host.db.execute_with_args(
+        "INSERT INTO studio_warm_full (contest_id, user_id, cam_since, screen_since) \
+         SELECT $1, (m->>'u')::int, \
+                CASE WHEN (m->>'cam')::boolean THEN now() END, \
+                CASE WHEN (m->>'screen')::boolean THEN now() END \
+         FROM jsonb_array_elements($2::jsonb) AS m \
+         ON CONFLICT (contest_id, user_id) DO UPDATE SET \
+           cam_since = CASE WHEN EXCLUDED.cam_since IS NULL THEN NULL \
+                            ELSE COALESCE(studio_warm_full.cam_since, EXCLUDED.cam_since) END, \
+           screen_since = CASE WHEN EXCLUDED.screen_since IS NULL THEN NULL \
+                               ELSE COALESCE(studio_warm_full.screen_since, EXCLUDED.screen_since) END",
+        &[Value::from(contest_id), Value::from(json_text(&orders)?)],
+    )?;
+    Ok(())
+}
+
+/// How long each team's feeds have been ordered full, in seconds; a feed
+/// not ordered full has none. A team missing from the map has no machine
+/// the set orders.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OrderedFor {
+    pub cam: Option<f64>,
+    pub screen: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct OrderedRow {
+    user_id: i32,
+    cam_secs: Option<f64>,
+    screen_secs: Option<f64>,
+}
+
+/// Since when contest `contest_id`'s feeds have been ordered full, as of
+/// the last [`refresh`].
+pub fn ordered_full(host: &Host, contest_id: i32) -> Result<BTreeMap<i32, OrderedFor>, SdkError> {
+    let rows: Vec<OrderedRow> = host.db.query_with_args(
+        "SELECT user_id, \
+                extract(epoch FROM now() - cam_since)::float8 AS cam_secs, \
+                extract(epoch FROM now() - screen_since)::float8 AS screen_secs \
+         FROM studio_warm_full WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.user_id,
+                OrderedFor {
+                    cam: row.cam_secs,
+                    screen: row.screen_secs,
+                },
+            )
+        })
+        .collect())
+}
+
+/// The warm teams as of the last [`refresh`].
+pub fn last_teams(host: &Host, contest_id: i32) -> Result<Vec<WarmTeam>, SdkError> {
+    #[derive(Deserialize)]
+    struct TeamsRow {
+        teams: Value,
+    }
+    let row: Option<TeamsRow> = host.db.query_one_with_args(
+        "SELECT teams FROM studio_warm_state WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    match row {
+        Some(row) => serde_json::from_value(row.teams)
+            .map_err(|e| SdkError::Other(format!("the stored warm teams: {e}"))),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// How often at most a change of the set is announced to the contest.
+pub const ANNOUNCE_EVERY_MS: i64 = 1_000;
+
+/// The set's version: the one stored while the set is the same, else the
+/// next. A change is announced to the contest at most once per
+/// [`ANNOUNCE_EVERY_MS`]; one inside that window reaches the relay with its
+/// next report, at most two seconds later.
+fn keep_version(
+    host: &Host,
+    contest_id: i32,
+    warm: &[WarmTeam],
+    machines: &[Machine],
+) -> Result<i64, SdkError> {
+    let digest = digest(&json_text(&(warm, machines))?);
+    let teams = json_text(&warm)?;
     let changed = host.db.execute_with_args(
-        "INSERT INTO studio_warm_state (contest_id, version, digest) VALUES ($1, 1, $2) \
+        "INSERT INTO studio_warm_state (contest_id, version, digest, teams) \
+         VALUES ($1, 1, $2, $3::jsonb) \
          ON CONFLICT (contest_id) DO UPDATE \
-           SET version = studio_warm_state.version + 1, digest = EXCLUDED.digest \
+           SET version = studio_warm_state.version + 1, digest = EXCLUDED.digest, \
+               teams = EXCLUDED.teams \
            WHERE studio_warm_state.digest <> EXCLUDED.digest",
-        &[Value::from(contest_id), Value::from(digest)],
+        &[
+            Value::from(contest_id),
+            Value::from(digest),
+            Value::from(teams),
+        ],
     )?;
     let row: StateRow = host
         .db
@@ -442,14 +556,37 @@ fn keep_version(host: &Host, contest_id: i32, digest: &str) -> Result<i64, SdkEr
             &[Value::from(contest_id)],
         )?
         .ok_or_else(|| SdkError::Other("the warm set's version is missing".into()))?;
-    if changed > 0
-        && let Err(error) = host.live.publish(contest_id, TOPIC, LiveAudience::Contest)
-    {
-        let _ = host
-            .log
-            .info(&format!("Could not announce the warm feeds: {error}"));
+    if changed > 0 {
+        let due = host.db.execute_with_args(
+            "UPDATE studio_warm_state SET announced_at = now() \
+             WHERE contest_id = $1 AND (announced_at IS NULL \
+               OR announced_at < now() - make_interval(secs => $2::float8))",
+            &[
+                Value::from(contest_id),
+                Value::from(ANNOUNCE_EVERY_MS as f64 / 1000.0),
+            ],
+        )?;
+        if due > 0
+            && let Err(error) = host.live.publish(contest_id, TOPIC, LiveAudience::Contest)
+        {
+            let _ = host
+                .log
+                .info(&format!("Could not announce the warm feeds: {error}"));
+        }
     }
     Ok(row.version)
+}
+
+/// A short fingerprint of the set's text, so the stored state stays small:
+/// 64-bit FNV-1a, which needs to tell one set from the next, not resist
+/// anyone.
+fn digest(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
 }
 
 /// The reasons that hold now, whether screens may go on air by the
@@ -634,49 +771,23 @@ mod tests {
         assert_eq!(warm.iter().filter(|t| t.why == Why::Preview).count(), 8);
     }
 
-    fn rec(mode: Mode, webcams: bool, screens: bool) -> Recorded {
-        Recorded {
-            mode,
-            webcams,
-            screens,
-        }
+    fn rec(webcams: bool, screens: bool) -> Recorded {
+        Recorded { webcams, screens }
     }
 
     #[test]
     fn a_cold_team_sends_only_what_is_recorded() {
-        let off = rec(Mode::Off, false, false);
-        assert_eq!(full_feeds(false, true, off, false), Full::default());
-        let both = rec(Mode::Both, true, true);
+        assert_eq!(full_feeds(false, true, rec(false, false)), Full::default());
         assert_eq!(
-            full_feeds(false, false, both, true),
+            full_feeds(false, false, rec(true, true)),
             Full {
                 cam: true,
                 screen: true
             }
         );
-    }
-
-    #[test]
-    fn replays_keep_a_webcam_full_only_on_a_machine_without_its_own_buffer() {
-        let replays = rec(Mode::Replays, true, false);
-        assert!(full_feeds(false, true, replays, false).cam);
-        assert!(!full_feeds(false, true, replays, true).cam);
-        // Outside the recording window nothing is recorded.
-        assert!(!full_feeds(false, true, rec(Mode::Replays, false, false), false).cam);
-    }
-
-    #[test]
-    fn a_warm_team_sends_its_screen_only_while_screens_may_go_on_air() {
-        let off = rec(Mode::Off, false, false);
+        // Replays record webcams: every webcam stays full while they do.
         assert_eq!(
-            full_feeds(true, true, off, false),
-            Full {
-                cam: true,
-                screen: true
-            }
-        );
-        assert_eq!(
-            full_feeds(true, false, off, false),
+            full_feeds(false, true, rec(true, false)),
             Full {
                 cam: true,
                 screen: false
@@ -685,15 +796,76 @@ mod tests {
     }
 
     #[test]
-    fn a_shot_warms_every_team_it_names() {
-        let teams: HashSet<i32> = [5, 6, 7].into_iter().collect();
-        let mut out = Vec::new();
-        teams_named(
-            &json!({"teams": [7, "5"], "team": 6, "page": 2, "other": 99}),
-            &teams,
-            &mut out,
+    fn a_warm_team_sends_its_screen_only_while_screens_may_go_on_air() {
+        let off = rec(false, false);
+        assert_eq!(
+            full_feeds(true, true, off),
+            Full {
+                cam: true,
+                screen: true
+            }
         );
-        out.sort();
-        assert_eq!(out, vec![5, 6, 7]);
+        assert_eq!(
+            full_feeds(true, false, off),
+            Full {
+                cam: true,
+                screen: false
+            }
+        );
+    }
+
+    fn shot(scene: &str, params: Value) -> Shot {
+        Shot {
+            scene: scene.into(),
+            params: params.as_object().cloned().unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_shot_warms_the_teams_whose_live_feeds_it_plays() {
+        let teams: HashSet<i32> = [5, 6, 7].into_iter().collect();
+        assert_eq!(shot_teams(&shot("team", json!({"team": 6})), &teams), [6]);
+        assert_eq!(shot_teams(&shot("team", json!({"team": "6"})), &teams), [6]);
+        assert_eq!(
+            shot_teams(&shot("split", json!({"teams": [7, "5", 7, 99]})), &teams),
+            [7, 5]
+        );
+    }
+
+    #[test]
+    fn no_other_number_in_any_scene_warms_a_team() {
+        // Every scene the show draws, with every param it reads set to a
+        // number that is also a team id.
+        let teams: HashSet<i32> = [2, 7, 8].into_iter().collect();
+        let seven = json!({
+            "notice": "7", "page": 7, "around": 7, "view": "cam", "rotate": 8,
+            "problem": "7", "reason": "7", "note": "7", "name": "7", "role": "7",
+            "text": "7", "slate": 7, "version": 2, "verdict_at_ms": 7,
+            "chat": [{"text": "7"}], "minutes": 7, "days": 7,
+        });
+        for scene in [
+            "blank",
+            "board",
+            "stats",
+            "first-solve",
+            "paused",
+            "lower-third",
+            "hold",
+            "ceremony",
+            "slate",
+            "replay",
+        ] {
+            let mut params = seven.clone();
+            params["team"] = json!(7);
+            params["teams"] = json!([7, 8]);
+            assert!(
+                shot_teams(&shot(scene, params), &teams).is_empty(),
+                "{scene}"
+            );
+        }
+        // A team shot or a split reads only its own keys; a rotating split
+        // names no team.
+        assert!(shot_teams(&shot("team", seven.clone()), &teams).is_empty());
+        assert!(shot_teams(&shot("split", seven), &teams).is_empty());
     }
 }

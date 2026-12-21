@@ -159,13 +159,27 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (contest_id, user_id)
     )
     "#,
-    // The warm set's version, and what it was made of, so a read that finds
-    // it unchanged keeps the version and announces nothing.
+    // The warm set's version, a fingerprint of what it was made of (so a
+    // read that finds it unchanged keeps the version and announces nothing),
+    // its warm teams, and when a change was last announced.
     r#"
     CREATE TABLE IF NOT EXISTS studio_warm_state (
-        contest_id  INTEGER PRIMARY KEY,
-        version     BIGINT      NOT NULL,
-        digest      TEXT        NOT NULL
+        contest_id    INTEGER PRIMARY KEY,
+        version       BIGINT      NOT NULL,
+        digest        TEXT        NOT NULL,
+        teams         JSONB       NOT NULL,
+        announced_at  TIMESTAMPTZ
+    )
+    "#,
+    // Since when each team's webcam and screen have been ordered full, so a
+    // feed ordered full that never came up reads as down, not cold.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_warm_full (
+        contest_id    INTEGER     NOT NULL,
+        user_id       INTEGER     NOT NULL,
+        cam_since     TIMESTAMPTZ,
+        screen_since  TIMESTAMPTZ,
+        PRIMARY KEY (contest_id, user_id)
     )
     "#,
     r#"
