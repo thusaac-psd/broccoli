@@ -757,6 +757,7 @@
 'studio.console.replay.none.no-story' = '还没有精彩时刻上过直播'
 'studio.console.replay.none.expired' = '上一个精彩时刻已超过 2 分钟'
 'studio.console.replay.none.results-held' = '判题时处于封榜，不能回放'
+'studio.console.replay.none.results-unknown' = '无法确认是否封榜，暂不能回放'
 'studio.console.replay.none.not-recorded' = '摄像头没有录制'
 'studio.console.replay.none.feed-dropped' = '判题前后该队摄像头掉线'
 'studio.console.sources.behindBy' = '延迟 {seconds} 秒'

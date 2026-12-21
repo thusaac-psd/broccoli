@@ -60,6 +60,7 @@ export type Unoffered =
   | 'no-story'
   | 'expired'
   | 'results-held'
+  | 'results-unknown'
   | 'not-recorded'
   | 'feed-dropped';
 

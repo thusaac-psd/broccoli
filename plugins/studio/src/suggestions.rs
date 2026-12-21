@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::contest::elapsed_ms_sql;
 use broccoli_server_sdk::error::SdkError;
+use broccoli_server_sdk::types::ResultsHeld;
 use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, SERVED, Stakes, VERDICT_MAX_AGE_MS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -515,12 +516,22 @@ pub fn refusal_line(contest_id: i32, reason: &str, held: i64) -> String {
     format!("Refused the director's suggestions for contest {contest_id}: {reason}{since}")
 }
 
-/// Notes that a post found contest `contest_id`'s results held: a verdict
-/// given before now is never replayed.
-pub fn note_held(host: &Host, contest_id: i32) -> Result<(), SdkError> {
+/// Notes what a post read of contest `contest_id`'s results, as
+/// `show::ResultsSeen::noted` does: a known `Held` marks every verdict given
+/// before now as never replayed; an `Unknown` marks nothing and stops
+/// replays until a post knows again.
+pub fn note_results(host: &Host, contest_id: i32, answer: ResultsHeld) -> Result<(), SdkError> {
+    let answer = match answer {
+        ResultsHeld::Held => "held",
+        ResultsHeld::Open => "open",
+        ResultsHeld::Unknown => "unknown",
+    };
     host.db.execute_with_args(
-        "UPDATE studio_suggestion SET results_held_at = now() WHERE contest_id = $1",
-        &[Value::from(contest_id)],
+        "UPDATE studio_suggestion \
+         SET results_held_at = CASE WHEN $2 = 'held' THEN now() ELSE results_held_at END, \
+             results_unknown = ($2 = 'unknown') \
+         WHERE contest_id = $1",
+        &[Value::from(contest_id), Value::from(answer)],
     )?;
     Ok(())
 }
