@@ -1,5 +1,6 @@
 import { useServerNow } from '@broccoli/web-sdk/api';
 import { formatList, useTranslation } from '@broccoli/web-sdk/i18n';
+import { FRAME_RATE } from '@broccoli/web-sdk/motion';
 import { screenKey, screenParams } from '@broccoli/web-sdk/screen';
 import {
   Button,
@@ -20,7 +21,6 @@ import { CONSOLE_SCENES } from '../console/Composer.tsx';
 import { dataAgeMs, useScreenFeed } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
 import type { Issue } from '../issue-reports.ts';
-import { FRAME_RATE } from '../scenes/flight.ts';
 import { CANVAS } from '../setup/obs.ts';
 import type { Scene } from '../shot.ts';
 import { useIssueReports } from '../use-issue-reports.ts';

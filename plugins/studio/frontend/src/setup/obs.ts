@@ -8,7 +8,7 @@
 // a kind the importing OBS does not have still loads, as a source OBS marks
 // missing, and the rest of the collection works.
 
-import { FRAME_RATE } from '../scenes/flight.ts';
+import { FRAME_RATE } from '@broccoli/web-sdk/motion';
 
 /** The system the OBS machine runs: it decides the capture source kinds. */
 export type ObsSystem = 'windows' | 'macos' | 'linux';

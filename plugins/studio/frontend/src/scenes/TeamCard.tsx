@@ -1,11 +1,11 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Swap, useKept } from '@broccoli/web-sdk/motion';
 import type { ReactNode } from 'react';
 
 import { boardCell, MINUS, runLook } from '../cells.ts';
 import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
 import type { Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
 import { useTeamRuns } from '../feed/use-team-runs.ts';
-import { Swap, useKept } from '../motion.tsx';
 import { hasResult, placeOf } from '../standing.ts';
 import { freezeAt, timelineMarks } from '../timeline.ts';
 
