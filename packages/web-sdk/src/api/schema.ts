@@ -2773,6 +2773,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/submissions/progress': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Where the caller stands on each problem of a contest
+     * @description One entry per problem the caller has submitted to, read from their newest 500 submissions as they are shown to them: a result hidden from the caller counts as withheld and never as solved or tried.
+     */
+    get: operations['listMyContestProgress'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/team-images/{hash}': {
     parameters: {
       query?: never;
@@ -8323,6 +8343,20 @@ export interface components {
     ProblemListResponse: {
       data: components['schemas']['ProblemListItem'][];
       pagination: components['schemas']['Pagination'];
+    };
+    /**
+     * @description Where a contestant stands on a problem, from the least to the furthest:
+     *     of several submissions, the furthest counts.
+     * @enum {string}
+     */
+    ProblemProgress: 'tried' | 'withheld' | 'judging' | 'solved';
+    ProblemProgressResponse: {
+      /**
+       * Format: int32
+       * @example 1
+       */
+      problem_id: number;
+      progress: components['schemas']['ProblemProgress'];
     };
     /**
      * @description What a problem still lacks (`issues`), and what the plugins find wrong
@@ -19951,6 +19985,47 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listMyContestProgress: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The problems the caller has submitted to */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProblemProgressResponse'][];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */

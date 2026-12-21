@@ -52,9 +52,11 @@ use crate::visibility::{Action, Resource, ResourceScope, Subject, VisibilityKern
 mod dispatch;
 mod filter;
 mod list_page;
+mod progress;
 mod rejudge;
 mod response;
 
+pub use progress::*;
 pub use rejudge::*;
 
 // Re-exported for the DLQ retry path, which is an immediate rejudge and must
