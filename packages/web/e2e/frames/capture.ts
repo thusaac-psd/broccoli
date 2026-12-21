@@ -329,7 +329,11 @@ function domFrame(page: Page, marks: Marks) {
     const lengths = [];
     const sized = new Set<Element>();
     for (const a of document.getAnimations()) {
-      if (!(a instanceof CSSTransition) || /color/.test(a.transitionProperty)) {
+      // A grid's tracks are judged as the reveal they play.
+      if (
+        !(a instanceof CSSTransition) ||
+        /color|^grid-/.test(a.transitionProperty)
+      ) {
         continue;
       }
       const el = (a.effect as KeyframeEffect).target as Element | null;

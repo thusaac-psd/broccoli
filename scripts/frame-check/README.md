@@ -13,9 +13,9 @@ scripts judge it by two rules.
   than the limits the reel was shot with allow, a figure swaps by its faces, a
   card or list comes in by its flourish, an overlay glides, and nothing appears
   or leaves showing. A colour in a transition moves a little each frame, and a
-  length in one (a ring's weight, a padding) steps no more than a quarter of its
-  span or half a pixel: a border width draws in whole pixels. A box whose colour
-  and size change together is left to the pixel rule as well.
+  length in one (a ring's weight, a padding) steps less than a pixel, or a
+  quarter of its span, a frame: a border width draws in whole pixels. A box
+  whose colour and size change together is left to the pixel rule as well.
 
 ## Shooting a reel
 

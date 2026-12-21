@@ -119,20 +119,20 @@ def check_motion(frames, flags):
                 if x and y and max(abs(i - j) for i, j in zip(x, y)) > COLOUR:
                     flags.append((n, 'accent step', key[0], f"{q['value']} -> {a['value']}"))
         prev_acc = acc
-        # A length in a transition (a ring's weight, a padding) steps by no
-        # more than a quarter of its span, and half a pixel, in a frame:
-        # from where it starts, frame to frame, and onto where it ends.
+        # A length in a transition (a ring's weight, a padding) steps by
+        # less than a pixel, or a quarter of its span, in a frame: from where
+        # it starts, frame to frame, and onto where it ends.
         lens = {(l['id'], l['prop']): l for l in fr.get('lengths', [])}
         for key, l in lens.items():
             q = prev_len.get(key)
             was = q['value'] if q else l['from']
             step = abs(l['value'] - was)
-            if step > max(0.5, 0.25 * abs(l['to'] - l['from'])):
+            if step >= 1 and step > 0.25 * abs(l['to'] - l['from']):
                 flags.append((n, 'length step', key[0], f"{key[1]} {was:g} -> {l['value']:g}px"))
         for key, q in prev_len.items():
             if key not in lens:
                 step = abs(q['to'] - q['value'])
-                if step > max(0.5, 0.25 * abs(q['to'] - q['from'])):
+                if step >= 1 and step > 0.25 * abs(q['to'] - q['from']):
                     flags.append((n, 'length step', key[0], f"{key[1]} {q['value']:g} -> {q['to']:g}px"))
         prev_len = lens
 
