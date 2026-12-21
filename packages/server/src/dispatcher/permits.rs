@@ -76,17 +76,6 @@ impl DispatcherSemaphore {
         }
     }
 
-    pub fn reserve_many(
-        &self,
-        count: usize,
-    ) -> Result<Vec<DispatcherReservation>, DispatcherOverloaded> {
-        let mut reservations = Vec::with_capacity(count);
-        for _ in 0..count {
-            reservations.push(self.reserve()?);
-        }
-        Ok(reservations)
-    }
-
     fn reserve_queued_slot(&self) -> Result<(), DispatcherOverloaded> {
         self.queued
             .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {

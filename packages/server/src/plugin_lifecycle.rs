@@ -82,10 +82,6 @@ pub struct PluginLifecycle {
     /// registered it on one of them, as of the last reconcile
     /// (`plugin_replica.provides`); `None` before the first read.
     fleet_loaded: RwLock<Option<crate::providers::Loaded>>,
-    /// The plugins a live replica serves, this one's included, as of the
-    /// last reconcile (`plugin_replica.plugins`); `None` before the first
-    /// read.
-    fleet_serving: RwLock<Option<std::collections::BTreeSet<String>>>,
     /// This replica's server id and each other live replica's id and latest
     /// report, as of the last reconcile, for the fleet decision
     /// ([`Self::decision`]).
@@ -545,26 +541,6 @@ impl PluginLifecycle {
             .unwrap_or(true)
     }
 
-    /// Whether `plugin_id` is loaded on no live replica: no live replica,
-    /// this one included, reports serving it, as of the last reconcile's
-    /// read of the fleet. Before the first read every plugin counts as
-    /// loaded somewhere.
-    pub fn loaded_nowhere(&self, plugin_id: &str) -> bool {
-        self.fleet_serving
-            .read()
-            .ok()
-            .and_then(|serving| serving.as_ref().map(|s| !s.contains(plugin_id)))
-            .unwrap_or(false)
-    }
-
-    /// Records the plugins a live replica serves (see
-    /// [`Self::loaded_nowhere`]).
-    pub(crate) fn set_fleet_serving(&self, serving: std::collections::BTreeSet<String>) {
-        if let Ok(mut slot) = self.fleet_serving.write() {
-            *slot = Some(serving);
-        }
-    }
-
     /// Records what the live replicas have loaded (see
     /// [`Self::loaded_somewhere`]).
     pub(crate) fn set_fleet_loaded(&self, loaded: crate::providers::Loaded) {
@@ -586,13 +562,6 @@ impl PluginLifecycle {
         if let Ok(mut map) = self.generations.write() {
             map.insert(plugin_id.to_string(), generation);
         }
-    }
-
-    /// The plugins this replica serves, as its latest report says
-    /// ([`ReplicaPluginStatus::serves`]); `None` before its first report.
-    pub fn serving_here(&self) -> Option<std::collections::BTreeSet<String>> {
-        let reported = self.reported.lock().ok()?;
-        reported.as_ref().map(|r| plugin_fleet::serving(&r.report))
     }
 
     /// Each enabled plugin with the generation it was last published at.
@@ -1545,16 +1514,7 @@ async fn reconcile_locked(
     let mut live = plugin_fleet::live_loaded(&state.db).await?;
     live.provides
         .merge(&crate::providers::Loaded::here(&state.registries).await);
-    if let Ok(registry) = state.plugins.get_registry().read() {
-        live.serving.extend(
-            registry
-                .iter()
-                .filter(|(_, entry)| entry.status == PluginStatus::Loaded)
-                .map(|(id, _)| id.clone()),
-        );
-    }
     state.plugin_lifecycle.set_fleet_loaded(live.provides);
-    state.plugin_lifecycle.set_fleet_serving(live.serving);
     state.plugin_lifecycle.set_fleet_peers(FleetPeers {
         server_id: state.config.server.id.clone(),
         peers: live
@@ -3324,7 +3284,7 @@ mod tests {
         );
         lifecycle.set_desired("p", true);
         lifecycle.set_generation("p", 1);
-        // Before the fleet is read nothing is out as loaded nowhere.
+        // Before the fleet is read the plugin may be loaded elsewhere.
         assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
         let peer = |generation: i64, status: ReplicaPluginStatus| FleetPeers {
             server_id: "here".into(),
@@ -3340,9 +3300,8 @@ mod tests {
                 .into(),
             )],
         };
-        // The enable is newer than the peer's last report, and the fleet's
-        // serving snapshot lacks p: the peer is still applying it.
-        lifecycle.set_fleet_serving(["q".to_string()].into());
+        // The enable is newer than the peer's last report: the peer is still
+        // applying it.
         lifecycle.set_fleet_peers(peer(0, ReplicaPluginStatus::NotInstalled));
         assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
         // The peer has applied it and serves it: this replica sends it there.

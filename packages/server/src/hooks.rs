@@ -427,8 +427,6 @@ use crate::error::{AppError, PluginFailure};
 use crate::services::plugin_output::PluginRefusal;
 use plugin_core::manifest::ConfigScope;
 
-const MAX_CHAIN_DEPTH: u8 = 3;
-
 /// Longest one hook call may run before its guest is cancelled.
 const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -877,7 +875,6 @@ pub async fn dispatch_hooks(
             class,
             only: None,
         },
-        0,
         &mut Answers::default(),
     )
     .await
@@ -904,7 +901,6 @@ pub(crate) async fn dispatch_submission_hooks(
             class: CallClass::Interactive,
             only: None,
         },
-        0,
         &mut Answers::default(),
     )
     .await
@@ -1091,7 +1087,6 @@ async fn deliver_to(
             class: CallClass::Background,
             only: Some(plugin_id),
         },
-        0,
         &mut answers,
     )
     .await;
@@ -1260,26 +1255,25 @@ pub fn dispatch_hooks_background_typed<E: HookEvent + Send + 'static>(
     dispatch_hooks_background(db, topic, payload, enabled_plugins, hook_registry, event_id);
 }
 
-/// What every hook of one dispatch, chained events included, runs with.
+/// What every hook of one dispatch runs with.
 #[derive(Clone, Copy)]
 struct DispatchScope<'a> {
     enabled_plugins: Option<&'a ResourceEnablements>,
     hook_registry: &'a SharedHookRegistry,
     admission_owner: Option<&'a str>,
     class: CallClass,
-    /// The one plugin whose hooks on the dispatched event run (not its
-    /// chained events'): a background event is delivered to each plugin it
-    /// is owed to on its own, so one plugin's failure never holds back
-    /// another's delivery.
+    /// The one plugin whose hooks run: a background event is delivered to
+    /// each plugin it is owed to on its own, so one plugin's failure never
+    /// holds back another's delivery.
     only: Option<&'a str>,
 }
 
 /// Which plugins' hooks answered one dispatch. A plugin answered when every
-/// one of its hooks on the dispatched event ran and none, nor any hook of an
-/// event it chained, failed (could not answer, or answered with an error, a
-/// notify hook's too); a plugin whose hook the dispatch stopped before (a
-/// rejection or an error ended it) did not. The first failure's reason is
-/// kept, for the record of why the plugin does not have the event.
+/// one of its hooks on the event ran and none failed (could not answer, or
+/// answered with an error, a notify hook's too); a plugin whose hook the
+/// dispatch stopped before (a rejection or an error ended it) did not. The
+/// first failure's reason is kept, for the record of why the plugin does not
+/// have the event.
 #[derive(Default)]
 struct Answers {
     /// The dispatched event's hooks per plugin.
@@ -1295,9 +1289,9 @@ struct Answers {
 }
 
 impl Answers {
-    /// A hook (the running one, or one of an event it chained) failed, for
-    /// `why`, which may be the plugin's own text: it is kept as a guest line
-    /// is (`plugin_core::guest_log::plugin_text`), escaped and capped.
+    /// The running hook failed, for `why`, which may be the plugin's own
+    /// text: it is kept as a guest line is
+    /// (`plugin_core::guest_log::plugin_text`), escaped and capped.
     fn failed(&mut self, why: impl std::fmt::Display) {
         self.running_unanswered = true;
         if self.failure.is_none() {
@@ -1338,7 +1332,6 @@ async fn dispatch_hooks_inner(
     topic: &str,
     mut event_payload: serde_json::Value,
     scope: DispatchScope<'_>,
-    depth: u8,
     answers: &mut Answers,
 ) -> Result<HookOutcome, AppError> {
     let DispatchScope {
@@ -1348,15 +1341,6 @@ async fn dispatch_hooks_inner(
         class,
         only,
     } = scope;
-    let only = only.filter(|_| depth == 0);
-    if depth >= MAX_CHAIN_DEPTH {
-        tracing::warn!(
-            topic,
-            depth,
-            "Hook chain depth exceeded, ignoring chained events"
-        );
-        return Ok(HookOutcome::Allowed(event_payload));
-    }
 
     struct DispatchEntry {
         plugin_id: String,
@@ -1410,10 +1394,8 @@ async fn dispatch_hooks_inner(
         }
         list
     };
-    if depth == 0 {
-        for entry in &dispatch_list {
-            *answers.hooks.entry(entry.plugin_id.clone()).or_default() += 1;
-        }
+    for entry in &dispatch_list {
+        *answers.hooks.entry(entry.plugin_id.clone()).or_default() += 1;
     }
 
     // A total order: blocking before notify, global before resource-scoped,
@@ -1435,9 +1417,7 @@ async fn dispatch_hooks_inner(
     // switch off another's gates.
     let mut stopped: Vec<&str> = Vec::new();
     for entry in &dispatch_list {
-        if depth == 0 {
-            answers.start(&entry.plugin_id);
-        }
+        answers.start(&entry.plugin_id);
         if stopped.contains(&entry.plugin_id.as_str()) {
             continue;
         }
@@ -1536,21 +1516,6 @@ async fn dispatch_hooks_inner(
                             reject.details,
                         )));
                     }
-                    HookAction::Chain(events) => {
-                        for chained in events {
-                            let result = Box::pin(dispatch_hooks_inner(
-                                &chained.topic,
-                                chained.payload,
-                                scope,
-                                depth + 1,
-                                answers,
-                            ))
-                            .await?;
-                            if let HookOutcome::Rejected(_) = result {
-                                return Ok(result);
-                            }
-                        }
-                    }
                 }
             }
             HookMode::Notify => match entry.hook.on_event(hook_call(class), &generic_event).await {
@@ -1564,9 +1529,6 @@ async fn dispatch_hooks_inner(
                     }
                     HookAction::Modified(_) => {
                         tracing::debug!(topic, "Notify hook returned Modified (ignored)");
-                    }
-                    HookAction::Chain(_) => {
-                        tracing::debug!(topic, "Notify hook returned Chain (ignored)");
                     }
                 },
                 Err(e) => {
@@ -1583,9 +1545,7 @@ async fn dispatch_hooks_inner(
         }
     }
 
-    if depth == 0 {
-        answers.settle();
-    }
+    answers.settle();
     Ok(HookOutcome::Allowed(event_payload))
 }
 
@@ -1594,18 +1554,17 @@ mod tests {
     use super::*;
     use ::async_trait::async_trait;
     use common::event::GenericEvent;
-    use common::hook::GenericHookAction;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct MockHook {
         id: String,
         topics: Vec<String>,
-        action: GenericHookAction,
+        action: HookAction,
         call_count: AtomicUsize,
     }
 
     impl MockHook {
-        fn new(id: &str, topic: &str, action: GenericHookAction) -> Self {
+        fn new(id: &str, topic: &str, action: HookAction) -> Self {
             Self {
                 id: id.into(),
                 topics: vec![topic.into()],
@@ -1635,14 +1594,13 @@ mod tests {
             &self,
             _ctx: CallOptions,
             _event: &GenericEvent,
-        ) -> anyhow::Result<GenericHookAction> {
+        ) -> anyhow::Result<HookAction> {
             self.call_count.fetch_add(1, Ordering::SeqCst);
             Ok(match &self.action {
                 HookAction::Pass => HookAction::Pass,
                 HookAction::Stop => HookAction::Stop,
                 HookAction::Reject(r) => HookAction::Reject(r.clone()),
                 HookAction::Modified(e) => HookAction::Modified(e.clone()),
-                HookAction::Chain(v) => HookAction::Chain(v.clone()),
             })
         }
     }
@@ -1668,7 +1626,7 @@ mod tests {
             &self,
             _ctx: CallOptions,
             _event: &GenericEvent,
-        ) -> anyhow::Result<GenericHookAction> {
+        ) -> anyhow::Result<HookAction> {
             Err(anyhow::anyhow!("WASM crash"))
         }
     }
@@ -1734,13 +1692,7 @@ mod tests {
     async fn an_event_fires_once_across_replicas_and_restarts() {
         let (_pg, db) = crate::test_support::postgres().await;
         let hooks: Vec<Arc<MockHook>> = (0..3)
-            .map(|_| {
-                Arc::new(MockHook::new(
-                    "observer",
-                    "after_judging",
-                    GenericHookAction::Pass,
-                ))
-            })
+            .map(|_| Arc::new(MockHook::new("observer", "after_judging", HookAction::Pass)))
             .collect();
         for hook in &hooks {
             let registry = replica_with(hook.clone()).await;
@@ -1789,7 +1741,7 @@ mod tests {
             &self,
             _ctx: CallOptions,
             _event: &GenericEvent,
-        ) -> anyhow::Result<GenericHookAction> {
+        ) -> anyhow::Result<HookAction> {
             if self.call_count.fetch_add(1, Ordering::SeqCst) == 0 {
                 self.started.notify_one();
                 std::future::pending::<()>().await;
@@ -1811,11 +1763,7 @@ mod tests {
             started: tokio::sync::Notify::new(),
         });
         let first = replica_with(stalling.clone()).await;
-        let other = Arc::new(MockHook::new(
-            "observer",
-            "after_judging",
-            GenericHookAction::Pass,
-        ));
+        let other = Arc::new(MockHook::new("observer", "after_judging", HookAction::Pass));
         let second = replica_with(other.clone()).await;
 
         let running = tokio::spawn({
@@ -1883,11 +1831,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_event_whose_claim_failed_is_redelivered() {
         let (_pg, db) = crate::test_support::postgres().await;
-        let hook = Arc::new(MockHook::new(
-            "observer",
-            "after_judging",
-            GenericHookAction::Pass,
-        ));
+        let hook = Arc::new(MockHook::new("observer", "after_judging", HookAction::Pass));
         let registry = replica_with(hook.clone()).await;
         execute(&db, "ALTER TABLE hook_event RENAME TO hook_event_away").await;
         dispatch_once(&db, &registry).await;
@@ -1922,7 +1866,7 @@ mod tests {
             &self,
             _ctx: CallOptions,
             _event: &GenericEvent,
-        ) -> anyhow::Result<GenericHookAction> {
+        ) -> anyhow::Result<HookAction> {
             if self.call_count.fetch_add(1, Ordering::SeqCst) == 0 {
                 return Err(PluginError::Unavailable {
                     plugin_id: "flaky".into(),
@@ -1967,11 +1911,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn only_an_unfinished_event_is_redelivered_after_its_lease() {
         let (_pg, db) = crate::test_support::postgres().await;
-        let hook = Arc::new(MockHook::new(
-            "observer",
-            "after_judging",
-            GenericHookAction::Pass,
-        ));
+        let hook = Arc::new(MockHook::new("observer", "after_judging", HookAction::Pass));
         let registry = replica_with(hook.clone()).await;
         dispatch_once(&db, &registry).await;
         execute(
@@ -2158,7 +2098,7 @@ mod tests {
             &self,
             _ctx: CallOptions,
             _event: &GenericEvent,
-        ) -> anyhow::Result<GenericHookAction> {
+        ) -> anyhow::Result<HookAction> {
             self.call_count.fetch_add(1, Ordering::SeqCst);
             Err(PluginError::Unavailable {
                 plugin_id: self.id.clone(),
@@ -2174,11 +2114,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_rerun_calls_only_the_plugins_not_yet_delivered() {
         let (_pg, db) = crate::test_support::postgres().await;
-        let answered = Arc::new(MockHook::new(
-            "observer",
-            "after_judging",
-            GenericHookAction::Pass,
-        ));
+        let answered = Arc::new(MockHook::new("observer", "after_judging", HookAction::Pass));
         let flaky = Arc::new(FlakyHook {
             topics: vec!["after_judging".into()],
             call_count: AtomicUsize::new(0),
@@ -2318,11 +2254,7 @@ mod tests {
             !revive_dead_event(&db, "after_judging:1:1").await.unwrap(),
             "a revived event is not dead"
         );
-        let up = Arc::new(MockHook::new(
-            "down",
-            "after_judging",
-            GenericHookAction::Pass,
-        ));
+        let up = Arc::new(MockHook::new("down", "after_judging", HookAction::Pass));
         redeliver_once(&db, &replica_with(up.clone()).await)
             .await
             .unwrap();
@@ -2349,7 +2281,7 @@ mod tests {
         let after = Arc::new(MockHook::new(
             "b-answers",
             "after_judging",
-            GenericHookAction::Pass,
+            HookAction::Pass,
         ));
         let registry = new_shared_registry();
         for (hook, mode) in [
@@ -2397,11 +2329,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn events_that_keep_failing_do_not_starve_newer_ones() {
         let (_pg, db) = crate::test_support::postgres().await;
-        let hook = Arc::new(MockHook::new(
-            "observer",
-            "after_judging",
-            GenericHookAction::Pass,
-        ));
+        let hook = Arc::new(MockHook::new("observer", "after_judging", HookAction::Pass));
         let registry = replica_with(hook.clone()).await;
         execute(
             &db,
@@ -2455,7 +2383,7 @@ mod tests {
             &self,
             _ctx: CallOptions,
             _event: &GenericEvent,
-        ) -> anyhow::Result<GenericHookAction> {
+        ) -> anyhow::Result<HookAction> {
             if self.call_count.fetch_add(1, Ordering::SeqCst) == 0 {
                 self.started.notify_one();
                 self.release.notified().await;
@@ -2546,15 +2474,11 @@ mod tests {
                 registry
             }
         };
-        let observer = Arc::new(MockHook::new(
-            "observer",
-            "after_judging",
-            GenericHookAction::Pass,
-        ));
+        let observer = Arc::new(MockHook::new("observer", "after_judging", HookAction::Pass));
         let elsewhere = Arc::new(MockHook::new(
             "elsewhere",
             "after_judging",
-            GenericHookAction::Pass,
+            HookAction::Pass,
         ));
         let here = replica(observer.clone()).await;
         dispatch_once(&db, &here).await;
@@ -3398,7 +3322,7 @@ mod tests {
             &self,
             _ctx: CallOptions,
             _event: &GenericEvent,
-        ) -> anyhow::Result<GenericHookAction> {
+        ) -> anyhow::Result<HookAction> {
             Err(PluginError::Unavailable {
                 plugin_id: "busy".into(),
                 func_name: "gate".into(),
@@ -3464,7 +3388,7 @@ mod tests {
                 &self,
                 _ctx: CallOptions,
                 _event: &GenericEvent,
-            ) -> anyhow::Result<GenericHookAction> {
+            ) -> anyhow::Result<HookAction> {
                 let (plugin_id, func_name) = ("db".to_string(), "gate".to_string());
                 Err(if self.lost {
                     PluginError::DatabaseUnavailable {

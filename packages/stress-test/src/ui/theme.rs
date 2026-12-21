@@ -33,16 +33,6 @@ pub enum PhaseGlyph {
     Skipped,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct BorderChars {
-    pub top_left: char,
-    pub top_right: char,
-    pub bottom_left: char,
-    pub bottom_right: char,
-    pub horizontal: char,
-    pub vertical: char,
-}
-
 #[derive(Debug, Clone)]
 pub struct Theme {
     capability: Capability,
@@ -120,48 +110,6 @@ impl Theme {
         }
     }
 
-    pub fn outer_border(&self) -> BorderChars {
-        match self.glyphs {
-            GlyphSet::Unicode => BorderChars {
-                top_left: '\u{2554}',
-                top_right: '\u{2557}',
-                bottom_left: '\u{255A}',
-                bottom_right: '\u{255D}',
-                horizontal: '\u{2550}',
-                vertical: '\u{2551}',
-            },
-            GlyphSet::Ascii => BorderChars {
-                top_left: '+',
-                top_right: '+',
-                bottom_left: '+',
-                bottom_right: '+',
-                horizontal: '=',
-                vertical: '|',
-            },
-        }
-    }
-
-    pub fn inner_border(&self) -> BorderChars {
-        match self.glyphs {
-            GlyphSet::Unicode => BorderChars {
-                top_left: '\u{250C}',
-                top_right: '\u{2510}',
-                bottom_left: '\u{2514}',
-                bottom_right: '\u{2518}',
-                horizontal: '\u{2500}',
-                vertical: '\u{2502}',
-            },
-            GlyphSet::Ascii => BorderChars {
-                top_left: '+',
-                top_right: '+',
-                bottom_left: '+',
-                bottom_right: '+',
-                horizontal: '-',
-                vertical: '|',
-            },
-        }
-    }
-
     pub fn outer_border_set(&self) -> BorderSet<'static> {
         match self.glyphs {
             GlyphSet::Unicode => BorderSet {
@@ -209,16 +157,6 @@ impl Theme {
                 horizontal_top: "-",
                 horizontal_bottom: "-",
             },
-        }
-    }
-
-    pub fn sparkline_levels(&self) -> &'static [char] {
-        match self.glyphs {
-            GlyphSet::Unicode => &[
-                '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}',
-                '\u{2588}',
-            ],
-            GlyphSet::Ascii => &['_', '.', '-', '=', '^', '"'],
         }
     }
 }
