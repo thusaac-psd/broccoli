@@ -816,7 +816,7 @@ pub fn handle_relay_report(
             report.disk.as_ref(),
             report.deleted.as_deref(),
         )?);
-        answer.warm = Some(warm::current(host, contest_id));
+        answer.warm = warm::current(host, contest_id);
         ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
     } else {
         Err(PluginHttpResponse::refuse(
@@ -843,7 +843,12 @@ pub fn handle_relay_warm(
         )
         .into());
     };
-    json(&warm::current(host, contest_id))
+    // A set that could not be read is a failed read for the relay, which
+    // keeps the set it has.
+    match warm::current(host, contest_id) {
+        Some(set) => json(&set),
+        None => Err(ApiError::internal("the warm set could not be read")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -871,7 +876,10 @@ pub fn handle_feeds_looking(
     // set again so the relay hears of it at once.
     let changed = warm::look(host, contest_id, &viewer, looking.hovered, looking.selected)?;
     let teams = if changed {
-        warm::current(host, contest_id).teams
+        match warm::current(host, contest_id) {
+            Some(set) => set.teams,
+            None => warm::last_teams(host, contest_id)?,
+        }
     } else {
         warm::last_teams(host, contest_id)?
     };

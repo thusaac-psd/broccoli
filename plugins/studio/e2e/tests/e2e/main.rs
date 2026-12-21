@@ -20,6 +20,7 @@ mod crib;
 mod director;
 mod feeds;
 mod floor;
+mod on_demand_media;
 mod presets;
 mod recording;
 mod recording_media;

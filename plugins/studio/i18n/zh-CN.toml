@@ -1017,6 +1017,7 @@
 'studio.setup.preflight.machines.label' = '选手机器在采集'
 'studio.setup.preflight.machines.fix.attention' = '有 {count} 台机器需要处理，见“选手机器”。'
 'studio.setup.preflight.machines.fix.wayland' = '有 {count} 台机器的桌面运行在 Wayland 上，无法采集屏幕。机房镜像必须登录 Xorg 会话，而不是 Wayland（Ubuntu 可在登录时选择“Ubuntu on Xorg”，或在 /etc/gdm3/custom.conf 中设置 WaylandEnable=false）。'
+'studio.setup.preflight.machines.fix.fullRate' = '已开启按需画面，但有 {count} 台机器仍在发送全部完整画面，中继的带宽需按全部画面计算。首个原因：{why}。选手机需能通过 TCP 8890 端口连到中继，请在机房防火墙放行该端口。'
 'studio.setup.preflight.machines.fix.copyLost' = '有 {count} 台机器的画面墙小画面反复丢失，已不再为找回它而重启画面，完整画面照常发送。请检查这台机器到中继的网络，或重启它的采集程序。'
 'studio.setup.preflight.machines.fix.noTee' = '有 {count} 台机器的 ffmpeg 不带 tee 复用器，画面墙收不到它们的小画面，完整画面照常发送。发行版自带的 ffmpeg 软件包带有该复用器（Fedora 请用 RPM Fusion 的版本）。'
 'studio.setup.preflight.runFeed.fix.missing' = '此比赛类型不提供提交数据，一血和滚动条场景将为空。'

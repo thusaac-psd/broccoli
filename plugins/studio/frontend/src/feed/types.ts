@@ -321,6 +321,10 @@ export interface MachineReport {
   no_tee: boolean;
   /** The feeds whose lost small copy it gave up bringing back. */
   copy_lost: ('cam' | 'screen')[];
+  /** It holds its poll on the relay's order hub (on-demand feeds). */
+  hub: boolean;
+  /** Why it sends every feed at full rate though on-demand is on. */
+  fallback: string | null;
   /** It cannot count how much its screen changes. */
   no_meter: boolean;
   /**
@@ -388,6 +392,8 @@ export interface Capture {
    * only while `thumbs` is on too.
    */
   activity: boolean;
+  /** Full feeds go only while they may be shown soon (on-demand feeds). */
+  on_demand: boolean;
   /** The contest has started, so a live code should be revoked. */
   started: boolean;
   /** Many wrong enrolment codes came in the last minute. */

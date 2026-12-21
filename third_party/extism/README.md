@@ -16,10 +16,11 @@ log sink in `src/pdk.rs` and the memory count in `src/current_plugin.rs`.
 
 ## wasmtime 51
 
-`Cargo.toml` asks for wasmtime and wasmtime-wasi 51.0.1 where the published
+`Cargo.toml` asks for wasmtime and wasmtime-wasi 51.0.2 where the published
 crate asks for 49. wasmtime 49 left support with 14 security advisories
 (RUSTSEC-2026-0633 to -0643 and -0646 to -0648) and no patched 49.x release; the
-crate builds against 51 unchanged. Move it to whatever patched wasmtime the root
+crate builds against 51 unchanged. 51.0.2 is the first 51.x release patched for
+RUSTSEC-2026-0691 to -0693. Move it to whatever patched wasmtime the root
 `Cargo.toml` names, and drop this section once a released extism asks for that
 version or later.
 

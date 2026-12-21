@@ -77,6 +77,10 @@ export interface PreflightInput {
     noTee: number;
     /** Machines that gave up bringing back a lost small copy. */
     copyLost: number;
+    /** With on-demand feeds on, machines that send every feed at full
+        rate, and the first one's reason. */
+    fullRate: number;
+    fullRateWhy?: string;
   };
 }
 
@@ -300,21 +304,31 @@ export function preflight(input: PreflightInput): Check[] {
               reason: 'attention',
               values: { count: machines.attention },
             }
-          : machines.copyLost > 0
+          : machines.fullRate > 0
             ? {
                 id: 'machines',
                 state: 'warn',
-                reason: 'copyLost',
-                values: { count: machines.copyLost },
+                reason: 'fullRate',
+                values: {
+                  count: machines.fullRate,
+                  why: machines.fullRateWhy ?? '',
+                },
               }
-            : machines.noTee > 0
+            : machines.copyLost > 0
               ? {
                   id: 'machines',
                   state: 'warn',
-                  reason: 'noTee',
-                  values: { count: machines.noTee },
+                  reason: 'copyLost',
+                  values: { count: machines.copyLost },
                 }
-              : { id: 'machines', state: 'ok' },
+              : machines.noTee > 0
+                ? {
+                    id: 'machines',
+                    state: 'warn',
+                    reason: 'noTee',
+                    values: { count: machines.noTee },
+                  }
+                : { id: 'machines', state: 'ok' },
     );
   }
 

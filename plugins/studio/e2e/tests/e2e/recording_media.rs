@@ -104,6 +104,7 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
             take_over: false,
             source: "relay".into(),
             director: None,
+            demand: None,
         },
         stop.clone(),
     ));
@@ -150,6 +151,7 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
             devices: Box::new(Generated),
             tee: true,
             meter: true,
+            hub_spread: None,
         },
         enrolment,
         halt.clone(),
@@ -418,6 +420,7 @@ async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothin
             take_over: false,
             source: "relay".into(),
             director: None,
+            demand: None,
         },
         stop.clone(),
     ));
@@ -462,6 +465,7 @@ async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothin
             devices: Box::new(Generated),
             tee: true,
             meter: true,
+            hub_spread: None,
         },
         enrolment,
         halt.clone(),

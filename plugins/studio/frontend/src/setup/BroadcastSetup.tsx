@@ -824,6 +824,13 @@ function Preflight({
             copyLost: capture.data.agents.filter(
               (a) => (a.report?.copy_lost.length ?? 0) > 0,
             ).length,
+            fullRate: capture.data.on_demand
+              ? capture.data.agents.filter((a) => a.report?.fallback).length
+              : 0,
+            fullRateWhy: capture.data.on_demand
+              ? (capture.data.agents.find((a) => a.report?.fallback)?.report
+                  ?.fallback ?? undefined)
+              : undefined,
           }
         : undefined,
   }).map((check) =>

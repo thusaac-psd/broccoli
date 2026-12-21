@@ -283,6 +283,13 @@ export async function openLiveView(
   const reads = countReads(page, view.reads, view.readsQuery);
   await page.goto(view.path);
   await view.show?.(page);
+  // The view's first read comes once what it waits on has arrived (the
+  // contest, a plugin's bundle), however long the network takes: until it
+  // has, neither check can tell that read from one the view was not asked
+  // for, or from a poll.
+  await expect
+    .poll(reads, { message: 'the view reads what it shows as it opens' })
+    .toBeGreaterThan(0);
   return reads;
 }
 
