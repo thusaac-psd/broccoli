@@ -69,8 +69,10 @@
 .bc-screen .swap > .face {
   grid-area: 1 / 1;
 }
+/* Its way in ends on the face as drawn at rest and holds nothing after,
+   so a face that came in draws as one that was there from the start. */
 .bc-screen .swap > .face.in {
-  animation: bc-swap-in var(--bc-base) var(--bc-ease-io) both;
+  animation: bc-swap-in var(--bc-base) var(--bc-ease-io) backwards;
 }
 /* A value drawn with what brings it on air comes in with it. */
 .bc-screen .swap > .face.in.first {

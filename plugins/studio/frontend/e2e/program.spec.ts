@@ -3809,6 +3809,11 @@ test.describe('board motion', () => {
     await settled(page);
     await expect(row.locator('.face.out')).toHaveCount(0);
     expect(await row.locator('.face:not(.first)').count()).toBeGreaterThan(5);
+    // Nothing holds a face that came in: an animation held at its end draws
+    // the face on a path of its own, its type shaded unlike a plain one.
+    expect(
+      await row.evaluate((el) => el.getAnimations({ subtree: true }).length),
+    ).toBe(0);
     const swapped = await row.screenshot({ animations: 'disabled' });
     if (!swapped.equals(plain)) {
       // Where the two differ, and what is drawn there, to say why.
