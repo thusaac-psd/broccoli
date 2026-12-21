@@ -72,7 +72,7 @@ impl Sent {
     }
 
     /// Frames a second over the last [`WINDOW`] up to `now`, or none before
-    /// the feed has [`LEAST`] of counts. An ffmpeg that stopped reporting
+    /// the feed has 8 s of counts. An ffmpeg that stopped reporting
     /// counts as sending nothing since its last count.
     pub fn fps(&self, now: Instant) -> Option<f64> {
         let start = now.checked_sub(WINDOW).unwrap_or(now);

@@ -6,9 +6,8 @@
 //! it stands and studio answers its orders: the team it captures, where to
 //! publish and with which token, or why it captures nothing now. The agent
 //! runs the machine's own ffmpeg for each feed, at the contestant's own
-//! CPU priority (see [`spawn`]), restarts a
-//! feed that stops with a growing wait, and follows a webcam unplugged and
-//! plugged back in.
+//! CPU priority, restarts a feed that stops with a growing wait, and
+//! follows a webcam unplugged and plugged back in.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
