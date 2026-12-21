@@ -23,8 +23,26 @@ pub const POSTGRES_TAG: &str = "17-alpine";
 /// The Postgres image, for tests that adjust the container before starting
 /// it.
 pub fn postgres_image() -> ContainerRequest<Postgres> {
-    Postgres::default().with_tag(POSTGRES_TAG)
+    postgres_image_with(&[])
 }
+
+/// [`postgres_image`] with server settings (`name=value`) of the test's own.
+/// A command given to the container replaces the image's, so settings go
+/// through here to keep [`THROWAWAY`]'s.
+pub fn postgres_image_with(settings: &[&str]) -> ContainerRequest<Postgres> {
+    let command = THROWAWAY
+        .iter()
+        .chain(settings)
+        .flat_map(|setting| ["-c", setting]);
+    Postgres::default()
+        .with_tag(POSTGRES_TAG)
+        .with_cmd(std::iter::once("postgres").chain(command))
+}
+
+/// A test's database never outlives its container, so nothing in it waits
+/// for the disk. Only a crash of the machine could lose what these skip; a
+/// restarted Postgres keeps every commit.
+const THROWAWAY: [&str; 2] = ["fsync=off", "full_page_writes=off"];
 
 /// A started Redis and its URL.
 pub async fn redis() -> (ContainerAsync<Redis>, String) {
