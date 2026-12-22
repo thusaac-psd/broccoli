@@ -126,13 +126,19 @@ export function KitPanel({
 
   const save = async (over = false) => {
     if (!loaded) return;
+    const sent = loaded.draft;
     setSaving(true);
     try {
       // Saving over someone else's save reads their version first.
       const version = over ? (await api.kit()).version : loaded.version;
-      const stored = await api.saveKit(version, loaded.draft);
+      const stored = await api.saveKit(version, sent);
       const kit = readKit(stored.kit);
-      setLoaded({ version: stored.version, saved: kit, draft: kit });
+      // What was changed while the save was under way stays, unsaved.
+      setLoaded((current) => ({
+        version: stored.version,
+        saved: kit,
+        draft: current && current.draft !== sent ? current.draft : kit,
+      }));
       setConflict(false);
       toast.success(t('studio.slates.kit.saved'));
     } catch (error) {

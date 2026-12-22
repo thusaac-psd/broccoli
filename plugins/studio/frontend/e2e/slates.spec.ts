@@ -95,6 +95,10 @@ class FakeSlates {
     name: string;
     slate: { blocks: { kind: string; props: Record<string, unknown> }[] };
   }[] = [];
+  /** What a save waits for before the server takes it. */
+  held: Promise<void> = Promise.resolve();
+  /** The slate was deleted. */
+  gone = false;
   /** Someone else saves first: the next save is refused. */
   theirs = false;
   slate: {
@@ -189,8 +193,9 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
   );
   await page.route(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/kit$/,
-    (route, request) => {
+    async (route, request) => {
       if (request.method() === 'PUT') {
+        await state.held;
         const body = request.postDataJSON() as {
           version: number;
           kit: Record<string, unknown>;
@@ -226,10 +231,23 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
       );
       return route.fulfill({ status: 201, json: state.slate });
     }
-    return route.fulfill({ json: { slates: [summary()], max: 100 } });
+    return route.fulfill({
+      json: { slates: state.gone ? [] : [summary()], max: 100 },
+    });
   });
-  await page.route(new RegExp(`${BASE}/3(\\?.*)?$`), (route, request) => {
+  await page.route(new RegExp(`${BASE}/3(\\?.*)?$`), async (route, request) => {
+    if (request.method() === 'DELETE') {
+      state.gone = true;
+      return route.fulfill({ json: null });
+    }
+    if (state.gone) {
+      return route.fulfill({
+        status: 404,
+        json: { code: 'studio.NO_SUCH_SLATE', message: '' },
+      });
+    }
     if (request.method() === 'PUT') {
+      await state.held;
       const body = request.postDataJSON() as {
         version: number;
         name: string;
@@ -381,6 +399,50 @@ test.describe('slate editor', () => {
       state.saves[0]!.slate as { blocks: { id: string; x: number }[] }
     ).blocks.find((b) => b.id === 'a')!;
     expect(moved.x).toBe(600);
+  });
+
+  test('an edit made while a save is under way stays unsaved', async ({
+    page,
+  }) => {
+    const state = await open(page);
+    let take = () => {};
+    state.held = new Promise((resolve) => (take = resolve));
+    await page.locator('[data-edit-block="b"]').click();
+    await page.keyboard.press('ArrowLeft');
+    await page.getByTestId('slate-save').click();
+    await page.keyboard.press('ArrowLeft');
+    await expect(field(page, 'X')).toHaveValue('998');
+    take();
+    await expect.poll(() => state.saves.length).toBe(1);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('slate-dirty')).toBeVisible();
+    await expect(field(page, 'X')).toHaveValue('998');
+    await page.getByTestId('slate-save').click();
+    await expect(page.getByTestId('slate-dirty')).toHaveCount(0);
+    expect(state.saves).toHaveLength(2);
+  });
+
+  test('deleting the slate that is open says nothing failed', async ({
+    page,
+  }) => {
+    const state = await open(page);
+    const asked: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/slates/3')) asked.push(request.method());
+    });
+    const listed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === BASE && state.gone,
+    );
+    await page.getByTestId('slate-menu').click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Delete' })
+      .click();
+    await expect(page.locator('[data-edit-block="a"]')).toHaveCount(0);
+    await listed;
+    // Deleted, and not asked for again.
+    expect(asked).toEqual(['DELETE']);
   });
 });
 
@@ -679,6 +741,31 @@ test.describe('brand kit', () => {
     await dialog.getByRole('button', { name: 'Save anyway' }).click();
     await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
     expect(state.kitSaves.at(-1)).toMatchObject({ accent: '#c0392b' });
+  });
+
+  test('a kit edit made while a save is under way is kept, unsaved', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    state.kit = { version: 1, kit: FULL_KIT };
+    let take = () => {};
+    state.held = new Promise((resolve) => (take = resolve));
+    await open(page, state);
+    await page.locator('[data-view="kit"]').click();
+    const accent = page.locator(
+      '[data-colour="accent"] input:not([type="color"])',
+    );
+    await accent.fill('#c0392b');
+    await page.getByTestId('kit-save').click();
+    await accent.fill('#2b39c0');
+    take();
+    await expect.poll(() => state.kitSaves.length).toBe(1);
+    await expect(page.getByText('Logos and colours saved.')).toBeVisible();
+    await expect(accent).toHaveValue('#2b39c0');
+    await expect(page.getByTestId('kit-dirty')).toBeVisible();
+    await page.getByTestId('kit-save').click();
+    await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
+    expect(state.kitSaves.at(-1)).toMatchObject({ accent: '#2b39c0' });
   });
 
   test('a picture uploads from the field it is for, by picker or by drop, and a failure says why there', async ({
