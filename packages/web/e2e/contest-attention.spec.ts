@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi, NOW } from './api';
+import { mockApi, NOW, REPORT } from './api';
 
 // What waits on a contest's staff, on its overview: a line for each thing to
 // do, and one sentence once there is none.
@@ -115,6 +115,7 @@ test('a problem many tried and nobody solved is pointed out', async ({
   await page.route('**/api/v1/contests/1/report', (route) =>
     route.fulfill({
       json: {
+        ...REPORT,
         phase: 'running',
         problems: [numbers(1, 30, 21), numbers(2, 5, 0), numbers(3, 4, 0)],
       },

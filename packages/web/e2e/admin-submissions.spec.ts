@@ -24,7 +24,7 @@ test('all submissions filter by contest, problem and user by name, and a bulk re
   const rejudged: unknown[] = [];
   await page.route(/\/api\/v1\/submissions\/bulk-rejudge$/, (route) => {
     rejudged.push(route.request().postDataJSON());
-    return route.fulfill({ json: { queued: 1, skipped: 0, errors: [] } });
+    return route.fulfill({ json: { queued: 1 } });
   });
 
   await page.goto('/admin/submissions');

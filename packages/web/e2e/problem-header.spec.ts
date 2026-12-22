@@ -28,8 +28,16 @@ for (const [problem_type, checker_format, badge] of [
             ...registries,
             problem_types: ['checked', 'relayed'],
             evaluators: [
-              { problem_type: 'checked', uses_checker: true },
-              { problem_type: 'relayed', uses_checker: false },
+              {
+                ...registries.evaluators[0],
+                problem_type: 'checked',
+                uses_checker: true,
+              },
+              {
+                ...registries.evaluators[0],
+                problem_type: 'relayed',
+                uses_checker: false,
+              },
             ],
             checker_formats: ['custom', 'plain', 'blank'],
           }),

@@ -3,6 +3,7 @@ import {
   expect,
   mockApi,
   NOW,
+  opened,
   openFilters,
   type Page,
   submission,
@@ -62,7 +63,7 @@ const ATTEMPTS = [16, 13, 10].map((id, i) => ({
 function detail(id: number) {
   const row = ATTEMPTS.find((a) => a.id === id)!;
   return {
-    ...row,
+    ...opened(row),
     files: [{ filename: 'main.cpp', content: id === 10 ? FIRST : SECOND }],
     result: {
       verdict: row.verdict,

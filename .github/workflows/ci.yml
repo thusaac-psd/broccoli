@@ -348,7 +348,7 @@ jobs:
         run: |
           cargo run -p server --locked -- --openapi > "$RUNNER_TEMP/openapi.json"
           node packages/web-sdk/scripts/generate-api.mjs "$RUNNER_TEMP/openapi.json"
-          git diff --exit-code -- packages/web-sdk/src/api/schema.ts packages/web-sdk/src/api/limits.ts
+          git diff --exit-code -- packages/web-sdk/src/api/schema.ts packages/web-sdk/src/api/limits.ts packages/web/e2e/api-answers.gen.json
 
       - name: Documentation
         run: cargo doc --workspace --no-deps --locked

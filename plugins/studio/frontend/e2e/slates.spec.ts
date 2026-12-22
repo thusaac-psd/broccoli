@@ -4,7 +4,16 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, FLOOR, floor, png, SHOW, show } from './data';
+import {
+  board,
+  broadcastKey,
+  FEED,
+  FLOOR,
+  floor,
+  png,
+  SHOW,
+  show,
+} from './data';
 
 // The slate editor: blocks dragged on the real renderer, snapping to each
 // other with guides, undone and redone, and a refused save that keeps the
@@ -65,12 +74,22 @@ const PICTURES: Record<string, Buffer> = {
     48 + Math.round((x / 192) * 40),
   ]),
 };
+/** What the server says of a picture it does not serve. */
+const GONE = { code: 'NOT_FOUND', message: 'No such picture' };
+
+/** What the server also keeps of every picture. */
+const STORED = {
+  content_type: 'image/png',
+  size: 4_096,
+  created_at: '2026-06-01T09:00:00Z',
+};
+
 const ASSETS = [
   { hash: LOGO_HASH, name: 'finals-logo.png', width: 240, height: 120 },
   { hash: DARK_HASH, name: 'acme-dark.png', width: 200, height: 100 },
   { hash: LIGHT_HASH, name: 'globex-white.png', width: 200, height: 100 },
   { hash: BG_HASH, name: 'stage-background.png', width: 1920, height: 1080 },
-];
+].map((asset) => ({ ...asset, ...STORED }));
 
 /** The contest's slates as the mocked server keeps them. */
 class FakeSlates {
@@ -147,7 +166,7 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
       [
         'POST',
         /^\/contests\/1\/broadcast-keys$/,
-        () => ({ key: KEY, broadcast_key: { id: 9, label: 'console' } }),
+        () => ({ key: KEY, broadcast_key: broadcastKey(9, 'console') }),
       ],
     ],
   });
@@ -155,7 +174,7 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
     /\/api\/v1\/contests\/1\/broadcast-assets$/,
     (route, request) => {
       if (request.method() !== 'POST') {
-        return route.fulfill({ json: { assets: state.assets } });
+        return route.fulfill({ json: { assets: state.assets, max: 50 } });
       }
       const name = /filename="([^"]+)"/.exec(request.postData() ?? '')?.[1];
       if (state.refuseUploads) {
@@ -169,6 +188,7 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
         name: name ?? 'upload.png',
         width: 400,
         height: 200,
+        ...STORED,
       };
       state.assets = [...state.assets, asset];
       return route.fulfill({ status: 201, json: asset });
@@ -184,10 +204,10 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
         return route.fulfill({ status: 204, body: '' });
       }
       if (request.headers()['x-broadcast-key'] !== KEY) {
-        return route.fulfill({ status: 404, json: {} });
+        return route.fulfill({ status: 404, json: GONE });
       }
       const body = PICTURES[picture];
-      if (!body) return route.fulfill({ status: 404, json: {} });
+      if (!body) return route.fulfill({ status: 404, json: GONE });
       return route.fulfill({ body, contentType: 'image/png' });
     },
   );

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, problem } from './api';
 
 // A format a fixture plugin reads, named and explained in its own pack.
 const FORMAT = { plugin_id: 'pkg-fixture', id: 'classic' };
@@ -114,7 +114,7 @@ async function serveImports(page: Page) {
       status: 202,
       json: ended('package_import', {
         kind: 'problem',
-        problem: { id: 42, title: 'Sum of Two' },
+        problem: { ...problem(1), id: 42, title: 'Sum of Two' },
       }),
     });
   });
@@ -407,7 +407,7 @@ test('a failed import is retried as it was', async ({ page }) => {
           status: 202,
           json: ended('package_import', {
             kind: 'problem',
-            problem: { id: 42, title: 'Sum of Two' },
+            problem: { ...problem(1), id: 42, title: 'Sum of Two' },
           }),
         });
   });

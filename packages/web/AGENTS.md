@@ -14,6 +14,11 @@ These rules cover `packages/web`, `packages/web-sdk` and every
 - Unit tests are `*.test.ts` files run by `pnpm test` (`node --test` with type
   stripping), so a tested module may use the `@/` alias only in `import type`;
   runtime imports must be packages or relative `.ts` paths.
+- The browser checks fail on a mocked API answer the server never gives: a field
+  it does not send, one it always sends left out, the wrong status
+  (`packages/web/e2e/answers.ts`, from the OpenAPI document). Correct the mock,
+  or the document with `just gen-api`. A plugin's own mocks are typed by its
+  contract.
 - Keep changes aligned with the existing React Router 7 file-based structure.
 - Do not describe the frontend as "plain Vite React" in docs or code comments;
   this package uses React Router's framework tooling on top of Vite.

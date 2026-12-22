@@ -1,14 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi, NOW, openFilters, pageOf } from './api';
+import { mockApi, NOW, openFilters, pageOf, participant } from './api';
 
 const people = Array.from({ length: 3 }, (_, i) => ({
-  user_id: 100 + i,
-  username: `team_${i}`,
+  ...participant(100 + i, `team_${i}`),
   display_name: `Team ${i}`,
-  is_deleted: false,
   registered_at: new Date(NOW - i * 60_000).toISOString(),
-  start_offset_seconds: 0,
   room: i === 0 ? 'Hall B' : null,
   seat: i === 0 ? 'B12' : null,
   organization: i === 0 ? 'Tsinghua University' : null,
@@ -147,7 +144,7 @@ test('switching views keeps the dialog one height, and editing a seat moves no c
   let saved: unknown = null;
   await page.route('**/api/v1/contests/1/participants/*/seat', (route) => {
     saved = route.request().postDataJSON();
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: people[0] });
   });
   for (const log of ['time-log', 'batches'])
     await page.route(`**/api/v1/contests/1/participants/${log}?**`, (route) =>
@@ -228,7 +225,7 @@ test('a team’s school, short name and pronunciation are edited from the list',
   let saved: unknown = null;
   await page.route('**/api/v1/contests/1/participants/*/profile', (route) => {
     saved = route.request().postDataJSON();
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: people[0] });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/contests/1?manage=participants');

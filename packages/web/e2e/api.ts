@@ -18,6 +18,7 @@ export {
   type WebSocketRoute,
 } from '@playwright/test';
 
+import { checkAnswers, successStatus } from './answers';
 import plugin from './fixture-plugin.json' with { type: 'json' };
 import registries from './fixture-registries.json' with { type: 'json' };
 
@@ -194,7 +195,19 @@ export const contest = (
   },
 });
 
-const RUNNING = contest(1, 'Spring Training Contest 2026', -60, 240, 'running');
+/** The contest as a list names it: without its description. */
+export const listed = <T extends { description: string }>({
+  description: _,
+  ...row
+}: T) => row;
+
+export const RUNNING = contest(
+  1,
+  'Spring Training Contest 2026',
+  -60,
+  240,
+  'running',
+);
 /** A running contest whose contest-type plugin an administrator disabled. */
 const DISABLED = {
   ...contest(3, 'Disabled Format Contest', -60, 240, 'running'),
@@ -221,10 +234,14 @@ const PROBLEM_TITLES = [
 /** The id that ends `url`'s path (`/api/v1/problems/2` to 2). */
 const trailingId = (url: URL) => Number(/(\d+)$/.exec(url.pathname)![1]);
 
-export const problem = (id: number) => ({
+/** The id after `/<collection>/` in `url`'s path (`contests` of `/contests/3/me` to 3). */
+const idIn = (url: URL, collection: string) =>
+  Number(new RegExp(`/${collection}/(\\d+)`).exec(url.pathname)![1]);
+
+/** The problem as a list names it. */
+export const problemRow = (id: number) => ({
   id,
   title: PROBLEM_TITLES[id - 1],
-  content: '# Statement\n\nCompute $a+b$.\n\n```\n1 2\n```',
   time_limit: 1000,
   memory_limit: 262144,
   problem_type: 'batch',
@@ -232,10 +249,16 @@ export const problem = (id: number) => ({
   default_contest_type: CONTEST_TYPE,
   show_test_details: false,
   is_public: true,
-  submission_format: null,
-  samples: [],
   created_at: at(-48 * 60),
   updated_at: at(-48 * 60),
+});
+
+export const problem = (id: number) => ({
+  ...problemRow(id),
+  content: '# Statement\n\nCompute $a+b$.\n\n```\n1 2\n```',
+  submission_format: null,
+  samples: [],
+  closed_languages: [],
 });
 
 const contestProblems = PROBLEM_TITLES.map((title, i) => ({
@@ -317,8 +340,51 @@ export const numberedPage = <T>(data: T[]) => ({
   pagination: { page: 1, per_page: 25, total: data.length, total_pages: 1 },
 });
 
+/**
+ * A row of a submissions list as its own page reads it: the verdict and the
+ * score come with the result, and the author is the username alone.
+ */
+export const opened = <
+  T extends Record<
+    'verdict' | 'score' | 'time_used' | 'memory_used' | 'display_name',
+    unknown
+  >,
+>({
+  verdict: _verdict,
+  score: _score,
+  time_used: _time,
+  memory_used: _memory,
+  display_name: _name,
+  ...row
+}: T) => row;
+
+/** The one judgement of submission `submissionId`, judged and current. */
+export const judgement = (id: number, submissionId: number) => ({
+  id,
+  submission_id: submissionId,
+  version: 1,
+  status: 'Judged',
+  judge_epoch: 1,
+  is_current: true,
+  is_finalized: true,
+  created_at: at(-1),
+  test_case_results: [] as object[],
+  config_issues: false,
+});
+
+/** A contestant as the roster of contest 1 names them. */
+export const participant = (userId: number, username: string) => ({
+  contest_id: 1,
+  user_id: userId,
+  username,
+  display_name: username,
+  is_deleted: false,
+  registered_at: at(0),
+  members: [] as string[],
+});
+
 const SUBMISSION_DETAIL = {
-  ...submission(1, 2, 'Accepted'),
+  ...opened(submission(1, 2, 'Accepted')),
   files: [{ filename: 'main.cpp', content: 'int main() { return 0; }\n' }],
   result: {
     verdict: 'Accepted',
@@ -336,14 +402,17 @@ const SUBMISSION_DETAIL = {
 
 /** The withheld submission of the disabled contest, as its page reads it. */
 const WITHHELD_DETAIL = {
-  ...WITHHELD_SUBMISSION,
+  ...opened(submission(4, 2, 'Accepted')),
+  contest_id: 3,
+  status: null,
+  withheld: DISABLED_WITHHELD,
   files: SUBMISSION_DETAIL.files,
   result: null,
 };
 
 /** A submission that failed to judge, with the operator's diagnostics. */
 export const SYSTEM_ERROR_DETAIL = {
-  ...submission(5, 2, 'SystemError'),
+  ...opened(submission(5, 2, 'SystemError')),
   status: 'SystemError',
   files: [{ filename: 'main.cpp', content: 'int main() { return 0; }\n' }],
   result: {
@@ -516,6 +585,34 @@ const REPORT_PROBLEMS = [
   };
 });
 
+/** The report of contest 1, over. */
+export const REPORT = {
+  contest_id: 1,
+  title: 'Weekly Round',
+  phase: 'ended',
+  start_time: at(-360),
+  end_time: at(-60),
+  length_ms: 300 * 60_000,
+  generated_at: at(0),
+  participants: 512,
+  submitters: 497,
+  problems: REPORT_PROBLEMS,
+  timeline: {
+    bucket_ms: 5 * 60_000,
+    buckets: Array.from({ length: 60 }, (_, i) => {
+      // A rush at the start, a steady middle and a last-hour climb.
+      const submissions = Math.round(
+        40 + 90 * Math.exp(-i / 4) + 2.2 * Math.max(0, i - 36) ** 1.4,
+      );
+      return {
+        start_ms: i * 5 * 60_000,
+        submissions,
+        accepted: Math.round(submissions * (0.18 + 0.12 * Math.sin(i))),
+      };
+    }),
+  },
+};
+
 const REPORT_ROUTES: MockRoute[] = [
   [
     'POST',
@@ -536,36 +633,7 @@ const REPORT_ROUTES: MockRoute[] = [
       finished_at: null,
     }),
   ],
-  [
-    'GET',
-    /^\/contests\/1\/report$/,
-    () => ({
-      contest_id: 1,
-      title: 'Weekly Round',
-      phase: 'ended',
-      start_time: at(-360),
-      end_time: at(-60),
-      length_ms: 300 * 60_000,
-      generated_at: at(0),
-      participants: 512,
-      submitters: 497,
-      problems: REPORT_PROBLEMS,
-      timeline: {
-        bucket_ms: 5 * 60_000,
-        buckets: Array.from({ length: 60 }, (_, i) => {
-          // A rush at the start, a steady middle and a last-hour climb.
-          const submissions = Math.round(
-            40 + 90 * Math.exp(-i / 4) + 2.2 * Math.max(0, i - 36) ** 1.4,
-          );
-          return {
-            start_ms: i * 5 * 60_000,
-            submissions,
-            accepted: Math.round(submissions * (0.18 + 0.12 * Math.sin(i))),
-          };
-        }),
-      },
-    }),
-  ],
+  ['GET', /^\/contests\/1\/report$/, () => REPORT],
 ];
 
 const ACTIVITY_ROUTES: MockRoute[] = [
@@ -801,7 +869,7 @@ export const SYSTEM_OVERVIEW = {
     kinds: [],
     open_reports: 0,
   },
-  alerts: [{ kind: 'none_accepting', severity: 'critical' }],
+  alerts: [{ kind: 'none_accepting', severity: 'critical', topic: 'system' }],
 };
 
 /**
@@ -851,6 +919,15 @@ export function workersReply(url: URL, workers = SYSTEM_WORKERS) {
   };
 }
 
+/** Unresolved dead letters by the kind of message: none. */
+export const NO_DEAD_LETTERS = {
+  operation_task: 0,
+  stuck_submission: 0,
+  stuck_submission_judgement: 0,
+  stuck_code_run: 0,
+  hook_event: 0,
+};
+
 /** `METHOD path-pattern` to the body answered. */
 const ROUTES: [string, RegExp, Handler][] = [
   ['GET', /^\/i18n\/locales$/, () => ['en', 'zh-CN']],
@@ -890,7 +967,8 @@ const ROUTES: [string, RegExp, Handler][] = [
   [
     'GET',
     /^\/contests$/,
-    (_, viewer) => numberedPage(viewer === 'guest' ? [] : [UPCOMING, RUNNING]),
+    (_, viewer) =>
+      numberedPage(viewer === 'guest' ? [] : [UPCOMING, RUNNING].map(listed)),
   ],
   // Reading a contest takes signing in.
   [
@@ -942,10 +1020,11 @@ const ROUTES: [string, RegExp, Handler][] = [
     'GET',
     /^\/contests\/(\d+)\/me$/,
     (url) => ({
-      contest_id: Number(url.pathname.split('/')[2]),
+      contest_id: idIn(url, 'contests'),
       user_id: 2,
       is_registered: true,
       registered_at: at(-24 * 60),
+      start_offset_seconds: 0,
     }),
   ],
   ['GET', /^\/contests\/\d+\/config$/, () => []],
@@ -1030,7 +1109,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     'GET',
     /^\/contests\/\d+\/readiness$/,
     (url) => ({
-      contest_id: Number(url.pathname.split('/')[3]),
+      contest_id: idIn(url, 'contests'),
       ready: true,
       issues: [],
       config_issues: [],
@@ -1041,14 +1120,14 @@ const ROUTES: [string, RegExp, Handler][] = [
     'GET',
     /^\/problems\/\d+\/readiness$/,
     (url) => ({
-      problem_id: Number(url.pathname.split('/')[3]),
+      problem_id: idIn(url, 'problems'),
       title: 'A + B',
       ready: true,
       issues: [],
       config_issues: [],
     }),
   ],
-  ['GET', /^\/problems$/, () => numberedPage([3, 2, 1].map(problem))],
+  ['GET', /^\/problems$/, () => numberedPage([3, 2, 1].map(problemRow))],
   ['GET', /^\/problems\/(\d+)$/, (url) => problem(trailingId(url))],
   ['GET', /^\/submissions$/, () => cursorPage(SUBMISSIONS)],
   ['GET', /^\/submissions\/1$/, () => SUBMISSION_DETAIL],
@@ -1060,10 +1139,7 @@ const ROUTES: [string, RegExp, Handler][] = [
   [
     'GET',
     /^\/submissions\/\d+\/judgements\/(\d+)$/,
-    (url) => ({
-      id: Number(url.pathname.split('/')[4]),
-      config_issues: false,
-    }),
+    (url) => judgement(trailingId(url), idIn(url, 'submissions')),
   ],
   ['GET', /^\/admin\/system\/overview$/, () => SYSTEM_OVERVIEW],
   ['GET', /^\/admin\/system\/workers$/, (url) => workersReply(url)],
@@ -1203,7 +1279,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     () => ({
       total_unresolved: 0,
       total_resolved: 0,
-      unresolved_by_message_type: {},
+      unresolved_by_message_type: NO_DEAD_LETTERS,
       unresolved_by_error_code: {},
     }),
   ],
@@ -1263,7 +1339,8 @@ export interface MockOptions {
  * Answers the app's API calls for `viewer` (signed in through the session
  * hint and the refresh cookie the mock pretends to hold), on a server whose
  * self-registration is open unless `registrationOpen` is false. Returns the
- * calls nothing answered.
+ * calls nothing answered. Every mocked answer, a check's own included, is
+ * held to what the server answers (`answers.ts`).
  */
 export async function mockApi(
   page: Page,
@@ -1277,6 +1354,7 @@ export async function mockApi(
     dateFollowsClock = false,
   }: MockOptions = {},
 ): Promise<string[]> {
+  checkAnswers(page);
   const unanswered: string[] = [];
   const plugins = ids.map(repoPlugin);
   for (const plugin of plugins) {
@@ -1351,7 +1429,11 @@ export async function mockApi(
     if (body instanceof ErrorReply) {
       return route.fulfill({ status: body.status, headers, json: body.json });
     }
-    return route.fulfill({ headers, json: retyped(body, contestType) });
+    return route.fulfill({
+      status: successStatus(request.method(), path),
+      headers,
+      json: retyped(body, contestType),
+    });
   });
   return unanswered;
 }
