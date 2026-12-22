@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi, numberedPage, problem } from './api';
+import { mockApi, numberedPage, problemRow } from './api';
 
 const TABLE_PAGES = [
   '/admin',
@@ -69,7 +69,7 @@ test('a long Chinese title wraps inside a phone screen instead of widening its t
     localStorage.setItem('broccoli-locale', 'zh-CN'),
   );
   await page.route(/\/api\/v1\/problems\?/, (route) =>
-    route.fulfill({ json: numberedPage([{ ...problem(1), title }]) }),
+    route.fulfill({ json: numberedPage([{ ...problemRow(1), title }]) }),
   );
   await page.goto('/problems');
   const cell = page.locator('td', { hasText: title });

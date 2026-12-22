@@ -1,6 +1,6 @@
 import { expect, type Request, test } from '@playwright/test';
 
-import { mockApi, NOW, pageOf } from './api';
+import { mockApi, NOW, pageOf, participant } from './api';
 
 /** A 1x1 PNG, the smallest picture a browser draws. */
 const PNG = Buffer.from(
@@ -10,12 +10,9 @@ const PNG = Buffer.from(
 const LOGO = 'a'.repeat(64);
 
 const people = Array.from({ length: 3 }, (_, i) => ({
-  user_id: 100 + i,
-  username: `team_${i}`,
+  ...participant(100 + i, `team_${i}`),
   display_name: `Team ${i}`,
-  is_deleted: false,
   registered_at: new Date(NOW - i * 60_000).toISOString(),
-  start_offset_seconds: 0,
   organization: i < 2 ? 'Tsinghua University' : null,
   logo_hash: i === 0 ? LOGO : null,
   photo_hash: null,

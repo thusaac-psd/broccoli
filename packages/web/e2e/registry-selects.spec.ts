@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, problem } from './api';
 import registries from './fixture-registries.json' with { type: 'json' };
 
 // A form field chosen from what the plugins registered keeps its stored
@@ -15,7 +15,7 @@ async function recordSaves(page: Page): Promise<unknown[]> {
   await page.route('**/api/v1/problems/1', (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
     saves.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: problem(1) });
   });
   return saves;
 }

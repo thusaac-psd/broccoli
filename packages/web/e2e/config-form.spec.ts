@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, RUNNING } from './api';
 import plugin from './fixture-plugin.json' with { type: 'json' };
 
 // A field left at its default shows that default as its placeholder, for a
@@ -303,7 +303,7 @@ test("a contest's settings open on its details, beside its plugins' settings", a
   await page.route('**/api/v1/contests/1', async (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
     saves.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: RUNNING });
   });
   await page.goto('/contests/1');
   await page
@@ -425,7 +425,7 @@ test("a contest's results are made public from its details, with the link to han
   await page.route('**/api/v1/contests/1', async (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
     saves.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: RUNNING });
   });
   await page.goto('/contests/1?manage=settings');
   const dialog = page.getByRole('dialog', { name: 'Contest settings' });

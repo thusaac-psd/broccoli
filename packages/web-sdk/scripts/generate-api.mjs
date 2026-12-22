@@ -40,6 +40,72 @@ async function write(name, generator, contents) {
   console.log(`Generated ${outputPath}`);
 }
 
+/** `{paths, components: {schemas}}` as JSON with each entry on its own line. */
+function linedJson({ paths, components }) {
+  const lines = (entries) =>
+    Object.entries(entries)
+      .map(
+        ([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`,
+      )
+      .join(',\n');
+  return `{"paths":{\n${lines(paths)}\n},\n"components":{"schemas":{\n${lines(components.schemas)}\n}}}\n`;
+}
+
+/**
+ * What every endpoint answers: its JSON responses by path, method and
+ * status, and the schemas they name. The browser checks hold every mocked
+ * answer to it (`packages/web/e2e/answers.ts`). Prose is left out, so the
+ * file changes only when an answer does.
+ */
+function answersOf(document) {
+  const bare = (value) => {
+    if (Array.isArray(value)) return value.map(bare);
+    if (value === null || typeof value !== 'object') return value;
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => !['description', 'example', 'default'].includes(key))
+        .map(([key, inner]) => [
+          key,
+          key === 'properties'
+            ? Object.fromEntries(
+                Object.entries(inner).map(([name, s]) => [name, bare(s)]),
+              )
+            : bare(inner),
+        ]),
+    );
+  };
+  const paths = {};
+  for (const [url, methods] of Object.entries(document.paths)) {
+    for (const [method, { responses }] of Object.entries(methods)) {
+      for (const [status, { content }] of Object.entries(responses)) {
+        const schema = content?.['application/json']?.schema;
+        ((paths[url] ??= {})[method] ??= {})[status] = schema
+          ? bare(schema)
+          : null;
+      }
+    }
+  }
+  const schemas = {};
+  const collect = (value) => {
+    if (value === null || typeof value !== 'object') return;
+    const name = value.$ref?.split('/').pop();
+    if (name && !(name in schemas)) {
+      schemas[name] = bare(document.components.schemas[name]);
+      collect(schemas[name]);
+    }
+    Object.values(value).forEach(collect);
+  };
+  collect(paths);
+  return {
+    paths,
+    components: {
+      schemas: Object.fromEntries(
+        Object.entries(schemas).sort(([a], [b]) => (a < b ? -1 : 1)),
+      ),
+    },
+  };
+}
+
 /** The server's limits (`x-limits` in the document) as one constant. */
 function limitsModule(limits) {
   const entries = Object.entries(limits)
@@ -73,6 +139,12 @@ async function generate() {
       "generate-api.mjs from the server's limits",
       limitsModule(document['x-limits']),
     );
+    const answers = path.resolve(
+      __dirname,
+      '../../web/e2e/api-answers.gen.json',
+    );
+    fs.writeFileSync(answers, linedJson(answersOf(document)));
+    console.log(`Generated ${answers}`);
   } catch (error) {
     console.error('Failed to generate the API files:', error);
     process.exit(1);

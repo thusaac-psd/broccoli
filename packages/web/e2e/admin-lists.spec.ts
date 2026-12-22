@@ -3,7 +3,7 @@ import {
   mockApi,
   numberedPage,
   openFilters,
-  problem,
+  problemRow,
   test,
 } from './api';
 import plugin from './fixture-plugin.json' with { type: 'json' };
@@ -18,7 +18,7 @@ test('the problem library filters by visibility and deletes or adds picked probl
   const listed: URL[] = [];
   await page.route(/\/api\/v1\/problems\?/, (route) => {
     listed.push(new URL(route.request().url()));
-    return route.fulfill({ json: numberedPage([3, 2, 1].map(problem)) });
+    return route.fulfill({ json: numberedPage([3, 2, 1].map(problemRow)) });
   });
   const deleted: unknown[] = [];
   await page.route(/\/api\/v1\/problems\/bulk$/, (route) => {
@@ -244,7 +244,7 @@ test('a pick is dropped when the list shows other problems, and a failed bulk ac
   let reads = 0;
   await page.route(/\/api\/v1\/problems\?/, (route) => {
     reads++;
-    return route.fulfill({ json: numberedPage([3, 2, 1].map(problem)) });
+    return route.fulfill({ json: numberedPage([3, 2, 1].map(problemRow)) });
   });
   await page.route(/\/api\/v1\/problems\/bulk$/, (route) =>
     route.fulfill({
@@ -285,7 +285,7 @@ test('a bulk delete whose connection drops still refreshes the list', async ({
   let reads = 0;
   await page.route(/\/api\/v1\/problems\?/, (route) => {
     reads++;
-    return route.fulfill({ json: numberedPage([3, 2, 1].map(problem)) });
+    return route.fulfill({ json: numberedPage([3, 2, 1].map(problemRow)) });
   });
   // The server may have deleted before the connection dropped.
   await page.route(/\/api\/v1\/problems\/bulk$/, (route) =>

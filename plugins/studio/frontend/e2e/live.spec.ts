@@ -12,6 +12,7 @@ import {
   serveLiveStream,
   settleLive,
 } from '../../../../packages/web/e2e/live';
+import { broadcastKey } from './data';
 
 // The studio's views that hear the show read again when the stream says it
 // changed, and poll while it is down. What moves with heartbeats (sources,
@@ -28,7 +29,7 @@ const consolePage = {
       /^\/contests\/1\/broadcast-keys$/,
       () => ({
         key: 'bk_live_e2e',
-        broadcast_key: { id: 9, label: 'console' },
+        broadcast_key: broadcastKey(9, 'console'),
       }),
     ],
     ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources: [] })],

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { contest, mockApi, NOW, pageOf } from './api';
+import { contest, mockApi, NOW, pageOf, participant } from './api';
 
 const at = (offsetMinutes: number) =>
   new Date(NOW + offsetMinutes * 60_000).toISOString();
@@ -14,11 +14,8 @@ const window = (endsAt: number, pausedSince: number | null = null) => ({
 /** Three contestants: one on the contest's time, one with extra time, one paused alone. */
 const ROSTER = [
   {
-    user_id: 2,
-    username: 'alice',
+    ...participant(2, 'alice'),
     display_name: 'Alice',
-    is_deleted: false,
-    registered_at: at(-24 * 60),
     time: {
       start_offset_seconds: 0,
       extra_seconds: 0,
@@ -27,11 +24,8 @@ const ROSTER = [
     },
   },
   {
-    user_id: 3,
-    username: 'bob',
+    ...participant(3, 'bob'),
     display_name: 'Bob',
-    is_deleted: false,
-    registered_at: at(-24 * 60),
     time: {
       start_offset_seconds: 0,
       extra_seconds: 15 * 60,
@@ -40,11 +34,8 @@ const ROSTER = [
     },
   },
   {
-    user_id: 4,
-    username: 'carol',
+    ...participant(4, 'carol'),
     display_name: 'Carol',
-    is_deleted: false,
-    registered_at: at(-24 * 60),
     time: {
       start_offset_seconds: 30 * 60,
       extra_seconds: 0,

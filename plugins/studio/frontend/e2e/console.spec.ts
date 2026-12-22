@@ -13,6 +13,7 @@ import {
 import { HOVER_DWELL_MS } from '../src/console/looking';
 import {
   board,
+  broadcastKey,
   CAPTURE,
   capture,
   DANMAKU,
@@ -149,6 +150,8 @@ const source = (name: string, health: string, showing = 'board') => ({
   kind: 'overlay',
   health,
   key_label: 'OBS',
+  key_hint: '3abc',
+  issues: [],
   showing,
   show_version: 1,
   data_age_ms: health === 'behind' ? 7_000 : 200,
@@ -184,7 +187,7 @@ async function open(
       [
         'POST',
         /^\/contests\/1\/broadcast-keys$/,
-        () => ({ key: KEY, broadcast_key: { id: 9, label: 'console' } }),
+        () => ({ key: KEY, broadcast_key: broadcastKey(9, 'console') }),
       ],
       ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
       [

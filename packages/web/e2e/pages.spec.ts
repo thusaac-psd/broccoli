@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 
-import { contest, frontendPlugins, mockApi, NOW, type Viewer } from './api';
+import {
+  contest,
+  frontendPlugins,
+  listed,
+  mockApi,
+  NOW,
+  type Viewer,
+} from './api';
 import fixturePlugin from './fixture-plugin.json' with { type: 'json' };
 import { APP_NAME, checkPage } from './page-check';
 
@@ -372,7 +379,7 @@ test('the home page pages through every contest on the server, never a capped fi
 }) => {
   await mockApi(page, 'contestant');
   const all = Array.from({ length: 130 }, (_, i) =>
-    contest(1000 + i, `Weekly Round ${i + 1}`, -60, 240, 'running'),
+    listed(contest(1000 + i, `Weekly Round ${i + 1}`, -60, 240, 'running')),
   );
   const asked: number[] = [];
   await page.route('**/api/v1/contests?**', (route) => {
@@ -412,7 +419,7 @@ test('the home page keeps its contest page in the URL and searches titles on the
 }) => {
   await mockApi(page, 'contestant');
   const all = Array.from({ length: 130 }, (_, i) =>
-    contest(1000 + i, `Weekly Round ${i + 1}`, -60, 240, 'running'),
+    listed(contest(1000 + i, `Weekly Round ${i + 1}`, -60, 240, 'running')),
   );
   const searched: string[] = [];
   await page.route('**/api/v1/contests?**', (route) => {
@@ -471,14 +478,14 @@ test('the home page asks for running contests first and lists the end a pause mo
 }) => {
   await mockApi(page, 'contestant');
   const paused = {
-    ...contest(1000, 'Paused Round', -60, 60, 'running'),
+    ...listed(contest(1000, 'Paused Round', -60, 60, 'running')),
     timeline: {
       ends_at: new Date(NOW + 90 * 60_000).toISOString(),
       paused_since: new Date(NOW - 5 * 60_000).toISOString(),
       closes_at: new Date(NOW + 90 * 60_000).toISOString(),
     },
   };
-  const others = [contest(1001, 'Another Round', 60, 240, 'upcoming')];
+  const others = [listed(contest(1001, 'Another Round', 60, 240, 'upcoming'))];
   const sorts: (string | null)[] = [];
   await page.route('**/api/v1/contests?**', (route) => {
     sorts.push(new URL(route.request().url()).searchParams.get('sort_by'));

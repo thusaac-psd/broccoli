@@ -1,6 +1,8 @@
 import {
   expect,
+  judgement,
   mockApi,
+  opened,
   problem,
   submission,
   test,
@@ -61,7 +63,6 @@ test('an admin sets a communication problem to judge with a testlib interactor',
           config: {},
           config_withheld: false,
           json_schema: COMMUNICATION_SCHEMA,
-          enabled: null,
           position: 0,
           updated_at: null,
         },
@@ -117,7 +118,7 @@ test("a contestant reads the manager's message for each test", async ({
   });
   // A practice submission, which the host's own result view shows.
   const detail = {
-    ...submission(1, 2, 'WrongAnswer'),
+    ...opened(submission(1, 2, 'WrongAnswer')),
     contest_id: null,
     problem_id: 1,
     files: [{ filename: 'main.cpp', content: 'int main() {}' }],
@@ -155,8 +156,7 @@ test("a contestant reads the manager's message for each test", async ({
   await page.route('**/api/v1/submissions/1/judgements/1?**', (route) =>
     route.fulfill({
       json: {
-        id: 1,
-        config_issues: false,
+        ...judgement(1, 1),
         test_case_results: detail.result.test_case_results,
         test_case_pagination: detail.result.test_case_pagination,
       },

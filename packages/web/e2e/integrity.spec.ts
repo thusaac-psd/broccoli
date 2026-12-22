@@ -145,6 +145,8 @@ async function serveLongReview(page: Page): Promise<URLSearchParams[]> {
           json: { ...paged, previous_at: null, focus_index: null },
         });
       }
+      case '/overlap':
+        return route.fulfill({ json: { addresses: [], solves: [] } });
       case '/address':
         return route.fulfill({ json: pageOf(people.slice(0, 140), url) });
       case '/999':

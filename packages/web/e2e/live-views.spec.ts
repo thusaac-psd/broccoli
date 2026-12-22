@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { cursorPage, runClockSettled, submission } from './api';
+import { cursorPage, opened, REPORT, runClockSettled, submission } from './api';
 import {
   type LiveView,
   liveViewChecks,
@@ -81,7 +81,7 @@ const VIEWS: LiveView[] = [
     pollsWithinMs: 40_000,
     pending: async (page) => {
       await page.route('**/api/v1/contests/1/report', (route) =>
-        route.fulfill({ json: { phase: 'running', problems: [] } }),
+        route.fulfill({ json: { ...REPORT, phase: 'running', problems: [] } }),
       );
     },
   },
@@ -114,9 +114,8 @@ const VIEWS: LiveView[] = [
       await page.route('**/api/v1/submissions/1', (route) =>
         route.fulfill({
           json: {
-            ...submission(1, 2, 'Accepted'),
+            ...opened(submission(1, 2, 'Accepted')),
             status: 'Running',
-            verdict: null,
             files: [{ filename: 'main.cpp', content: 'int main() {}\n' }],
             result: null,
           },
