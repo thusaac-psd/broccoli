@@ -29,6 +29,7 @@ const MATCH_1 = {
   order_a: null,
   order_b: null,
   tiebreak_problem: null,
+  viewer_problem_ids: [],
   wins_to_advance: 2,
   score_a: 2,
   score_b: 0,

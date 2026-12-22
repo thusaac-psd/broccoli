@@ -61,6 +61,8 @@ export interface MatchView {
   order_a: MaskedGroup | null;
   order_b: MaskedGroup | null;
   tiebreak_problem: number | null;
+  /** The problems of this match the viewer may open now, as the server decides. */
+  viewer_problem_ids: number[];
   /** First-to target for regular-game wins. Group length is the BO cap. */
   wins_to_advance: number;
   score_a: number;

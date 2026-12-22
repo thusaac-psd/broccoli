@@ -15,7 +15,7 @@ export function BracketPresentation({ contestId }: { contestId?: number }) {
   const mine = useMyMatch(contestId);
   const queryClient = useQueryClient();
   const staff = isStaff(user?.permissions ?? []);
-  const view = matchPresentation(mine?.match, mine?.side);
+  const view = matchPresentation(mine?.match);
   const ids = JSON.stringify(view.allowedProblemIds);
   const viewerId = user?.id;
   useProblemPresentationPolicy(

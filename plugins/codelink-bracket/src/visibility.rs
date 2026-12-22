@@ -38,7 +38,7 @@
 
 use broccoli_server_sdk::prelude::*;
 
-use crate::model::PhaseName;
+use crate::model::{MatchState, PhaseName, RoundDef};
 
 // The rest of this file's imports are used only by `decide_visibility_decisions`
 // and its exclusive helpers below, which are themselves gated
@@ -52,8 +52,6 @@ use std::collections::HashMap;
 #[cfg(any(target_arch = "wasm32", test))]
 use serde::Deserialize;
 
-#[cfg(any(target_arch = "wasm32", test))]
-use crate::model::{MatchState, RoundDef};
 #[cfg(any(target_arch = "wasm32", test))]
 use crate::storage;
 
@@ -155,8 +153,7 @@ pub fn decide_submission(owner: i32, viewer: i32) -> WireDecision {
 
 /// Build a [`VisibilityCtx`] from a real match and the `RoundDef` that owns
 /// it.
-#[cfg(any(target_arch = "wasm32", test))]
-fn ctx_from_match(m: &MatchState, round_def: &RoundDef) -> VisibilityCtx {
+pub fn ctx_from_match(m: &MatchState, round_def: &RoundDef) -> VisibilityCtx {
     VisibilityCtx {
         player_a: m.player_a,
         player_b: m.player_b,
