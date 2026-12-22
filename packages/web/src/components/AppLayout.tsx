@@ -1,3 +1,4 @@
+import { useAuth, USER_PERMISSIONS } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -5,9 +6,11 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from '@broccoli/web-sdk/ui';
+import { useState } from 'react';
 
 import { useUnseenNoticeTotal } from '@/features/clarification/notice-store';
 import { OpsWatch } from '@/features/ops/components/OpsWatch';
+import { StaffSearch } from '@/features/search/components/StaffSearch';
 
 import { Sidebar } from './Sidebar';
 
@@ -20,6 +23,9 @@ const MAIN_ID = 'main-content';
 export function AppLayout({ children }: AppLayoutProps) {
   const { t } = useTranslation();
   const unseenNotices = useUnseenNoticeTotal();
+  const { user } = useAuth();
+  const canSearch = USER_PERMISSIONS.some((p) => user?.permissions.includes(p));
+  const [searching, setSearching] = useState(false);
   return (
     <Slot name="app.root" as="div">
       {/* The first Tab stop: keyboard users skip the sidebar's links. */}
@@ -30,7 +36,10 @@ export function AppLayout({ children }: AppLayoutProps) {
         {t('a11y.skipToContent')}
       </a>
       <SidebarProvider>
-        <Sidebar />
+        <Sidebar onSearch={canSearch ? () => setSearching(true) : undefined} />
+        {canSearch && (
+          <StaffSearch open={searching} onOpenChange={setSearching} />
+        )}
         <SidebarInset id={MAIN_ID} tabIndex={-1} className="outline-hidden">
           {/* Phones have no room for the sidebar: a bar above the page
               opens it. It scrolls with the page, so it never covers the

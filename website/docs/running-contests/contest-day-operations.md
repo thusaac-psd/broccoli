@@ -103,6 +103,30 @@ organizers how many contestants tried and solved each problem so far. A solved
 count of 0 turns amber once five have tried, because the problem's tests or
 statement may be wrong. The **Contest report** has the full breakdown.
 
+## Jump to a team, seat or page
+
+**Ctrl+K** (**⌘K** on a Mac), or **Search** at the top of the sidebar, finds
+things by name from any page. Press Enter to open the first match.
+
+| Type | It finds |
+| --- | --- |
+| `A7`, `lab1a7` or `Lab 1 A07` | Who sits there; Enter opens their submissions |
+| A team, a member, a school or a machine | The contestants, each with their seat |
+| `B`, or part of a title | The contest's problem |
+| `qualifier b` | Problem B of another contest |
+| Words of a question or announcement | That thread in Q&A |
+| `#1234` | Submission 1234 |
+| `freeze`, `seat plan`, `copy` | A contest setting or action |
+| Part of a page's name | Any page your sidebar lists, those of plugins too |
+
+Chinese names are found by pinyin, whole or by initials: `qinghua`, `qhdx` and
+`qhuadx` all find 清华大学. When nothing matches as typed, the closest names
+are listed, so `bianry` finds Binary Beans. A number is never guessed at:
+`team23` does not find team21.
+
+Contestants, questions, settings and actions are those of the contest you are
+in. Everything is listed only as far as your permissions reach.
+
 ## What contestants feel
 
 Six tiles give the figures contestants feel. They show how long verdicts take, how many
