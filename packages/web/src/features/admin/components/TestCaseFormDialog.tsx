@@ -1,4 +1,8 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  API_LIMITS,
+  useApiClient,
+  useErrorMessage,
+} from '@broccoli/web-sdk/api';
 import {
   isAlreadyDone,
   useAsyncDialog,
@@ -270,7 +274,7 @@ function TestCaseForm({
               id="tc-label"
               value={values.label}
               onChange={(e) => set('label')(e.target.value)}
-              maxLength={64}
+              maxLength={API_LIMITS.testCaseLabelMaxChars}
               required={!isEdit}
               placeholder={t('admin.testCases.labelPlaceholder')}
               className="font-mono"
@@ -281,7 +285,7 @@ function TestCaseForm({
             <NumberInput
               id="tc-score"
               min={0}
-              max={10000}
+              max={API_LIMITS.testCaseScoreMax}
               value={values.score}
               onChange={(v) => set('score')(v ?? 0)}
             />
@@ -294,7 +298,7 @@ function TestCaseForm({
               id="tc-description"
               value={values.description}
               onChange={(e) => set('description')(e.target.value)}
-              maxLength={4096}
+              maxLength={API_LIMITS.testCaseDescriptionMaxChars}
               rows={3}
               placeholder={t('admin.testCases.descriptionPlaceholder')}
             />

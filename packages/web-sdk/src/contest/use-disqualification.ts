@@ -13,9 +13,6 @@ export type ParticipantDisqualification =
 export type DisqualificationStatus =
   components['schemas']['DisqualificationStatus'];
 
-/** The longest reason the host keeps, in characters. */
-export const DISQUALIFICATION_REASON_MAX = 500;
-
 /**
  * The query key of every disqualification read of `contestId`; a change
  * refreshes them all, and the contest's participant lists too.

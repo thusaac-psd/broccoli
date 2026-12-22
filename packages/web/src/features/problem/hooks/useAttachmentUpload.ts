@@ -1,4 +1,8 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  API_LIMITS,
+  useApiClient,
+  useErrorMessage,
+} from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
@@ -10,8 +14,6 @@ import {
   uploadAttachment,
 } from '@/features/problem/api/attachments';
 
-const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1GB
-
 export function useAttachmentUpload(problemId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -20,7 +22,7 @@ export function useAttachmentUpload(problemId: number) {
 
   const upload = useCallback(
     async (file: File, path?: string): Promise<Attachment | null> => {
-      if (file.size > MAX_FILE_SIZE) {
+      if (file.size > API_LIMITS.uploadMaxBytes) {
         toast.error(t('admin.attachments.fileTooLarge'));
         return null;
       }

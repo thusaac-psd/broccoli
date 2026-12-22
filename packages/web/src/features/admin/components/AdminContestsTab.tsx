@@ -1,4 +1,5 @@
 import {
+  API_LIMITS,
   type ApiClient,
   serverNow,
   useApiClient,
@@ -444,7 +445,7 @@ function ContestForm({
             value={values.title}
             onChange={(e) => set('title')(e.target.value)}
             required
-            maxLength={256}
+            maxLength={API_LIMITS.titleMaxChars}
             placeholder={t('admin.contest.titlePlaceholder')}
           />
         </div>

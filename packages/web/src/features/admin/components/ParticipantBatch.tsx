@@ -1,4 +1,5 @@
 import {
+  API_LIMITS,
   type ApiClient,
   useApiClient,
   useErrorMessage,
@@ -28,7 +29,6 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
-  BATCH_MAX,
   batchAction,
   type BatchActionKind,
   type BatchKeptReason,
@@ -494,7 +494,7 @@ export function BulkActionDialog({
                   id="batch-room"
                   autoFocus
                   value={room}
-                  maxLength={64}
+                  maxLength={API_LIMITS.seatFieldMaxChars}
                   onChange={(e) => {
                     setRoom(e.target.value);
                     setPreview(null);
@@ -612,7 +612,10 @@ export function SelectFromListDialog<P extends { username: string }>({
             {t('common.cancel')}
           </Button>
           <Button
-            disabled={picked.length === 0 || names.length > BATCH_MAX}
+            disabled={
+              picked.length === 0 ||
+              names.length > API_LIMITS.participantBatchMax
+            }
             onClick={() => {
               onSelect(picked);
               onOpenChange(false);

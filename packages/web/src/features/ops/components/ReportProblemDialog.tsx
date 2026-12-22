@@ -1,4 +1,4 @@
-import { errorKind, useApiClient } from '@broccoli/web-sdk/api';
+import { API_LIMITS, errorKind, useApiClient } from '@broccoli/web-sdk/api';
 import { useAsyncDialog } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -22,8 +22,6 @@ import { clientIssues } from '../client-issue-store';
 import { contestOfPage, type Step } from '../client-issues';
 import { capturePage, toBase64 } from '../page-screenshot';
 import { StepList } from './StepList';
-
-const MESSAGE_MAX = 500;
 
 type Shot =
   | { state: 'taking'; progress: number }
@@ -156,7 +154,7 @@ export function ReportProblemDialog({
             <Textarea
               id="report-message"
               value={message}
-              maxLength={MESSAGE_MAX}
+              maxLength={API_LIMITS.reportMessageMaxChars}
               rows={4}
               autoFocus
               placeholder={t('report.message.placeholder')}

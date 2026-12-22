@@ -1,3 +1,4 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
@@ -120,7 +121,7 @@ export function PackageTable({
                           'h-8 px-1 text-center font-semibold',
                           clashes.has(label) && 'border-destructive',
                         )}
-                        maxLength={10}
+                        maxLength={API_LIMITS.problemLabelMaxChars}
                       />
                     ) : null}
                   </td>

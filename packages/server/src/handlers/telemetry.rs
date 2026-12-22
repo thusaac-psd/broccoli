@@ -178,7 +178,7 @@ pub fn telemetry_body_limit() -> usize {
 /// Characters kept of a client issue's summary, page, request and app
 /// version, of a crash's stack and of a step's label; steps kept of what a
 /// report attaches.
-const ISSUE_SUMMARY_CHARS: usize = 500;
+pub const ISSUE_SUMMARY_CHARS: usize = 500;
 const ISSUE_FIELD_CHARS: usize = 512;
 const ISSUE_STACK_CHARS: usize = 4000;
 const ISSUE_STEP_CHARS: usize = 200;

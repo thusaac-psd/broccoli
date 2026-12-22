@@ -115,12 +115,15 @@ where
     Ok(Some(Option::deserialize(deserializer)?))
 }
 
+/// The longest title a problem or a contest may have, in characters.
+pub const TITLE_MAX_CHARS: usize = 256;
+
 pub fn validate_title(title: &str) -> Result<(), AppError> {
     let title = title.trim();
-    if title.is_empty() || title.chars().count() > 256 {
-        return Err(AppError::Validation(
-            "Title must be 1-256 characters".into(),
-        ));
+    if title.is_empty() || title.chars().count() > TITLE_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "Title must be 1-{TITLE_MAX_CHARS} characters"
+        )));
     }
     Ok(())
 }

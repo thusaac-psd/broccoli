@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-import { type ApiClient, useApiClient } from '@/api';
+import { API_LIMITS, type ApiClient, useApiClient } from '@/api';
 import type {
   ControlledServerTableState,
   PaginationMeta,
@@ -57,9 +57,6 @@ function RowCheckbox({
 
 // Re-export ColumnDef for consumers
 export type { ColumnDef } from '@tanstack/react-table';
-
-/** The most rows one request lists. */
-const MAX_PER_PAGE = 100;
 
 export type DataTableColumn<TData> = ColumnDef<TData, unknown> & {
   sortKey?: string;
@@ -260,7 +257,7 @@ export function DataTable<TData>({
         const result = await fetchFn(apiClient, {
           ...params,
           page,
-          per_page: MAX_PER_PAGE,
+          per_page: API_LIMITS.pageMax,
         });
         for (const row of result.data) {
           if (selection.isSelectable?.(row) ?? true)

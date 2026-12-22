@@ -518,9 +518,23 @@ pub fn parse_submission_format(
 /// markdown in the UI, so allow a few paragraphs of prose (was 256).
 pub(crate) const MAX_TEST_CASE_DESCRIPTION_CHARS: usize = 4096;
 
+/// The points one test case may be worth.
+pub const TEST_CASE_SCORE: std::ops::RangeInclusive<i32> = 0..=10_000;
+
+/// The longest label a test case may have, in characters.
+pub const TEST_CASE_LABEL_MAX_CHARS: usize = 64;
+
+fn test_case_score_refused() -> AppError {
+    AppError::Validation(format!(
+        "Score must be {}-{}",
+        TEST_CASE_SCORE.start(),
+        TEST_CASE_SCORE.end()
+    ))
+}
+
 pub fn validate_create_test_case(req: &CreateTestCaseRequest) -> Result<(), AppError> {
-    if !(0..=10_000).contains(&req.score) {
-        return Err(AppError::Validation("Score must be 0-10000".into()));
+    if !TEST_CASE_SCORE.contains(&req.score) {
+        return Err(test_case_score_refused());
     }
     validate_optional_position(req.position)?;
     if let Some(ref desc) = req.description
@@ -541,10 +555,10 @@ pub(crate) fn validate_label(label: &str) -> Result<(), AppError> {
     if trimmed.is_empty() {
         return Err(AppError::Validation("Label must be non-empty".into()));
     }
-    if trimmed.chars().count() > 64 {
-        return Err(AppError::Validation(
-            "Label must be at most 64 characters".into(),
-        ));
+    if trimmed.chars().count() > TEST_CASE_LABEL_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "Label must be at most {TEST_CASE_LABEL_MAX_CHARS} characters"
+        )));
     }
     Ok(())
 }
@@ -595,18 +609,18 @@ pub fn validate_bulk_update_test_cases(req: &BulkUpdateTestCasesRequest) -> Resu
         ));
     }
     if let Some(score) = req.score
-        && !(0..=10_000).contains(&score)
+        && !TEST_CASE_SCORE.contains(&score)
     {
-        return Err(AppError::Validation("Score must be 0-10000".into()));
+        return Err(test_case_score_refused());
     }
     Ok(())
 }
 
 pub fn validate_update_test_case(req: &UpdateTestCaseRequest) -> Result<(), AppError> {
     if let Some(score) = req.score
-        && !(0..=10_000).contains(&score)
+        && !TEST_CASE_SCORE.contains(&score)
     {
-        return Err(AppError::Validation("Score must be 0-10000".into()));
+        return Err(test_case_score_refused());
     }
     validate_optional_position(req.position)?;
     if let Some(Some(ref desc)) = req.description

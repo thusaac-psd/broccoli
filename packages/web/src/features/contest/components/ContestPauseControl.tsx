@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import type { Contest } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input, toast, useConfirmDialog } from '@broccoli/web-sdk/ui';
@@ -51,7 +51,7 @@ export function ContestPauseControl({ contest }: { contest: Contest }) {
               ref={reason}
               aria-label={t('contest.pause.reason')}
               placeholder={t('contest.pause.reason')}
-              maxLength={500}
+              maxLength={API_LIMITS.pauseReasonMaxChars}
               className="mt-2"
             />
           ),
