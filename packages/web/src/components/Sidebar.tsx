@@ -62,6 +62,7 @@ import {
   MessageCircle,
   Puzzle,
   RotateCcw,
+  Search,
   Settings,
   ShieldCheck,
   Trophy,
@@ -78,10 +79,12 @@ import { useContest } from '@/features/contest/contexts/contest-context';
 import { useContestMissing } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useContestProgress } from '@/features/contest/hooks/use-contest-progress';
+import { useCurrentContestId } from '@/features/contest/hooks/use-current-contest-id';
 import { contestSettingsPath } from '@/features/contest/utils/manage-link';
 import { activeAlertCount } from '@/features/ops/browser-store';
 import { OPS_PATH } from '@/features/ops/components/OpsWatch';
 import { ReportProblemDialog } from '@/features/ops/components/ReportProblemDialog';
+import { SEARCH_KEYS } from '@/features/search/shortcut';
 import { DASHBOARD_PERMISSIONS } from '@/lib/admin-access';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
@@ -208,18 +211,11 @@ function ContestProblemsGroup() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { contestId: ctxContestId, contestTitle } = useContest();
+  const contestId = useCurrentContestId();
   const { pathname } = useLocation();
   const apiClient = useApiClient();
   const authReady = useAuthReady();
 
-  const urlContestId = (() => {
-    const m = pathname.match(/^\/contests\/(\d+)/);
-    return m ? Number(m[1]) : null;
-  })();
-
-  // The page's own contest wins: the context holds the contest the home page
-  // last opened, which is a different one once the viewer picks another.
-  const contestId = urlContestId ?? ctxContestId;
   const ctxTitle = contestId === ctxContestId ? contestTitle : null;
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const unseenNotices = useUnseenNoticeCount(contestId);
@@ -524,9 +520,7 @@ function PlatformGroup() {
 function HelpItem({ onHelp }: { onHelp: () => void }) {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const { contestId: ctxContestId } = useContest();
-  const { pathname } = useLocation();
-  const inContest = /^\/contests\/\d+/.test(pathname) || !!ctxContestId;
+  const inContest = useCurrentContestId() !== null;
   if (!user || user.permissions.includes(CONTEST_MANAGE) || !inContest) {
     return null;
   }
@@ -540,7 +534,21 @@ function HelpItem({ onHelp }: { onHelp: () => void }) {
   );
 }
 
-export function Sidebar() {
+/**
+ * Every page the sidebar would list for the viewer. Under a
+ * `NavPagesContext` its items name their pages instead of drawing them.
+ */
+export function SidebarPages() {
+  return (
+    <>
+      <ContestProblemsGroup />
+      <PlatformGroup />
+      <Slot name="sidebar.groups" as={null} />
+    </>
+  );
+}
+
+export function Sidebar({ onSearch }: { onSearch?: () => void }) {
   const { t } = useTranslation();
   const { user, logout, isLoading, unreachable } = useAuth();
   // Nobody is known while the session is restored, or cannot be.
@@ -570,6 +578,27 @@ export function Sidebar() {
               </SidebarMenuButton>
             </WithTooltip>
           </SidebarMenuItem>
+          {onSearch && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                variant="outline"
+                onClick={() => {
+                  setOpenMobile(false);
+                  onSearch();
+                }}
+                aria-keyshortcuts="Control+K Meta+K"
+                tooltip={`${t('search.open')} (${SEARCH_KEYS})`}
+              >
+                <Search />
+                <span className="flex-1">
+                  {t('search.open')}
+                </span>
+                <kbd className="font-sans text-xs text-muted-foreground max-md:hidden">
+                  {SEARCH_KEYS}
+                </kbd>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           <Slot name="sidebar.header" as={null} />
         </SidebarMenu>
       </SidebarHeader>
