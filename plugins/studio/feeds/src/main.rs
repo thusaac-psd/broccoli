@@ -642,7 +642,7 @@ fn install(target: Target) -> anyhow::Result<()> {
         .context("finding this program")?;
     let mediamtx = std::fs::canonicalize(default_mediamtx())
         .context("no mediamtx beside this program; keep the two together")?;
-    install::install(
+    let restarted = install::install(
         &exe,
         &mediamtx,
         &target.server,
@@ -661,6 +661,9 @@ fn install(target: Target) -> anyhow::Result<()> {
             ""
         },
     );
+    if restarted {
+        println!("The relay was running and has restarted: every feed blinks once.");
+    }
     Ok(())
 }
 

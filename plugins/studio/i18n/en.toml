@@ -50,7 +50,7 @@
 'studio.apiError.NO_SUCH_SCREEN' = 'That screen was forgotten. Reload the page.'
 'studio.apiError.NOTE_TOO_LONG' = 'A problem’s idea or note is longer than {max} characters.'
 'studio.apiError.DANMAKU_OFF' = 'Danmaku is off for this contest. Turn it on on the broadcast setup page.'
-'studio.apiError.INBOX_REFUSED' = "Refused: this is not the contest's current inbox token. Issue a new one on the broadcast setup page and run `danmaku init` again."
+'studio.apiError.INBOX_REFUSED' = "Refused: this is not the contest's current inbox token. Issue a new one on the broadcast setup page and run `danmaku init` and `danmaku install` again."
 'studio.apiError.INBOX_BUSY' = 'Too many posts to the danmaku inbox. Wait a few seconds.'
 'studio.apiError.NO_SUCH_DANMAKU' = 'That danmaku is no longer kept.'
 'studio.screen.program' = 'Program overlay'

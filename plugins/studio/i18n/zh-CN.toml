@@ -50,7 +50,7 @@
 'studio.apiError.NO_SUCH_SCREEN' = '这块屏幕已被移除，请刷新页面。'
 'studio.apiError.NOTE_TOO_LONG' = '题目思路或备注不能超过 {max} 个字符。'
 'studio.apiError.DANMAKU_OFF' = '本场比赛未开启弹幕，请在直播设置页开启。'
-'studio.apiError.INBOX_REFUSED' = '已拒绝：这不是本场比赛当前的弹幕令牌。请在直播设置页重新生成，并再次运行 `danmaku init`。'
+'studio.apiError.INBOX_REFUSED' = '已拒绝：这不是本场比赛当前的弹幕令牌。请在直播设置页重新生成，并再次运行 `danmaku init` 和 `danmaku install`。'
 'studio.apiError.INBOX_BUSY' = '弹幕收件箱请求过多，请稍等几秒。'
 'studio.apiError.NO_SUCH_DANMAKU' = '这条弹幕已不再保留。'
 'studio.screen.program' = '直播叠加画面'

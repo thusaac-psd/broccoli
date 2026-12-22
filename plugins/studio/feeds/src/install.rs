@@ -161,6 +161,14 @@ fn start_calls(service: &str) -> [Vec<&str>; 3] {
     ]
 }
 
+/// Whether `service` runs now.
+fn running(service: &str) -> bool {
+    Command::new("systemctl")
+        .args(["is-active", "--quiet", service])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// Starts `service` from its unit file, now and at every boot.
 fn start(service: &str) -> anyhow::Result<()> {
     start_calls(service)
@@ -413,7 +421,8 @@ pub fn uninstall_danmaku(contest: i32) -> anyhow::Result<()> {
 
 /// Installs and starts contest `contest`'s relay as a service, with `key`,
 /// and with `director` the director it runs: a director key already
-/// installed here stays when none is given.
+/// installed here stays when none is given. Answers whether a relay was
+/// running, which this restarted.
 pub fn install(
     exe: &Path,
     mediamtx: &Path,
@@ -421,7 +430,7 @@ pub fn install(
     contest: i32,
     key: &str,
     director: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     fs::create_dir_all(KEY_DIR)
         .with_context(|| format!("creating {KEY_DIR}; run the install with sudo"))?;
     write_key(&key_file(contest), key)?;
@@ -434,8 +443,9 @@ pub fn install(
     let unit_file = Path::new(UNIT_DIR).join(format!("{}.service", service(contest)));
     fs::write(&unit_file, unit(exe, mediamtx, server, contest))
         .with_context(|| format!("writing {}", unit_file.display()))?;
+    let restarted = running(&service(contest));
     start(&service(contest))?;
-    Ok(())
+    Ok(restarted)
 }
 
 /// Stops contest `contest`'s relay and removes its service and key.
