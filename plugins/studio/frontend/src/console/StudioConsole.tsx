@@ -281,7 +281,8 @@ function Desk({
   );
   /**
    * Makes `mv`, unless the move it `needs` failed (`dropped`, which the
-   * caller tells of), and says when it did not go: a `repeat` of one that failed before says nothing again.
+   * caller tells of), and says when it did not go: a `repeat` of one that
+   * failed before says nothing again.
    */
   const make = useCallback(
     (

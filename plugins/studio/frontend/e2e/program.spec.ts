@@ -3020,6 +3020,40 @@ test.describe('program overlay', () => {
     await expect(page.locator('.bc-screen .out .hold')).toHaveCount(1);
   });
 
+  test('a slate the server is slow to answer holds the frame with the text hold until it comes', async ({
+    page,
+  }) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let scene = 'board';
+    await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () =>
+          scene === 'board'
+            ? show('board')
+            : show('slate', { slate: 7, version: 2 }, 2),
+      ],
+      ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+    ]);
+    await page.route(/\/slates\/7\?version=2$/, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    const asked = page.waitForRequest((r) => r.url().includes('version=2'));
+    scene = 'slate';
+    await page.clock.runFor(4_000);
+    await asked;
+    await page.clock.runFor(1_500);
+    await expect(page.locator('.bc-screen .hold')).toBeVisible();
+    answer();
+    await expect(page.locator('.bc-screen .bc-slate')).toContainText(
+      'Back in ten minutes',
+    );
+  });
+
   test('a slate updated on air stays up until its new version is read', async ({
     page,
   }) => {

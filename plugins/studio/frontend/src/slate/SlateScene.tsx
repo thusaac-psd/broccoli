@@ -34,6 +34,9 @@ export interface SlateSource {
     it, then at a slow pace. */
 const FIRST_RETRY_MS = 250;
 const RETRY_MS = 2_000;
+/** How long a slate is awaited with nothing on screen before the fallback
+    stands in for it. */
+const STAND_IN_MS = 1_000;
 
 type Loaded =
   | { at: string; slate: Slate }
@@ -44,8 +47,8 @@ type Loaded =
  * The `slate` scene: the version of the slate the show names, drawn whole.
  * Until it is read the one before it stays up, then dissolves into it. A
  * slate that is gone, or that two reads in a row could not get, draws
- * `fallback`, the text hold, and one that could not be read is asked for
- * until it is.
+ * `fallback`, the text hold, as does one awaited for `STAND_IN_MS` with
+ * nothing on screen. One that could not be read is asked for until it is.
  */
 export function SlateScene({
   id,
@@ -92,8 +95,13 @@ export function SlateScene({
         },
       );
     void load();
+    const standIn = setTimeout(
+      () => setLoaded((was) => was ?? { at, failed: true }),
+      STAND_IN_MS,
+    );
     return () => {
       live = false;
+      clearTimeout(standIn);
       clearTimeout(timer);
     };
   }, [read, id, version, at]);
