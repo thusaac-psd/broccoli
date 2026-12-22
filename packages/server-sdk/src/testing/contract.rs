@@ -44,7 +44,7 @@ const PAGE_TYPE: &str = "ScoreboardPageBody";
 ///
 /// The types derive `ts_rs::TS`, under `#[cfg_attr(test, ...)]` so the WASM
 /// module never carries it. A field with `skip_serializing_if` also needs
-/// `#[serde(default)]`: only then is it written as one that may be missing.
+/// `ts(optional)`: only then is it written as one that may be missing.
 #[derive(Default)]
 pub struct Contract {
     /// What each handler's route answers with and reads, as TypeScript.
