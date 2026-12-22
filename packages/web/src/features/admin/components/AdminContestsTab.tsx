@@ -1402,7 +1402,7 @@ export function AdminContestsTab() {
  * selector (and the sidebar's count that decides whether it is linked), and
  * the admin overview.
  */
-function invalidateContestLists(queryClient: QueryClient) {
+export function invalidateContestLists(queryClient: QueryClient) {
   return Promise.all(
     [['admin-contests'], ['dashboard-contests'], ['overview-contests']].map(
       (queryKey) => queryClient.invalidateQueries({ queryKey }),

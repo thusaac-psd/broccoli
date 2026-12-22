@@ -326,6 +326,8 @@ pub struct Replaying {
     pub back_on_air_at_ms: Option<i64>,
     pub back_own: Option<Shot>,
     pub back_own_stakes: Option<Stakes>,
+    /// What Undo put back before the replay, and does again once it is over.
+    pub back_previous: Option<Shot>,
 }
 
 /// What a replay needs that the show does not hold.
@@ -659,6 +661,19 @@ pub fn without_chat(shot: &Shot) -> Shot {
     shot
 }
 
+/// The shot that shows danmaku `chat` over `show`: over the shot on air, or
+/// while a replay is, over the one it gives back, since a replay airs only
+/// as it is offered.
+pub fn with_chat(show: &Show, chat: Value) -> Shot {
+    let under = show
+        .replay
+        .as_ref()
+        .map_or(&show.program, |replay| &replay.back);
+    let mut shot = without_chat(under);
+    shot.params.insert(crate::danmaku::CHAT.into(), chat);
+    shot
+}
+
 /// Whether `shot` draws slate `id`.
 pub fn shows_slate(shot: &Shot, id: i64) -> bool {
     shot.scene == SLATE && shot.params.get("slate").and_then(Value::as_i64) == Some(id)
@@ -714,6 +729,7 @@ fn end_replay(show: &Show) -> Option<Show> {
     }
     let mut next = show.clone();
     next.program = replay.back.clone();
+    next.previous = replay.back_previous.clone();
     next.on_air_at_ms = replay.back_on_air_at_ms;
     if next.auto.driver.is_some() {
         next.auto.own = replay.back_own.clone();
@@ -820,27 +836,32 @@ pub fn apply(
             next.manual_at_ms = Some(now_ms);
         }
         Move::Take => {
-            next.previous = Some(show.program.clone());
+            // Undo never puts a replay back: over one, it puts back what the
+            // replay replaced.
+            next.previous = Some(
+                show.replay
+                    .as_ref()
+                    .map_or(&show.program, |replay| &replay.back)
+                    .clone(),
+            );
             next.program = show.preview.clone();
             next.preview = without_chat(&show.preview);
             if next.program.scene == REPLAY {
                 // A replay over a replay gives back what the first replaced.
                 next.replay = Some(match &show.replay {
-                    Some(earlier) if show.program.scene == REPLAY => Replaying {
+                    Some(earlier) => Replaying {
                         at_ms: now_ms,
                         ..earlier.clone()
                     },
-                    _ => Replaying {
+                    None => Replaying {
                         at_ms: now_ms,
-                        back: show.program.clone(),
+                        back: without_chat(&show.program),
                         back_on_air_at_ms: show.on_air_at_ms,
                         back_own: show.auto.own.clone(),
                         back_own_stakes: show.auto.own_stakes,
+                        back_previous: show.previous.clone(),
                     },
                 });
-                if let Some(Replaying { back, .. }) = &next.replay {
-                    next.previous = Some(back.clone());
-                }
             }
             by_hand(&mut next);
         }
@@ -851,7 +872,10 @@ pub fn apply(
                     "Nothing has been taken to air yet".into(),
                 ));
             };
-            next.previous = Some(show.program.clone());
+            next.previous = match &show.replay {
+                Some(replay) => replay.back_previous.clone(),
+                None => Some(show.program.clone()),
+            };
             next.program = without_chat(&previous);
             by_hand(&mut next);
         }
@@ -1460,6 +1484,7 @@ mod tests {
                 back_on_air_at_ms: Some(15_000),
                 back_own: Some(team(7)),
                 back_own_stakes: Some(Stakes::High),
+                back_previous: Some(shot("board")),
             })
         );
         // The first overlay's end puts the story back, as Auto's own, on
@@ -1556,6 +1581,103 @@ mod tests {
         assert_eq!((replay.at_ms, replay.back), (25_000, team(7)));
         assert_eq!(again.previous, Some(team(7)));
         assert_eq!(end(&again, 25_000, 35_000).unwrap().program, team(7));
+    }
+
+    /// Every show reachable from a replay by takes, undos and the replay's
+    /// end keeps to the rules: a replay on air can always be ended, and Undo
+    /// never puts one back.
+    #[test]
+    fn no_undo_puts_a_replay_back_on_air() {
+        let moves = ["take-stats", "take-replay", "undo", "end"];
+        let mut shows = vec![take_replay(&on_a_high_story(), 20_000)];
+        for step in 0..4 {
+            let now = 21_000 + step;
+            let mut reached = Vec::new();
+            for show in &shows {
+                for name in moves {
+                    let next = match name {
+                        "take-stats" => {
+                            let readied = Show {
+                                preview: shot("stats"),
+                                ..show.clone()
+                            };
+                            apply(&readied, readied.version, Move::Take, now, "lee").ok()
+                        }
+                        "take-replay" => Some(take_replay(show, now)),
+                        "undo" => apply(show, show.version, Move::Undo, now, "lee").ok(),
+                        _ => show
+                            .replay
+                            .as_ref()
+                            .and_then(|replay| end(show, replay.at_ms, now).ok()),
+                    };
+                    let Some(next) = next else { continue };
+                    assert_eq!(
+                        next.program.scene == REPLAY,
+                        next.replay.is_some(),
+                        "after {name}: a replay on air is one that ends"
+                    );
+                    assert_ne!(
+                        next.previous.as_ref().map(|shot| shot.scene.as_str()),
+                        Some(REPLAY),
+                        "after {name}: Undo would air a replay"
+                    );
+                    reached.push(next);
+                }
+            }
+            shows = reached;
+        }
+    }
+
+    #[test]
+    fn a_replay_that_ended_leaves_undo_what_it_was_before() {
+        let show = on_a_high_story();
+        let undo = |show: &Show| {
+            let undone = apply(show, show.version, Move::Undo, 40_000, "lee").unwrap();
+            (undone.program, undone.previous)
+        };
+        let replaying = take_replay(&show, 20_000);
+        let ended = end(&replaying, 20_000, 30_000).unwrap();
+        assert_eq!(ended.previous, show.previous);
+        assert_eq!(undo(&ended).0, shot("board"));
+        let (settled, _) = settle(&replaying, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        assert_eq!(undo(&settled).0, shot("board"));
+        // Undone while it plays, or replayed again, it leaves the same.
+        assert_eq!(undo(&replaying), (team(7), Some(shot("board"))));
+        let again = apply(&replaying, replaying.version, Move::Take, 25_000, "lee").unwrap();
+        assert_eq!(
+            end(&again, 25_000, 35_000).unwrap().previous,
+            Some(shot("board"))
+        );
+        // Another shot taken over it: Undo puts back what it replaced.
+        let readied = Show {
+            preview: shot("stats"),
+            ..replaying
+        };
+        let taken = apply(&readied, readied.version, Move::Take, 22_000, "lee").unwrap();
+        assert_eq!(undo(&taken), (team(7), Some(shot("stats"))));
+    }
+
+    #[test]
+    fn a_danmaku_does_not_come_back_after_a_replay() {
+        let mut show = on_a_high_story();
+        show.program.params.insert(
+            crate::danmaku::CHAT.into(),
+            json!({"name": "Ada", "text": "AC!"}),
+        );
+        let ended = end(&take_replay(&show, 20_000), 20_000, 30_000).unwrap();
+        assert_eq!(ended.program, team(7));
+    }
+
+    #[test]
+    fn a_danmaku_goes_over_what_stays_on_air_once_a_replay_ends() {
+        let chat = json!({"name": "Ada", "text": "AC!"});
+        let mut on_team = team(7);
+        on_team
+            .params
+            .insert(crate::danmaku::CHAT.into(), chat.clone());
+        let show = on_a_high_story();
+        assert_eq!(with_chat(&show, chat.clone()), on_team);
+        assert_eq!(with_chat(&take_replay(&show, 20_000), chat), on_team);
     }
 
     #[test]

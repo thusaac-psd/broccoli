@@ -67,6 +67,7 @@ macro_rules! lease_expired {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
     PendingApproval,
@@ -331,6 +332,7 @@ pub fn stalled_sql(p: &mut Params) -> String {
 
 /// A move staff make on a job from the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum StaffMove {
     Approve,

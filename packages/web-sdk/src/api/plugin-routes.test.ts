@@ -11,6 +11,8 @@ interface Routes {
     answer: { pushed: boolean };
     body: { by: number };
   };
+  'GET /things': { answer: { id: number }[] };
+  'POST /things/{id}/approve': { answer: { ok: boolean } };
 }
 
 function client() {
@@ -44,6 +46,16 @@ test('a route is called at its path, with its names filled in', async () => {
   ]);
 });
 
+test('a route that needs nothing is given nothing', async () => {
+  const { calls, routes } = client();
+  await routes.get('/things');
+  await routes.post('/things/{id}/approve', { path: { id: 4 } });
+  assert.deepEqual(calls, [
+    ['GET', '/things'],
+    ['POST', '/things/4/approve', undefined],
+  ]);
+});
+
 test('a query leaves out what is empty', async () => {
   const { calls, routes } = client();
   const path = { contest_id: 3 };
@@ -70,6 +82,15 @@ test('the types refuse a route, a name or a body the plugin does not have', () =
       // @ts-expect-error the body holds a number
       body: { by: '2' },
     }),
+    // @ts-expect-error the route reads a body
+    routes.post('/contests/{contest_id}/push', { path: { contest_id: 1 } }),
+    routes.post('/things/{id}/approve', {
+      path: { id: 1 },
+      // @ts-expect-error the route reads no body
+      body: { by: 2 },
+    }),
+    // @ts-expect-error the path needs id
+    routes.post('/things/{id}/approve'),
   ];
   assert.equal(typeof misuses, 'function');
 });

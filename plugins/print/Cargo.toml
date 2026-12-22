@@ -23,6 +23,10 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 unicode-width = "0.2"
 
+[dev-dependencies]
+broccoli-server-sdk = { path = "../../packages/server-sdk", features = ["guest", "typescript"] }
+ts-rs = "12.0.1"
+
 [profile.release]
 # Guest code runs on every call the plugin serves, so the module is built
 # for speed: size matters only to the bundle it ships in.

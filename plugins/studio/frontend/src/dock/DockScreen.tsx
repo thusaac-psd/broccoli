@@ -22,7 +22,7 @@ import { dataAgeMs, useScreenFeed } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
 import type { Issue } from '../issue-reports.ts';
 import { CANVAS } from '../setup/obs.ts';
-import type { Scene } from '../shot.ts';
+import { cutOf, type Scene, SCENES } from '../shot.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
 import { fpsShown, FULL_FPS, underFull } from './frame-rate.ts';
 import type { ObsLink } from './obs-socket.ts';
@@ -36,6 +36,10 @@ import {
 import { DROPPING, streamShowing } from './stream-health.ts';
 import { useObs } from './use-obs.ts';
 import { useReloads } from './use-reloads.ts';
+
+/** Every scene that goes on air, in the console's order: a replay is offered
+    apart from its scenes. */
+const AIRED_SCENES: readonly Scene[] = [...CONSOLE_SCENES, 'replay'];
 
 /** What leaves a scene to the director in OBS. */
 const LEAVE = '__leave__';
@@ -113,9 +117,9 @@ export function DockScreen() {
   // Each take cuts OBS once, when the program changes; what the director
   // does in OBS by hand stays until the next take.
   const show = feed.show.data;
-  // What is on air, not the version: a preview edit moves the version and
-  // must not undo a cut the director made in OBS.
-  const taken = show ? JSON.stringify(show.program) : null;
+  // The shot on air, not the show's version nor what changes within the shot:
+  // none of those may undo a cut the director made in OBS.
+  const taken = show ? JSON.stringify(cutOf(show.program)) : null;
   const lastTaken = useRef<string | null>(null);
   const [cutError, setCutError] = useState(false);
   useEffect(() => {
@@ -221,7 +225,7 @@ export function DockScreen() {
     onAir !== undefined &&
     cutTo(onAir, map, obs.program) !== null;
   const sceneLabel = (scene: string) =>
-    (CONSOLE_SCENES as readonly string[]).includes(scene)
+    (SCENES as readonly string[]).includes(scene)
       ? t(`studio.console.scenes.${scene as Scene}`)
       : scene;
 
@@ -403,7 +407,7 @@ export function DockScreen() {
             <h2 className="text-xs font-medium text-muted-foreground">
               {t('studio.dock.scenes')}
             </h2>
-            {CONSOLE_SCENES.map((scene) => (
+            {AIRED_SCENES.map((scene) => (
               <div
                 key={scene}
                 className={cn(

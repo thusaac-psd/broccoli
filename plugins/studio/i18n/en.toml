@@ -628,6 +628,7 @@
 'studio.console.scene' = 'Scene'
 'studio.console.moveFailed' = 'The move did not go through.'
 'studio.console.moveUnknown' = 'No answer from the server. Check Program before moving again.'
+'studio.console.takeRefused' = 'Take did not go: the server refused its shot. Nothing changed on air, and Preview is back to the shot that was ready before.'
 'studio.console.takeDropped' = 'Take did not go: the server did not confirm its shot in preview. This Take changed nothing on air. Take again.'
 'studio.console.scenes.board' = 'Board'
 'studio.console.scenes.team' = 'Team card'

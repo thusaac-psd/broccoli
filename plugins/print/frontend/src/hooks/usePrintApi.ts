@@ -1,74 +1,55 @@
-import { usePluginApi } from '@broccoli/web-sdk/api';
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
-import { buildAdminJobsQueryParams } from '../lib/adminJobsQuery';
-import type {
-  AdminJobsQuery,
-  ArbitraryJobInput,
-  ListResponse,
-  PagedResponse,
-  PrintJob,
-  PrintSettings,
-  StationsResponse,
-  SubmitResult,
-} from '../types';
+import type { Routes } from '../contract.gen';
+import type { AdminJobsQuery, ArbitraryJobInput } from '../types';
 
-const ROUTES = '/api/plugins/print';
+const CONTEST = '/api/plugins/print/contests/{contest_id}';
+const ADMIN = '/api/plugins/print/admin';
 
 export function usePrintApi() {
-  const api = usePluginApi('print');
+  const routes = usePluginRoutes<Routes>('print');
 
   return useMemo(
     () => ({
       // Contestant
-      printSubmission: (contestId: number, submissionId: number) =>
-        api.post<SubmitResult>(
-          `${ROUTES}/contests/${contestId}/submissions/${submissionId}`,
-        ),
+      printSubmission: (contest_id: number, submission_id: number) =>
+        routes.post(`${CONTEST}/submissions/{submission_id}`, {
+          path: { contest_id, submission_id },
+        }),
 
-      printArbitrary: ({ contest_id, ...input }: ArbitraryJobInput) =>
-        api.post<SubmitResult>(`${ROUTES}/contests/${contest_id}/jobs`, input),
+      printArbitrary: ({ contest_id, ...body }: ArbitraryJobInput) =>
+        routes.post(`${CONTEST}/jobs`, { path: { contest_id }, body }),
 
-      contestSettings: (contestId: number) =>
-        api.get<PrintSettings>(`${ROUTES}/contests/${contestId}/settings`),
+      contestSettings: (contest_id: number) =>
+        routes.get(`${CONTEST}/settings`, { path: { contest_id } }),
 
-      myJobs: (contestId?: number) =>
-        api.get<ListResponse<PrintJob>>(
-          `${ROUTES}/jobs/mine${contestId ? `?contest_id=${contestId}` : ''}`,
-        ),
+      myJobs: (contest_id?: number) =>
+        routes.get('/api/plugins/print/jobs/mine', { query: { contest_id } }),
 
       // Staff
-      adminListJobs: (q: AdminJobsQuery) =>
-        api.get<PagedResponse<PrintJob>>(
-          `${ROUTES}/admin/jobs?${buildAdminJobsQueryParams(q).toString()}`,
-        ),
+      adminListJobs: (query: AdminJobsQuery) =>
+        routes.get(`${ADMIN}/jobs`, { query: { ...query } }),
 
       approveJob: (id: number) =>
-        api.post(`${ROUTES}/admin/jobs/${id}/approve`),
+        routes.post(`${ADMIN}/jobs/{id}/approve`, { path: { id } }),
       reprintJob: (id: number) =>
-        api.post(`${ROUTES}/admin/jobs/${id}/reprint`),
-      cancelJob: (id: number) => api.post(`${ROUTES}/admin/jobs/${id}/cancel`),
+        routes.post(`${ADMIN}/jobs/{id}/reprint`, { path: { id } }),
+      cancelJob: (id: number) =>
+        routes.post(`${ADMIN}/jobs/{id}/cancel`, { path: { id } }),
 
-      listStations: (contestId: number) =>
-        api.get<StationsResponse>(
-          `${ROUTES}/admin/stations?contest_id=${contestId}`,
-        ),
+      listStations: (contest_id: number) =>
+        routes.get(`${ADMIN}/stations`, { query: { contest_id } }),
 
       getJob: (id: number) =>
-        api.get<{
-          data: {
-            id: number;
-            source: string;
-            language: string;
-            filename: string;
-            username: string;
-            display_name: string | null;
-          };
-        }>(`${ROUTES}/admin/jobs/${id}`),
+        routes.get(`${ADMIN}/jobs/{id}`, { path: { id } }),
 
       pinJob: (id: number, printer: string | null) =>
-        api.post(`${ROUTES}/admin/jobs/${id}/pin`, printer ? { printer } : {}),
+        routes.post(`${ADMIN}/jobs/{id}/pin`, {
+          path: { id },
+          body: { printer },
+        }),
     }),
-    [api],
+    [routes],
   );
 }

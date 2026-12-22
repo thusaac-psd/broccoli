@@ -60,7 +60,7 @@ import { useStations } from './hooks/useStations';
 import { ALL_STATUSES, formatRelative } from './lib/format';
 import { JOBS_POLL } from './lib/live';
 import type { BoardPrinter } from './lib/printers';
-import type { PrintJob, StaffMove } from './types';
+import type { PrintJob, PrintStatus, StaffMove } from './types';
 
 const ANY = 'any';
 
@@ -77,7 +77,7 @@ export function PrintQueuePage() {
   // organizers'.
   const canManage = user?.permissions.includes(CONTEST_MANAGE) ?? false;
 
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<PrintStatus | ''>('');
   const [stationFilter, setStationFilter] = useState('');
   const [printerFilter, setPrinterFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -175,7 +175,7 @@ export function PrintQueuePage() {
         );
         const ids = held
           .flatMap((page) => page.data)
-          .filter((job) => job.actions?.includes('reprint'))
+          .filter((job) => job.actions.includes('reprint'))
           .map((job) => job.id);
         if (ids.length === 0) {
           toast.info(t('print.board.requeueNone', { printer: printer.name }));
@@ -249,7 +249,7 @@ export function PrintQueuePage() {
           for (const job of resp.data) {
             movesOf.current.set(
               job.id,
-              (job.actions ?? []).filter((m) => canManage || m !== 'approve'),
+              job.actions.filter((m) => canManage || m !== 'approve'),
             );
           }
           return resp;
@@ -397,7 +397,7 @@ export function PrintQueuePage() {
                   </Button>
                 </WithTooltip>
               )}
-              {canManage && job.actions?.includes('approve') && (
+              {canManage && job.actions.includes('approve') && (
                 <WithTooltip content={t('print.queue.action.approve')}>
                   <Button
                     aria-label={t('print.queue.action.approve')}
@@ -411,7 +411,7 @@ export function PrintQueuePage() {
                   </Button>
                 </WithTooltip>
               )}
-              {job.actions?.includes('reprint') && (
+              {job.actions.includes('reprint') && (
                 <WithTooltip content={t('print.queue.action.reprint')}>
                   <Button
                     aria-label={t('print.queue.action.reprint')}
@@ -445,7 +445,7 @@ export function PrintQueuePage() {
                   </Button>
                 </WithTooltip>
               )}
-              {job.actions?.includes('cancel') && (
+              {job.actions.includes('cancel') && (
                 <WithTooltip content={t('print.queue.action.cancel')}>
                   <Button
                     aria-label={t('print.queue.action.cancel')}
@@ -470,7 +470,7 @@ export function PrintQueuePage() {
                   </Button>
                 </WithTooltip>
               )}
-              {printerNames.length > 0 && job.actions?.includes('pin') && (
+              {printerNames.length > 0 && job.actions.includes('pin') && (
                 <Select
                   value=""
                   onValueChange={(v) =>
@@ -540,7 +540,9 @@ export function PrintQueuePage() {
             label: t(`print.status.${s}`),
           })),
         )}
-        onChange={(v) => setStatusFilter(v === ANY ? '' : v)}
+        onChange={(v) =>
+          setStatusFilter(ALL_STATUSES.find((s) => s === v) ?? '')
+        }
       />
       {stationNames.length > 0 && (
         <FilterDropdown

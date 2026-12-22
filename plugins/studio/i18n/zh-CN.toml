@@ -628,6 +628,7 @@
 'studio.console.scene' = '画面'
 'studio.console.moveFailed' = '操作未成功。'
 'studio.console.moveUnknown' = '服务器没有响应。请先确认主监画面再操作。'
+'studio.console.takeRefused' = '未切出：服务器拒绝了这个镜头。播出画面没有改变，预监已恢复为之前备好的镜头。'
 'studio.console.takeDropped' = '未切出：服务器没有确认镜头已进入预监，这次切出没有改变播出画面。请重新切出。'
 'studio.console.scenes.board' = '排行榜'
 'studio.console.scenes.team' = '队伍卡'

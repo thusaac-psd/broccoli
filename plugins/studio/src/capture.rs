@@ -871,8 +871,9 @@ pub fn assign(
     {
         return Ok(Err(AssignRefused::NoTeam));
     }
+    let txn = host.db.begin()?;
     if let Some(user_id) = assignment.user_id {
-        host.db.execute_with_args(
+        txn.execute_with_args(
             "UPDATE studio_capture_agent SET user_id = NULL \
              WHERE contest_id = $1 AND user_id = $2 AND id <> $3",
             &[
@@ -882,7 +883,7 @@ pub fn assign(
             ],
         )?;
     }
-    let changed = host.db.execute_with_args(
+    let changed = txn.execute_with_args(
         "UPDATE studio_capture_agent SET user_id = $3, stopped = $4 \
          WHERE contest_id = $1 AND id = $2",
         &[
@@ -892,11 +893,13 @@ pub fn assign(
             Value::from(assignment.stopped),
         ],
     )?;
-    Ok(if changed > 0 {
-        Ok(())
-    } else {
-        Err(AssignRefused::NoAgent)
-    })
+    if changed == 0 {
+        // The team stays on the machine it has.
+        txn.rollback()?;
+        return Ok(Err(AssignRefused::NoAgent));
+    }
+    txn.commit()?;
+    Ok(Ok(()))
 }
 
 /// Forgets machine `agent_id`: its secret stops working at once. It can

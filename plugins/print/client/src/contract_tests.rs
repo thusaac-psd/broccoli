@@ -9,6 +9,7 @@ use std::net::{TcpListener, TcpStream};
 use std::thread::JoinHandle;
 
 use broccoli_server_sdk::Host;
+use broccoli_server_sdk::api::RouteAnswer;
 use broccoli_server_sdk::prelude::*;
 use print_plugin::handlers;
 use serde_json::{Value, json};
@@ -21,14 +22,13 @@ const MANIFEST: &str = include_str!("../../plugin.toml");
 /// The host serves a plugin's routes under this prefix.
 const PROXY_PREFIX: &str = "/api/v1/p/print";
 
-type Handler = fn(&Host, &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError>;
-
-fn handler(name: &str) -> Handler {
+/// What the export `name` answers `req` with.
+fn call(name: &str, host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     match name {
-        "api_station_heartbeat" => handlers::handle_station_heartbeat,
-        "api_station_jobs" => handlers::handle_station_jobs,
-        "api_station_claim" => handlers::handle_station_claim,
-        "api_station_status" => handlers::handle_station_status,
+        "api_station_heartbeat" => handlers::handle_station_heartbeat(host, req)?.into_response(),
+        "api_station_jobs" => handlers::handle_station_jobs(host, req)?.into_response(),
+        "api_station_claim" => handlers::handle_station_claim(host, req)?.into_response(),
+        "api_station_status" => handlers::handle_station_status(host, req)?.into_response(),
         other => panic!("the client called {other}, which is not a station route"),
     }
 }
@@ -107,8 +107,9 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8(out).unwrap()
 }
 
-/// One HTTP/1.1 request off `stream`, as the plugin proxy hands it over.
-fn read_request(routes: &[Route], stream: &TcpStream) -> (Handler, PluginHttpRequest) {
+/// One HTTP/1.1 request off `stream`, as the plugin proxy hands it over, and
+/// the export that answers it.
+fn read_request(routes: &[Route], stream: &TcpStream) -> (String, PluginHttpRequest) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -162,7 +163,7 @@ fn read_request(routes: &[Route], stream: &TcpStream) -> (Handler, PluginHttpReq
         problem_id: None,
         viewer: None,
     };
-    (handler(&route.handler), request)
+    (route.handler.clone(), request)
 }
 
 /// Serves `requests` station requests from `host`, then hands `host` back.
@@ -180,7 +181,8 @@ impl Plugin {
             for _ in 0..requests {
                 let (mut stream, _) = listener.accept().unwrap();
                 let (handler, request) = read_request(&routes, &stream);
-                let response = handler(&host, &request).unwrap_or_else(|e| e.into_response());
+                let response =
+                    call(&handler, &host, &request).unwrap_or_else(|e| e.into_response());
                 let body = serde_json::to_vec(&response.body.unwrap_or(Value::Null)).unwrap();
                 write!(
                     stream,

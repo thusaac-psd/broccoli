@@ -7,31 +7,20 @@ use serde::de::DeserializeOwned;
 
 use crate::auth;
 use crate::config;
+use crate::jobs::JobWithSource;
 use crate::jobs::{self, JobFilters, NewJob};
 use crate::lifecycle::{Change, JobStatus};
-use crate::models::{self, ArbitraryJobRequest, ClaimRequest, HeartbeatRequest, StatusRequest};
+use crate::models::{
+    self, ArbitraryJobRequest, ClaimRequest, ContestSettings, Data, HeartbeatRequest, JobPage,
+    JobRow, Moved, Pagination, PinRequest, Queued, StationJob, Stations, StatusRequest,
+};
 use crate::refusal::Refusal;
 use crate::stations;
 
 const MAX_FILENAME_LEN: usize = 200;
 
-fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(body),
-        per_viewer: false,
-    })
-}
-
-fn created(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
-    Ok(PluginHttpResponse {
-        status: 201,
-        body: Some(body),
-        per_viewer: false,
-    })
-}
-
-fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
+/// The request's body, for a handler that takes one parsed.
+pub fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
     let value = req.body.clone().ok_or_else(|| {
         PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
     })?;
@@ -150,7 +139,7 @@ fn move_job(
     id: i64,
     change: Change<'_>,
     contest_filter: Option<i32>,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Moved>, ApiError> {
     if jobs::apply(host, id, &change, contest_filter)? {
         // A print that failed or that staff withdrew does not use up one of
         // the contestant's: the limit is there for runaway printing, not to
@@ -159,7 +148,7 @@ fn move_job(
             jobs::refund_job_quota(host, id)?;
         }
         announce_job(host, id, contest_filter);
-        return ok(serde_json::json!({ "ok": true }));
+        return Ok(Answer(Moved { ok: true }));
     }
     match jobs::job_status(host, id, contest_filter)? {
         None => Err(PluginHttpResponse::refuse(404, Refusal::JobNotFound, "Job not found").into()),
@@ -188,7 +177,7 @@ fn move_job(
 pub fn handle_print_submission(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Created<Queued>, ApiError> {
     let contest_id = req.contest()?.id;
     let submission_id = path_i32(req, "submission_id")?;
     let user_id = require_login(req)?;
@@ -280,20 +269,20 @@ pub fn handle_print_submission(
         .collect();
     queue_jobs(host, req, &cfg, contest_id, sub.user_id, &new_jobs)?;
 
-    created(serde_json::json!({
-        "ok": true,
-        "jobs": planned.len(),
-        "pages": total_pages,
-        "status": status.as_str(),
+    Ok(Created(Queued {
+        ok: true,
+        jobs: planned.len(),
+        pages: total_pages,
+        status,
     }))
 }
 
 pub fn handle_print_arbitrary(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: ArbitraryJobRequest,
+) -> Result<Created<Queued>, ApiError> {
     let user_id = require_login(req)?;
-    let body: ArbitraryJobRequest = parse_body(req)?;
 
     if body.source.trim().is_empty() {
         return Err(
@@ -396,7 +385,12 @@ pub fn handle_print_arbitrary(
         }],
     )?;
 
-    created(serde_json::json!({ "ok": true, "jobs": 1, "pages": pages, "status": status.as_str() }))
+    Ok(Created(Queued {
+        ok: true,
+        jobs: 1,
+        pages,
+        status,
+    }))
 }
 
 /// Whether a print by the caller takes one of their prints: staff prints and
@@ -445,30 +439,30 @@ fn queue_jobs(
 pub fn handle_contest_settings(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ContestSettings>, ApiError> {
     require_login(req)?;
     let contest_id = req.contest()?.id;
     let cfg = config::load_contest_config(host, contest_id)?;
-    ok(serde_json::json!({
-        "enabled": cfg.enabled,
-        "allow_arbitrary": cfg.enabled && cfg.allow_arbitrary,
+    Ok(Answer(ContestSettings {
+        enabled: cfg.enabled,
+        allow_arbitrary: cfg.enabled && cfg.allow_arbitrary,
     }))
 }
 
 pub fn handle_my_jobs(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<Vec<JobRow>>>, ApiError> {
     let user_id = require_login(req)?;
     let contest_id = query_i32(req, "contest_id");
     let jobs = jobs::list_my_jobs(host, user_id, contest_id)?;
-    ok(serde_json::json!({ "data": jobs }))
+    Ok(Answer(Data { data: jobs }))
 }
 
 pub fn handle_admin_list_jobs(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<JobPage>, ApiError> {
     let page = req
         .query
         .get("page")
@@ -513,55 +507,55 @@ pub fn handle_admin_list_jobs(
 
     let (rows, total) = jobs::list_admin_jobs(host, &filters)?;
     let total_pages = ((total + per_page - 1) / per_page).max(1);
-    ok(serde_json::json!({
-        "data": rows,
-        "pagination": {
-            "page": page,
-            "per_page": per_page,
-            "total": total,
-            "total_pages": total_pages,
-        }
+    Ok(Answer(JobPage {
+        data: rows,
+        pagination: Pagination {
+            page,
+            per_page,
+            total,
+            total_pages,
+        },
     }))
 }
 
 pub fn handle_admin_approve(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Moved>, ApiError> {
     move_job(host, path_i64(req, "id")?, Change::Approve, None)
 }
 
 pub fn handle_admin_reprint(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Moved>, ApiError> {
     move_job(host, path_i64(req, "id")?, Change::Reprint, None)
 }
 
 pub fn handle_admin_cancel(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Moved>, ApiError> {
     move_job(host, path_i64(req, "id")?, Change::Cancel, None)
 }
 
 pub fn handle_admin_pin(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: PinRequest,
+) -> Result<Answer<Moved>, ApiError> {
     let id = path_i64(req, "id")?;
-    let body: serde_json::Value = parse_body(req)?;
-    let printer = body.get("printer").and_then(|v| v.as_str());
+    let printer = body.printer.as_deref();
     move_job(host, id, Change::Pin { printer }, None)
 }
 
 pub fn handle_admin_get_job(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<JobWithSource>>, ApiError> {
     let id = path_i64(req, "id")?;
     match jobs::fetch_job_source(host, id)? {
-        Some(j) => ok(serde_json::json!({ "data": j })),
+        Some(data) => Ok(Answer(Data { data })),
         None => Err(PluginHttpResponse::refuse(404, Refusal::JobNotFound, "Job not found").into()),
     }
 }
@@ -573,7 +567,7 @@ pub fn handle_admin_get_job(
 pub fn handle_admin_stations(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Stations>, ApiError> {
     let contest_id = query_i32(req, "contest_id");
     let global = crate::config::load_global_config(host)?;
     let contest = contest_id
@@ -604,33 +598,35 @@ pub fn handle_admin_stations(
             crate::models::station_view(row, rooms, &work)
         })
         .collect();
-    let mut body = serde_json::json!({
-        "data": views,
-        "pending_jobs": stations::pending_jobs(host, contest_id)?,
-    });
-    if let Some(id) = contest_id {
-        let configured: Vec<&crate::config::StationCredential> =
-            credentials.iter().map(|(_, s)| *s).collect();
-        body["unserved_rooms"] =
-            serde_json::json!(stations::unserved_rooms(host, id, &configured)?);
-    }
-    ok(body)
+    let unserved_rooms = match contest_id {
+        Some(id) => {
+            let configured: Vec<&crate::config::StationCredential> =
+                credentials.iter().map(|(_, s)| *s).collect();
+            Some(stations::unserved_rooms(host, id, &configured)?)
+        }
+        None => None,
+    };
+    Ok(Answer(Stations {
+        data: views,
+        pending_jobs: stations::pending_jobs(host, contest_id)?,
+        unserved_rooms,
+    }))
 }
 
 pub fn handle_station_heartbeat(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<serde_json::Value>, ApiError> {
     let station = auth::authenticate_station(host, req)?;
     let body: HeartbeatRequest = parse_body(req)?;
     stations::heartbeat(host, &station.name, &body)?;
-    ok(serde_json::json!({ "station": station.name }))
+    Ok(Answer(serde_json::json!({ "station": station.name })))
 }
 
 pub fn handle_station_jobs(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<Vec<StationJob>>>, ApiError> {
     let auth = auth::authenticate_station(host, req)?;
     let limit = req
         .query
@@ -640,7 +636,7 @@ pub fn handle_station_jobs(
     let mut jobs =
         jobs::list_station_jobs(host, &auth.name, &auth.route, auth.contest_filter, limit)?;
     fill_banners(host, &mut jobs)?;
-    ok(serde_json::json!({ "data": jobs }))
+    Ok(Answer(Data { data: jobs }))
 }
 
 /// Give each job its contest's banner (Printing > Header banner text), read
@@ -666,7 +662,7 @@ fn fill_banners(host: &Host, jobs: &mut [models::StationJob]) -> Result<(), SdkE
 pub fn handle_station_claim(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Moved>, ApiError> {
     let station = auth::authenticate_station(host, req)?;
     let id = path_i64(req, "id")?;
     let body: ClaimRequest = parse_body(req)?;
@@ -681,7 +677,7 @@ pub fn handle_station_claim(
 pub fn handle_station_status(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Moved>, ApiError> {
     let station = auth::authenticate_station(host, req)?;
     let id = path_i64(req, "id")?;
     let body: StatusRequest = parse_body(req)?;
@@ -697,8 +693,30 @@ pub fn handle_station_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broccoli_server_sdk::api::RouteAnswer;
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[test]
+    fn the_frontend_contract_is_current() {
+        broccoli_server_sdk::testing::Contract::new()
+            .route("api_print_submission", handle_print_submission)
+            .route_with_body("api_print_arbitrary", handle_print_arbitrary)
+            .route("api_contest_settings", handle_contest_settings)
+            .route("api_my_jobs", handle_my_jobs)
+            .route("api_admin_list_jobs", handle_admin_list_jobs)
+            .route("api_admin_get_job", handle_admin_get_job)
+            .route("api_admin_approve", handle_admin_approve)
+            .route("api_admin_reprint", handle_admin_reprint)
+            .route("api_admin_cancel", handle_admin_cancel)
+            .route_with_body("api_admin_pin", handle_admin_pin)
+            .route("api_admin_stations", handle_admin_stations)
+            .not_for_the_frontend("api_station_heartbeat")
+            .not_for_the_frontend("api_station_jobs")
+            .not_for_the_frontend("api_station_claim")
+            .not_for_the_frontend("api_station_status")
+            .check();
+    }
 
     fn request() -> PluginHttpRequest {
         PluginHttpRequest {
@@ -746,7 +764,9 @@ mod tests {
         host.db.queue_query_result(json!([
             { "id": 1, "user_id": 10, "username": "user10", "language": "cpp", "filename": "a.cpp", "status": "pending" }
         ]));
-        let resp = handle_my_jobs(&host, &with_user(request(), 10)).unwrap();
+        let resp = handle_my_jobs(&host, &with_user(request(), 10))
+            .and_then(RouteAnswer::into_response)
+            .unwrap();
         assert_eq!(resp.status, 200);
         assert!(resp.body.unwrap()["data"].is_array());
     }
@@ -756,7 +776,7 @@ mod tests {
         let host = Host::mock();
         let mut req = with_user(request(), 10);
         req.body = Some(json!({ "filename": "a.txt", "source": "   " }));
-        let err = handle_print_arbitrary(&host, &req).unwrap_err();
+        let err = print_arbitrary(&host, &req).unwrap_err();
         assert_eq!(err.into_response().status, 400);
     }
 
@@ -782,6 +802,14 @@ mod tests {
         req
     }
 
+    /// [`handle_print_arbitrary`] as the route runs it.
+    fn print_arbitrary(
+        host: &Host,
+        req: &PluginHttpRequest,
+    ) -> Result<PluginHttpResponse, ApiError> {
+        handle_print_arbitrary(host, req, parse_body(req)?)?.into_response()
+    }
+
     fn scratch() -> serde_json::Value {
         json!({ "filename": "scratch.py", "language": "python3", "source": "print(1)\n" })
     }
@@ -790,7 +818,9 @@ mod tests {
     fn contest_settings_say_whether_printing_is_on() {
         let host = Host::mock();
         let req = arbitrary_request(10, true, json!({}));
-        let read = |host: &Host| handle_contest_settings(host, &req).unwrap().body.unwrap();
+        let read = |host: &Host| {
+            serde_json::to_value(handle_contest_settings(host, &req).unwrap().0).unwrap()
+        };
         assert_eq!(
             read(&host),
             json!({ "enabled": false, "allow_arbitrary": false })
@@ -816,8 +846,7 @@ mod tests {
             config::NAMESPACE,
             json!({ "enabled": true }),
         );
-        let err =
-            handle_print_arbitrary(&host, &arbitrary_request(10, true, scratch())).unwrap_err();
+        let err = print_arbitrary(&host, &arbitrary_request(10, true, scratch())).unwrap_err();
         assert_eq!(err.into_response().status, 403);
         assert!(host.db.executions().is_empty());
     }
@@ -831,8 +860,7 @@ mod tests {
             config::NAMESPACE,
             json!({ "enabled": true, "allow_arbitrary": true }),
         );
-        let err =
-            handle_print_arbitrary(&host, &arbitrary_request(10, false, scratch())).unwrap_err();
+        let err = print_arbitrary(&host, &arbitrary_request(10, false, scratch())).unwrap_err();
         assert_eq!(err.into_response().status, 403);
         assert!(host.db.executions().is_empty());
     }
@@ -848,7 +876,7 @@ mod tests {
         );
         host.db.queue_execute_result(1); // quota claimed
         host.db.queue_execute_result(1); // job inserted
-        let resp = handle_print_arbitrary(&host, &arbitrary_request(10, true, scratch())).unwrap();
+        let resp = print_arbitrary(&host, &arbitrary_request(10, true, scratch())).unwrap();
         assert_eq!(resp.status, 201);
         let execs = host.db.executions();
         assert!(
@@ -889,7 +917,7 @@ mod tests {
         if let Some(contest) = req.contest.as_mut() {
             contest.phase = broccoli_server_sdk::types::ContestPhase::Upcoming;
         }
-        let resp = handle_print_arbitrary(&host, &req).unwrap();
+        let resp = print_arbitrary(&host, &req).unwrap();
         assert_eq!(resp.status, 201);
         assert!(
             host.db
@@ -911,8 +939,7 @@ mod tests {
             json!({ "enabled": true, "allow_arbitrary": true }),
         );
         host.db.queue_execute_result(0); // quota exhausted
-        let err =
-            handle_print_arbitrary(&host, &arbitrary_request(10, true, scratch())).unwrap_err();
+        let err = print_arbitrary(&host, &arbitrary_request(10, true, scratch())).unwrap_err();
         assert_eq!(err.into_response().status, 429);
         assert_eq!(host.db.executions().len(), 1);
     }
@@ -1006,7 +1033,7 @@ mod tests {
             { "id": 3, "contest_id": 5, "username": "c", "language": "cpp",
               "filename": "c.cpp", "source": "z" },
         ]));
-        let body = handle_station_jobs(&host, &req).unwrap().body.unwrap();
+        let body = serde_json::to_value(handle_station_jobs(&host, &req).unwrap().0).unwrap();
         let banners: Vec<_> = body["data"]
             .as_array()
             .unwrap()

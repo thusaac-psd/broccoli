@@ -7,8 +7,13 @@ use crate::types::PluginHttpResponse;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer<T>(pub T);
 
-/// What a route handler may answer success with: an [`Answer`], or a
-/// [`PluginHttpResponse`] built by hand.
+/// A route's success that made something: 201 with `T` as its JSON body.
+/// Otherwise as [`Answer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Created<T>(pub T);
+
+/// What a route handler may answer success with: an [`Answer`], a
+/// [`Created`], or a [`PluginHttpResponse`] built by hand.
 pub trait RouteAnswer {
     fn into_response(self) -> Result<PluginHttpResponse, ApiError>;
 }
@@ -19,14 +24,37 @@ impl RouteAnswer for PluginHttpResponse {
     }
 }
 
+fn success(status: u16, body: impl serde::Serialize) -> Result<PluginHttpResponse, ApiError> {
+    Ok(PluginHttpResponse {
+        status,
+        body: Some(serde_json::to_value(body)?),
+        per_viewer: false,
+    })
+}
+
 impl<T: serde::Serialize> RouteAnswer for Answer<T> {
     fn into_response(self) -> Result<PluginHttpResponse, ApiError> {
-        Ok(PluginHttpResponse {
-            status: 200,
-            body: Some(serde_json::to_value(self.0)?),
-            per_viewer: false,
-        })
+        success(200, self.0)
     }
+}
+
+impl<T: serde::Serialize> RouteAnswer for Created<T> {
+    fn into_response(self) -> Result<PluginHttpResponse, ApiError> {
+        success(201, self.0)
+    }
+}
+
+/// A [`RouteAnswer`] whose type says what its body holds.
+pub trait TypedAnswer: RouteAnswer {
+    type Body;
+}
+
+impl<T: serde::Serialize> TypedAnswer for Answer<T> {
+    type Body = T;
+}
+
+impl<T: serde::Serialize> TypedAnswer for Created<T> {
+    type Body = T;
 }
 
 /// Why a plugin route handler did not answer with success.
@@ -147,6 +175,7 @@ mod tests {
         let resp = Answer(vec![1, 2]).into_response().unwrap();
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, Some(serde_json::json!([1, 2])));
+        assert_eq!(Created(1).into_response().unwrap().status, 201);
     }
 
     #[test]

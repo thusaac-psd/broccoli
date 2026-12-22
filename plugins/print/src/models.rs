@@ -52,19 +52,93 @@ fn display_width(line: &str) -> usize {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ArbitraryJobRequest {
     /// Problem the code was written against, when printed from a contest
     /// problem page. Combined with the route's contest to label the printout.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub problem_id: Option<i32>,
     pub filename: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub language: Option<String>,
     pub source: String,
 }
 
+/// The printer staff send a job to; none lets any printer take it.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PinRequest {
+    #[serde(default)]
+    pub printer: Option<String>,
+}
+
+/// What a print queued.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Queued {
+    pub ok: bool,
+    pub jobs: usize,
+    pub pages: i32,
+    pub status: JobStatus,
+}
+
+/// The job moved as asked.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Moved {
+    pub ok: bool,
+}
+
+/// What a contest's print settings let a contestant do.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ContestSettings {
+    pub enabled: bool,
+    /// Whether pasted code may be printed too.
+    pub allow_arbitrary: bool,
+}
+
+/// One thing or a list of them, whole.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Data<T> {
+    pub data: T,
+}
+
+/// One page of the staff queue, in the shape the host's lists read.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct JobPage {
+    pub data: Vec<JobRow>,
+    pub pagination: Pagination,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Pagination {
+    pub page: i64,
+    pub per_page: i64,
+    pub total: i64,
+    pub total_pages: i64,
+}
+
+/// The stations with the jobs waiting and the rooms nobody prints.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Stations {
+    pub data: Vec<StationView>,
+    /// Jobs queued and not yet taken by a printer.
+    pub pending_jobs: i64,
+    /// The contest's rooms no station prints for; none when no contest was
+    /// asked about.
+    pub unserved_rooms: Option<Vec<String>>,
+}
+
 /// What a station's printer is doing, as the operating system reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PrinterState {
     /// Idle, ready for a job.
@@ -124,6 +198,7 @@ pub struct StatusRequest {
 
 /// A print job without its source body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct JobRow {
     pub id: i64,
     pub contest_id: Option<i32>,
@@ -154,9 +229,11 @@ pub struct JobRow {
     pub printed_at: Option<f64>,
     /// Whether the claim is older than the lease, read for the staff queue.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, ts(skip))]
     pub lease_expired: bool,
     /// Whether the job's printer looks stuck, read for the staff queue.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(test, ts(skip))]
     pub stalled: bool,
     /// The moves staff may make on the job now, filled for the staff queue.
     #[serde(default)]
@@ -222,6 +299,7 @@ pub const STALL_SECS: i64 = 300;
 
 /// One printer for the staff queue: its health and its work.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PrinterView {
     pub name: String,
     pub state: PrinterState,
@@ -240,6 +318,7 @@ pub struct PrinterView {
 
 /// One station for the staff queue.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StationView {
     pub name: String,
     pub online: bool,

@@ -359,3 +359,50 @@ async fn the_brand_kit_is_read_by_a_key_and_saved_over_the_version_read() {
     let (status, _) = with_key(&s, &route(s.contest, "kit"), &relay).await;
     assert_eq!(status, 403);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slate_under_a_replay_keeps_the_version_the_replay_gives_back() {
+    let s = setup().await;
+    let save = |version: i64, text: String| json!({ "version": version, "name": "Opening", "slate": slate(&text) });
+    let res = director(
+        &s,
+        "slates",
+        json!({ "name": "Opening", "slate": slate("Under the replay") }),
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let id = res.body["id"].as_i64().unwrap();
+    let one = route(s.contest, &format!("slates/{id}"));
+    let hold = director(&s, "hold", json!({ "version": 0, "held": false })).await;
+    assert_eq!(hold.status, 200, "{}", hold.text);
+
+    // A replay on air over version 1, with version 2 what Undo puts back
+    // once the replay is over; neither is anywhere else in the show.
+    let shot = |version: i64| {
+        json!({ "scene": "slate", "params": { "slate": id, "version": version } }).to_string()
+    };
+    crate::suggestions::as_owner(
+        &s.app,
+        &format!(
+            "UPDATE studio_show SET \
+               program = '{{\"scene\": \"replay\", \"params\": {{}}}}'::jsonb, \
+               replay = jsonb_build_object( \
+                 'at_ms', (extract(epoch FROM clock_timestamp()) * 1000)::bigint + 3600000, \
+                 'back', '{}'::jsonb, 'back_previous', '{}'::jsonb);",
+            shot(1),
+            shot(2)
+        ),
+    )
+    .await;
+    for at in 1..=15 {
+        let res = s
+            .app
+            .put_with_token(&one, &save(at, format!("Draft {at}")), &s.admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+    for (version, status) in [(1, 200), (2, 200), (3, 404)] {
+        let (got, body) = with_key(&s, &format!("{one}?version={version}"), &s.key).await;
+        assert_eq!(got, status, "version {version}: {body}");
+    }
+}

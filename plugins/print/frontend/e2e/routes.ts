@@ -1,8 +1,16 @@
 // The print plugin's API as the browser checks see it: `mockApi` answers
 // with these whenever it serves the plugin.
 import { type MockRoute, NOW } from '../../../../packages/web/e2e/api';
+import type {
+  ContestSettings,
+  Data,
+  JobPage,
+  JobRow,
+  PrinterView,
+  Stations,
+} from '../src/contract.gen';
 
-const PRINT_JOB = {
+const PRINT_JOB: JobRow = {
   id: 1,
   contest_id: 1,
   user_id: 2,
@@ -14,7 +22,8 @@ const PRINT_JOB = {
   filename: 'main.cpp',
   pages_est: 1,
   pages: null,
-  location: 'Row 3',
+  room: null,
+  seat: 'Row 3',
   contest_title: 'Spring Cup',
   target_printer: null,
   status: 'pending',
@@ -27,7 +36,7 @@ const PRINT_JOB = {
   printed_at: null,
 };
 
-const PRINTER = {
+const PRINTER: Omit<PrinterView, 'name'> = {
   state: 'ready',
   reason: null,
   os_queue: 0,
@@ -40,7 +49,7 @@ const PRINTER = {
 };
 
 /** One desk with two printers, the second jammed and holding a job. */
-export const STATIONS = {
+export const STATIONS: Stations = {
   data: [
     {
       name: 'global/desk',
@@ -78,25 +87,21 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     /^\/p\/print\/api\/plugins\/print\/admin\/jobs$/,
-    () => ({
-      data: [PRINT_JOB],
-      pagination: { page: 1, per_page: 50, total: 1, total_pages: 1 },
-    }),
-  ],
-  [
-    'GET',
-    /^\/p\/print\/api\/plugins\/print\/admin\/contests$/,
-    () => ({ data: [{ id: 1, title: 'Spring Cup' }] }),
+    () =>
+      ({
+        data: [PRINT_JOB],
+        pagination: { page: 1, per_page: 50, total: 1, total_pages: 1 },
+      }) satisfies JobPage,
   ],
   ['GET', /^\/p\/print\/api\/plugins\/print\/admin\/stations$/, () => STATIONS],
   [
     'GET',
     /^\/p\/print\/api\/plugins\/print\/contests\/\d+\/settings$/,
-    () => ({ enabled: true, allow_arbitrary: true }),
+    () => ({ enabled: true, allow_arbitrary: true }) satisfies ContestSettings,
   ],
   [
     'GET',
     /^\/p\/print\/api\/plugins\/print\/jobs\/mine$/,
-    () => ({ data: [] }),
+    () => ({ data: [] }) satisfies Data<JobRow[]>,
   ],
 ];

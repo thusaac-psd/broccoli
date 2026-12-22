@@ -406,14 +406,15 @@ pub fn handle_status(
 #[test]
 fn the_frontend_contract_is_current() {
     broccoli_server_sdk::testing::Contract::new()
-        .get("api_status", handle_status)
-        .post("api_reset", handle_reset)
+        .route("api_status", handle_status)
+        .route_with_body("api_reset", handle_reset)
         .limit("MAX_REASON_CHARS", MAX_REASON_CHARS)
         .check();
 }
 ```
 
-A `POST` handler takes its parsed body as a third argument. A route your
+`Created<T>` answers 201 instead. A handler that reads a body takes it, parsed, as
+a third argument. A route your
 frontend does not call is named with `not_for_the_frontend`, and `query_value`
 adds a type that only a query parameter takes. The test fails when a route is
 missing or the file is out of date. Write the file by running the test with

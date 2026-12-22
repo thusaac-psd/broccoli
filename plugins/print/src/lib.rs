@@ -47,11 +47,19 @@ mod entry {
                 run_api_handler(&input, $handler)
             }
         };
+        ($name:ident(body) => $handler:path) => {
+            #[plugin_fn]
+            pub fn $name(input: String) -> FnResult<String> {
+                run_api_handler(&input, |host, req| {
+                    $handler(host, req, handlers::parse_body(req)?)
+                })
+            }
+        };
     }
 
     // Contestant endpoints.
     http_entry!(api_print_submission => handlers::handle_print_submission);
-    http_entry!(api_print_arbitrary => handlers::handle_print_arbitrary);
+    http_entry!(api_print_arbitrary(body) => handlers::handle_print_arbitrary);
     http_entry!(api_my_jobs => handlers::handle_my_jobs);
     http_entry!(api_contest_settings => handlers::handle_contest_settings);
 
@@ -61,7 +69,7 @@ mod entry {
     http_entry!(api_admin_approve => handlers::handle_admin_approve);
     http_entry!(api_admin_reprint => handlers::handle_admin_reprint);
     http_entry!(api_admin_cancel => handlers::handle_admin_cancel);
-    http_entry!(api_admin_pin => handlers::handle_admin_pin);
+    http_entry!(api_admin_pin(body) => handlers::handle_admin_pin);
     http_entry!(api_admin_stations => handlers::handle_admin_stations);
 
     // Station endpoints, token validated in-handler.

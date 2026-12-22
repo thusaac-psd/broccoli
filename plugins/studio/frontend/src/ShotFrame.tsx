@@ -419,12 +419,14 @@ export function ShotFrame({
 /**
  * Which shots are one scene on screen: the board is one, whatever its page
  * or the team it centres on, so a page turn scrolls the board rather than
- * cutting to a new one. Words the shot carries (a lower third's name, a
+ * cutting to a new one. Slates are one: the scene dissolves from each to the
+ * next once that one is read. Words the shot carries (a lower third's name, a
  * hold's text) make it another scene, so new words dissolve in with their
  * panel rather than resizing it in a frame.
  */
 function sceneKey(shot: SceneShot): string {
   if (shot.scene === 'board') return 'board';
+  if (shot.scene === 'slate') return 'slate';
   return [shotName(shot), shot.name, shot.role, shot.text]
     .filter((part) => part !== undefined && part !== null)
     .join('\n');
