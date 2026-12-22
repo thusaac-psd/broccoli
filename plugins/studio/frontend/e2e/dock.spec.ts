@@ -39,6 +39,8 @@ class FakeObs {
   program = 'Program';
   scenes = ['Program', 'Studio', 'Check card'];
   canvas = { baseWidth: 1920, baseHeight: 1080 };
+  fps = 60;
+  overlaySettings: Record<string, unknown> = { url: OVERLAY_URL };
   stream: Stream = {
     outputActive: false,
     outputReconnecting: false,
@@ -140,7 +142,7 @@ class FakeObs {
           ...this.canvas,
           outputWidth: this.canvas.baseWidth,
           outputHeight: this.canvas.baseHeight,
-          fpsNumerator: 30,
+          fpsNumerator: this.fps,
           fpsDenominator: 1,
         });
         return;
@@ -152,7 +154,7 @@ class FakeObs {
         });
         return;
       case 'GetInputSettings':
-        answer({ inputSettings: { url: OVERLAY_URL } });
+        answer({ inputSettings: { ...this.overlaySettings } });
         return;
       case 'PressInputPropertiesButton':
         this.pressed.push(
@@ -403,6 +405,41 @@ test.describe('OBS dock', () => {
       .toMatchObject({ summary: 'OBS canvas 2560x1440, not 1920x1080' });
     // Set right in OBS: the next read clears the warning.
     obs.canvas = { baseWidth: 1920, baseHeight: 1080 };
+    await page.clock.runFor(11_000);
+    await expect(warning).toHaveCount(0);
+  });
+
+  test('warns when OBS or the overlay draws under the 60 frames a second the motion is planned for, and tells Operations', async ({
+    page,
+  }) => {
+    const { obs, posted } = await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+    ]);
+    obs.fps = 30;
+    obs.overlaySettings = { url: OVERLAY_URL, fps_custom: true, fps: 30 };
+    await signIn(page);
+    const warning = page.getByTestId('dock-frame-rate');
+    await expect(warning).toContainText("OBS's frame rate is 30");
+    await expect(warning).toContainText('Broccoli overlay');
+    await expect
+      .poll(
+        () =>
+          posted.find(
+            (p) =>
+              p.url.endsWith('/broadcast/issues') &&
+              p.body.condition === 'frame-rate',
+          )?.body,
+      )
+      .toMatchObject({
+        summary: 'Drawn under 60 fps: OBS 30 fps and Broccoli overlay 30 fps',
+      });
+    // OBS at 60, the overlay still at its own 30.
+    obs.fps = 60;
+    await page.clock.runFor(11_000);
+    await expect(warning).not.toContainText("OBS's frame rate");
+    await expect(warning).toContainText('Broccoli overlay');
+    // The overlay following OBS's rate: nothing left to say.
+    obs.overlaySettings = { url: OVERLAY_URL, fps_custom: false };
     await page.clock.runFor(11_000);
     await expect(warning).toHaveCount(0);
   });

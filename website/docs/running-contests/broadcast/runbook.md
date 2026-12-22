@@ -56,7 +56,8 @@ stops. The mark shows only while screens may go on air, so it is gone while
 the freeze holds screens back. Nothing else uses the number, and nothing of
 the screen is kept: no picture, no keystroke, no history.
 
-- It needs **Small copies for the feed wall** on.
+- It needs **Small copies for the feed wall** on, and they stay on until it is
+  off again.
 - Switching it restarts every machine's capture, as the small copies' switch
   does. Set it before the contest.
 - Contestants are told: the notice atop the contest's pages and the desktop
@@ -67,6 +68,43 @@ the screen is kept: no picture, no keystroke, no history.
   in CI on Windows; not yet on a lab machine, so check one in the tech check
   before turning it on for a contest whose team machines run Windows. A Mac
   sends no number, and a team with no number is never marked.
+
+### Full feeds only when shown
+
+**Send full feeds only when they may be shown**, under **Team machines**, is
+off by default. Turned on, each machine sends its small copies all the time,
+and a feed at full rate only while it is recorded, on air or in preview, on a
+venue screen, on Auto's list, in the top ten of the board, or rested on or
+picked on the console's feed wall, and for 30 seconds after. At most 40 teams
+are warm at once. The relay then takes in a small part of what it takes with
+every feed at full rate.
+
+- A cut to a cold team shows its small copy scaled up for about a second, and
+  the full feed fades in over it once it arrives. A player of your own pointed
+  at a cold feed waits up to 4 seconds while the machine warms it.
+- A full feed that drops on air holds its last picture for up to a second,
+  then fades to the team's small copy or photo. Nothing on air cuts.
+- Auto cuts only to a team whose full feed is up. On the feed wall a filled dot
+  marks a team a cut plays at full rate at once, and a ring a team that shows
+  its small copy first.
+- It needs **Small copies for the feed wall** on, and they stay on until it is
+  off again.
+- Switching it restarts every machine's capture and every feed on the relay,
+  so every feed blinks once, the one on air too. Set it before the show. Once
+  the contest has started the page asks before it switches.
+- Team machines take their orders from the relay on TCP port 8890. Open that
+  port on the relay machine to the lab network, besides the port the machines
+  send their feeds to.
+- Size the relay's network for every feed at full rate all the same. A machine
+  that hears nothing from the relay for a few seconds sends everything, and
+  after a relay restart the machines go back to sending only what may be shown
+  one by one over half a minute. At 213 teams everything at full rate is about
+  560 Mbps, which a 1 Gbps link holds.
+- Machines on Linux follow it. Windows and Mac machines send everything and
+  say so under **Team machines**.
+- Operations shows how many feeds go at full rate and how many machines take
+  orders from the relay, and the preflight names the machines that send
+  everything and why.
 
 ### Media relay
 
@@ -88,6 +126,8 @@ the screen is kept: no picture, no keystroke, no history.
 - [ ] Make a key for OBS and import the scene collection. See
       [Make a key for OBS](./setup.md#make-a-key-for-obs).
 - [ ] Look at the **Check card** scene on each OBS machine.
+- [ ] On each OBS machine, **Settings → Video → Common FPS Values** is **60**.
+      See [Make a key for OBS](./setup.md#make-a-key-for-obs).
 - [ ] Make the MC tablet's key and scan it on the tablet. See
       [Make a key for the MC tablet](./setup.md#make-a-key-for-the-mc-tablet).
 - [ ] Write desk notes for each problem.
@@ -121,14 +161,21 @@ Run it with the teams at their machines, before the contest starts.
       of a core more than with it off (`top`, the agent's `ffmpeg`); an idle
       desktop with a blinking cursor and a clock gets no **Working** mark; a
       minute of typing gets one.
+- [ ] On one lab machine, fill every core (`stress-ng --cpu $(nproc)`, or as
+      many busy loops as cores) for a minute: its feeds stay smooth in the
+      console and its row in **Team machines** stays **Capturing**. Also note
+      whether `/sys/fs/cgroup/cgroup.subtree_control` lists `cpu`.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
 - [ ] On the broadcast machine, with OBS streaming or recording, put the
       **Ceremony** scene on air for a rehearsal contest and reveal a team that
       climbs from near the foot of the board to the top. The climb runs
-      smoothly, and in OBS's **Stats** dock (**Docks → Stats**), **Frames missed
-      due to rendering lag** does not rise. If the board stutters, report it
-      before the contest: a slower climb fixes it.
+      smoothly, and in OBS's **Stats** dock (**Docks → Stats**), neither
+      **Frames missed due to rendering lag** nor **Skipped frames due to
+      encoding lag** rises. Encoding 60 frames a second takes twice the work
+      of 30: if the encoder falls behind, switch to the hardware encoder or a
+      faster preset. If the board stutters, report it before the contest: a
+      slower climb fixes it.
 - [ ] On each slate, a line that belongs before the start (such as "Starting
       soon") has **Shown: Until the contest starts** in the slate editor, so it
       leaves at the start.
@@ -163,7 +210,9 @@ Run it with the teams at their machines, before the contest starts.
 | What you see                                        | What to do                                                                                                                                                                                                                  |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A team's machine is **Silent** or **Not capturing** | Open its details under **Team machines** for the reason. A Wayland desktop needs an Xorg sign-in; a machine without a webcam shows **Screen only** and **No webcam found**. The feed shows the team photo until it is back. |
+| A team's machine shows **Dropping frames**          | A feed's ffmpeg cannot keep up with its frame rate. With the CPU near 100% busy, the team's own programs fill every core; the feed runs at their priority, so this is rare and needs nothing from you. With the CPU not busy, open its details and check its last error and its network to the relay. |
 | Every feed shows team photos                        | Check the relay machine is up and that **Team feeds** has its address. The relay restarts by itself.                                                                                                                        |
+| Operations shows machines off the hub that send everything | Check that the lab network reaches the relay machine on TCP port 8890. Those machines keep every feed at full rate until they reach it, so nothing goes dark. |
 | **Recording stopped: disk full**                    | Free space on the relay or delete recordings. Live feeds keep running.                                                                                                                                                      |
 | Operations shows **Too many suggestions**           | The relay is newer than the server. Update the server to the relay's version.                                                                                                                                               |
 | The console header says "No live connection"        | The live stream failed, so the console reads the show every second instead. The overlays keep what they last read. Check the director machine's network.                                                                    |

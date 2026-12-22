@@ -230,7 +230,9 @@ export function tileWhy({
           ? [team.screen]
           : [team.screen, team.cam];
     if (feeds.every((feed) => feed.state === 'never')) return 'never';
-    if (feeds.every((feed) => feed.state !== 'up')) return 'down';
+    // A cold feed still sends its small copy, which is what tiles play.
+    if (feeds.every((feed) => feed.state !== 'up' && feed.state !== 'cold'))
+      return 'down';
     const [full, copy] =
       view === 'cam'
         ? [team.cam, team.cam_thumb]
@@ -238,4 +240,21 @@ export function tileWhy({
     if (full.state === 'up' && copy.state === 'down') return 'copyLost';
   }
   return live ? null : 'resting';
+}
+
+/**
+ * Whether a cut to `team` plays its full feed at once: with on-demand
+ * feeds, the full feed of what the tile shows is up on the relay (warm);
+ * a cold one shows its small copy first. Null where it does not apply: on-demand
+ * is off, or the relay has not said.
+ */
+export function warmth(
+  team: RelayTeam | undefined,
+  view: WallView,
+  onDemand: boolean,
+): 'warm' | 'cold' | null {
+  if (!onDemand || !team) return null;
+  const full = view === 'cam' ? team.cam : team.screen;
+  if (full.state === 'up') return 'warm';
+  return full.state === 'cold' ? 'cold' : null;
 }

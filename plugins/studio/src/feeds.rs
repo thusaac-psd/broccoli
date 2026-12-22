@@ -69,30 +69,53 @@ struct Row {
     enforced: bool,
     #[serde(default)]
     screens_while_held: bool,
+    #[serde(default)]
+    small_copies: Option<bool>,
 }
 
 /// The feed settings as read: the relay address, and whether the relay has
 /// fetched its config, so it checks feed tokens.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FeedsView {
     pub relay_url: Option<String>,
     pub tokens_enforced: bool,
     /// Team screens may go on air while results are hidden. Off unless
     /// staff turned it on: a screen can show its team's own verdicts.
     pub screens_while_held: bool,
+    /// Machines send each feed's small copy, so an on-air slot can play
+    /// it while the full feed warms or drops; off, it asks for none.
+    pub small_copies: bool,
+}
+
+impl Default for FeedsView {
+    fn default() -> Self {
+        Self {
+            relay_url: None,
+            tokens_enforced: false,
+            screens_while_held: false,
+            small_copies: true,
+        }
+    }
 }
 
 /// `contest_id`'s feed settings; none while nothing was saved.
 pub fn read(host: &Host, contest_id: i32) -> Result<FeedsView, SdkError> {
+    // Small copies are on until staff turn them off, with or without a
+    // capture row.
     let row: Option<Row> = host.db.query_one_with_args(
-        "SELECT relay_url, relay_seen_at IS NOT NULL AS enforced, screens_while_held \
-         FROM studio_feed WHERE contest_id = $1",
+        "SELECT f.relay_url, f.relay_seen_at IS NOT NULL AS enforced, \
+                COALESCE(f.screens_while_held, false) AS screens_while_held, \
+                c.thumbs AS small_copies \
+         FROM (SELECT $1::int AS contest_id) one \
+         LEFT JOIN studio_feed f ON f.contest_id = one.contest_id \
+         LEFT JOIN studio_capture c ON c.contest_id = one.contest_id",
         &[Value::from(contest_id)],
     )?;
     Ok(row.map_or_else(FeedsView::default, |r| FeedsView {
         relay_url: r.relay_url,
         tokens_enforced: r.enforced,
         screens_while_held: r.screens_while_held,
+        small_copies: r.small_copies.unwrap_or(true),
     }))
 }
 

@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::contest::elapsed_ms_sql;
 use broccoli_server_sdk::error::SdkError;
+use broccoli_server_sdk::types::ResultsHeld;
 use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, SERVED, Stakes, VERDICT_MAX_AGE_MS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -83,6 +84,11 @@ pub struct Post {
     /// says which of a team's feeds must be up.
     pub screens: bool,
     pub list: Vec<Suggestion>,
+    /// The first [`crate::warm::TOP`] teams of the board the engine reads,
+    /// leader first: their feeds are kept warm. None from an engine whose
+    /// board hides teams.
+    #[serde(default)]
+    pub top: Vec<i32>,
 }
 
 /// The team a shot shows: a team scene's `team`.
@@ -224,6 +230,21 @@ pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
             "A list holds at most {MAX_SUGGESTIONS} suggestions"
         ));
     }
+    if post.top.len() > crate::warm::TOP {
+        return bad(format!(
+            "The top of the board holds at most {} teams",
+            crate::warm::TOP
+        ));
+    }
+    let mut top = HashSet::new();
+    for team in &post.top {
+        if !teams.contains(team) {
+            return bad(format!("Team {team} is not in this contest"));
+        }
+        if !top.insert(*team) {
+            return bad(format!("Team {team} is in the top twice"));
+        }
+    }
     let mut ids = HashSet::new();
     for suggestion in &post.list {
         id(&suggestion.id)?;
@@ -296,13 +317,16 @@ pub fn check_verdicts(post: &Post, now_ms: i64) -> Result<(), String> {
 /// With no relay set, a team shot draws the team's card alone, so every
 /// team is. Otherwise the relay must have reported within
 /// [`RELAY_FRESH_SECS`] (older, no feed is known to be up), the feed the
-/// shot plays must be up (its screen while `screens`, else its webcam), and
-/// its machine must be neither paused, stopped nor awaiting confirmation.
+/// shot plays must be up (its screen while `screens`, else its webcam), or
+/// cold unless `warm_only` (a cut to it plays its small copy until it
+/// warms; Auto asks `warm_only`, so it never cuts to one), and its machine
+/// must be neither paused, stopped nor awaiting confirmation.
 pub fn showable(
     team: i32,
     relay: Option<&RelayStatus>,
     capture: Option<&CaptureView>,
     screens: bool,
+    warm_only: bool,
 ) -> bool {
     let Some(relay) = relay else {
         return true;
@@ -317,7 +341,12 @@ pub fn showable(
         return false;
     };
     let feed = if screens { &feeds.screen } else { &feeds.cam };
-    if feed.state != FeedState::Up {
+    let shown = match feed.state {
+        FeedState::Up => true,
+        FeedState::Cold => !warm_only,
+        FeedState::Down | FeedState::Never => false,
+    };
+    if !shown {
         return false;
     }
     let Some(capture) = capture else {
@@ -445,7 +474,7 @@ pub fn contest_roster(host: &Host, contest_id: i32) -> Result<Roster, SdkError> 
     })
 }
 
-fn parse_list(list: Value) -> Result<Vec<Suggestion>, SdkError> {
+pub fn parse_list(list: Value) -> Result<Vec<Suggestion>, SdkError> {
     serde_json::from_value(list)
         .map_err(|e| SdkError::Other(format!("the stored suggestions: {e}")))
 }
@@ -515,12 +544,28 @@ pub fn refusal_line(contest_id: i32, reason: &str, held: i64) -> String {
     format!("Refused the director's suggestions for contest {contest_id}: {reason}{since}")
 }
 
-/// Notes that a post found contest `contest_id`'s results held: a verdict
-/// given before now is never replayed.
-pub fn note_held(host: &Host, contest_id: i32) -> Result<(), SdkError> {
+/// Notes what a post read of contest `contest_id`'s results, as
+/// `show::ResultsSeen::noted` does: a known `Held`, and the first `Open`
+/// after one, mark every verdict given before now as never replayed; an
+/// `Unknown` marks nothing, keeps the last known answer and stops replays
+/// until a post knows again.
+pub fn note_results(host: &Host, contest_id: i32, answer: ResultsHeld) -> Result<(), SdkError> {
+    let answer = match answer {
+        ResultsHeld::Held => "held",
+        ResultsHeld::Open => "open",
+        ResultsHeld::Unknown => "unknown",
+    };
+    // Every right-hand side reads the row as it was before this update.
     host.db.execute_with_args(
-        "UPDATE studio_suggestion SET results_held_at = now() WHERE contest_id = $1",
-        &[Value::from(contest_id)],
+        "UPDATE studio_suggestion \
+         SET results_held_at = CASE \
+               WHEN $2 = 'held' OR ($2 = 'open' AND results_was_held) THEN now() \
+               ELSE results_held_at END, \
+             results_was_held = CASE \
+               WHEN $2 = 'unknown' THEN results_was_held ELSE $2 = 'held' END, \
+             results_unknown = ($2 = 'unknown') \
+         WHERE contest_id = $1",
+        &[Value::from(contest_id), Value::from(answer)],
     )?;
     Ok(())
 }
@@ -556,7 +601,7 @@ pub fn store(host: &Host, contest_id: i32, post: &Post) -> Result<Taken, SdkErro
     let list = serde_json::to_value(&post.list).map_err(|e| SdkError::Other(e.to_string()))?;
     txn.execute_with_args(
         "UPDATE studio_suggestion SET version = $2, list = $3::jsonb, screens = $4, \
-           engine = $5, made_at_ms = $6, received_at = now() \
+           engine = $5, made_at_ms = $6, top = $7::jsonb, received_at = now() \
          WHERE contest_id = $1",
         &[
             Value::from(contest_id),
@@ -565,6 +610,9 @@ pub fn store(host: &Host, contest_id: i32, post: &Post) -> Result<Taken, SdkErro
             Value::from(post.screens),
             Value::from(post.engine.as_str()),
             Value::from(post.made_at_ms),
+            Value::from(
+                serde_json::to_string(&post.top).map_err(|e| SdkError::Other(e.to_string()))?,
+            ),
         ],
     )?;
     let seconds = row.contest_seconds.unwrap_or(0.0).floor() as i64;
@@ -735,6 +783,7 @@ mod tests {
             "made_at_ms": 1,
             "screens": true,
             "list": list,
+            "top": [8, 7],
         }))
     }
 
@@ -948,30 +997,41 @@ mod tests {
     fn a_team_is_showable_only_on_a_fresh_report_of_the_feed_it_plays() {
         use FeedState::{Down, Up};
         // No relay: the card alone goes on air.
-        assert!(showable(7, None, None, true));
+        assert!(showable(7, None, None, true, false));
         let up = relay(Some(2.0), Up, Up);
-        assert!(showable(7, Some(&up), None, true));
+        assert!(showable(7, Some(&up), None, true, false));
         // A report older than three of the relay's is no word at all, and
         // none yet is none.
         assert!(showable(
             7,
             Some(&relay(Some(RELAY_FRESH_SECS), Up, Up)),
             None,
-            true
+            true,
+            false
         ));
         assert!(!showable(
             7,
             Some(&relay(Some(RELAY_FRESH_SECS + 0.1), Up, Up)),
             None,
-            true
+            true,
+            false
         ));
-        assert!(!showable(7, Some(&relay(None, Up, Up)), None, true));
+        assert!(!showable(7, Some(&relay(None, Up, Up)), None, true, false));
         // The feed the shot plays: the screen while screens may go on air.
         let no_screen = relay(Some(1.0), Up, Down);
-        assert!(!showable(7, Some(&no_screen), None, true));
-        assert!(showable(7, Some(&no_screen), None, false));
+        assert!(!showable(7, Some(&no_screen), None, true, false));
+        assert!(showable(7, Some(&no_screen), None, false, false));
         // A team the relay does not list.
-        assert!(!showable(8, Some(&up), None, true));
+        assert!(!showable(8, Some(&up), None, true, false));
+    }
+
+    #[test]
+    fn a_cold_feed_is_shown_by_hand_but_never_cut_to_by_auto() {
+        use FeedState::{Cold, Up};
+        let cold = relay(Some(1.0), Cold, Up);
+        assert!(showable(7, Some(&cold), None, false, false));
+        assert!(!showable(7, Some(&cold), None, false, true));
+        assert!(showable(7, Some(&cold), None, true, true));
     }
 
     #[test]
@@ -996,6 +1056,7 @@ mod tests {
             paused,
             thumbs: false,
             activity: false,
+            on_demand: false,
             started: true,
             guessing: false,
             agents,
@@ -1005,25 +1066,29 @@ mod tests {
             7,
             Some(&up),
             Some(&capture(false, vec![agent(false, false)])),
-            true
+            true,
+            false
         ));
         assert!(!showable(
             7,
             Some(&up),
             Some(&capture(true, vec![agent(false, false)])),
-            true
+            true,
+            false
         ));
         assert!(!showable(
             7,
             Some(&up),
             Some(&capture(false, vec![agent(true, false)])),
-            true
+            true,
+            false
         ));
         assert!(!showable(
             7,
             Some(&up),
             Some(&capture(false, vec![agent(false, true)])),
-            true
+            true,
+            false
         ));
     }
 

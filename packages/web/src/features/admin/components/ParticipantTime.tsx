@@ -1,4 +1,5 @@
 import {
+  API_LIMITS,
   type ApiClient,
   serverNow,
   useApiClient,
@@ -33,7 +34,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
-  MAX_MINUTES,
+  maxMinutes,
   QUICK_MINUTES,
   reopensEndedTime,
   takesMinutes,
@@ -269,8 +270,8 @@ export function AdjustTimeDialog({
                   type="number"
                   inputMode="numeric"
                   step={1}
-                  min={action === 'add_extra_time' ? -MAX_MINUTES : 0}
-                  max={MAX_MINUTES}
+                  min={action === 'add_extra_time' ? -maxMinutes(action) : 0}
+                  max={maxMinutes(action)}
                   value={minutes}
                   onChange={(e) => setMinutes(e.target.value)}
                   className="tabular-nums"
@@ -303,7 +304,7 @@ export function AdjustTimeDialog({
               <Textarea
                 id={reasonId}
                 rows={2}
-                maxLength={500}
+                maxLength={API_LIMITS.timeReasonMaxChars}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder={t('admin.participants.time.reasonPlaceholder')}

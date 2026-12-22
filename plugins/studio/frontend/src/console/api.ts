@@ -72,6 +72,12 @@ function movePath(version: number, mv: Move): [string, object] {
 /** A move's outcome: the show after it, or `unknown` when the answer was lost. */
 export type Moved = { show: Show } | { unknown: true };
 
+/** The answer to what a console looks at: with on-demand feeds off, only
+    `on: false`. */
+export type Looking =
+  | { on: false }
+  | { on: true; repeat_secs: number; warm: unknown[] };
+
 /**
  * The studio's routes for one contest, as the signed-in director: the
  * moves, the show as staff read it, and its log.
@@ -151,6 +157,25 @@ export function useStudioApi(contestId: number) {
         send<Capture>('PUT', `${base}/capture`, { paused }),
       setCaptureThumbs: (thumbs: boolean) =>
         send<Capture>('PUT', `${base}/capture`, { thumbs }),
+      /** Machines send a feed at full rate only while it may be shown, or
+          always. Once the contest runs it is refused (409
+          ON_DEMAND_BLINKS) unless `confirmed`: every feed blinks once. Only
+          a person who accepted the dialog saying so confirms. */
+      setCaptureOnDemand: ({
+        on,
+        confirmed,
+      }: {
+        on: boolean;
+        confirmed: boolean;
+      }) =>
+        send<Capture>('PUT', `${base}/capture`, {
+          on_demand: on,
+          ...(confirmed ? { confirm: true } : {}),
+        }),
+      /** What this console hovers and picks on its feed wall, so those
+          feeds warm; said again every `repeat_secs` while it holds. */
+      looking: (hovered: number | null, selected: number | null) =>
+        send<Looking>('POST', `${base}/feeds/looking`, { hovered, selected }),
       /** Machines count how much each screen changes, or stop. */
       setCaptureActivity: (activity: boolean) =>
         send<Capture>('PUT', `${base}/capture`, { activity }),
@@ -339,8 +364,10 @@ export function useBroadcastApi(contestId: number) {
  * Runs moves one at a time, in the order asked, each on the newest show the
  * console knows: the feed's read (`latest`) or the answer to the move before
  * it, which a move queued behind it must build on before React renders it.
- * Two quick presses never race each other to the server. `onShow` hears
- * every show a move answers.
+ * Two quick presses never race each other to the server. A move that needs
+ * an earlier one to have gone through is given that one's outcome as
+ * `needs`: it keeps its place in the order, and is dropped when `needs` is
+ * false. `onShow` hears every show a move answers.
  */
 export function useMoveQueue(
   move: (version: number, mv: Move) => Promise<Moved>,
@@ -350,8 +377,12 @@ export function useMoveQueue(
   const tail = useRef<Promise<unknown>>(Promise.resolve());
   const answered = useRef<Show | null>(null);
   return useCallback(
-    (mv: Move): Promise<Moved> => {
+    (
+      mv: Move,
+      needs?: Promise<boolean>,
+    ): Promise<Moved | { dropped: true }> => {
       const run = async () => {
+        if (needs && !(await needs)) return { dropped: true } as const;
         const read = latest();
         const last = answered.current;
         const show = !read

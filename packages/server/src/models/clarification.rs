@@ -43,14 +43,17 @@ pub struct ClarificationListQuery {
     pub r#type: Option<String>,
 }
 
+/// The longest question, announcement, answer or reply, in characters.
+pub const MESSAGE_MAX_CHARS: usize = 10_000;
+
 const VALID_TYPES: &[&str] = &["announcement", "question", "direct_message"];
 
 pub fn validate_create_clarification(req: &CreateClarificationRequest) -> Result<(), AppError> {
     let content = req.content.trim();
-    if content.is_empty() || content.chars().count() > 10_000 {
-        return Err(AppError::Validation(
-            "Content must be 1 – 10 000 characters".into(),
-        ));
+    if content.is_empty() || content.chars().count() > MESSAGE_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "Content must be 1 – {MESSAGE_MAX_CHARS} characters"
+        )));
     }
     if !VALID_TYPES.contains(&req.clarification_type.as_str()) {
         return Err(AppError::Validation(format!(
@@ -72,9 +75,9 @@ pub const ANSWER_MANY_MAX: usize = 100;
 
 fn validate_content(content: &str, what: &str) -> Result<(), AppError> {
     let content = content.trim();
-    if content.is_empty() || content.chars().count() > 10_000 {
+    if content.is_empty() || content.chars().count() > MESSAGE_MAX_CHARS {
         return Err(AppError::Validation(format!(
-            "{what} must be 1 – 10 000 characters"
+            "{what} must be 1 – {MESSAGE_MAX_CHARS} characters"
         )));
     }
     Ok(())
@@ -90,22 +93,25 @@ pub fn validate_answer_clarifications(req: &AnswerClarificationsRequest) -> Resu
     Ok(())
 }
 
+/// The longest title a canned reply may have, in characters.
+pub const TEMPLATE_TITLE_MAX_CHARS: usize = 80;
+
 pub fn validate_template(req: &CreateClarificationTemplateRequest) -> Result<(), AppError> {
     let title = req.title.trim();
-    if title.is_empty() || title.chars().count() > 80 {
-        return Err(AppError::Validation(
-            "Title must be 1 – 80 characters".into(),
-        ));
+    if title.is_empty() || title.chars().count() > TEMPLATE_TITLE_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "Title must be 1 – {TEMPLATE_TITLE_MAX_CHARS} characters"
+        )));
     }
     validate_content(&req.content, "Content")
 }
 
 pub fn validate_reply_clarification(req: &ReplyClarificationRequest) -> Result<(), AppError> {
     let content = req.content.trim();
-    if content.is_empty() || content.chars().count() > 10_000 {
-        return Err(AppError::Validation(
-            "Reply content must be 1 – 10 000 characters".into(),
-        ));
+    if content.is_empty() || content.chars().count() > MESSAGE_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "Reply content must be 1 – {MESSAGE_MAX_CHARS} characters"
+        )));
     }
     Ok(())
 }

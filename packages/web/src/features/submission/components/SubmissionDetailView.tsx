@@ -8,7 +8,7 @@ import {
   RefreshFailedNotice,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
-import { formatKibibytes } from '@broccoli/web-sdk/utils';
+import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
 import { Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -153,8 +153,11 @@ export function SubmissionDetailView({
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-y-2 gap-x-6 text-sm">
-            <MetaItem label={t('submissionDetail.problem')}>
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-y-2 gap-x-6 text-sm">
+            <MetaItem
+              label={t('submissionDetail.problem')}
+              className="col-span-2"
+            >
               <Link
                 to={problemLink}
                 className="font-medium text-foreground hover:text-primary hover:underline transition-colors"
@@ -234,13 +237,15 @@ export function SubmissionDetailView({
 
 function MetaItem({
   label,
+  className,
   children,
 }: {
   label: string;
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-w-0 space-y-0.5">
+    <div className={cn('min-w-0 space-y-0.5', className)}>
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className="[overflow-wrap:anywhere]">{children}</div>
     </div>

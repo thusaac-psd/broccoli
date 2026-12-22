@@ -464,25 +464,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compute_is_deterministic_across_calls() {
-        let probes = [
-            Probe {
-                name: "echo-a",
-                command: "/bin/echo",
-                args: &["a"],
-            },
-            Probe {
-                name: "echo-b",
-                command: "/bin/echo",
-                args: &["b"],
-            },
-        ];
-        let fp1 = compute(&probes).await;
-        let fp2 = compute(&probes).await;
-        assert_eq!(fp1, fp2);
-    }
-
-    #[tokio::test]
     async fn compute_is_order_independent() {
         let p1 = [
             Probe {

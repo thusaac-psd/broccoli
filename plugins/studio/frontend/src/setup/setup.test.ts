@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { FRAME_RATE } from '@broccoli/web-sdk/motion';
+
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import type { Show } from '../feed/types.ts';
 import {
@@ -107,6 +109,11 @@ test('the scene collection lays out every scene over one locked, full-frame over
     [overlay.settings.url, overlay.settings.width, overlay.settings.height],
     ['https://oj.example/p', 1920, 1080],
   );
+  // The overlay draws every frame its motion is planned for: at a lower
+  // rate a climbing board moves a whole row a frame and looks to stand still.
+  assert.equal(overlay.settings.fps_custom, true);
+  assert.equal(overlay.settings.fps, FRAME_RATE);
+  assert.equal(FRAME_RATE, 60);
   // The program page's sound, such as the audio check tone, reaches OBS's
   // mix; the check card stays silent.
   assert.equal(overlay.settings.reroute_audio, true);
@@ -450,6 +457,8 @@ test('the machines line names Wayland desktops before other trouble', () => {
     wayland: number;
     noTee: number;
     copyLost: number;
+    fullRate?: number;
+    fullRateWhy?: string;
   }) =>
     preflight({
       overlayKeys: 1,
@@ -459,7 +468,7 @@ test('the machines line names Wayland desktops before other trouble', () => {
       runs: { data: {} },
       show: { data: show('board') },
       relay: noFeeds,
-      machines,
+      machines: machines && { fullRate: 0, ...machines },
     }).find((c) => c.id === 'machines');
   assert.equal(lines(), undefined);
   assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 0, copyLost: 0 }), {
@@ -484,6 +493,28 @@ test('the machines line names Wayland desktops before other trouble', () => {
     reason: 'noTee',
     values: { count: 4 },
   });
+  // With on-demand on, machines sending everything are named before a lost
+  // copy, with the first one's reason.
+  assert.deepEqual(
+    lines({
+      attention: 0,
+      wayland: 0,
+      noTee: 4,
+      copyLost: 1,
+      fullRate: 7,
+      fullRateWhy:
+        'the relay’s order hub at http://10.0.0.5:8890 cannot be reached',
+    }),
+    {
+      id: 'machines',
+      state: 'warn',
+      reason: 'fullRate',
+      values: {
+        count: 7,
+        why: 'the relay’s order hub at http://10.0.0.5:8890 cannot be reached',
+      },
+    },
+  );
   // A copy given up on is named before a missing tee muxer.
   assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 4, copyLost: 1 }), {
     id: 'machines',

@@ -114,6 +114,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
             take_over: false,
             source: "relay".into(),
             director: None,
+            demand: None,
         },
         stop.clone(),
     ));
@@ -183,9 +184,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
                 devices: Box::new(Generated),
                 tee: true,
                 meter: true,
-                // Beside the suite's other tests, ffmpeg at the lowest priority
-                // starves and the feeds never come up.
-                lowest_priority: false,
+                hub_spread: None,
             },
             enrolment.clone(),
             halt,

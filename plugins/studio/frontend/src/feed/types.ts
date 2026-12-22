@@ -60,6 +60,7 @@ export type Unoffered =
   | 'no-story'
   | 'expired'
   | 'results-held'
+  | 'results-unknown'
   | 'not-recorded'
   | 'feed-dropped';
 
@@ -192,6 +193,9 @@ export interface FeedSettings {
   tokens_enforced: boolean;
   /** Staff let team screens on air while results are hidden. */
   screens_while_held: boolean;
+  /** Machines send each feed's small copy, which an on-air slot plays
+      while the full feed warms or drops; absent from an older server. */
+  small_copies?: boolean;
   /** Whether the contest's results are public now, by its type's rule:
       `unknown` when the type declares none or could not answer. */
   results: 'held' | 'open' | 'unknown';
@@ -214,8 +218,9 @@ export interface ActivityFeed {
 /** How one team feed stands on the relay. */
 export interface RelayFeed {
   /** `down`: published once and not now; `never`: not since the relay
-      started. */
-  state: 'up' | 'down' | 'never';
+      started; `cold`: with on-demand feeds, a full feed its machine holds
+      back because nobody may show it soon, its small copy up. */
+  state: 'up' | 'down' | 'never' | 'cold';
   readers: number;
   /** Kilobits a second since the relay's last report, while up. */
   kbps: number | null;
@@ -320,6 +325,10 @@ export interface MachineReport {
   no_tee: boolean;
   /** The feeds whose lost small copy it gave up bringing back. */
   copy_lost: ('cam' | 'screen')[];
+  /** It holds its poll on the relay's order hub (on-demand feeds). */
+  hub: boolean;
+  /** Why it sends every feed at full rate though on-demand is on. */
+  fallback: string | null;
   /** It cannot count how much its screen changes. */
   no_meter: boolean;
   /**
@@ -327,6 +336,21 @@ export interface MachineReport {
    * null when it has no value.
    */
   activity: number | null;
+  /**
+   * Each running feed's frames a second over its last 10 s against the rate
+   * it is encoded at, once it has run that long.
+   */
+  rates: FeedRate[];
+  /** The share of its cores busy since its last beat, 0 to 1. */
+  cpu_busy: number | null;
+}
+
+/** One feed's measured frame rate. */
+export interface FeedRate {
+  feed: 'cam' | 'screen';
+  fps: number;
+  /** The rate it is encoded at. */
+  want: number;
 }
 
 /** A contestant machine enrolled to capture its team. */
@@ -372,6 +396,8 @@ export interface Capture {
    * only while `thumbs` is on too.
    */
   activity: boolean;
+  /** Full feeds go only while they may be shown soon (on-demand feeds). */
+  on_demand: boolean;
   /** The contest has started, so a live code should be revoked. */
   started: boolean;
   /** Many wrong enrolment codes came in the last minute. */

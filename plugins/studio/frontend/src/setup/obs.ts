@@ -8,6 +8,8 @@
 // a kind the importing OBS does not have still loads, as a source OBS marks
 // missing, and the rest of the collection works.
 
+import { FRAME_RATE } from '@broccoli/web-sdk/motion';
+
 /** The system the OBS machine runs: it decides the capture source kinds. */
 export type ObsSystem = 'windows' | 'macos' | 'linux';
 
@@ -129,8 +131,9 @@ function browserSource(
     url,
     width: WIDTH,
     height: HEIGHT,
+    // Drawn at the rate the overlay's motion is planned for.
     fps_custom: true,
-    fps: 30,
+    fps: FRAME_RATE,
     // The page draws its own transparent background.
     css: '',
     reroute_audio: audio,

@@ -139,6 +139,9 @@ async function open(
 
 const check = (page: Page, id: string) => page.locator(`[data-check="${id}"]`);
 
+const keysTab = (page: Page) =>
+  page.getByRole('tab', { name: /^(Broadcast keys|直播密钥)$/ });
+
 test.describe('broadcast setup', () => {
   test('says not ready until OBS has a key and an overlay reports', async ({
     page,
@@ -153,7 +156,13 @@ test.describe('broadcast setup', () => {
     await expect(check(page, 'overlays')).toHaveAttribute('data-state', 'fail');
     await expect(check(page, 'onAir')).toHaveAttribute('data-state', 'warn');
     await expect(check(page, 'boardTeams')).toContainText('200 teams');
+    await keysTab(page).click();
     await expect(page.getByText('Console', { exact: true })).toBeVisible();
+    // The verdict stays in view on the tab while another is open.
+    await expect(page.getByTestId('preflight-mark')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
     expect(unanswered).toEqual([]);
   });
 
@@ -486,7 +495,9 @@ test.describe('broadcast setup', () => {
         locale,
         routes: [['GET', at(RELAY), () => relayStatus()]],
       });
-      await page.getByTestId('studio-setup').getByRole('tab').nth(2).click();
+      await page
+        .getByRole('tab', { name: locale === 'en' ? 'Team feeds' : '选手画面' })
+        .click();
       const relay = page.getByTestId('relay');
       await expect(relay.getByTestId('relay-state')).toHaveText(
         locale === 'en'
@@ -782,6 +793,7 @@ test.describe('broadcast setup', () => {
         key(3, 'MC tablet', false, 'desk'),
       ],
     });
+    await keysTab(page).click();
     const list = page.getByRole('list', { name: 'Broadcast keys' });
     await expect(list.locator('[data-key-id="1"]')).toContainText('Console');
     await expect(list.locator('[data-key-id="2"]')).toContainText('OBS');
@@ -808,6 +820,7 @@ test.describe('broadcast setup', () => {
         ],
       ],
     });
+    await keysTab(page).click();
     const list = page.getByRole('list', { name: 'Broadcast keys' });
     await expect(list.getByRole('listitem')).toHaveCount(1);
     await page.getByLabel('Show revoked keys').click();
@@ -840,6 +853,7 @@ test.describe('broadcast setup', () => {
       // no key for OBS, and is named in this page's language.
       await open(page, { keys: [key(1, 'studio-console:lihua')], locale });
       await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
+      await keysTab(page).click();
       await expect(page.locator('[data-key-id="1"]')).toContainText(
         locale === 'en' ? 'Director console · lihua' : '导播台 · lihua',
       );
@@ -1022,7 +1036,7 @@ test.describe('team machines', () => {
       .filter({ has: page.getByText(hostname, { exact: true }) });
 
   const machinesTab = (page: Page) =>
-    page.getByTestId('studio-setup').getByRole('tab').nth(3);
+    page.getByRole('tab', { name: /^(Team machines|选手机器)$/ });
 
   /** The capture route answering `state`, and every write it took. */
   /** This server's capture agent downloads, as `/downloads` lists them. */
@@ -1184,8 +1198,8 @@ test.describe('team machines', () => {
       const section = page.getByTestId('machines');
       await expect(section.getByTestId('machines-summary')).toHaveText(
         locale === 'en'
-          ? '200 machines · 192 capturing · 7 need attention'
-          : '200 台机器 · 192 台采集中 · 7 台需处理',
+          ? '200 machines · 190 capturing · 9 need attention'
+          : '200 台机器 · 190 台采集中 · 9 台需处理',
       );
       const rows = section.getByTestId('machine');
       await expect(rows).toHaveCount(200);
@@ -1193,7 +1207,7 @@ test.describe('team machines', () => {
       // team or enrolled again, then stopped, then the rest by hostname.
       const order = await rows.evaluateAll((all) =>
         all
-          .slice(0, 9)
+          .slice(0, 11)
           .map(
             (row) =>
               `${row.getAttribute('data-state')}${row.hasAttribute('data-reenrolled') ? '+again' : ''}`,
@@ -1204,6 +1218,8 @@ test.describe('team machines', () => {
         'silent',
         'failing',
         'screenOnly',
+        'behind',
+        'behind',
         'unassigned',
         'unassigned',
         'unconfirmed+again',
@@ -1217,11 +1233,23 @@ test.describe('team machines', () => {
         locale === 'en' ? 'Silent for 75 s' : '已失联 75 秒',
       );
       await expect(rows.nth(3)).toContainText('Device or resource busy');
+      // A feed under its frame rate, with every core busy.
+      await expect(rows.nth(4).getByTestId('machine-behind')).toHaveText(
+        locale === 'en'
+          ? 'Webcam 10 of 30 fps · CPU 99% busy'
+          : '摄像头 10/30 帧每秒 · CPU 占用 99%',
+      );
+      // The screen behind with the CPU idle: the row says the CPU is not it.
+      await expect(rows.nth(5).getByTestId('machine-behind')).toHaveText(
+        locale === 'en'
+          ? 'Screen 2 of 5 fps · CPU only 21% busy'
+          : '屏幕 2/5 帧每秒 · CPU 仅占用 21%',
+      );
       // The contest is under way, so the machine enrolled again is held.
-      await expect(rows.nth(6)).toContainText(
+      await expect(rows.nth(8)).toContainText(
         locale === 'en' ? 'Held, confirm it' : '待确认',
       );
-      await expect(rows.nth(6)).toContainText(
+      await expect(rows.nth(8)).toContainText(
         locale === 'en' ? 'Enrolled again' : '重新登记过',
       );
       // 200 rows get the page's whole width, not a column beside the QR.
@@ -1275,7 +1303,7 @@ test.describe('team machines', () => {
     await page
       .getByRole('switch', { name: 'Only those needing attention' })
       .click();
-    await expect(rows).toHaveCount(7);
+    await expect(rows).toHaveCount(9);
     await rows
       .nth(3)
       .getByRole('button', { name: 'Details of lab-a-07' })
@@ -1288,6 +1316,15 @@ test.describe('team machines', () => {
       'Logitech HD Pro Webcam C920 (046d:082d) on the front USB port',
     );
     await expect(details).toContainText('Restarts4');
+    // A machine dropping frames shows each feed's rate and its CPU.
+    await row(page, 'lab-a-13')
+      .getByRole('button', { name: 'Details of lab-a-13' })
+      .click();
+    const slow = page.getByTestId('machine-details').last();
+    await expect(slow).toContainText(
+      'Frame rateWebcam 10 of 30 fps and Screen 5 of 5 fps',
+    );
+    await expect(slow).toContainText('CPU99% busy');
   });
 
   test('confirms a machine that enrolled again', async ({ page }) => {
@@ -1484,6 +1521,92 @@ test.describe('team machines', () => {
       { thumbs: false },
       { thumbs: true },
       { activity: false },
+    ]);
+  });
+
+  test('turns on-demand feeds on and off, saying every feed blinks, and only with the small copies', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture());
+    const onDemand = page.getByTestId('capture-on-demand');
+    await expect(onDemand).not.toBeChecked();
+    await expect(
+      page.getByText(
+        'Switching restarts every machine’s capture and every feed on the relay: each feed blinks once, the one on air too.',
+      ),
+    ).toBeVisible();
+    // The contest runs: it asks, and says every feed blinks.
+    await onDemand.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Blink every team feed?');
+    await expect(dialog).toContainText('Best done before the show.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(onDemand).not.toBeChecked();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(onDemand).toBeChecked();
+    // While it is on, the small copies stay on, and their switch says why.
+    await expect(page.getByTestId('capture-thumbs')).toBeDisabled();
+    await expect(
+      page.getByText(
+        'On-demand feeds play it while a feed warms, so it stays on until they are off.',
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(onDemand).not.toBeChecked();
+    await expect(page.getByTestId('capture-thumbs')).toBeEnabled();
+    // Without the small copies nothing could stand in while a feed warms.
+    await page.getByTestId('capture-thumbs').click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
+    await expect(onDemand).toBeDisabled();
+    await expect(
+      page.getByText(
+        'Needs the small copies for the feed wall: they stand in for a feed while it warms.',
+      ),
+    ).toBeVisible();
+    expect(writes.map((w) => w.body)).toEqual([
+      { on_demand: true, confirm: true },
+      { on_demand: false, confirm: true },
+      { thumbs: false },
+    ]);
+  });
+
+  test('asks before on-demand feeds blink every feed when the contest started since the page was read', async ({
+    page,
+  }) => {
+    // The page read the contest before its start: it does not ask.
+    const writes = await machines(page, { ...capture(), started: false });
+    await page.route(
+      /\/studio\/contests\/1\/capture$/,
+      async (route, request) => {
+        const body = request.postDataJSON() as { confirm?: boolean };
+        if (request.method() === 'PUT' && !body.confirm) {
+          writes.push({ method: 'PUT', path: '', body });
+          return route.fulfill({
+            status: 409,
+            json: { code: 'studio.ON_DEMAND_BLINKS', message: '' },
+          });
+        }
+        return route.fallback();
+      },
+    );
+    const onDemand = page.getByTestId('capture-on-demand');
+    await onDemand.click();
+    // The server says the contest runs now: the page asks, and only a
+    // yes sends the confirm.
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Blink every team feed?');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(onDemand).not.toBeChecked();
+    await onDemand.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
+    await expect(onDemand).toBeChecked();
+    expect(writes.map((w) => w.body)).toEqual([
+      { on_demand: true },
+      { on_demand: true },
+      { on_demand: true, confirm: true },
     ]);
   });
 

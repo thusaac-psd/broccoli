@@ -121,6 +121,7 @@ function useUserColumns({
       },
       {
         id: 'actions',
+        pinEnd: true,
         header: '',
         size: 80,
         cell: ({ row }) => (

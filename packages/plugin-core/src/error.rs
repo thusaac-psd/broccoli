@@ -93,7 +93,7 @@ pub enum PluginError {
     /// plugin SQL connection or permit free in time (a host function failed
     /// it with [`crate::executor::fail_sql_busy`]): contention among the
     /// plugin's calls, which a moment later serve again. The host database
-    /// answers, so it is not a host outage ([`PluginError::is_host_outage`]).
+    /// answers, so it is not a host outage.
     #[error(
         "Plugin '{plugin_id}' could not finish '{func_name}': no plugin SQL connection was free"
     )]
@@ -125,18 +125,6 @@ impl PluginError {
     /// host's database is unreachable or busy, the server is draining, the plugin is
     /// between loads, or no instance could be built. Callers answer these as
     /// "try again", never as a decision.
-    /// Whether the platform, not the plugin, kept the call from answering:
-    /// the host database is lost or saturated, or the server is draining.
-    /// The plugin had no say in it, so nothing it is owed may be spent on it.
-    pub fn is_host_outage(&self) -> bool {
-        matches!(
-            self,
-            PluginError::DatabaseUnavailable { .. }
-                | PluginError::DatabaseBusy { .. }
-                | PluginError::ShuttingDown
-        )
-    }
-
     pub fn is_unavailable(&self) -> bool {
         matches!(
             self,

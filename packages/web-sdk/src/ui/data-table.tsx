@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-import { type ApiClient, useApiClient } from '@/api';
+import { API_LIMITS, type ApiClient, useApiClient } from '@/api';
 import type {
   ControlledServerTableState,
   PaginationMeta,
@@ -58,12 +58,19 @@ function RowCheckbox({
 // Re-export ColumnDef for consumers
 export type { ColumnDef } from '@tanstack/react-table';
 
-/** The most rows one request lists. */
-const MAX_PER_PAGE = 100;
-
 export type DataTableColumn<TData> = ColumnDef<TData, unknown> & {
   sortKey?: string;
+  /**
+   * Keeps the column at the end of the view while a table wider than the
+   * screen scrolls under it: for a row's actions, which are out of reach
+   * otherwise.
+   */
+  pinEnd?: boolean;
 };
+
+/** A pinned cell covers what scrolls under it, fading in at its edge. */
+const PIN_END =
+  'sticky right-0 z-[1] before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-4 before:bg-linear-to-l before:from-background before:to-transparent';
 
 /** Rows picked for a bulk action, kept by the caller across pages. */
 export interface DataTableSelection<TData> {
@@ -250,7 +257,7 @@ export function DataTable<TData>({
         const result = await fetchFn(apiClient, {
           ...params,
           page,
-          per_page: MAX_PER_PAGE,
+          per_page: API_LIMITS.pageMax,
         });
         for (const row of result.data) {
           if (selection.isSelectable?.(row) ?? true)
@@ -386,11 +393,16 @@ export function DataTable<TData>({
                   return (
                     <th
                       key={header.id}
-                      className={`${TABLE_HEAD_CELL} ${
-                        isSortable
-                          ? 'cursor-pointer select-none hover:text-foreground transition-colors'
-                          : ''
-                      }`}
+                      className={cn(
+                        TABLE_HEAD_CELL,
+                        isSortable &&
+                          'cursor-pointer select-none hover:text-foreground transition-colors',
+                        colDef.pinEnd &&
+                          cn(
+                            PIN_END,
+                            'bg-[color-mix(in_oklab,hsl(var(--muted))_40%,hsl(var(--background)))]',
+                          ),
+                      )}
                       // A sized column keeps its size on a narrow screen:
                       // the table scrolls sideways instead of squeezing it.
                       style={
@@ -469,7 +481,7 @@ export function DataTable<TData>({
                       ? selection.selected.has(selection.getRowId(row.original))
                       : undefined
                   }
-                  className="border-b last:border-0 transition-colors hover:bg-muted/30 aria-selected:bg-primary/5"
+                  className="group/row border-b last:border-0 transition-colors hover:bg-muted/30 aria-selected:bg-primary/5"
                 >
                   {row.getVisibleCells().map((cell) => (
                     <td
@@ -477,6 +489,13 @@ export function DataTable<TData>({
                       className={cn(
                         'px-3 py-1.5 [&_time]:whitespace-nowrap',
                         fixed && 'overflow-hidden',
+                        (cell.column.columnDef as DataTableColumn<TData>)
+                          .pinEnd &&
+                          // The row's own tints, made opaque.
+                          cn(
+                            PIN_END,
+                            'bg-background group-hover/row:bg-[color-mix(in_oklab,hsl(var(--muted))_30%,hsl(var(--background)))] group-aria-selected/row:bg-[color-mix(in_oklab,hsl(var(--primary))_5%,hsl(var(--background)))]',
+                          ),
                       )}
                     >
                       {flexRender(

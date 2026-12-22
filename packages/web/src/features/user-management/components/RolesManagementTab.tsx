@@ -71,6 +71,7 @@ function useRoleColumns(
       },
       {
         id: 'actions',
+        pinEnd: true,
         header: '',
         size: 200,
         cell: ({ row }) => (

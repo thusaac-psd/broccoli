@@ -1,5 +1,15 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  FLIGHT_EASING,
+  flightMs,
+  type Move,
+  plan,
+  STEP_MS,
+  Swap,
+  wayAt,
+} from '@broccoli/web-sdk/motion';
+import {
+  type CSSProperties,
   memo,
   useCallback,
   useEffect,
@@ -12,16 +22,11 @@ import {
 import { BOARD_ROWS, boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
 import { figuresOf, isScored, standingOf } from '../standing.ts';
-import {
-  FLIGHT_EASING,
-  flightMs,
-  type Move,
-  plan,
-  STEP_MS,
-  wayAt,
-} from './flight.ts';
+import { steady } from '../steady.ts';
 
-const ROW_PX = 64;
+/** A board row's height: one place. */
+export const ROW_PX = 64;
+
 /** The board's width less its fixed columns: what the team name and the
     cells share. */
 const SHARED_PX = 1280 - 88 - 88;
@@ -55,12 +60,26 @@ function movesOf(el: Element): Animation[] {
     machine is slower than that. */
 const LOOK_AHEAD_MS = 120;
 
-/** Where an element shows now, mid-move or at rest, in px down the sheet. */
-function shownY(el: HTMLElement): number {
+/**
+ * Where an element shows now, mid-move or at rest, in px down the sheet.
+ * A row's `translate` is an offset from the place it rested at when it
+ * was set, `rest`: a render since may have moved its resting `transform`
+ * to its new place, which the row does not show until its move runs.
+ */
+function shownY(el: HTMLElement, rest?: number): number {
   const style = getComputedStyle(el);
   const matrix = style.transform;
+  const carried = movesOf(el).some((a) =>
+    (a.effect as KeyframeEffect | null)
+      ?.getKeyframes()
+      .some((frame) => frame.transform !== undefined),
+  );
   const moved =
-    !matrix || matrix === 'none' ? 0 : new DOMMatrixReadOnly(matrix).m42;
+    !carried && rest !== undefined
+      ? rest * ROW_PX
+      : !matrix || matrix === 'none'
+        ? 0
+        : new DOMMatrixReadOnly(matrix).m42;
   // A row waiting for the flier is held back by its `translate`.
   const held =
     style.translate === 'none'
@@ -70,6 +89,18 @@ function shownY(el: HTMLElement): number {
 }
 
 const at = (place: number) => `translateY(${place * ROW_PX}px)`;
+
+/**
+ * How long a row's move takes over `way` px: as planned, or longer for a
+ * row further from its new place than the plan has it (one a change cut
+ * short, still on its way), so it moves no faster than its move would.
+ * The flier keeps its time: the rows it passes are timed by it.
+ */
+function paced(move: Move, way: number): number {
+  if (move.flies) return move.ms;
+  const planned = Math.max(1, Math.abs(move.shownTo - move.shownFrom)) * ROW_PX;
+  return move.ms * Math.max(1, Math.abs(way) / planned);
+}
 
 /**
  * Which rows the board shows: the `BOARD_ROWS` from `page` (0-based), or
@@ -127,8 +158,19 @@ interface BoardProps {
  * the next carries on from where every row shows. A solve lights its cell
  * once.
  */
-export function Board({ board, page, around, armed = null }: BoardProps) {
+export function Board({ board: read, page, around, armed = null }: BoardProps) {
   const { t } = useTranslation();
+  // The feed is read every few seconds: what did not change stays the
+  // object already drawn, so an unchanged row is not drawn again. A read
+  // is compared with the last once, however often the board draws it.
+  const drawn = useRef<{ read: BoardFeed; board: BoardFeed } | null>(null);
+  const board =
+    drawn.current?.read === read
+      ? drawn.current.board
+      : steady(drawn.current?.board ?? null, read);
+  useLayoutEffect(() => {
+    drawn.current = { read, board };
+  });
   const scored = isScored(board);
   const count = board.problems.length;
   const cellPx = Math.max(
@@ -193,6 +235,13 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     null,
   );
   const [landed, setLanded] = useState<Change | null>(null);
+  // Rows besides the flier that a change finds more than a place from
+  // where they go, one an earlier change left on its way: they pass rows
+  // already at rest, so they ride lifted over them, as the flier does.
+  const [lifted, setLifted] = useState<{
+    change: Change;
+    ids: Set<number>;
+  } | null>(null);
   const moving = change.moving && landed !== change;
   // Asked of the window's own clock at each render, not of the last frame
   // that asked for one, so the page is right however late the render. A
@@ -247,11 +296,11 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
   }, []);
 
   // The change in motion: the animation whose clock the rest keep, and
-  // the rows begun.
+  // the element each row's move began on.
   const motion = useRef<{
     change: Change;
     lead: Animation | null;
-    begun: Set<number>;
+    begun: Map<number, HTMLElement>;
     /** Every move started, so the frame loop asks them, not the page. */
     started: Animation[];
     /** Rows held for the flier, by id: how far above their place, in px. */
@@ -266,7 +315,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const m = motion.current;
     const move = m?.change.moves.get(id);
     if (!m || !move) return;
-    m.begun.add(id);
+    m.begun.set(id, el);
     const time = m.lead?.currentTime;
     const now = typeof time === 'number' ? time : 0;
     if (now >= move.delayMs + move.ms) return;
@@ -287,7 +336,11 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     }
     const anim = el.animate(
       [{ transform: `translateY(${y}px)` }, { transform: at(move.shownTo) }],
-      { duration: move.ms, easing: FLIGHT_EASING, fill: 'backwards' },
+      {
+        duration: paced(move, move.shownTo * ROW_PX - y),
+        easing: FLIGHT_EASING,
+        fill: 'backwards',
+      },
     );
     anim.currentTime = now;
     if (m.lead?.playState === 'paused') anim.pause();
@@ -305,7 +358,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const to = (move.shownTo - (places.get(id) ?? 0)) * ROW_PX;
     const anim = el.animate(
       [{ translate: `0 ${held}px` }, { translate: `0 ${to}px` }],
-      { duration: move.ms, easing: FLIGHT_EASING },
+      { duration: paced(move, to - held), easing: FLIGHT_EASING },
     );
     anim.currentTime = Math.max(0, now - move.delayMs);
     if (m.lead?.playState === 'paused') anim.pause();
@@ -320,7 +373,12 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const starts = [...els.current].map(([id, el]) => {
       const displaced = movesOf(el).length > 0 || el.style.translate !== '';
       const place = change.moves.get(id)?.shownFrom ?? places.get(id) ?? 0;
-      return { id, el, displaced, y: displaced ? shownY(el) : place * ROW_PX };
+      return {
+        id,
+        el,
+        displaced,
+        y: displaced ? shownY(el, change.before.get(id)) : place * ROW_PX,
+      };
     });
     const sheetEl = sheet.current;
     const sheetY =
@@ -330,7 +388,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     const m = {
       change,
       lead: null as Animation | null,
-      begun: new Set<number>(),
+      begun: new Map<number, HTMLElement>(),
       started: [] as Animation[],
       waiting: new Map<number, number>(),
     };
@@ -340,6 +398,32 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
       movesOf(el).forEach((a) => a.cancel());
       el.style.translate = '';
     }
+    // Longest way first: a row is lifted when it changes order with a row
+    // not lifted, so rows that move together stay on the board's level.
+    const ways = starts
+      .filter(({ id }) => id !== change.flier?.id)
+      .map(({ id, y }) => ({
+        id,
+        y,
+        to: (change.moves.get(id)?.shownTo ?? places.get(id) ?? 0) * ROW_PX,
+      }));
+    const raised = new Set<number>();
+    for (const way of [...ways].sort(
+      (a, b) => Math.abs(b.to - b.y) - Math.abs(a.to - a.y),
+    )) {
+      if (Math.abs(way.to - way.y) <= ROW_PX + 1) break;
+      if (
+        ways.some(
+          (other) =>
+            other.id !== way.id &&
+            !raised.has(other.id) &&
+            Math.sign(way.y - other.y) !== Math.sign(way.to - other.to),
+        )
+      ) {
+        raised.add(way.id);
+      }
+    }
+    setLifted({ change, ids: raised });
     // The flier's clock leads: the rows it passes are timed by it.
     const flier = change.flier;
     const flierStart = flier && starts.find((start) => start.id === flier.id);
@@ -480,14 +564,15 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
     };
   }, [change]);
 
-  // A row the travelling window brings into the page mid-move starts as
-  // far into its move as the change is.
+  // A row the travelling window brings into the page mid-move, the first
+  // time or again after it left, starts as far into its move as the change
+  // is.
   useLayoutEffect(() => {
     const m = motion.current;
     if (!m || m.change !== change || !moving) return;
     for (const [id, el] of els.current) {
       const move = change.moves.get(id);
-      if (!move || m.begun.has(id)) continue;
+      if (!move || m.begun.get(id) === el) continue;
       begin(id, el, move.shownFrom * ROW_PX);
     }
   });
@@ -520,6 +605,15 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
   }, [board]);
 
   const flying = moving ? change.flier?.id : undefined;
+  const riding = moving && lifted?.change === change ? lifted.ids : null;
+  // Rows that flew or rode lifted and have reached their places: they
+  // hover there a moment, then drop onto the board.
+  const settling =
+    !moving && landed === change
+      ? (id: number) =>
+          id === change.flier?.id ||
+          (lifted?.change === change && lifted.ids.has(id))
+      : () => false;
   return (
     <div className="panel board">
       <div className="head" style={{ gridTemplateColumns: columns }}>
@@ -561,6 +655,8 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
               scored={scored}
               featured={row.user_id === around}
               flying={row.user_id === flying}
+              lifted={riding?.has(row.user_id) ?? false}
+              landing={settling(row.user_id)}
               armed={armed?.userId === row.user_id ? armed.problem : null}
               lit={lit.get(row.user_id) ?? ''}
               bind={bind}
@@ -581,6 +677,10 @@ interface LineProps {
   scored: boolean;
   featured: boolean;
   flying: boolean;
+  /** Passing rows at rest on its way to its place, lifted over them. */
+  lifted: boolean;
+  /** At its place after flying or riding lifted: it hovers, then drops. */
+  landing: boolean;
   /** The index of this row's cell about to open, if any. */
   armed: number | null;
   /** The ids of this row's cells that light, space-separated. */
@@ -599,6 +699,8 @@ const Line = memo(function Line({
   scored,
   featured,
   flying,
+  lifted,
+  landing,
   armed,
   lit,
   bind,
@@ -618,21 +720,29 @@ const Line = memo(function Line({
         'row',
         featured ? 'featured' : '',
         flying ? 'flying' : '',
+        lifted ? 'lifted' : '',
+        landing ? 'landing' : '',
         row.disqualified ? 'out' : '',
       ].join(' ')}
       style={{ gridTemplateColumns: columns, transform: at(place) }}
       aria-hidden={offView || undefined}
     >
       <div className={standing && !standing.final ? 'rank so-far' : 'rank'}>
-        {standing?.place ?? ''}
+        <Swap value={standing?.place} />
       </div>
       <div className="team">{row.display_name}</div>
       {scored ? (
-        <div className="num">{figures.score ?? ''}</div>
+        <div className="num">
+          <Swap value={figures.score} />
+        </div>
       ) : (
         <>
-          <div className="num">{figures.solved ?? ''}</div>
-          <div className="pen">{figures.penalty ?? ''}</div>
+          <div className="num">
+            <Swap value={figures.solved} />
+          </div>
+          <div className="pen">
+            <Swap value={figures.penalty} />
+          </div>
         </>
       )}
       {row.cells.map((cell, j) => {
@@ -644,12 +754,20 @@ const Line = memo(function Line({
             className={['cell', look.kind, armed === j ? 'armed' : ''].join(
               ' ',
             )}
+            style={{ '--bc-cell': j } as CSSProperties}
           >
-            {look.sign}
+            <Swap value={look.sign} />
             {lit.split(' ').includes(key) ? <i className="flash" /> : null}
           </div>
         ) : (
-          <div key={key} />
+          <div
+            key={key}
+            className="gap"
+            style={{ '--bc-cell': j } as CSSProperties}
+          >
+            {/* The sign a cell showed leaves as the cell empties. */}
+            <Swap value={null} />
+          </div>
         );
       })}
     </div>

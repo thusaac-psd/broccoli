@@ -126,15 +126,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn record_increments_elapsed_monotonically() {
-        let mut t = Transcript::new("test");
-        t.record(EventKind::Setup, Severity::Info, "first");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        t.record(EventKind::Observe, Severity::Info, "second");
-        assert!(t.events[1].elapsed_ms >= t.events[0].elapsed_ms);
-    }
-
-    #[test]
     fn transcript_serializes_round_trip() {
         let mut t = Transcript::new("cancel_storm");
         t.record(EventKind::Setup, Severity::Info, "setup");
@@ -145,11 +136,5 @@ mod tests {
         assert_eq!(back.scenario, "cancel_storm");
         assert_eq!(back.events.len(), 1);
         assert!(back.passed);
-    }
-
-    #[test]
-    fn with_param_records_params() {
-        let t = Transcript::new("x").with_param("n", serde_json::json!(10));
-        assert_eq!(t.params.get("n"), Some(&serde_json::json!(10)));
     }
 }

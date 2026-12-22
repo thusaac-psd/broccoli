@@ -90,7 +90,7 @@ export function LowerThird({
   return (
     <div className="panel l3">
       <div className="bar-b" />
-      <div className="txt" key={`${name}\n${role ?? ''}`}>
+      <div className="txt">
         <div className="n">{name}</div>
         {role ? <div className="r">{role}</div> : null}
       </div>
@@ -103,7 +103,7 @@ export function LowerThird({
 export function ChatLine({ name, text }: { name: string; text: string }) {
   const { t } = useTranslation();
   return (
-    <div className="panel chat" key={`${name}\n${text}`}>
+    <div className="panel chat">
       <div className="from">
         <span className="src">{t('studio.screen.chat.source')}</span>
         {name ? <span className="name">{name}</span> : null}

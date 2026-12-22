@@ -14,6 +14,7 @@ pub mod fleet_decision;
 pub mod handlers;
 pub mod hooks;
 pub mod host_funcs;
+pub mod limits;
 pub mod manager;
 pub mod memory_metrics;
 pub mod middleware;
@@ -121,7 +122,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         broccoli_api_types::plugin::ClearSecret,
         broccoli_api_types::plugin::KeptSecret
     )),
-    modifiers(&SecurityAddon),
+    modifiers(&SecurityAddon, &LimitsAddon),
 )]
 struct ApiDoc;
 
@@ -139,6 +140,18 @@ impl Modify for SecurityAddon {
                     .build(),
             ),
         );
+    }
+}
+
+/// Lists [`limits::LIMITS`] in the document as `x-limits`.
+struct LimitsAddon;
+
+impl Modify for LimitsAddon {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        openapi
+            .extensions
+            .get_or_insert_default()
+            .insert("x-limits".to_owned(), limits::document());
     }
 }
 
@@ -460,7 +473,7 @@ async fn with_request_scope(
 
 /// The server's OpenAPI document as pretty-printed JSON: what
 /// `/api-docs/openapi.json` serves, and what `packages/web-sdk`'s `schema.ts`
-/// is generated from.
+/// and `limits.ts` are generated from.
 pub fn openapi_json() -> String {
     let (_, api) = routes::api_routes(routes::RouteSettings::documented(), ApiDoc::openapi());
     api.to_pretty_json()

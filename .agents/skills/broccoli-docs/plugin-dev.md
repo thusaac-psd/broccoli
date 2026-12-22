@@ -1,17 +1,6 @@
----
-name: broccoli-docs-plugin-dev
-description:
-  Use when writing plugin-developer Broccoli docs for people building plugins on
-  the SDKs. Lives in the Building plugins section. Read
-  docs/authoring/house-style.md first.
----
-
 # Plugin-developer docs
 
 For people who write code well but know nothing of Broccoli internals.
-
-Read `docs/authoring/house-style.md` and `docs/authoring/diagrams.md` first.
-This skill adds only the plugin-developer specifics.
 
 ## Voice
 

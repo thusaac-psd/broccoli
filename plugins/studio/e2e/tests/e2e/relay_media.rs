@@ -111,6 +111,7 @@ async fn the_relay_lets_only_a_current_feed_token_read_and_stops_once_taken_over
             take_over: false,
             source: "relay".into(),
             director: None,
+            demand: None,
         },
         stop.clone(),
     ));

@@ -1,3 +1,4 @@
+import { Faces } from '@broccoli/web-sdk/motion';
 import type { ReactNode } from 'react';
 
 import { contestClock, contestLength, elapsedAtMs } from './clock.ts';
@@ -126,6 +127,7 @@ export function ShotFrame({
   // Held screens hold the mark too: it says what a screen shows.
   const marked = screens ? working : undefined;
   const relay = feeds?.relay_url ?? null;
+  const copies = feeds?.small_copies ?? false;
   const address: FeedAddress = (row, kind) =>
     relay ? feedUrl(relay, contest.id, row.user_id, kind) : null;
   const clock = contestClock(contest, now, board?.holds_from_seconds);
@@ -151,7 +153,6 @@ export function ShotFrame({
           pinned={pinnedRun}
         />
       ) : null}
-      {bar}
     </>
   );
 
@@ -182,17 +183,17 @@ export function ShotFrame({
                 key={`${row.user_id}-${camBig ? 'cam' : 'screen'}`}
                 url={address(row, camBig ? 'cam' : 'screen')}
                 token={feedToken}
+                copies={copies}
                 slot={FOCUS}
                 fallback={fallback}
               />
-              {marked?.has(row.user_id) ? (
-                <div
-                  className="working-corner"
-                  style={{ left: FOCUS.x + 8, top: FOCUS.y + 8 }}
-                >
-                  <WorkingMark />
-                </div>
-              ) : null}
+              <Faces
+                id={marked?.has(row.user_id) ? 'working' : null}
+                className="working-corner pop"
+                style={{ left: FOCUS.x + 8, top: FOCUS.y + 8 }}
+              >
+                <WorkingMark />
+              </Faces>
               <div className="focusbar">
                 <NameBar row={row} held={board.held_back} />
               </div>
@@ -212,13 +213,13 @@ export function ShotFrame({
                   key={`${row.user_id}-cam`}
                   url={address(row, 'cam')}
                   token={feedToken}
+                  copies={copies}
                   slot={{ x: 0, y: 0, w: 480, h: 270 }}
                   fallback={fallback}
                 />
               ) : undefined
             }
           />
-          {bar}
         </>
       );
       break;
@@ -236,12 +237,12 @@ export function ShotFrame({
               kind={screens && shot.view !== 'cam' ? 'screen' : 'cam'}
               withCam={shot.view === 'both'}
               address={address}
+              copies={copies}
               token={feedToken}
               pictures={pictures}
               working={marked}
             />
           ) : null}
-          {bar}
         </>
       );
       break;
@@ -256,7 +257,6 @@ export function ShotFrame({
               ended={clock.state === 'ended'}
             />
           ) : null}
-          {bar}
         </>
       );
       break;
@@ -267,7 +267,6 @@ export function ShotFrame({
         board && shot.problem && firstSolveOf(board, shot.problem) ? (
           <>
             <FirstSolveCard board={board} label={shot.problem} />
-            {bar}
           </>
         ) : (
           desk()
@@ -277,7 +276,6 @@ export function ShotFrame({
       scene = (
         <>
           <PausedCard reason={shot.reason ?? null} note={shot.note ?? null} />
-          {bar}
         </>
       );
       break;
@@ -287,7 +285,6 @@ export function ShotFrame({
           {shot.name ? (
             <LowerThird name={shot.name} role={shot.role ?? null} />
           ) : null}
-          {bar}
         </>
       );
       break;
@@ -313,7 +310,6 @@ export function ShotFrame({
       scene = ceremony?.started ? (
         <>
           <Ceremony feed={ceremony} />
-          {bar}
         </>
       ) : (
         desk()
@@ -384,7 +380,6 @@ export function ShotFrame({
             held={held}
             bare
           />
-          {bar}
         </>
       );
       break;
@@ -401,13 +396,22 @@ export function ShotFrame({
     (chatSince == null || now - chatSince < CHAT_ON_AIR_MS)
       ? shot.chat
       : null;
+  // The bar stays on air across cuts between shots that both have it, so
+  // it never fades out and back in with the scenes around it.
+  const barred = !['hold', 'slate', 'blank'].includes(shot.scene);
   return (
     <div className="bc-screen" data-scene={shot.scene}>
-      {/* A new shot enters; the same shot with new data does not. */}
-      <div className="scene" key={sceneKey(shot)}>
+      {/* A new shot enters as the last one leaves; the same shot with new
+          data does neither. */}
+      <Faces id={scene === null ? null : sceneKey(shot)} className="scene">
         {scene}
-      </div>
-      {chat ? <ChatLine name={chat.name} text={chat.text} /> : null}
+      </Faces>
+      <Faces id={barred ? 'bar' : null} className="layer">
+        {bar}
+      </Faces>
+      <Faces id={chat ? `${chat.name}\n${chat.text}` : null} className="layer">
+        {chat ? <ChatLine name={chat.name} text={chat.text} /> : null}
+      </Faces>
     </div>
   );
 }
@@ -415,10 +419,15 @@ export function ShotFrame({
 /**
  * Which shots are one scene on screen: the board is one, whatever its page
  * or the team it centres on, so a page turn scrolls the board rather than
- * cutting to a new one.
+ * cutting to a new one. Words the shot carries (a lower third's name, a
+ * hold's text) make it another scene, so new words dissolve in with their
+ * panel rather than resizing it in a frame.
  */
 function sceneKey(shot: SceneShot): string {
-  return shot.scene === 'board' ? 'board' : shotName(shot);
+  if (shot.scene === 'board') return 'board';
+  return [shotName(shot), shot.name, shot.role, shot.text]
+    .filter((part) => part !== undefined && part !== null)
+    .join('\n');
 }
 
 /** A shot as the studio's list of sources shows it: `first-solve:C`. */

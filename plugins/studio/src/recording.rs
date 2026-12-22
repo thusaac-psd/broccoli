@@ -391,6 +391,23 @@ pub fn on_report(
     })
 }
 
+/// What the relay records now, as its next report answer will say, without
+/// writing anything: the warm set reads it to keep recorded feeds full.
+pub fn recorded_now(host: &Host, contest_id: i32) -> Result<crate::warm::Recorded, SdkError> {
+    let row = row(host, contest_id)?;
+    let mode = mode_of(host, contest_id, &row)?;
+    let (webcams, screens) = if row.delete_id.is_some() {
+        (false, false)
+    } else {
+        record_now(
+            mode,
+            window(host, contest_id)?.contains_now(),
+            disk_of(&row)?.as_ref(),
+        )
+    };
+    Ok(crate::warm::Recorded { webcams, screens })
+}
+
 /// Recording as the setup page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecordingView {

@@ -4,15 +4,17 @@ use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
 #[cfg(target_arch = "wasm32")]
+use broccoli_server_sdk::sealed::{ResultsGate, Sealed};
+#[cfg(target_arch = "wasm32")]
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_arch = "wasm32")]
-use crate::config::{ContestConfig, round_score};
+use crate::config::{ContestConfig, ScoreDetail, round_score};
 // Used by both the wasm32 handlers below and subtask_scores_access_decision,
 // which is deliberately reachable under `#[cfg(test)]` too (see its doc
 // comment) so `cargo test` can exercise the feedback-level access matrix.
 #[cfg(any(target_arch = "wasm32", test))]
-use crate::config::FeedbackLevel;
+use crate::config::{FeedbackLevel, ShownLevel};
 #[cfg(target_arch = "wasm32")]
 use crate::feedback::viewer_has_token_feedback_for_submission;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -286,10 +288,15 @@ pub(crate) fn handle_submission_status(
     let problem_id = req.problem_id()?;
 
     #[derive(Deserialize)]
-    struct LastVerdict {
-        id: i32,
+    struct LastResult {
         verdict: Option<String>,
         score: Option<f64>,
+    }
+    #[derive(Deserialize)]
+    struct LastSubmission {
+        id: i32,
+        #[serde(flatten)]
+        result: Sealed<LastResult>,
     }
     let mut p = Params::new();
     let sql = format!(
@@ -306,36 +313,31 @@ pub(crate) fn handle_submission_status(
         p.bind(problem_id),
         p.bind(contest_id)
     );
-    let (last_submission_id, last_verdict, last_score) = host
+    let last = host
         .db
-        .query_one_with_args::<LastVerdict>(&sql, &p.into_args())?
-        .map(|r| (Some(r.id), r.verdict, r.score))
-        .unwrap_or((None, None, None));
+        .query_one_with_args::<LastSubmission>(&sql, &p.into_args())?;
 
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
     let staff = req.is_staff();
-    let tokened = match last_submission_id {
-        Some(sid) if !staff && phase != "after" && tokens_enabled(&contest_config) => {
-            viewer_has_token_feedback_for_submission(host, req, contest_id, sid)?
+    let tokened = match &last {
+        Some(last) if !staff && phase != "after" && tokens_enabled(&contest_config) => {
+            viewer_has_token_feedback_for_submission(host, req, contest_id, last.id)?
         }
         _ => false,
     };
-    let (visible_verdict, visible_score) = if contest_config
+    let level = contest_config
         .feedback_level
-        .for_submission_scores(staff, phase, tokened)
-        .shows_total()
-    {
-        (last_verdict, last_score)
-    } else {
-        (None, None)
-    };
+        .for_submission_scores(staff, phase, tokened);
+    let shown = last
+        .as_ref()
+        .and_then(|last| last.result.open(&level, &ScoreDetail::Total));
 
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({
-            "last_submission_verdict": visible_verdict,
-            "last_submission_score": visible_score,
+            "last_submission_verdict": shown.and_then(|result| result.verdict.as_ref()),
+            "last_submission_score": shown.and_then(|result| result.score),
         })),
         per_viewer: false,
     })
@@ -583,19 +585,28 @@ fn compute_scoreboard(
     let mut visible_participants: Vec<&UserIdentity> = participants.iter().collect();
     let level = view.level;
 
-    let entries: Vec<RankEntry> = if level.shows_total() {
+    // Read only for a viewer they open for.
+    let cells = if level.shows(&ScoreDetail::Total) {
         let visible_user_ids: Vec<i32> = visible_participants.iter().map(|p| p.user_id).collect();
-        let ScoreboardCells {
-            cells: scoreboard_cells,
-            undecided,
-        } = load_scoreboard_cells(
+        Some(load_scoreboard_cells(
             host,
             &contest_config,
             contest_id,
             &visible_user_ids,
             &problem_ids,
-        )?;
+        )?)
+    } else {
+        None
+    };
+    let cells = cells
+        .as_ref()
+        .and_then(|cells| cells.open(&level, &ScoreDetail::Total));
 
+    let entries: Vec<RankEntry> = if let Some(ScoreboardCells {
+        cells: scoreboard_cells,
+        undecided,
+    }) = cells
+    {
         let mut scored: Vec<(RankScore, &UserIdentity)> = visible_participants
             .iter()
             .filter(|participant| !undecided.contains(&participant.user_id))
@@ -625,7 +636,7 @@ fn compute_scoreboard(
                         contest_config.scoreboard_tiebreaker,
                         &problem_score_times,
                     ),
-                    problems: level.shows_subtask_scores().then_some(prob_scores),
+                    problems: level.shows(&ScoreDetail::Parts).then_some(prob_scores),
                 };
                 (score, *participant)
             })
@@ -846,9 +857,8 @@ pub(crate) fn handle_board(
 }
 
 /// Result of `subtask_scores_access_decision`: either the request must be
-/// rejected before any subtask data is computed, or it may proceed with
-/// `can_view_subtask_scores` telling the caller whether the per-subtask
-/// breakdown itself should be populated or nulled.
+/// rejected before any subtask data is computed, or it may proceed at the
+/// level that opens the submission's scores for this viewer.
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SubtaskScoresAccess {
@@ -858,10 +868,7 @@ pub(crate) enum SubtaskScoresAccess {
         message: &'static str,
     },
     Allowed {
-        can_view_subtask_scores: bool,
-        /// Whether the viewer reads the total, and so the maximum the
-        /// judgement was scored against.
-        can_view_total: bool,
+        level: ShownLevel,
     },
 }
 
@@ -869,7 +876,7 @@ pub(crate) enum SubtaskScoresAccess {
 /// from behind `#[cfg(target_arch = "wasm32")]` so `cargo test` reaches it.
 ///
 /// Per `feedback.rs`'s `mask_for_level` doc comment, the
-/// `can_view_subtask_scores` computation below is the ONLY place
+/// level this returns is the ONLY place
 /// `FeedbackLevel::SubtaskScores` is told apart from `FeedbackLevel::TotalOnly`
 /// -- the generic submission-DTO mask (`mask_for_level`) treats the two as
 /// byte-identical by design, deferring the distinction entirely to this
@@ -910,12 +917,12 @@ pub(crate) fn subtask_scores_access_decision(
         };
     }
 
-    let level =
-        feedback_level.for_submission_scores(can_view_all_submissions, phase, tokened_feedback);
-
     SubtaskScoresAccess::Allowed {
-        can_view_subtask_scores: level.shows_subtask_scores(),
-        can_view_total: level.shows_total(),
+        level: feedback_level.for_submission_scores(
+            can_view_all_submissions,
+            phase,
+            tokened_feedback,
+        ),
     }
 }
 
@@ -971,7 +978,7 @@ pub(crate) fn handle_submission_subtask_scores(
         info.participant && sub_info.submissions_visible,
     );
 
-    let (can_view_subtask_scores, can_view_total) = match access {
+    let level = match access {
         SubtaskScoresAccess::Denied {
             status,
             code,
@@ -979,24 +986,20 @@ pub(crate) fn handle_submission_subtask_scores(
         } => {
             return Ok(PluginHttpResponse::refuse(status, code, message));
         }
-        SubtaskScoresAccess::Allowed {
-            can_view_subtask_scores,
-            can_view_total,
-        } => (can_view_subtask_scores, can_view_total),
+        SubtaskScoresAccess::Allowed { level } => level,
     };
 
     // What the judgement was scored with, even when the problem's subtasks
     // changed since: its subtasks and the maximum they add up to, which every
     // view shows the judged total against.
-    let judged = if can_view_total {
-        load_current_judged_subtasks(host, contest_id, submission_id)?
-    } else {
-        None
-    };
+    let judged = load_current_judged_subtasks(host, contest_id, submission_id)?;
     let max_score = judged
-        .as_ref()
+        .open(&level, &ScoreDetail::Total)
+        .and_then(Option::as_ref)
         .map(|subtasks| round_score(subtasks.iter().map(|s| s.max_score).sum()));
-    let subtasks = judged.filter(|_| can_view_subtask_scores);
+    let subtasks = judged
+        .open(&level, &ScoreDetail::Parts)
+        .and_then(Option::as_ref);
 
     Ok(PluginHttpResponse {
         status: 200,
@@ -1011,6 +1014,20 @@ pub(crate) fn handle_submission_subtask_scores(
 #[cfg(test)]
 mod subtask_scores_access_tests {
     use super::*;
+    use crate::config::ScoreDetail;
+    use broccoli_server_sdk::sealed::ResultsGate;
+
+    /// Whether the viewer reads the total, and the subtask scores below it;
+    /// `None` when they are refused.
+    fn reads(access: &SubtaskScoresAccess) -> Option<(bool, bool)> {
+        match access {
+            SubtaskScoresAccess::Allowed { level } => Some((
+                level.shows(&ScoreDetail::Total),
+                level.shows(&ScoreDetail::Parts),
+            )),
+            SubtaskScoresAccess::Denied { .. } => None,
+        }
+    }
 
     // The owner, mid-contest, with no token spent: the ONLY inputs varying
     // across these two calls are the feedback levels being distinguished.
@@ -1026,11 +1043,8 @@ mod subtask_scores_access_tests {
             false,
         );
         assert_eq!(
-            subtask_scores,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true,
-                can_view_total: true
-            },
+            reads(&subtask_scores),
+            Some((true, true)),
             "SubtaskScores level must expose the per-subtask breakdown"
         );
 
@@ -1044,11 +1058,8 @@ mod subtask_scores_access_tests {
             false,
         );
         assert_eq!(
-            total_only,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: false,
-                can_view_total: true
-            },
+            reads(&total_only),
+            Some((true, false)),
             "TotalOnly level must NOT expose the per-subtask breakdown"
         );
     }
@@ -1064,13 +1075,7 @@ mod subtask_scores_access_tests {
             FeedbackLevel::Full,
             false,
         );
-        assert_eq!(
-            decision,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true,
-                can_view_total: true
-            }
-        );
+        assert_eq!(reads(&decision), Some((true, true)));
     }
 
     #[test]
@@ -1084,13 +1089,7 @@ mod subtask_scores_access_tests {
             FeedbackLevel::None,
             false,
         );
-        assert_eq!(
-            decision,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: false,
-                can_view_total: false
-            }
-        );
+        assert_eq!(reads(&decision), Some((false, false)));
     }
 
     #[test]
@@ -1107,13 +1106,7 @@ mod subtask_scores_access_tests {
             FeedbackLevel::TotalOnly,
             false,
         );
-        assert_eq!(
-            decision,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true,
-                can_view_total: true
-            }
-        );
+        assert_eq!(reads(&decision), Some((true, true)));
     }
 
     #[test]
@@ -1127,13 +1120,7 @@ mod subtask_scores_access_tests {
             FeedbackLevel::TotalOnly,
             false,
         );
-        assert_eq!(
-            decision,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true,
-                can_view_total: true
-            }
-        );
+        assert_eq!(reads(&decision), Some((true, true)));
     }
 
     #[test]
@@ -1149,13 +1136,7 @@ mod subtask_scores_access_tests {
             FeedbackLevel::TotalOnly,
             true,
         );
-        assert_eq!(
-            decision,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true,
-                can_view_total: true
-            }
-        );
+        assert_eq!(reads(&decision), Some((true, true)));
     }
 
     #[test]
@@ -1190,13 +1171,7 @@ mod subtask_scores_access_tests {
             FeedbackLevel::None,
             false,
         );
-        assert_eq!(
-            decision,
-            SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true,
-                can_view_total: true
-            }
-        );
+        assert_eq!(reads(&decision), Some((true, true)));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { errorKind, RequestError } from '../api/errors.ts';
+import { API_LIMITS } from '../api/limits.ts';
 import { nextPollDelay } from '../hooks/poll.ts';
 
 // A tab's live stream (`GET /events`): the server says when something the
@@ -78,7 +79,7 @@ export type LiveState =
  * - `refused`: the viewer may not hear this channel (not signed in, or a
  *   contest it may not read).
  * - `full`: the tab follows more contests than one stream joins
- *   (`MAX_JOINED_CONTESTS`); this one is left out.
+ *   (`API_LIMITS.joinedContestsMax`); this one is left out.
  * - `hidden`: the tab is in the background.
  */
 export type LiveReason =
@@ -133,9 +134,6 @@ export const LIVE_READY_MS = 10_000;
  * path stays that way, so views poll and the stream is tried rarely.
  */
 export const LIVE_BUFFERED_RETRY_MS = 120_000;
-
-/** The most contests one stream joins (as the server allows). */
-export const MAX_JOINED_CONTESTS = 4;
 
 export interface LiveConnectionDeps {
   /** Opens the stream: an authenticated fetch of `url`. */
@@ -341,7 +339,9 @@ export class LiveConnection {
       const contest = contestOf(channel);
       if (contest !== null) contests.push(contest);
     }
-    return contests.sort((a, b) => a - b).slice(0, MAX_JOINED_CONTESTS);
+    return contests
+      .sort((a, b) => a - b)
+      .slice(0, API_LIMITS.joinedContestsMax);
   }
 
   /**

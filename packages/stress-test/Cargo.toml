@@ -35,7 +35,6 @@ common = { workspace = true, features = ["test-util"] }
 redis = { workspace = true }
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs", "macros", "chrono", "uuid"] }
 testcontainers.workspace = true
-testcontainers-modules = { workspace = true, features = ["redis"] }
 
 [dev-dependencies]
 tempfile = "3"

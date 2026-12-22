@@ -31,8 +31,6 @@ tracing.workspace = true
 tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 opentelemetry.workspace = true
-opentelemetry_sdk.workspace = true
-opentelemetry-prometheus.workspace = true
 prometheus.workspace = true
 uuid.workspace = true
 lru = "0.18.5"
@@ -51,7 +49,6 @@ test-support = []
 common = { workspace = true, features = ["testing", "test-util", "test-hooks"] }
 tokio = { workspace = true, features = ["test-util"] }
 worker = { path = ".", features = ["test-support"] }
-hdrhistogram = { workspace = true }
 serial_test = "3"
 tempfile = "3"
 testcontainers.workspace = true

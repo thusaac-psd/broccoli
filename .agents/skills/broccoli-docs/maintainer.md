@@ -1,18 +1,7 @@
----
-name: broccoli-docs-maintainer
-description:
-  Use when writing maintainer-facing Broccoli docs about the host platform
-  internals. Lives in the Internals section. Read docs/authoring/house-style.md
-  first.
----
-
 # Maintainer-facing docs
 
 For people working on the host platform itself. The reader has deep context or
 is building it.
-
-Read `docs/authoring/house-style.md` and `docs/authoring/diagrams.md` first.
-This skill adds only the maintainer specifics.
 
 ## Voice
 

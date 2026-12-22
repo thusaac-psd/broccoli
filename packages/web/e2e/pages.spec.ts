@@ -500,3 +500,24 @@ test('the home page asks for running contests first and lists the end a pause mo
   expect(sorts).toContain('phase');
   expect(sorts).not.toContain('start_time');
 });
+
+// The pages staff work from come before the problem set and the admin menu,
+// so a laptop shows them without scrolling the sidebar.
+test('a contest lists its staff pages above its problems and the admin menu', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is a sheet there');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockApi(page, 'admin');
+  await page.goto('/contests/1');
+  const sidebar = page.locator('[data-sidebar="content"]').first();
+  const top = async (href: string) =>
+    (await sidebar.locator(`a[href="${href}"]`).boundingBox())!.y;
+  await expect(
+    sidebar.locator('a[href="/contests/1/problems/1"]'),
+  ).toBeVisible();
+  const staff = await top('/contests/1/report');
+  const problems = await top('/contests/1/problems/1');
+  expect(staff).toBeLessThan(problems);
+  expect(problems).toBeLessThan(await top('/admin/users'));
+});

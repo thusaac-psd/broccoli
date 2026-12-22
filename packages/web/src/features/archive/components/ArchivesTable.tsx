@@ -158,6 +158,7 @@ function useColumns({
     },
     {
       id: 'actions',
+      pinEnd: true,
       header: '',
       size: 96,
       cell: ({ row }) => (

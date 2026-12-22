@@ -1,4 +1,5 @@
 import {
+  API_LIMITS,
   type ApiClient,
   useApiClient,
   useErrorMessage,
@@ -29,9 +30,6 @@ import { toast } from 'sonner';
 import { ARCHIVES_QUERY_KEY } from '@/features/archive/api/archives';
 import { useCanReviewActivity } from '@/features/integrity/hooks';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
-
-/** The most contests one archive holds (the server's `MAX_CONTESTS`). */
-const MAX_CONTESTS = 50;
 
 async function fetchContests(apiClient: ApiClient, params: ServerTableParams) {
   const { data, error } = await apiClient.GET('/contests', {
@@ -90,14 +88,15 @@ export function NewArchiveDialog({
   const [pending, setPending] = useState(false);
   const canReviewActivity = useCanReviewActivity();
   const [includeActivity, setIncludeActivity] = useState(false);
-  const full = selected.size >= MAX_CONTESTS;
+  const full = selected.size >= API_LIMITS.archiveContestsMax;
 
   function toggle(contests: ContestSummary[], on: boolean) {
     setSelected((prev) => {
       const next = new Map(prev);
       for (const contest of contests) {
         if (!on) next.delete(contest.id);
-        else if (next.size < MAX_CONTESTS) next.set(contest.id, contest.title);
+        else if (next.size < API_LIMITS.archiveContestsMax)
+          next.set(contest.id, contest.title);
       }
       return next;
     });

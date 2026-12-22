@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use broccoli_server_sdk::types::ResultsHeld;
 use broccoli_studio_engine::Stakes;
 
 use crate::refusal::Refusal;
@@ -320,14 +321,60 @@ pub struct Replaying {
 /// What a replay needs that the show does not hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReplayNeeds {
-    /// When a post of the director's suggestions last found the contest's
-    /// results held, epoch milliseconds.
+    /// Until when verdicts count as held, epoch milliseconds: when a post
+    /// of the director's suggestions last found the contest's results held,
+    /// or the first that found them open after that.
     pub results_held_at_ms: Option<i64>,
+    /// The last post of the director's suggestions could not tell whether
+    /// the results were held: no replay is offered until one can.
+    pub results_unknown: bool,
     /// The relay records webcams now, and said so lately.
     pub webcams_recorded: bool,
     /// Since when the team's webcam has been up without a break, epoch
     /// milliseconds, while it is up.
     pub cam_up_since_ms: Option<i64>,
+}
+
+/// What the posts of the director's suggestions have found of a contest's
+/// results: until when verdicts count as held, whether the last known
+/// answer was `Held`, and whether the last post could not tell.
+/// `suggestions::note_results` keeps the same in the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ResultsSeen {
+    pub held_at_ms: Option<i64>,
+    pub was_held: bool,
+    pub unknown: bool,
+}
+
+impl ResultsSeen {
+    /// What is known once a post at `now_ms` read `answer`. A known `Held`
+    /// marks the verdicts before it as held, and so does the first `Open`
+    /// after one: the hold ended somewhere between the two posts, so every
+    /// verdict before the first post that knew the results open counts as
+    /// held. An `Unknown` marks nothing by itself and keeps the last known
+    /// answer; it stops replays only until an answer is known again.
+    pub fn noted(self, answer: ResultsHeld, now_ms: i64) -> Self {
+        match answer {
+            ResultsHeld::Held => Self {
+                held_at_ms: Some(now_ms),
+                was_held: true,
+                unknown: false,
+            },
+            ResultsHeld::Open => Self {
+                held_at_ms: if self.was_held {
+                    Some(now_ms)
+                } else {
+                    self.held_at_ms
+                },
+                was_held: false,
+                unknown: false,
+            },
+            ResultsHeld::Unknown => Self {
+                unknown: true,
+                ..self
+            },
+        }
+    }
 }
 
 /// A replay the console may take now.
@@ -344,15 +391,19 @@ pub struct Offer {
 }
 
 /// The replay `show` offers at `now_ms`: its last high story on air, within
-/// [`REPLAY_OFFER_MS`] of the verdict, when that verdict was given after the
-/// results were last held (a reaction never tells a held verdict, even once
-/// the results are out), the relay records webcams, and the team's webcam
+/// [`REPLAY_OFFER_MS`] of the verdict, when the last post knew whether the
+/// results were held, that verdict was given after the results were last
+/// held (a reaction never tells a held verdict, even once the results are
+/// out), the relay records webcams, and the team's webcam
 /// has been up since [`REPLAY_BEFORE_MS`] before the verdict.
 pub fn replay_offer(show: &Show, now_ms: i64, needs: &ReplayNeeds) -> Result<Offer, Unoffered> {
     let aired = show.aired.as_ref().ok_or(Unoffered::NoStory)?;
     let verdict = aired.verdict_at_ms;
     if verdict > now_ms || now_ms - verdict > REPLAY_OFFER_MS {
         return Err(Unoffered::Expired);
+    }
+    if needs.results_unknown {
+        return Err(Unoffered::ResultsUnknown);
     }
     if needs.results_held_at_ms.is_some_and(|held| held >= verdict) {
         return Err(Unoffered::ResultsHeld);
@@ -385,6 +436,8 @@ pub enum Unoffered {
     Expired,
     /// Its verdict was given while the results were held.
     ResultsHeld,
+    /// The last post could not tell whether the results are held.
+    ResultsUnknown,
     /// The relay does not record webcams, or has not said so lately.
     NotRecorded,
     /// The team's webcam was not up through the clip.
@@ -1464,6 +1517,7 @@ mod tests {
         let show = on_a_high_story();
         let needs = ReplayNeeds {
             results_held_at_ms: Some(5_000),
+            results_unknown: false,
             webcams_recorded: true,
             cam_up_since_ms: Some(1_000),
         };
@@ -1490,6 +1544,13 @@ mod tests {
                     ..needs
                 },
                 Unoffered::ResultsHeld,
+            ),
+            (
+                ReplayNeeds {
+                    results_unknown: true,
+                    ..needs
+                },
+                Unoffered::ResultsUnknown,
             ),
             (
                 ReplayNeeds {
@@ -1527,5 +1588,116 @@ mod tests {
             replay_offer(&auto_on(shot("board")), 15_000, &needs),
             Err(Unoffered::NoStory)
         );
+    }
+
+    /// The replay offer of the story aired at 10 s, read at 15 s, once
+    /// posts read `answers` at the given times.
+    fn offer_after(answers: &[(i64, ResultsHeld)]) -> Result<Offer, Unoffered> {
+        let seen = answers
+            .iter()
+            .fold(ResultsSeen::default(), |seen, &(at, answer)| {
+                seen.noted(answer, at)
+            });
+        let needs = ReplayNeeds {
+            results_held_at_ms: seen.held_at_ms,
+            results_unknown: seen.unknown,
+            webcams_recorded: true,
+            cam_up_since_ms: Some(1_000),
+        };
+        replay_offer(&on_a_high_story(), 15_000, &needs)
+    }
+
+    #[test]
+    fn an_unknown_answer_between_two_opens_stops_replays_only_while_it_lasts() {
+        let open = ResultsHeld::Open;
+        let unknown = ResultsHeld::Unknown;
+        assert!(offer_after(&[(9_000, open)]).is_ok());
+        // While the hold cannot be told, nothing is offered.
+        assert_eq!(
+            offer_after(&[(9_000, open), (12_000, unknown)]),
+            Err(Unoffered::ResultsUnknown)
+        );
+        // Once it is known open again, the verdict is not taken for held:
+        // the unknown answer marked nothing.
+        let answers = [(9_000, open), (12_000, unknown), (14_000, open)];
+        let seen = answers
+            .iter()
+            .fold(ResultsSeen::default(), |seen, &(at, answer)| {
+                seen.noted(answer, at)
+            });
+        assert_eq!(seen, ResultsSeen::default());
+        assert!(offer_after(&answers).is_ok());
+    }
+
+    #[test]
+    fn an_unknown_answer_then_held_stops_replays_of_verdicts_before_the_hold() {
+        let unknown = ResultsHeld::Unknown;
+        let held = ResultsHeld::Held;
+        let open = ResultsHeld::Open;
+        assert_eq!(
+            offer_after(&[(9_000, open), (11_000, unknown)]),
+            Err(Unoffered::ResultsUnknown)
+        );
+        // Held is known after the verdict: it is held for good.
+        assert_eq!(
+            offer_after(&[(9_000, open), (11_000, unknown), (12_000, held)]),
+            Err(Unoffered::ResultsHeld)
+        );
+        assert_eq!(
+            offer_after(&[
+                (9_000, open),
+                (11_000, unknown),
+                (12_000, held),
+                (14_000, open)
+            ]),
+            Err(Unoffered::ResultsHeld)
+        );
+        assert_eq!(
+            ResultsSeen::default()
+                .noted(unknown, 9_000)
+                .noted(held, 12_000),
+            ResultsSeen {
+                held_at_ms: Some(12_000),
+                was_held: true,
+                unknown: false,
+            }
+        );
+    }
+
+    #[test]
+    fn verdicts_until_the_first_post_that_knows_the_results_open_count_as_held() {
+        let unknown = ResultsHeld::Unknown;
+        let held = ResultsHeld::Held;
+        let open = ResultsHeld::Open;
+        // Held at 9 s, the verdict at 10 s while still held, the hold ends,
+        // and the next post reads Open at 11 s: held.
+        assert_eq!(
+            offer_after(&[(9_000, held), (11_000, open)]),
+            Err(Unoffered::ResultsHeld)
+        );
+        // An unknown stretch in between, the verdict inside it: held too,
+        // however long the stretch.
+        assert_eq!(
+            offer_after(&[(8_000, held), (9_000, unknown), (14_000, open)]),
+            Err(Unoffered::ResultsHeld)
+        );
+        // Only the first Open after a Held stamps: a later one moves
+        // nothing, and Open, Unknown, Open marks nothing at all.
+        let seen = ResultsSeen::default()
+            .noted(held, 1_000)
+            .noted(open, 2_000)
+            .noted(unknown, 3_000)
+            .noted(open, 4_000);
+        assert_eq!(seen.held_at_ms, Some(2_000));
+        assert!(
+            offer_after(&[
+                (1_000, held),
+                (2_000, open),
+                (9_000, unknown),
+                (14_000, open)
+            ])
+            .is_ok()
+        );
+        assert!(offer_after(&[(9_000, open), (12_000, unknown), (14_000, open)]).is_ok());
     }
 }

@@ -7,8 +7,10 @@ import {
   type MockRoute,
   NOW,
   type Page,
+  runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
+import { HOVER_DWELL_MS } from '../src/console/looking';
 import {
   board,
   CAPTURE,
@@ -406,10 +408,10 @@ test.describe('director console', () => {
   }) => {
     const { unanswered, keyed } = await open(page);
     await expect(
-      pane(page, 'program').locator('.board .row:not([aria-hidden])'),
+      pane(page, 'program').locator('.scene.in .board .row:not([aria-hidden])'),
     ).toHaveCount(13);
     await expect(
-      pane(page, 'preview').locator('.board .row:not([aria-hidden])'),
+      pane(page, 'preview').locator('.scene.in .board .row:not([aria-hidden])'),
     ).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
     // The show is the desk's own, read as staff: a keyed read would leave
@@ -458,9 +460,11 @@ test.describe('director console', () => {
     await page.locator('[role="radio"][data-scene="lower-third"]').click();
     await page.getByLabel('Name').fill('Li Hua');
     await page.getByLabel('Role').fill('Head judge');
-    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(pane(page, 'preview').locator('.scene.in .l3')).toContainText(
+      'Li Hua',
+    );
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.l3')).toContainText(
+    await expect(pane(page, 'program').locator('.scene.in .l3')).toContainText(
       'Head judge',
     );
     // Each move built on the one before it: no stale version refused.
@@ -473,8 +477,114 @@ test.describe('director console', () => {
       params: { name: 'Li Hua', role: 'Head judge' },
     });
     await page.getByRole('button', { name: /Undo/ }).click();
-    await expect(pane(page, 'program').locator('.board')).toBeVisible();
+    await expect(
+      pane(page, 'program').locator('.scene.in .board'),
+    ).toBeVisible();
   });
+
+  test('a preview the server is slow to answer is sent once, never again after the Take', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    await page.clock.pauseAt(NOW + 60_000);
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await page.getByTestId('take').click();
+    await expect.poll(() => asked).toBe(1);
+    // Well past the pause after which an edit is sent.
+    await page.clock.runFor(2_000);
+    await page.clock.resume();
+    letGo();
+    await expect.poll(() => state.program.scene).toBe('blank');
+    // Moves go one at a time in the order made, so Undo lands after any
+    // preview sent a second time.
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect.poll(() => state.moves.at(-1)?.action).toBe('undo');
+    expect(state.moves.map((m) => m.action)).toEqual([
+      'preview',
+      'take',
+      'undo',
+    ]);
+  });
+
+  test('Take airs the shot the console shows when it takes back a preview still being sent', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await expect.poll(() => asked).toBe(1);
+    // Back to what preview was, and on air, before the server answers.
+    await page.locator('[role="radio"][data-scene="board"]').click();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
+    await page.getByTestId('take').click();
+    letGo();
+    await expect
+      .poll(() => state.moves.map((m) => m.action))
+      .toEqual(['preview', 'preview', 'take']);
+    expect(state.program.scene).toBe('board');
+  });
+
+  for (const [how, status, code] of [
+    ['is refused', 422, 'VALIDATION_ERROR'],
+    ['may or may not have gone', 409, 'IDEMPOTENCY_OUTCOME_UNKNOWN'],
+  ] as const) {
+    test(`a Take whose preview ${how} airs nothing and says so, an Undo behind it takes nothing back, and a Hold still goes`, async ({
+      page,
+    }) => {
+      const { state } = await open(page);
+      // Something to undo: a shot taken over the board.
+      await page.locator('[role="radio"][data-scene="blank"]').click();
+      await page.getByTestId('take').click();
+      await expect.poll(() => state.program.scene).toBe('blank');
+      await expect(page.getByRole('button', { name: /Undo/ })).toBeEnabled();
+      const before = state.moves.length;
+
+      // The server holds its answer until let go, so the Undo and the Hold
+      // wait behind the Take.
+      let letGo = () => {};
+      const held = new Promise<void>((resolve) => (letGo = resolve));
+      await page.route(/\/contests\/1\/preview$/, async (route) => {
+        await held;
+        await route.fulfill({ status, json: { code, message: how } });
+      });
+      await page.clock.pauseAt(NOW + 60_000);
+      await page.locator('[role="radio"][data-scene="board"]').click();
+      await page.getByTestId('take').click();
+      await page.getByRole('button', { name: /Undo/ }).click();
+      await page.getByRole('button', { name: /Hold/ }).click();
+      letGo();
+      // Moves go one at a time in the order made, so Hold lands last.
+      await expect.poll(() => state.moves.at(-1)?.action).toBe('hold');
+      expect(state.moves.slice(before).map((m) => m.action)).toEqual(['hold']);
+      expect(state.program.scene).toBe('blank');
+      // A message shows on the page's timers.
+      await page.clock.resume();
+      await expect(page.getByText(/^Take did not go:/)).toHaveCount(1);
+
+      // The Take is settled, so an Undo pressed now goes as normal.
+      await page.getByRole('button', { name: /Undo/ }).click();
+      await expect.poll(() => state.program.scene).toBe('board');
+    });
+  }
 
   test('a team’s row readies its card, and the filter finds it by school', async ({
     page,
@@ -484,7 +594,9 @@ test.describe('director console', () => {
     await expect(
       page.getByText('Pick a team in the standings: until then'),
     ).toBeVisible();
-    await expect(pane(page, 'preview').locator('.board')).toBeVisible();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
     // `/` goes to the filter; Enter readies the best-ranked match.
     await page.locator('body').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('/');
@@ -497,16 +609,18 @@ test.describe('director console', () => {
       '今天也要AC',
     );
     await page.keyboard.press('Enter');
-    await expect(pane(page, 'preview').locator('.tc .name')).toHaveText(
-      '今天也要AC',
-    );
-    await expect(pane(page, 'preview').locator('.tc img.photo')).toBeVisible();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .tc .name'),
+    ).toHaveText('今天也要AC');
+    await expect(
+      pane(page, 'preview').locator('.scene.in .tc img.photo'),
+    ).toBeVisible();
     // Before Take, the director sees where the team stands.
     await expect(page.getByTestId('team-brief')).toContainText('#4');
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.tc .name')).toHaveText(
-      '今天也要AC',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .tc .name'),
+    ).toHaveText('今天也要AC');
     expect(state.program).toEqual({ scene: 'team', params: { team: 1003 } });
     await expect(standings.locator('tr[aria-current="true"]')).toContainText(
       '今天也要AC',
@@ -568,12 +682,12 @@ test.describe('director console', () => {
     await expect(pin).toHaveText('Pinned');
     // Both monitors mark the pinned run on the ticker.
     await expect(
-      pane(page, 'program').locator('.ticker .item.pinned'),
+      pane(page, 'program').locator('.scene.in .ticker .item.pinned'),
     ).toHaveCount(1);
     await pin.click();
     await expect.poll(() => state.pinned_run).toBe(null);
     await expect(
-      pane(page, 'program').locator('.ticker .item.pinned'),
+      pane(page, 'program').locator('.scene.in .ticker .item.pinned'),
     ).toHaveCount(0);
   });
 
@@ -601,12 +715,14 @@ test.describe('director console', () => {
     const marks = page.getByRole('radiogroup', { name: 'Mark a problem' });
     await marks.getByRole('radio', { name: /^D/ }).click();
     await expect(
-      pane(page, 'preview').locator('.stats .row.featured .lbl'),
+      pane(page, 'preview').locator('.scene.in .stats .row.featured .lbl'),
     ).toHaveText('D');
     await marks.getByRole('radio', { name: /^D/ }).click();
-    await expect(pane(page, 'preview').locator('.stats .row')).toHaveCount(13);
     await expect(
-      pane(page, 'preview').locator('.stats .row.featured'),
+      pane(page, 'preview').locator('.scene.in .stats .row'),
+    ).toHaveCount(13);
+    await expect(
+      pane(page, 'preview').locator('.scene.in .stats .row.featured'),
     ).toHaveCount(0);
   });
 
@@ -710,7 +826,7 @@ test.describe('director console', () => {
       }).toPass();
       // Preview draws the team photo where the clip plays, under the mark.
       await expect(
-        pane(page, 'preview').getByTestId('replay-mark'),
+        pane(page, 'preview').locator('.scene.in').getByTestId('replay-mark'),
       ).toBeVisible();
       await page.keyboard.press('Space');
       await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
@@ -815,7 +931,9 @@ test.describe('director console', () => {
       page.getByText('Not solved on the public board yet'),
     ).toBeVisible();
     // The preview keeps the board up rather than name a solve it cannot.
-    await expect(pane(page, 'preview').locator('.board')).toBeVisible();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
   });
 
   test('lists the engine’s suggestions with why in a sentence, and one click readies it in preview', async ({
@@ -1013,9 +1131,9 @@ test.describe('director console', () => {
       'Edit slates',
     );
     await cards.getByRole('radio', { name: 'Opening' }).click();
-    await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
-      'Opening v3',
-    );
+    await expect(
+      pane(page, 'preview').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v3');
     await expect
       .poll(() => state.preview)
       .toEqual({
@@ -1027,27 +1145,27 @@ test.describe('director console', () => {
       'true',
     );
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
-      'Opening v3',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v3');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     // A save in the editor: the program keeps the version taken.
     state.slates[0]!.version = 4;
     await expect(page.getByTestId('slate-not-on-air')).toBeVisible({
       timeout: 10_000,
     });
-    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
-      'Opening v3',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v3');
     // Preview draws the latest save, and says it is not on air.
-    await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
-      'Opening v4',
-    );
+    await expect(
+      pane(page, 'preview').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v4');
     await expect(page.getByTestId('preview-latest-save')).toBeVisible();
     await page.getByTestId('slate-update-on-air').click();
-    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
-      'Opening v4',
-    );
+    await expect(
+      pane(page, 'program').locator('.scene.in .bc-slate'),
+    ).toContainText('Opening v4');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     await expect(page.getByTestId('preview-latest-save')).toHaveCount(0);
     expect(state.moves.map((m) => m.action).at(-1)).toBe('update-on-air');
@@ -1134,7 +1252,9 @@ test.describe('director console', () => {
     await page
       .getByRole('button', { name: 'Li Hua · Head judge', exact: true })
       .click();
-    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(pane(page, 'preview').locator('.scene.in .l3')).toContainText(
+      'Li Hua',
+    );
     await page
       .getByRole('button', { name: 'Lunch is served', exact: true })
       .click();
@@ -1238,7 +1358,9 @@ test.describe('director console', () => {
     await open(other, { state });
     await page.locator('[role="radio"][data-scene="lower-third"]').click();
     await page.getByLabel('Name').fill('Li Hua');
-    await expect(pane(other, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(pane(other, 'preview').locator('.scene.in .l3')).toContainText(
+      'Li Hua',
+    );
     await expect(
       other.locator('[role="radio"][data-scene="lower-third"]'),
     ).toHaveAttribute('aria-checked', 'true');
@@ -1356,6 +1478,49 @@ test.describe('director console', () => {
       .toEqual({ scene: 'split', params: { rotate: 8 } });
   });
 
+  test('an edit that takes back one still being sent to preview stays, never replaced by the answer', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    const rows = board(false).rows;
+    await page.locator('[role="radio"][data-scene="split"]').click();
+    await page.getByRole('button', { name: 'Top 4' }).click();
+    const top = rows.slice(0, 4).map((row) => row.user_id);
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'split', params: { teams: top } });
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    const standings = page.getByTestId('standings');
+    const chosen = page.getByRole('list', { name: 'Teams in the split' });
+    const team = standings.locator(`tr[data-team="${rows[6]!.user_id}"]`);
+    const before = state.moves.length;
+    await team.click();
+    await expect.poll(() => asked).toBe(1);
+    // Taken back while the add is on its way: the same as preview was.
+    await team.click();
+    await expect(chosen.getByRole('button')).toHaveCount(4);
+    letGo();
+    // The add lands first; what follows takes it back.
+    await expect.poll(() => state.moves.length).toBeGreaterThan(before);
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'split', params: { teams: top } });
+    await expect(chosen.getByRole('button')).toHaveCount(4);
+    await expect(
+      chosen.getByRole('button', {
+        name: `Remove ${rows[6]!.display_name} from the split`,
+      }),
+    ).toHaveCount(0);
+  });
+
   test('with a relay, the team focus offers its screen or its webcam as the big picture', async ({
     page,
   }) => {
@@ -1387,9 +1552,9 @@ test.describe('director console', () => {
     await expect
       .poll(() => state.preview)
       .toEqual({ scene: 'team', params: { team: team.user_id, view: 'cam' } });
-    await expect(pane(page, 'preview').locator('.focusbar .name')).toHaveText(
-      team.display_name,
-    );
+    await expect(
+      pane(page, 'preview').locator('.scene.in .focusbar .name'),
+    ).toHaveText(team.display_name);
   });
 
   test('with a relay, a split can show each screen with its webcam in the corner', async ({
@@ -1443,7 +1608,9 @@ test.describe('director console', () => {
         offers = await serveRelay(p, relay, KEY);
       },
     });
-    await expect(pane(page, 'program').locator('.split .feed')).toHaveCount(4);
+    await expect(
+      pane(page, 'program').locator('.scene.in .split .feed'),
+    ).toHaveCount(4);
     // The wall's small copies are for staff here, never on air.
     const onAir = () =>
       offers.map((o) => o.path).filter((path) => !path.includes('-thumb/'));
@@ -1521,12 +1688,16 @@ test.describe('danmaku', () => {
     );
     await panel.getByRole('button', { name: '小明' }).click();
     // In preview first, as plain text: markup reads as written.
-    const previewChat = pane(page, 'preview').locator('.chat');
+    const previewChat = pane(page, 'preview').locator('.layer.in .chat');
     await expect(previewChat.locator('.said')).toHaveText(said);
     await expect(previewChat.locator('.name')).toHaveText('小明');
-    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    await expect(pane(page, 'program').locator('.layer.in .chat')).toHaveCount(
+      0,
+    );
     await page.getByTestId('take').click();
-    await expect(pane(page, 'program').locator('.chat .said')).toHaveText(said);
+    await expect(
+      pane(page, 'program').locator('.layer.in .chat .said'),
+    ).toHaveText(said);
     expect(state.moves.map((m) => m.action).slice(-2)).toEqual([
       'chat-preview',
       'take',
@@ -1535,7 +1706,9 @@ test.describe('danmaku', () => {
       .getByTestId('danmaku-on-air')
       .getByRole('button', { name: 'Take off' })
       .click();
-    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    await expect(pane(page, 'program').locator('.layer.in .chat')).toHaveCount(
+      0,
+    );
     expect(state.moves.at(-1)?.action).toBe('chat-off');
   });
 
@@ -1547,9 +1720,15 @@ test.describe('danmaku', () => {
     state.preview = { scene: 'board', params: { chat } };
     state.onAirAt = NOW - 13_000;
     await open(page, { state, routes: [['GET', at(DANMAKU), () => on()]] });
-    await expect(pane(page, 'preview').locator('.chat')).toBeVisible();
-    await expect(pane(page, 'program').locator('.board')).toBeVisible();
-    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    await expect(
+      pane(page, 'preview').locator('.layer.in .chat'),
+    ).toBeVisible();
+    await expect(
+      pane(page, 'program').locator('.scene.in .board'),
+    ).toBeVisible();
+    await expect(pane(page, 'program').locator('.layer.in .chat')).toHaveCount(
+      0,
+    );
   });
 
   test('an agent that went silent or failed says so in the console', async ({
@@ -2031,6 +2210,64 @@ test.describe('feed wall', () => {
     await expect(standings.locator('tr[data-team="1003"]')).toBeInViewport();
   });
 
+  test('side by side, a refresh of the board leaves a wall the director scrolled where it is', async ({
+    page,
+  }) => {
+    // Every read of the board differs, as a contest's does: two teams at
+    // its foot trade places each time, so the wall's tiles are reordered.
+    let reads = 0;
+    const { state } = await openWall(page, {
+      extra: [
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () => {
+            const feed = board(false);
+            reads += 1;
+            feed.rows[199]!.penalty_minutes = 9_000 + reads;
+            if (reads % 2 === 1) {
+              const [a, b] = [feed.rows[198]!, feed.rows[199]!];
+              feed.rows[198] = { ...b, rank: a.rank };
+              feed.rows[199] = { ...a, rank: b.rank };
+            }
+            return feed;
+          },
+        ],
+      ],
+    });
+    await page
+      .getByTestId('lower-switch')
+      .getByRole('radio', { name: 'Side by side' })
+      .click();
+    const team = board(false).rows[149]!;
+    await page
+      .getByTestId('standings')
+      .locator(`tr[data-team="${team.user_id}"]`)
+      .click();
+    await expect.poll(() => state.preview.params.team).toBe(team.user_id);
+    await expect(tile(page, team.user_id)).toBeInViewport();
+    const list = wall(page).locator('ul');
+    await list.evaluate((el) => (el.scrollTop = 0));
+    // Two more boards are read and drawn; the wall stays at the top.
+    const before = reads;
+    await runClockUntil(
+      page,
+      async () => expect(reads).toBeGreaterThan(before + 1),
+      { stepMs: 2_000 },
+    );
+    // The board drawn is one read after the scroll: its marked team's time
+    // is the count of the read it came from.
+    const time = page
+      .getByTestId('standings')
+      .locator(`tr[data-team="${board(false).rows[199]!.user_id}"] td`)
+      .nth(3);
+    await expect
+      .poll(async () => Number(await time.textContent()))
+      .toBeGreaterThan(9_000 + before + 1);
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(tile(page, 1001)).toBeInViewport();
+  });
+
   test('the wall keeps its filter and the search while the standings are shown instead', async ({
     page,
   }) => {
@@ -2103,6 +2340,60 @@ test.describe('feed wall', () => {
     await expect(tile(page, 1008)).toContainText(
       'Small copy dropped. It restarts once the team is off air.',
     );
+  });
+
+  test('with on-demand feeds, a cold team still plays its small copies, each tile says whether a cut plays the full feed at once, and the team rested on or picked warms', async ({
+    page,
+  }) => {
+    const LOOKING = CAPTURE.replace(/\/capture$/, '/feeds/looking');
+    const looks: { hovered: number | null; selected: number | null }[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        request.url().includes('/feeds/looking')
+      )
+        looks.push(request.postDataJSON());
+    });
+    const relay = relayStatus();
+    const cold = { state: 'cold', readers: 0, kbps: null };
+    // Team 1011's machine holds both full feeds back; its copies are up.
+    const team11 = relay.teams.find((team) => team.user_id === 1011)!;
+    Object.assign(team11, { cam: cold, screen: cold });
+    await openWall(page, {
+      extra: [
+        ['GET', at(RELAY), () => relay],
+        ['GET', at(CAPTURE), () => ({ ...capture(), on_demand: true })],
+        ['POST', at(LOOKING), () => ({ on: true, repeat_secs: 10, warm: [] })],
+      ],
+    });
+    await expect(tile(page, 1011)).toHaveAttribute('data-state', 'live');
+    await expect(tile(page, 1011)).toHaveAttribute('data-warmth', 'cold');
+    await expect(tile(page, 1010)).toHaveAttribute('data-warmth', 'warm');
+    await expect(
+      tile(page, 1010).getByRole('img', { name: /^Warm/ }),
+    ).toBeVisible();
+    // A pointer passing over a tile warms nothing; one resting on it does.
+    // The page's timers hold between the hovers, so the pass stays a pass
+    // however slow the machine. The rest is told only after the pass would
+    // have been, had it counted.
+    await page.clock.pauseAt(NOW + 60_000);
+    await tile(page, 1012).hover();
+    await page.clock.runFor(HOVER_DWELL_MS - 1);
+    await tile(page, 1013).hover();
+    await page.clock.runFor(HOVER_DWELL_MS);
+    await expect
+      .poll(() => looks.some((look) => look.hovered === 1013))
+      .toBe(true);
+    await page.clock.resume();
+    expect(looks.some((look) => look.hovered === 1012)).toBe(false);
+    // A team picked to preview stays warm after the pointer leaves.
+    await tile(page, 1013)
+      .getByRole('button', { name: /to preview$/ })
+      .click();
+    await page.mouse.move(0, 0);
+    await expect
+      .poll(() => looks.at(-1))
+      .toEqual({ hovered: null, selected: 1013 });
   });
 
   test('with the small copies off, no tile asks the relay', async ({

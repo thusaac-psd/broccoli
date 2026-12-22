@@ -63,7 +63,7 @@ export default function ContestOverviewPage() {
       subtitle={contest?.description}
       contentClassName="flex flex-col gap-4"
     >
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_20rem]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_20rem]">
         <div className="min-w-0 space-y-4">
           <PluginOutageNotice outage={contest?.plugin_outage} />
           {!assistsOnly && <ContestProblemsCard contestId={id} />}

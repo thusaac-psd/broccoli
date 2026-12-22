@@ -164,7 +164,7 @@ function CellOpener({
       type="button"
       onClick={onOpen}
       aria-label={label}
-      className="-mx-2 -my-1.5 block w-[calc(100%+1rem)] px-2 py-1.5 hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-ring"
+      className="-mx-1 -my-1.5 block w-[calc(100%+0.5rem)] px-1 py-1.5 hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-ring"
     >
       {children}
     </button>
@@ -184,7 +184,7 @@ function ProblemCellView({
   if (!cell) {
     // No attempts
     return (
-      <td className="py-1.5 px-2 text-center border-b border-border">
+      <td className="py-1.5 px-1 text-center border-b border-border">
         <span className="text-2xs text-muted-foreground">&mdash;</span>
       </td>
     );
@@ -194,7 +194,7 @@ function ProblemCellView({
     return (
       <td
         className={cn(
-          'py-1.5 px-2 text-center border-b border-border',
+          'py-1.5 px-1 text-center border-b border-border',
           cell.first_solve ? 'bg-emerald-500/20' : 'bg-emerald-500/10',
         )}
       >
@@ -222,12 +222,12 @@ function ProblemCellView({
   // count below: "-3 (4)" (3 wrong before, 4 pending during), or "(4)" if none.
   if (cell.pending && cell.pending > 0) {
     return (
-      <td className="py-1.5 px-2 text-center border-b border-border bg-amber-500/10">
+      <td className="py-1.5 px-1 text-center border-b border-border bg-amber-500/10">
         <CellOpener onOpen={onOpen} label={openLabel}>
           <div className="font-mono text-sm font-bold text-amber-800 dark:text-amber-400 leading-tight">
             ?
           </div>
-          <div className="font-mono text-2xs text-muted-foreground leading-tight">
+          <div className="whitespace-nowrap font-mono text-2xs text-muted-foreground leading-tight">
             {cell.attempts > 0 && (
               <span className="text-destructive">-{cell.attempts} </span>
             )}
@@ -240,7 +240,7 @@ function ProblemCellView({
 
   // Attempted but unsolved
   return (
-    <td className="py-1.5 px-2 text-center border-b border-border bg-red-500/8">
+    <td className="py-1.5 px-1 text-center border-b border-border bg-red-500/8">
       <CellOpener onOpen={onOpen} label={openLabel}>
         <div className="font-mono text-sm font-semibold text-destructive leading-tight">
           -{cell.attempts}
@@ -523,7 +523,7 @@ function Standings({
                   >
                     {t('icpc.scoreboard.header.rank')}
                   </th>
-                  <th className="py-2 px-3 text-left text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap">
+                  <th className="sticky left-0 z-[1] w-full min-w-36 py-2 px-3 text-left text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap">
                     {t('icpc.scoreboard.header.team')}
                   </th>
                   <th
@@ -541,8 +541,7 @@ function Standings({
                   {problem_labels.map((label) => (
                     <th
                       key={label}
-                      className="py-2 px-2 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
-                      style={{ width: 65 }}
+                      className="min-w-11 py-2 px-1 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                     >
                       {label}
                     </th>
@@ -617,17 +616,19 @@ function ProblemStatsRow({
         return (
           <td
             key={label}
-            className="py-1 px-1 text-center border-b border-border bg-muted/60 whitespace-nowrap font-mono tabular-nums text-2xs"
+            className="py-1 px-1 text-center border-b border-border bg-muted/60 whitespace-nowrap font-mono tabular-nums text-2xs leading-tight"
             title={t('icpc.scoreboard.problemStatsCell', {
               label,
               solved: stat.solved,
               attempted: stat.attempted,
             })}
           >
-            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+            {/* Two lines, as the cells below: thirteen problems then fit a
+                laptop's width. */}
+            <div className="font-semibold text-emerald-700 dark:text-emerald-400">
               {stat.solved}
-            </span>
-            <span className="text-muted-foreground">/{stat.attempted}</span>
+            </div>
+            <div className="text-muted-foreground">/{stat.attempted}</div>
           </td>
         );
       })}
@@ -660,7 +661,7 @@ function RankRow({
     <tr
       aria-describedby={viewer}
       className={cn(
-        'transition-colors duration-150 hover:bg-muted/50',
+        'group/row transition-colors duration-150 hover:bg-muted/50',
         viewer && 'bg-primary/5',
         pinned && 'border-b-2 border-primary/30',
         // Shown but set apart: its results count for nothing.
@@ -679,8 +680,15 @@ function RankRow({
       </td>
       <td
         className={cn(
-          'py-1.5 px-3 border-b border-border text-sm font-medium',
-          disqualified && 'line-through decoration-muted-foreground/60',
+          // Stays in view while a narrow screen scrolls the problems, in the
+          // row's own tint made opaque.
+          'sticky left-0 z-[1] max-w-0 py-1.5 px-3 border-b border-border text-sm font-medium transition-colors duration-150',
+          disqualified
+            ? 'bg-[color-mix(in_oklab,hsl(var(--muted))_40%,hsl(var(--background)))] line-through decoration-muted-foreground/60'
+            : viewer
+              ? 'bg-[color-mix(in_oklab,hsl(var(--primary))_5%,hsl(var(--background)))]'
+              : 'bg-background',
+          'group-hover/row:bg-[color-mix(in_oklab,hsl(var(--muted))_50%,hsl(var(--background)))]',
         )}
         title={`${name} (${entry.username})`}
       >
@@ -690,7 +698,7 @@ function RankRow({
           type="button"
           onClick={() => onOpenTeam(entry)}
           aria-haspopup="dialog"
-          className="block max-w-[14rem] truncate text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring sm:max-w-[18rem]"
+          className="block max-w-full truncate text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring"
         >
           {name}
         </button>

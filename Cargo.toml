@@ -67,7 +67,7 @@ common = { path = "packages/common" }
 config = "0.15.19"
 extism = "1.13.0"
 # The engine extism runs on, for reading the errors a call returns.
-wasmtime = { version = "51.0.1", default-features = false }
+wasmtime = { version = "51.0.2", default-features = false }
 futures = "0.3"
 hex = "0.4"
 hyper = { version = "1", features = ["server", "http1", "http2"] }
@@ -126,7 +126,6 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 broccoli-server-sdk = { path = "packages/server-sdk" }
 broccoli-api-types = { path = "packages/api-types" }
 broccoli-types = { path = "packages/broccoli-types" }
-crossbeam = "0.8"
 dashmap = "6.1"
 flate2 = "1"
 flume = "0.11"
@@ -144,15 +143,6 @@ wiremock = "0.6"
 testcontainers = "0.27"
 testcontainers-modules = "0.15"
 redis = { version = "1.0", features = ["tokio-comp", "tokio-rustls-comp"] }
-
-# Password hashing runs at release speed in dev and test builds too. Unoptimized
-# argon2 is about 20 times slower, so a test that signs many users in at once
-# would measure the debug build, not the server, and time out.
-[profile.dev.package.argon2]
-opt-level = 3
-
-[profile.dev.package.blake2]
-opt-level = 3
 
 # Keep line tables in release builds so perf-based flame graphs resolve symbols.
 # Cost: ~20% binary size, no runtime impact. Drop for size-sensitive production builds.

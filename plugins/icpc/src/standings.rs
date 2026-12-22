@@ -3,63 +3,164 @@ use std::collections::HashMap;
 use broccoli_server_sdk::board_feed::{BoardCell, CellStatus};
 use broccoli_server_sdk::prelude::{SubmissionLifecycle, UserIdentity, Verdict};
 use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
-use serde::Serialize;
+use broccoli_server_sdk::sealed::{ResultsGate, Sealed};
+use serde::{Deserialize, Serialize};
 
 use crate::config::ProblemState;
 
+/// How a submission was judged.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunResult {
+    pub verdict: Option<Verdict>,
+    pub status: SubmissionLifecycle,
+    /// When the result landed, in epoch milliseconds; `None` while it waits.
+    pub judged_at_ms: Option<i64>,
+}
+
+/// A submission as the database holds it, its result sealed until a
+/// [`BoardGate`] says whether a viewer is shown it ([`open`](Self::open)).
+#[derive(Debug, Clone)]
+pub struct SealedSubmission {
+    pub submission_id: i32,
+    pub user_id: i32,
+    pub problem_id: i32,
+    /// When it was made, on its contestant's own contest clock.
+    pub elapsed_ms: i64,
+    /// When it was submitted, in epoch milliseconds.
+    pub submitted_at_ms: i64,
+    pub result: Sealed<RunResult>,
+}
+
+impl SealedSubmission {
+    /// A submission judged `verdict`, for tests.
+    #[cfg(test)]
+    pub fn judged_as(
+        submission_id: i32,
+        user_id: i32,
+        problem_id: i32,
+        elapsed_ms: i64,
+        status: SubmissionLifecycle,
+        verdict: Option<Verdict>,
+    ) -> Self {
+        Self {
+            submission_id,
+            user_id,
+            problem_id,
+            elapsed_ms,
+            submitted_at_ms: 0,
+            result: Sealed::new(RunResult {
+                verdict,
+                status,
+                judged_at_ms: None,
+            }),
+        }
+    }
+
+    /// The submission as the board behind `gate` shows it.
+    pub fn open(&self, gate: BoardGate) -> StandingsSubmission {
+        let opened = self.result.open(&gate, &MadeAt(self.elapsed_ms));
+        StandingsSubmission {
+            submission_id: self.submission_id,
+            user_id: self.user_id,
+            problem_id: self.problem_id,
+            elapsed_ms: self.elapsed_ms,
+            submitted_at_ms: self.submitted_at_ms,
+            held_back: opened.is_none(),
+            result: opened.filter(|r| r.status.is_terminal()).cloned(),
+        }
+    }
+}
+
+/// Every submission of `sealed` as the board behind `gate` shows it.
+pub fn open_all(sealed: &[SealedSubmission], gate: BoardGate) -> Vec<StandingsSubmission> {
+    sealed.iter().map(|s| s.open(gate)).collect()
+}
+
+/// A submission as one viewer's board shows it.
 #[derive(Debug, Clone)]
 pub struct StandingsSubmission {
     pub submission_id: i32,
     pub user_id: i32,
     pub problem_id: i32,
-    pub verdict: Option<Verdict>,
-    pub status: String,
+    /// When it was made, on its contestant's own contest clock.
     pub elapsed_ms: i64,
     /// When it was submitted, in epoch milliseconds.
     pub submitted_at_ms: i64,
-    /// When its result landed, in epoch milliseconds; `None` while it waits.
-    pub judged_at_ms: Option<i64>,
+    /// Its result; `None` while the viewer is shown none: it is held back
+    /// from them, it is queued or being judged, or a system error the host
+    /// may still retry shows it so.
+    pub result: Option<RunResult>,
+    /// The board holds its result back, whether or not it has one yet.
+    pub held_back: bool,
 }
 
-impl StandingsSubmission {
-    /// Whether the submission has no result yet: it is queued or being
-    /// judged, or a system error the host may still retry shows it so.
-    pub fn awaits_result(&self) -> bool {
-        self.status
-            .parse::<SubmissionLifecycle>()
-            .is_ok_and(|status| !status.is_terminal())
+/// When a submission was made on its contestant's contest clock, in
+/// milliseconds: what a board's freeze decides by.
+pub struct MadeAt(i64);
+
+/// Which results a viewer's board shows: those of submissions made before the
+/// freeze it is under, or all of them. The viewer's own submissions are no
+/// exception, as on DOMjudge's team scoreboard: a row's results and its rank
+/// come from the same submissions, so a team with a solve inside the window
+/// never shows tied with teams on none. A team reads its own frozen-window
+/// verdicts in its submission list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardGate {
+    frozen_from_ms: Option<i64>,
+}
+
+impl BoardGate {
+    /// A live board: every result shows.
+    pub const LIVE: Self = Self {
+        frozen_from_ms: None,
+    };
+
+    /// A board frozen from `from_ms` of contest time on.
+    pub const fn frozen_from(from_ms: i64) -> Self {
+        Self {
+            frozen_from_ms: Some(from_ms),
+        }
     }
 }
 
-/// Each (user, problem)'s state from the submissions with a result; one
-/// still being judged is no try yet ([`StandingsSubmission::awaits_result`]).
+impl ResultsGate<MadeAt> for BoardGate {
+    fn shows(&self, made_at: &MadeAt) -> bool {
+        self.frozen_from_ms.is_none_or(|from| made_at.0 < from)
+    }
+}
+
+/// Each (user, problem)'s state from the submissions whose result the board
+/// shows; any other is no try yet ([`StandingsSubmission::result`]).
 pub fn compute_problem_states(
     submissions: &[StandingsSubmission],
     count_compile_error: bool,
 ) -> HashMap<(i32, i32), ProblemState> {
-    let mut grouped: HashMap<(i32, i32), Vec<&StandingsSubmission>> = HashMap::new();
-    for submission in submissions.iter().filter(|s| !s.awaits_result()) {
+    let mut grouped: HashMap<(i32, i32), Vec<(&StandingsSubmission, &RunResult)>> = HashMap::new();
+    for submission in submissions {
+        let Some(result) = &submission.result else {
+            continue;
+        };
         grouped
             .entry((submission.user_id, submission.problem_id))
             .or_default()
-            .push(submission);
+            .push((submission, result));
     }
 
     grouped
         .into_iter()
         .map(|(key, mut rows)| {
-            rows.sort_by_key(|row| (row.elapsed_ms, row.submission_id));
+            rows.sort_by_key(|(row, _)| (row.elapsed_ms, row.submission_id));
 
             let accepted_index = rows
                 .iter()
-                .position(|row| row.verdict == Some(Verdict::Accepted));
+                .position(|(_, result)| result.verdict == Some(Verdict::Accepted));
             let solved = accepted_index.is_some();
-            let solve_time_ms = accepted_index.map(|index| rows[index].elapsed_ms.max(0));
+            let solve_time_ms = accepted_index.map(|index| rows[index].0.elapsed_ms.max(0));
             let count_until = accepted_index.unwrap_or(rows.len());
             let attempts = rows
                 .iter()
                 .take(count_until)
-                .filter(|row| is_penalty_attempt(row, count_compile_error))
+                .filter(|(_, result)| is_penalty_attempt(result, count_compile_error))
                 .count() as i32;
 
             (
@@ -75,41 +176,28 @@ pub fn compute_problem_states(
 }
 
 /// Count PENDING submissions per (user, problem), the "?" on a board (CCS
-/// `num_pending`): every `frozen` try (made after the freeze by another team),
-/// whatever its result, and every `live` try still awaiting its result. Only
-/// problems NOT solved on the live board (`live_states`) get pending markers:
-/// a solved problem stays solved.
+/// `num_pending`): every try the board shows no result of, held back by the
+/// freeze or still being judged. Only problems NOT solved on the board
+/// (`states`, from the same submissions) get pending markers: a solved
+/// problem stays solved.
 ///
 /// A frozen try counts whether it was judged a compile error, a system error
 /// or anything else, so the frozen board never tells one result from another.
 /// DOMjudge does the same, "to not leak any info", even when compile errors
 /// cost no penalty. Whether a compile error costs a try shows at the reveal.
 pub fn compute_pending(
-    live: &[StandingsSubmission],
-    frozen: &[StandingsSubmission],
-    live_states: &HashMap<(i32, i32), ProblemState>,
+    submissions: &[StandingsSubmission],
+    states: &HashMap<(i32, i32), ProblemState>,
 ) -> HashMap<(i32, i32), i32> {
     let mut pending: HashMap<(i32, i32), i32> = HashMap::new();
-    let awaiting = live.iter().filter(|s| s.awaits_result());
-    for s in frozen.iter().chain(awaiting) {
+    for s in submissions.iter().filter(|s| s.result.is_none()) {
         let key = (s.user_id, s.problem_id);
-        let solved = live_states.get(&key).is_some_and(|st| st.solved);
+        let solved = states.get(&key).is_some_and(|st| st.solved);
         if !solved {
             *pending.entry(key).or_insert(0) += 1;
         }
     }
     pending
-}
-
-/// Whether a submission counts toward a board's results, rather than showing
-/// as pending: it was made before the freeze window (`freeze_start_ms`,
-/// `i64::MAX` when the board is not frozen). The viewer's own submissions are
-/// no exception, as on DOMjudge's team scoreboard: a row's results and its
-/// rank come from the same submissions, so a team with a solve inside the
-/// window never shows tied with teams on none. A team reads its own
-/// frozen-window verdicts in its submission list.
-pub fn counts_as_live(sub: &StandingsSubmission, freeze_start_ms: i64) -> bool {
-    sub.elapsed_ms < freeze_start_ms
 }
 
 /// A team's standing on a board, ordered better first by the ICPC ranking
@@ -119,7 +207,7 @@ pub fn counts_as_live(sub: &StandingsSubmission, freeze_start_ms: i64) -> bool {
 /// compare in whole minutes from the contest start, the granularity the
 /// board shows, so a viewer can check every place from the board itself.
 /// Teams equal in all of these share a rank.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Score {
     pub solved: i32,
     pub penalty: i32,
@@ -189,24 +277,16 @@ impl PartialOrd for Score {
     }
 }
 
-/// Each team's rank on the board every viewer of it may see, keyed by user
-/// id: submissions made before `freeze_start_ms` (`i64::MAX` when the board
-/// is not frozen) only, so a contestant's own frozen-window results, which
-/// only they see, never move a rank. Teams rank by [`Score`]; equal teams
-/// share a rank and the next rank skips past them.
+/// Each team's rank on the board, keyed by user id, from the results it
+/// shows. Teams rank by [`Score`]; equal teams share a rank and the next rank
+/// skips past them.
 pub fn shared_board_ranks(
     submissions: &[StandingsSubmission],
     user_ids: &[i32],
-    freeze_start_ms: i64,
     count_compile_error: bool,
     penalty_minutes: i32,
 ) -> HashMap<i32, usize> {
-    let visible_to_all: Vec<StandingsSubmission> = submissions
-        .iter()
-        .filter(|s| s.elapsed_ms < freeze_start_ms)
-        .cloned()
-        .collect();
-    let states = compute_problem_states(&visible_to_all, count_compile_error);
+    let states = compute_problem_states(submissions, count_compile_error);
     let mut scores: HashMap<i32, Score> = user_ids
         .iter()
         .map(|&uid| (uid, Score::default()))
@@ -242,7 +322,7 @@ pub fn ranks_by_score<K: Copy + Eq + std::hash::Hash>(
 }
 
 /// One team's cell for one problem, as a board draws it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProblemCell {
     pub attempts: i32,
     pub solved: bool,
@@ -323,7 +403,7 @@ pub fn board_cell(cell: Option<&ProblemCell>) -> BoardCell {
 
 /// How many teams solved and how many tried one problem, as the board's
 /// summary row under the problem letters draws it ("solved / tried").
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct ProblemStat {
     pub solved: i32,
     pub attempted: i32,
@@ -356,8 +436,7 @@ pub fn problem_stats<'a>(
 }
 
 /// Owner of the "first to solve" balloon per problem: the contestant with the
-/// earliest accepted solve among submissions made before `freeze_start_ms`
-/// (`i64::MAX` when the board is not frozen), ties broken by the smaller
+/// earliest accepted solve the board shows, ties broken by the smaller
 /// `user_id`. Returns `problem_id -> first-solver user_id`. A problem has no
 /// first solver yet while another team's submission on it, made no later than
 /// the earliest solve, is still being judged: it may turn out the first.
@@ -381,7 +460,6 @@ pub fn problem_stats<'a>(
 /// the problem earlier, so the restricted view gets no balloons at all.
 pub fn compute_first_solvers(
     submissions: &[StandingsSubmission],
-    freeze_start_ms: i64,
     settled_ms: i64,
     count_compile_error: bool,
     restricted: bool,
@@ -389,12 +467,7 @@ pub fn compute_first_solvers(
     if restricted {
         return HashMap::new();
     }
-    let visible_to_all: Vec<StandingsSubmission> = submissions
-        .iter()
-        .filter(|s| s.elapsed_ms < freeze_start_ms)
-        .cloned()
-        .collect();
-    let states = compute_problem_states(&visible_to_all, count_compile_error);
+    let states = compute_problem_states(submissions, count_compile_error);
 
     let mut best: HashMap<i32, (i64, i32)> = HashMap::new(); // problem_id -> (solve_ms, user_id)
     for (&(user_id, problem_id), state) in &states {
@@ -413,10 +486,11 @@ pub fn compute_first_solvers(
 
     // Another team's submission no later than the solve, still being judged,
     // may yet be the first solve: the balloon waits for it (DOMjudge). Few
-    // submissions await a result at once, so each solve scans only those.
-    let awaiting: Vec<&StandingsSubmission> = visible_to_all
+    // submissions await a result at once, so each solve scans only those. One
+    // the freeze holds back was made after every solve the board shows.
+    let awaiting: Vec<&StandingsSubmission> = submissions
         .iter()
-        .filter(|s| s.awaits_result())
+        .filter(|s| s.result.is_none() && !s.held_back)
         .collect();
     let undecided = |problem_id: i32, solve_ms: i64, solver: i32| {
         awaiting
@@ -461,14 +535,12 @@ pub struct Attempt {
     pub submission_id: i32,
 }
 
-/// Every try one team made on one problem, oldest first, with what a viewer
-/// whose board splits at `freeze_start_ms` (`i64::MAX` for a live board) may
-/// see of it: a try made at or after the split, or still being judged, is
-/// pending, whatever its result, exactly as the cell counts it
-/// ([`compute_pending`]). `submissions` are one team's on one problem.
+/// Every try one team made on one problem, oldest first, as the board shows
+/// it: a try held back by the freeze or still being judged is pending,
+/// exactly as the cell counts it ([`compute_pending`]). `submissions` are one
+/// team's on one problem.
 pub fn cell_attempts(
     submissions: &[StandingsSubmission],
-    freeze_start_ms: i64,
     count_compile_error: bool,
 ) -> Vec<Attempt> {
     let mut rows: Vec<&StandingsSubmission> = submissions.iter().collect();
@@ -476,12 +548,12 @@ pub fn cell_attempts(
     let mut solved = false;
     rows.into_iter()
         .map(|row| {
-            let (result, verdict) = shown_result(row, freeze_start_ms);
-            let counts = match result {
-                AttemptResult::Pending => false,
-                AttemptResult::Accepted => !solved,
-                AttemptResult::Rejected => !solved && is_penalty_attempt(row, count_compile_error),
-            };
+            let (result, verdict) = shown_result(row);
+            let counts = !solved
+                && row.result.as_ref().is_some_and(|judged| {
+                    result == AttemptResult::Accepted
+                        || is_penalty_attempt(judged, count_compile_error)
+                });
             solved |= result == AttemptResult::Accepted;
             Attempt {
                 minute: contest_minute(row),
@@ -499,23 +571,22 @@ fn contest_minute(row: &StandingsSubmission) -> i32 {
     row.elapsed_ms.max(0).div_euclid(60_000) as i32
 }
 
-/// What a board split at `freeze_start_ms` shows of one submission: pending
-/// with no verdict when it was made at or after the split or is still being
-/// judged, else its result and verdict. The one rule both a cell's tries and
-/// the run feed draw, so neither tells more than the cell's "?".
-fn shown_result(
-    row: &StandingsSubmission,
-    freeze_start_ms: i64,
-) -> (AttemptResult, Option<Verdict>) {
-    if !counts_as_live(row, freeze_start_ms) || row.awaits_result() {
+/// What the board shows of one submission: pending with no verdict when it
+/// shows no result of it, else its result and verdict. The one rule both a
+/// cell's tries and the run feed draw, so neither tells more than the cell's
+/// "?".
+fn shown_result(row: &StandingsSubmission) -> (AttemptResult, Option<Verdict>) {
+    let Some(result) = &row.result else {
         return (AttemptResult::Pending, None);
-    }
-    let verdict = row
+    };
+    let verdict = result
         .verdict
         .clone()
-        .or_else(|| is_compile_error(row).then_some(Verdict::CompileError))
-        .or_else(|| (row.status == "SystemError").then_some(Verdict::SystemError));
-    if row.verdict == Some(Verdict::Accepted) {
+        .or_else(|| is_compile_error(result).then_some(Verdict::CompileError))
+        .or_else(|| {
+            (result.status == SubmissionLifecycle::SystemError).then_some(Verdict::SystemError)
+        });
+    if result.verdict == Some(Verdict::Accepted) {
         (AttemptResult::Accepted, verdict)
     } else {
         (AttemptResult::Rejected, verdict)
@@ -523,16 +594,15 @@ fn shown_result(
 }
 
 /// The contest's run feed (`broccoli_server_sdk::run_feed`): the `limit`
-/// latest runs of every team, latest first, each shown as a board split at
-/// `freeze_start_ms` shows it, as a cell's tries do. A run made in the
-/// freeze stays pending, whatever its result, until the board is revealed,
-/// and the feed says it holds results back (`held_back`) while it does.
+/// latest runs of every team, latest first, each as the board shows it, as a
+/// cell's tries do. A run made in the freeze stays pending, whatever its
+/// result, until the board is revealed, and the feed says it holds results
+/// back (`held_back`) while it does.
 /// `first_solvers` is the board's ([`compute_first_solvers`]): the first
 /// solver's earliest accepted run on the problem is its first solve.
 /// `teams` names each team and `labels` each problem.
 pub fn run_feed(
     submissions: &[StandingsSubmission],
-    freeze_start_ms: i64,
     first_solvers: &HashMap<i32, i32>,
     teams: &HashMap<i32, &UserIdentity>,
     labels: &HashMap<i32, String>,
@@ -541,7 +611,7 @@ pub fn run_feed(
     let mut first_solve_runs: HashMap<i32, (i64, i32)> = HashMap::new();
     for row in submissions {
         if first_solvers.get(&row.problem_id) != Some(&row.user_id)
-            || shown_result(row, freeze_start_ms).0 != AttemptResult::Accepted
+            || shown_result(row).0 != AttemptResult::Accepted
         {
             continue;
         }
@@ -551,18 +621,15 @@ pub fn run_feed(
             .and_modify(|first| *first = (*first).min(at))
             .or_insert(at);
     }
-    let held_back = submissions
-        .iter()
-        .any(|row| !counts_as_live(row, freeze_start_ms));
+    let held_back = submissions.iter().any(|row| row.held_back);
     let mut rows: Vec<&StandingsSubmission> = submissions.iter().collect();
     rows.sort_by_key(|row| std::cmp::Reverse((row.elapsed_ms, row.submission_id)));
     let runs = rows
         .into_iter()
         .take(limit)
         .map(|row| {
-            let (result, verdict) = shown_result(row, freeze_start_ms);
+            let (result, verdict) = shown_result(row);
             let team = teams.get(&row.user_id);
-            let shown = result != AttemptResult::Pending;
             FeedRun {
                 id: row.submission_id,
                 user_id: row.user_id,
@@ -575,19 +642,22 @@ pub fn run_feed(
                 // The route reads the languages of the runs it serves.
                 language: None,
                 contest_seconds: row.elapsed_ms.max(0).div_euclid(1_000),
-                status: if shown {
+                status: if row.result.is_some() {
                     RunStatus::Judged
                 } else {
                     RunStatus::Pending
                 },
-                accepted: shown.then_some(result == AttemptResult::Accepted),
+                accepted: row
+                    .result
+                    .as_ref()
+                    .map(|_| result == AttemptResult::Accepted),
                 verdict,
                 score: None,
                 first_solve: first_solve_runs.get(&row.problem_id)
                     == Some(&(row.elapsed_ms, row.submission_id)),
                 disqualified: false,
                 submitted_at_ms: row.submitted_at_ms,
-                judged_at_ms: row.judged_at_ms.filter(|_| shown),
+                judged_at_ms: row.result.as_ref().and_then(|r| r.judged_at_ms),
             }
         })
         .collect();
@@ -598,16 +668,19 @@ pub fn run_feed(
     }
 }
 
-fn is_compile_error(row: &StandingsSubmission) -> bool {
-    row.status == "CompilationError" || row.verdict == Some(Verdict::CompileError)
+fn is_compile_error(result: &RunResult) -> bool {
+    result.status == SubmissionLifecycle::CompilationError
+        || result.verdict == Some(Verdict::CompileError)
 }
 
-fn is_penalty_attempt(row: &StandingsSubmission, count_compile_error: bool) -> bool {
-    if row.status == "SystemError" || row.verdict == Some(Verdict::SystemError) {
+fn is_penalty_attempt(result: &RunResult, count_compile_error: bool) -> bool {
+    if result.status == SubmissionLifecycle::SystemError
+        || result.verdict == Some(Verdict::SystemError)
+    {
         return false;
     }
 
-    if is_compile_error(row) {
+    if is_compile_error(result) {
         return count_compile_error;
     }
 
@@ -617,7 +690,7 @@ fn is_penalty_attempt(row: &StandingsSubmission, count_compile_error: bool) -> b
     // Cancelled is not written on the current ICPC path, so this is hardening
     // against a future change rather than a live bug.
     !matches!(
-        row.verdict,
+        result.verdict,
         Some(Verdict::Accepted) | Some(Verdict::Skipped) | Some(Verdict::Cancelled)
     )
 }
@@ -626,21 +699,46 @@ fn is_penalty_attempt(row: &StandingsSubmission, count_compile_error: bool) -> b
 mod tests {
     use super::*;
 
-    fn tried(id: i32, minute: i64, verdict: Verdict) -> StandingsSubmission {
-        StandingsSubmission {
-            submission_id: id,
-            user_id: 1,
-            problem_id: 10,
-            verdict: Some(verdict),
-            status: "Judged".into(),
-            elapsed_ms: minute * 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
+    fn tried(id: i32, minute: i64, verdict: Verdict) -> SealedSubmission {
+        SealedSubmission::judged_as(
+            id,
+            1,
+            10,
+            minute * 60_000,
+            SubmissionLifecycle::Judged,
+            Some(verdict),
+        )
+    }
+
+    /// The submissions as a live board shows them.
+    fn live(subs: &[SealedSubmission]) -> Vec<StandingsSubmission> {
+        open_all(subs, BoardGate::LIVE)
+    }
+
+    /// The submissions as a board frozen from `from_ms` on shows them.
+    fn frozen_board(subs: &[SealedSubmission], from_ms: i64) -> Vec<StandingsSubmission> {
+        open_all(subs, BoardGate::frozen_from(from_ms))
+    }
+
+    /// `row` with another result.
+    fn with_result(
+        row: SealedSubmission,
+        status: SubmissionLifecycle,
+        verdict: Option<Verdict>,
+        judged_at_ms: Option<i64>,
+    ) -> SealedSubmission {
+        SealedSubmission {
+            result: Sealed::new(RunResult {
+                verdict,
+                status,
+                judged_at_ms,
+            }),
+            ..row
         }
     }
 
-    fn by(user_id: i32, problem_id: i32, row: StandingsSubmission) -> StandingsSubmission {
-        StandingsSubmission {
+    fn by(user_id: i32, problem_id: i32, row: SealedSubmission) -> SealedSubmission {
+        SealedSubmission {
             user_id,
             problem_id,
             ..row
@@ -657,12 +755,7 @@ mod tests {
             .collect()
     }
 
-    fn feed_of(
-        subs: &[StandingsSubmission],
-        freeze: i64,
-        first: &HashMap<i32, i32>,
-        limit: usize,
-    ) -> RunFeed {
+    fn feed_of(subs: &[StandingsSubmission], first: &HashMap<i32, i32>, limit: usize) -> RunFeed {
         let team = UserIdentity {
             user_id: 1,
             username: "team_one".into(),
@@ -670,28 +763,35 @@ mod tests {
         };
         let teams = HashMap::from([(1, &team)]);
         let labels = HashMap::from([(10, "A".to_owned()), (11, "B".to_owned())]);
-        run_feed(subs, freeze, first, &teams, &labels, limit)
+        run_feed(subs, first, &teams, &labels, limit)
     }
 
     /// Each run carries its submit time, and its judged time only while its
     /// result shows: a run judged in the freeze gives no sign it was judged.
     #[test]
     fn the_run_feed_gives_a_judged_time_only_with_a_shown_result() {
-        let at =
-            |row: StandingsSubmission, submitted: i64, judged: Option<i64>| StandingsSubmission {
-                submitted_at_ms: submitted,
-                judged_at_ms: judged,
-                ..row
-            };
-        let judging = StandingsSubmission {
-            status: "Running".into(),
-            verdict: None,
-            ..tried(3, 100, Verdict::WrongAnswer)
+        let at = |id, minute, verdict: Verdict, submitted_at_ms, judged_at_ms| SealedSubmission {
+            submitted_at_ms,
+            ..with_result(
+                tried(id, minute, verdict.clone()),
+                SubmissionLifecycle::Judged,
+                Some(verdict),
+                Some(judged_at_ms),
+            )
         };
+        let judging = with_result(
+            tried(3, 100, Verdict::WrongAnswer),
+            SubmissionLifecycle::Running,
+            None,
+            None,
+        );
         let subs = vec![
-            at(tried(1, 10, Verdict::WrongAnswer), 1_000, Some(1_500)),
-            at(tried(2, 250, Verdict::Accepted), 2_000, Some(2_500)),
-            at(judging, 3_000, None),
+            at(1, 10, Verdict::WrongAnswer, 1_000, 1_500),
+            at(2, 250, Verdict::Accepted, 2_000, 2_500),
+            SealedSubmission {
+                submitted_at_ms: 3_000,
+                ..judging
+            },
         ];
         let first = HashMap::new();
         let times = |feed: &RunFeed| {
@@ -700,12 +800,12 @@ mod tests {
                 .map(|r| (r.id, r.submitted_at_ms, r.judged_at_ms))
                 .collect::<Vec<_>>()
         };
-        let frozen = feed_of(&subs, 240 * 60_000, &first, 100);
+        let frozen = feed_of(&frozen_board(&subs, 240 * 60_000), &first, 100);
         assert_eq!(
             times(&frozen),
             vec![(2, 2_000, None), (3, 3_000, None), (1, 1_000, Some(1_500))]
         );
-        let revealed = feed_of(&subs, i64::MAX, &first, 100);
+        let revealed = feed_of(&live(&subs), &first, 100);
         assert_eq!(
             times(&revealed),
             vec![
@@ -723,11 +823,12 @@ mod tests {
     #[test]
     fn the_run_feed_hides_every_result_made_in_the_freeze() {
         use RunStatus::{Judged, Pending};
-        let judging = StandingsSubmission {
-            status: "Running".into(),
-            verdict: None,
-            ..tried(4, 100, Verdict::WrongAnswer)
-        };
+        let judging = with_result(
+            tried(4, 100, Verdict::WrongAnswer),
+            SubmissionLifecycle::Running,
+            None,
+            None,
+        );
         let subs = vec![
             by(1, 10, tried(1, 10, Verdict::WrongAnswer)),
             by(2, 10, tried(2, 20, Verdict::Accepted)),
@@ -737,8 +838,8 @@ mod tests {
             by(1, 11, tried(6, 260, Verdict::WrongAnswer)),
         ];
         let freeze = 240 * 60_000;
-        let first = compute_first_solvers(&subs, freeze, i64::MAX, false, false);
-        let frozen = feed_of(&subs, freeze, &first, 100);
+        let first = compute_first_solvers(&frozen_board(&subs, freeze), i64::MAX, false, false);
+        let frozen = feed_of(&frozen_board(&subs, freeze), &first, 100);
         assert!(frozen.held_back);
         let accepted = Some(Verdict::Accepted);
         let wrong = Some(Verdict::WrongAnswer);
@@ -769,8 +870,8 @@ mod tests {
         // Revealed, the freeze's results show, and the solve in it is the
         // problem's first. A run still judged is pending, and holds nothing
         // back.
-        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
-        let revealed = feed_of(&subs, i64::MAX, &first, 3);
+        let first = compute_first_solvers(&live(&subs), i64::MAX, false, false);
+        let revealed = feed_of(&live(&subs), &first, 3);
         assert!(!revealed.held_back);
         assert_eq!(
             feed(&revealed),
@@ -817,8 +918,8 @@ mod tests {
             tried(1, 10, Verdict::Accepted),
             tried(2, 12, Verdict::Accepted),
         ];
-        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
-        let marked: Vec<i32> = feed_of(&subs, i64::MAX, &first, 10)
+        let first = compute_first_solvers(&live(&subs), i64::MAX, false, false);
+        let marked: Vec<i32> = feed_of(&live(&subs), &first, 10)
             .runs
             .iter()
             .filter(|r| r.first_solve)
@@ -826,7 +927,7 @@ mod tests {
             .collect();
         assert_eq!(marked, vec![1]);
         assert!(
-            feed_of(&subs, i64::MAX, &HashMap::new(), 10)
+            feed_of(&live(&subs), &HashMap::new(), 10)
                 .runs
                 .iter()
                 .all(|r| !r.first_solve)
@@ -842,18 +943,19 @@ mod tests {
 
     #[test]
     fn a_cells_tries_count_as_the_cell_counts_them() {
-        let compile_error = StandingsSubmission {
-            status: "CompilationError".into(),
-            verdict: None,
-            ..tried(2, 5, Verdict::WrongAnswer)
-        };
+        let compile_error = with_result(
+            tried(2, 5, Verdict::WrongAnswer),
+            SubmissionLifecycle::CompilationError,
+            None,
+            None,
+        );
         let subs = vec![
             tried(4, 30, Verdict::Accepted),
             tried(1, 3, Verdict::WrongAnswer),
             compile_error,
             tried(5, 40, Verdict::WrongAnswer),
         ];
-        let attempts = cell_attempts(&subs, i64::MAX, false);
+        let attempts = cell_attempts(&live(&subs), false);
         assert_eq!(
             results(&attempts),
             vec![
@@ -866,7 +968,7 @@ mod tests {
             ]
         );
         assert_eq!(attempts[1].verdict, Some(Verdict::CompileError));
-        assert!(cell_attempts(&subs, i64::MAX, true)[1].counts);
+        assert!(cell_attempts(&live(&subs), true)[1].counts);
     }
 
     /// A frozen board's list shows a try made in the freeze as pending,
@@ -874,17 +976,18 @@ mod tests {
     /// cell's "?".
     #[test]
     fn a_frozen_cells_tries_hide_their_results() {
-        let still_judging = StandingsSubmission {
-            status: "Running".into(),
-            verdict: None,
-            ..tried(3, 20, Verdict::WrongAnswer)
-        };
+        let still_judging = with_result(
+            tried(3, 20, Verdict::WrongAnswer),
+            SubmissionLifecycle::Running,
+            None,
+            None,
+        );
         let subs = vec![
             tried(1, 10, Verdict::WrongAnswer),
             still_judging,
             tried(7, 250, Verdict::Accepted),
         ];
-        let attempts = cell_attempts(&subs, 240 * 60_000, false);
+        let attempts = cell_attempts(&frozen_board(&subs, 240 * 60_000), false);
         assert_eq!(
             results(&attempts),
             vec![
@@ -896,7 +999,7 @@ mod tests {
         assert!(attempts[1..].iter().all(|a| a.verdict.is_none()));
         // The live board shows the solve.
         assert_eq!(
-            cell_attempts(&subs, i64::MAX, false)[2].result,
+            cell_attempts(&live(&subs), false)[2].result,
             AttemptResult::Accepted
         );
     }
@@ -906,17 +1009,15 @@ mod tests {
         user_id: i32,
         problem_id: i32,
         minute: i64,
-    ) -> StandingsSubmission {
-        StandingsSubmission {
+    ) -> SealedSubmission {
+        SealedSubmission::judged_as(
             submission_id,
             user_id,
             problem_id,
-            verdict: Some(Verdict::Accepted),
-            status: "Judged".into(),
-            elapsed_ms: minute * 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        }
+            minute * 60_000,
+            SubmissionLifecycle::Judged,
+            Some(Verdict::Accepted),
+        )
     }
 
     fn judged(
@@ -925,17 +1026,15 @@ mod tests {
         problem_id: i32,
         elapsed_ms: i64,
         verdict: Verdict,
-    ) -> StandingsSubmission {
-        StandingsSubmission {
+    ) -> SealedSubmission {
+        SealedSubmission::judged_as(
             submission_id,
             user_id,
             problem_id,
-            verdict: Some(verdict),
-            status: "Judged".into(),
             elapsed_ms,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        }
+            SubmissionLifecycle::Judged,
+            Some(verdict),
+        )
     }
 
     /// The board order a set of ranks gives, best first, ties by user id.
@@ -957,7 +1056,7 @@ mod tests {
             accepted(3, 2, 100, 30),
             accepted(4, 2, 101, 30),
         ];
-        let ranks = shared_board_ranks(&subs, &[1, 2], i64::MAX, false, 20);
+        let ranks = shared_board_ranks(&live(&subs), &[1, 2], false, 20);
         assert_eq!(order(&ranks), vec![(1, 2), (2, 1)]);
     }
 
@@ -973,7 +1072,7 @@ mod tests {
             accepted(5, 2, 101, 50),
             accepted(6, 2, 102, 60),
         ];
-        let ranks = shared_board_ranks(&subs, &[2, 1], i64::MAX, false, 20);
+        let ranks = shared_board_ranks(&live(&subs), &[2, 1], false, 20);
         assert_eq!(order(&ranks), vec![(1, 1), (2, 2)]);
     }
 
@@ -992,7 +1091,7 @@ mod tests {
             accepted(4, 2, 100, 30),
             accepted(5, 2, 101, 40),
         ];
-        let ranks = shared_board_ranks(&subs, &[1, 2], i64::MAX, false, 20);
+        let ranks = shared_board_ranks(&live(&subs), &[1, 2], false, 20);
         assert_eq!(order(&ranks), vec![(1, 1), (2, 2)]);
     }
 
@@ -1007,7 +1106,7 @@ mod tests {
             accepted(4, 4, 100, 31),
             accepted(5, 5, 100, 45),
         ];
-        let ranks = shared_board_ranks(&subs, &[1, 2, 3, 4, 5, 6], i64::MAX, false, 20);
+        let ranks = shared_board_ranks(&live(&subs), &[1, 2, 3, 4, 5, 6], false, 20);
         assert_eq!(
             order(&ranks),
             vec![(1, 1), (1, 2), (3, 3), (3, 4), (5, 5), (6, 6)]
@@ -1042,7 +1141,7 @@ mod tests {
             // Team 15: one solved.
             accepted(14, 15, 100, 1),
         ];
-        let ranks = shared_board_ranks(&subs, &[10, 11, 12, 13, 14, 15, 16], i64::MAX, false, 20);
+        let ranks = shared_board_ranks(&live(&subs), &[10, 11, 12, 13, 14, 15, 16], false, 20);
         assert_eq!(
             order(&ranks),
             vec![
@@ -1070,9 +1169,9 @@ mod tests {
             accepted(4, 2, 100, 20),
             accepted(5, 2, 101, 20),
         ];
-        let frozen = shared_board_ranks(&subs, &[1, 2], 40 * 60_000, false, 20);
+        let frozen = shared_board_ranks(&frozen_board(&subs, 40 * 60_000), &[1, 2], false, 20);
         assert_eq!(order(&frozen), vec![(1, 2), (2, 1)]);
-        let revealed = shared_board_ranks(&subs, &[1, 2], i64::MAX, false, 20);
+        let revealed = shared_board_ranks(&live(&subs), &[1, 2], false, 20);
         assert_eq!(order(&revealed), vec![(1, 1), (2, 2)]);
     }
 
@@ -1086,7 +1185,7 @@ mod tests {
             judged(5, 1, 103, 60_000, Verdict::WrongAnswer),
             accepted(6, 2, 100, 1),
         ];
-        let states = compute_problem_states(&subs, false);
+        let states = compute_problem_states(&live(&subs), false);
         let score = Score::of(&states, 1, 20);
         assert_eq!(
             score,
@@ -1106,11 +1205,12 @@ mod tests {
     fn system_errors_skips_and_cancels_cost_no_penalty_and_rejections_do() {
         let subs = [
             judged(1, 1, 100, 60_000, Verdict::SystemError),
-            StandingsSubmission {
-                status: "SystemError".into(),
-                verdict: None,
-                ..judged(2, 1, 100, 2 * 60_000, Verdict::SystemError)
-            },
+            with_result(
+                judged(2, 1, 100, 2 * 60_000, Verdict::SystemError),
+                SubmissionLifecycle::SystemError,
+                None,
+                None,
+            ),
             judged(3, 1, 100, 3 * 60_000, Verdict::Skipped),
             judged(4, 1, 100, 4 * 60_000, Verdict::Cancelled),
             judged(5, 1, 100, 5 * 60_000, Verdict::WrongAnswer),
@@ -1126,7 +1226,7 @@ mod tests {
             ),
             judged(10, 1, 100, 10 * 60_000, Verdict::Accepted),
         ];
-        let state = &compute_problem_states(&subs, false)[&(1, 100)];
+        let state = &compute_problem_states(&live(&subs), false)[&(1, 100)];
         assert_eq!(state.attempts, 5);
         assert_eq!(state.penalty_minutes(20), 10 + 5 * 20);
     }
@@ -1198,13 +1298,10 @@ mod tests {
             accepted(4, 3, 100, 260), // team 3 only tries inside
         ];
         let labels = vec!["A".to_string()];
-        let board = |freeze_start_ms: i64| {
-            let (pre, during): (Vec<_>, Vec<_>) = subs
-                .iter()
-                .cloned()
-                .partition(|s| counts_as_live(s, freeze_start_ms));
-            let states = compute_problem_states(&pre, false);
-            let pending = compute_pending(&pre, &during, &states);
+        let board = |gate: BoardGate| {
+            let shown = open_all(&subs, gate);
+            let states = compute_problem_states(&shown, false);
+            let pending = compute_pending(&shown, &states);
             let rows: Vec<HashMap<String, ProblemCell>> = [1, 2, 3, 4]
                 .iter()
                 .map(|&user| {
@@ -1222,14 +1319,14 @@ mod tests {
             problem_stats(&labels, &rows)["A"]
         };
         assert_eq!(
-            board(freeze_start),
+            board(BoardGate::frozen_from(freeze_start)),
             ProblemStat {
                 solved: 1,
                 attempted: 3
             }
         );
         assert_eq!(
-            board(i64::MAX),
+            board(BoardGate::LIVE),
             ProblemStat {
                 solved: 3,
                 attempted: 3
@@ -1240,7 +1337,7 @@ mod tests {
     #[test]
     fn a_first_solve_tie_goes_to_one_team() {
         let subs = [accepted(1, 9, 100, 10), accepted(2, 4, 100, 10)];
-        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
+        let first = compute_first_solvers(&live(&subs), i64::MAX, false, false);
         assert_eq!(first.get(&100), Some(&4));
     }
 
@@ -1250,18 +1347,16 @@ mod tests {
         user_id: i32,
         problem_id: i32,
         minute: i64,
-        status: &str,
-    ) -> StandingsSubmission {
-        StandingsSubmission {
+        status: SubmissionLifecycle,
+    ) -> SealedSubmission {
+        SealedSubmission::judged_as(
             submission_id,
             user_id,
             problem_id,
-            verdict: None,
-            status: status.into(),
-            elapsed_ms: minute * 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        }
+            minute * 60_000,
+            status,
+            None,
+        )
     }
 
     /// A submission still being judged is no try yet: it costs no penalty
@@ -1270,17 +1365,19 @@ mod tests {
     fn a_submission_still_being_judged_is_no_try_and_no_solve() {
         let subs = [
             judged(1, 1, 100, 60_000, Verdict::WrongAnswer),
-            StandingsSubmission {
-                verdict: Some(Verdict::Accepted),
-                ..awaiting(2, 1, 100, 2, "Running")
-            },
-            awaiting(3, 1, 100, 3, "Queued"),
-            awaiting(4, 1, 100, 4, "Pending"),
-            awaiting(5, 1, 100, 5, "Compiling"),
+            with_result(
+                awaiting(2, 1, 100, 2, SubmissionLifecycle::Running),
+                SubmissionLifecycle::Running,
+                Some(Verdict::Accepted),
+                None,
+            ),
+            awaiting(3, 1, 100, 3, SubmissionLifecycle::Queued),
+            awaiting(4, 1, 100, 4, SubmissionLifecycle::Pending),
+            awaiting(5, 1, 100, 5, SubmissionLifecycle::Compiling),
         ];
-        let state = &compute_problem_states(&subs, true)[&(1, 100)];
+        let state = &compute_problem_states(&live(&subs), true)[&(1, 100)];
         assert_eq!((state.solved, state.attempts), (false, 1));
-        let ranks = shared_board_ranks(&subs, &[1, 2], i64::MAX, true, 20);
+        let ranks = shared_board_ranks(&live(&subs), &[1, 2], true, 20);
         assert_eq!(order(&ranks), vec![(1, 1), (1, 2)]);
     }
 
@@ -1291,11 +1388,11 @@ mod tests {
     fn pending_counts_submissions_still_being_judged_after_the_freeze() {
         let freeze = [
             judged(1, 1, 200, 241 * 60_000, Verdict::WrongAnswer),
-            awaiting(2, 1, 200, 242, "Queued"),
-            awaiting(3, 1, 200, 243, "Running"),
-            awaiting(4, 2, 200, 244, "Pending"),
+            awaiting(2, 1, 200, 242, SubmissionLifecycle::Queued),
+            awaiting(3, 1, 200, 243, SubmissionLifecycle::Running),
+            awaiting(4, 2, 200, 244, SubmissionLifecycle::Pending),
         ];
-        let pending = compute_pending(&[], &freeze, &HashMap::new());
+        let pending = compute_pending(&frozen_board(&freeze, 240 * 60_000), &HashMap::new());
         assert_eq!(pending.get(&(1, 200)), Some(&3));
         assert_eq!(pending.get(&(2, 200)), Some(&1));
     }
@@ -1307,22 +1404,29 @@ mod tests {
     /// costs a try shows only at the reveal.
     #[test]
     fn a_compile_error_or_system_error_after_the_freeze_is_pending_like_any_try() {
-        let ce = |submission_id, user_id, minute| StandingsSubmission {
-            verdict: None,
-            status: "CompilationError".into(),
-            ..accepted(submission_id, user_id, 300, minute)
+        let ce = |submission_id, user_id, minute| {
+            with_result(
+                accepted(submission_id, user_id, 300, minute),
+                SubmissionLifecycle::CompilationError,
+                None,
+                None,
+            )
         };
         let freeze = [
             ce(1, 1, 241),
             judged(2, 1, 300, 242 * 60_000, Verdict::TimeLimitExceeded),
             ce(3, 1, 243),
             ce(4, 2, 244),
-            StandingsSubmission {
-                status: "SystemError".into(),
-                ..judged(5, 3, 300, 245 * 60_000, Verdict::SystemError)
-            },
+            SealedSubmission::judged_as(
+                5,
+                3,
+                300,
+                245 * 60_000,
+                SubmissionLifecycle::SystemError,
+                Some(Verdict::SystemError),
+            ),
         ];
-        let pending = compute_pending(&[], &freeze, &HashMap::new());
+        let pending = compute_pending(&frozen_board(&freeze, 240 * 60_000), &HashMap::new());
         assert_eq!(pending.get(&(1, 300)), Some(&3));
         assert_eq!(pending.get(&(2, 300)), Some(&1), "a lone compile error");
         assert_eq!(pending.get(&(3, 300)), Some(&1), "a system error");
@@ -1334,15 +1438,15 @@ mod tests {
     /// shows its result.
     #[test]
     fn a_submission_before_the_freeze_still_being_judged_is_pending() {
-        let live = [
+        let subs = [
             judged(1, 1, 100, 10 * 60_000, Verdict::WrongAnswer),
-            awaiting(2, 1, 100, 11, "Running"),
+            awaiting(2, 1, 100, 11, SubmissionLifecycle::Running),
             judged(3, 2, 100, 12 * 60_000, Verdict::Accepted),
-            awaiting(4, 2, 100, 13, "Queued"),
+            awaiting(4, 2, 100, 13, SubmissionLifecycle::Queued),
             judged(5, 3, 100, 14 * 60_000, Verdict::WrongAnswer),
         ];
-        let states = compute_problem_states(&live, false);
-        let pending = compute_pending(&live, &[], &states);
+        let states = compute_problem_states(&live(&subs), false);
+        let pending = compute_pending(&live(&subs), &states);
         assert_eq!(pending.get(&(1, 100)), Some(&1));
         assert_eq!(pending.get(&(2, 100)), None, "solved: no pending");
         assert_eq!(pending.get(&(3, 100)), None, "judged: no pending");
@@ -1358,21 +1462,21 @@ mod tests {
             // Problem 100: team 8 solves at 30; team 9 submitted at 20 and is
             // still being judged.
             accepted(1, 8, 100, 30),
-            awaiting(2, 9, 100, 20, "Running"),
+            awaiting(2, 9, 100, 20, SubmissionLifecycle::Running),
             // Problem 101: team 8 solves at 40; team 9's submission at 50
             // comes after it.
             accepted(3, 8, 101, 40),
-            awaiting(4, 9, 101, 50, "Queued"),
+            awaiting(4, 9, 101, 50, SubmissionLifecycle::Queued),
             // Problem 102: team 7 solves at 25 with its own earlier
             // submission still being judged.
-            awaiting(5, 7, 102, 10, "Pending"),
+            awaiting(5, 7, 102, 10, SubmissionLifecycle::Pending),
             accepted(6, 7, 102, 25),
             // Problem 103: team 9's earlier submission was judged wrong, so
             // team 8's solve is first.
             judged(7, 9, 103, 5 * 60_000, Verdict::WrongAnswer),
             accepted(8, 8, 103, 15),
         ];
-        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
+        let first = compute_first_solvers(&live(&subs), i64::MAX, false, false);
         let mut first: Vec<(i32, i32)> = first.into_iter().collect();
         first.sort();
         assert_eq!(first, vec![(101, 8), (102, 7), (103, 8)]);
@@ -1380,7 +1484,7 @@ mod tests {
         // Once team 9's submission on 100 is judged an earlier solve, the
         // balloon is team 9's.
         let judged_now = [accepted(1, 8, 100, 30), accepted(2, 9, 100, 20)];
-        let first = compute_first_solvers(&judged_now, i64::MAX, i64::MAX, false, false);
+        let first = compute_first_solvers(&live(&judged_now), i64::MAX, false, false);
         assert_eq!(first.get(&100), Some(&9));
     }
 
@@ -1388,8 +1492,12 @@ mod tests {
     /// back: the balloons come from what was before it.
     #[test]
     fn a_submission_judged_after_the_freeze_holds_no_balloon_back() {
-        let subs = [accepted(1, 8, 100, 30), awaiting(2, 9, 100, 245, "Running")];
-        let first = compute_first_solvers(&subs, 240 * 60_000, i64::MAX, false, false);
+        let subs = [
+            accepted(1, 8, 100, 30),
+            awaiting(2, 9, 100, 245, SubmissionLifecycle::Running),
+        ];
+        let first =
+            compute_first_solvers(&frozen_board(&subs, 240 * 60_000), i64::MAX, false, false);
         assert_eq!(first.get(&100), Some(&8));
     }
 
@@ -1400,7 +1508,7 @@ mod tests {
             accepted(2, 2, 100, 10),
             accepted(3, 3, 100, 30),
         ];
-        let ranks = shared_board_ranks(&subs, &[1, 2, 3, 4], i64::MAX, false, 20);
+        let ranks = shared_board_ranks(&live(&subs), &[1, 2, 3, 4], false, 20);
         assert_eq!(ranks[&1], 1);
         assert_eq!(ranks[&2], 1);
         assert_eq!(ranks[&3], 3);
@@ -1416,23 +1524,21 @@ mod tests {
             accepted(2, 2, 100, 50),
             accepted(3, 2, 101, 55),
         ];
-        let ranks = shared_board_ranks(&subs, &[1, 2], 40 * 60_000, false, 20);
+        let ranks = shared_board_ranks(&frozen_board(&subs, 40 * 60_000), &[1, 2], false, 20);
         assert_eq!((ranks[&1], ranks[&2]), (1, 2));
     }
 
     #[test]
     fn current_wrong_judgement_overrides_stale_solved_storage_shape() {
         let states = compute_problem_states(
-            &[StandingsSubmission {
-                submission_id: 1,
-                user_id: 1,
-                problem_id: 100,
-                verdict: Some(Verdict::WrongAnswer),
-                status: "Judged".into(),
-                elapsed_ms: 10 * 60_000,
-                submitted_at_ms: 0,
-                judged_at_ms: None,
-            }],
+            &live(&[SealedSubmission::judged_as(
+                1,
+                1,
+                100,
+                10 * 60_000,
+                SubmissionLifecycle::Judged,
+                Some(Verdict::WrongAnswer),
+            )]),
             false,
         );
 
@@ -1445,38 +1551,32 @@ mod tests {
     #[test]
     fn accepted_penalty_uses_submission_elapsed_time_and_prior_attempts() {
         let states = compute_problem_states(
-            &[
-                StandingsSubmission {
-                    submission_id: 1,
-                    user_id: 1,
-                    problem_id: 100,
-                    verdict: Some(Verdict::WrongAnswer),
-                    status: "Judged".into(),
-                    elapsed_ms: 3 * 60_000,
-                    submitted_at_ms: 0,
-                    judged_at_ms: None,
-                },
-                StandingsSubmission {
-                    submission_id: 2,
-                    user_id: 1,
-                    problem_id: 100,
-                    verdict: Some(Verdict::Accepted),
-                    status: "Judged".into(),
-                    elapsed_ms: 10 * 60_000,
-                    submitted_at_ms: 0,
-                    judged_at_ms: None,
-                },
-                StandingsSubmission {
-                    submission_id: 3,
-                    user_id: 1,
-                    problem_id: 100,
-                    verdict: Some(Verdict::WrongAnswer),
-                    status: "Judged".into(),
-                    elapsed_ms: 20 * 60_000,
-                    submitted_at_ms: 0,
-                    judged_at_ms: None,
-                },
-            ],
+            &live(&[
+                SealedSubmission::judged_as(
+                    1,
+                    1,
+                    100,
+                    3 * 60_000,
+                    SubmissionLifecycle::Judged,
+                    Some(Verdict::WrongAnswer),
+                ),
+                SealedSubmission::judged_as(
+                    2,
+                    1,
+                    100,
+                    10 * 60_000,
+                    SubmissionLifecycle::Judged,
+                    Some(Verdict::Accepted),
+                ),
+                SealedSubmission::judged_as(
+                    3,
+                    1,
+                    100,
+                    20 * 60_000,
+                    SubmissionLifecycle::Judged,
+                    Some(Verdict::WrongAnswer),
+                ),
+            ]),
             false,
         );
 
@@ -1488,21 +1588,19 @@ mod tests {
 
     #[test]
     fn compile_errors_follow_contest_counting_config() {
-        let row = StandingsSubmission {
-            submission_id: 1,
-            user_id: 1,
-            problem_id: 100,
-            verdict: None,
-            status: "CompilationError".into(),
-            elapsed_ms: 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        };
+        let row = SealedSubmission::judged_as(
+            1,
+            1,
+            100,
+            60_000,
+            SubmissionLifecycle::CompilationError,
+            None,
+        );
 
-        let ignored = compute_problem_states(std::slice::from_ref(&row), false);
+        let ignored = compute_problem_states(&live(std::slice::from_ref(&row)), false);
         assert_eq!(ignored.get(&(1, 100)).unwrap().attempts, 0);
 
-        let counted = compute_problem_states(&[row], true);
+        let counted = compute_problem_states(&live(&[row]), true);
         assert_eq!(counted.get(&(1, 100)).unwrap().attempts, 1);
     }
 
@@ -1510,53 +1608,45 @@ mod tests {
     fn pending_counts_only_unsolved_and_ignores_system_error() {
         // pre-freeze: user 1 already solved problem 100.
         let pre = compute_problem_states(
-            &[StandingsSubmission {
-                submission_id: 1,
-                user_id: 1,
-                problem_id: 100,
-                verdict: Some(Verdict::Accepted),
-                status: "Judged".into(),
-                elapsed_ms: 5 * 60_000,
-                submitted_at_ms: 0,
-                judged_at_ms: None,
-            }],
+            &live(&[SealedSubmission::judged_as(
+                1,
+                1,
+                100,
+                5 * 60_000,
+                SubmissionLifecycle::Judged,
+                Some(Verdict::Accepted),
+            )]),
             false,
         );
         // during freeze: one sub on the solved 100 (ignored), and on unsolved 200 a
         // WA and a SystemError (both count).
         let freeze = vec![
-            StandingsSubmission {
-                submission_id: 2,
-                user_id: 1,
-                problem_id: 100,
-                verdict: Some(Verdict::WrongAnswer),
-                status: "Judged".into(),
-                elapsed_ms: 290 * 60_000,
-                submitted_at_ms: 0,
-                judged_at_ms: None,
-            },
-            StandingsSubmission {
-                submission_id: 3,
-                user_id: 1,
-                problem_id: 200,
-                verdict: Some(Verdict::WrongAnswer),
-                status: "Judged".into(),
-                elapsed_ms: 291 * 60_000,
-                submitted_at_ms: 0,
-                judged_at_ms: None,
-            },
-            StandingsSubmission {
-                submission_id: 4,
-                user_id: 1,
-                problem_id: 200,
-                verdict: Some(Verdict::SystemError),
-                status: "SystemError".into(),
-                elapsed_ms: 292 * 60_000,
-                submitted_at_ms: 0,
-                judged_at_ms: None,
-            },
+            SealedSubmission::judged_as(
+                2,
+                1,
+                100,
+                290 * 60_000,
+                SubmissionLifecycle::Judged,
+                Some(Verdict::WrongAnswer),
+            ),
+            SealedSubmission::judged_as(
+                3,
+                1,
+                200,
+                291 * 60_000,
+                SubmissionLifecycle::Judged,
+                Some(Verdict::WrongAnswer),
+            ),
+            SealedSubmission::judged_as(
+                4,
+                1,
+                200,
+                292 * 60_000,
+                SubmissionLifecycle::SystemError,
+                Some(Verdict::SystemError),
+            ),
         ];
-        let pending = compute_pending(&[], &freeze, &pre);
+        let pending = compute_pending(&frozen_board(&freeze, 240 * 60_000), &pre);
         assert_eq!(pending.get(&(1, 100)), None, "solved problem: no pending");
         assert_eq!(
             pending.get(&(1, 200)),
@@ -1567,69 +1657,58 @@ mod tests {
 
     #[test]
     fn a_frozen_window_freezes_the_viewers_own_submissions_too() {
-        let freeze_start = 240 * 60_000;
-        let during = StandingsSubmission {
-            submission_id: 7,
-            user_id: 7,
-            problem_id: 1,
-            verdict: Some(Verdict::Accepted),
-            status: "Judged".into(),
-            elapsed_ms: 250 * 60_000, // inside the freeze window
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        };
+        let gate = BoardGate::frozen_from(240 * 60_000);
+        let during = SealedSubmission::judged_as(
+            7,
+            7,
+            1,
+            250 * 60_000,
+            SubmissionLifecycle::Judged,
+            Some(Verdict::Accepted),
+        );
         // Whoever views the board, a submission inside the window is pending.
-        assert!(!counts_as_live(&during, freeze_start));
+        assert!(during.open(gate).result.is_none());
         // A submission before the window counts.
-        let pre = StandingsSubmission {
+        let pre = SealedSubmission {
             elapsed_ms: 100 * 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
             ..during.clone()
         };
-        assert!(counts_as_live(&pre, freeze_start));
+        assert!(pre.open(gate).result.is_some());
         // An unfrozen board counts everything.
-        assert!(counts_as_live(&during, i64::MAX));
+        assert!(during.open(BoardGate::LIVE).result.is_some());
     }
 
     #[test]
     fn first_solver_is_the_globally_earliest_accepted() {
         // Two teams solved problem 100; user 8 solved it earlier than user 7.
         let first = compute_first_solvers(
-            &[
-                StandingsSubmission {
-                    submission_id: 1,
-                    user_id: 7,
-                    problem_id: 100,
-                    verdict: Some(Verdict::Accepted),
-                    status: "Judged".into(),
-                    elapsed_ms: 30 * 60_000,
-                    submitted_at_ms: 0,
-                    judged_at_ms: None,
-                },
-                StandingsSubmission {
-                    submission_id: 2,
-                    user_id: 8,
-                    problem_id: 100,
-                    verdict: Some(Verdict::Accepted),
-                    status: "Judged".into(),
-                    elapsed_ms: 10 * 60_000,
-                    submitted_at_ms: 0,
-                    judged_at_ms: None,
-                },
+            &live(&[
+                SealedSubmission::judged_as(
+                    1,
+                    7,
+                    100,
+                    30 * 60_000,
+                    SubmissionLifecycle::Judged,
+                    Some(Verdict::Accepted),
+                ),
+                SealedSubmission::judged_as(
+                    2,
+                    8,
+                    100,
+                    10 * 60_000,
+                    SubmissionLifecycle::Judged,
+                    Some(Verdict::Accepted),
+                ),
                 // user 7 also solved problem 200 (only solver) -> first there.
-                StandingsSubmission {
-                    submission_id: 3,
-                    user_id: 7,
-                    problem_id: 200,
-                    verdict: Some(Verdict::Accepted),
-                    status: "Judged".into(),
-                    elapsed_ms: 40 * 60_000,
-                    submitted_at_ms: 0,
-                    judged_at_ms: None,
-                },
-            ],
-            i64::MAX,
+                SealedSubmission::judged_as(
+                    3,
+                    7,
+                    200,
+                    40 * 60_000,
+                    SubmissionLifecycle::Judged,
+                    Some(Verdict::Accepted),
+                ),
+            ]),
             i64::MAX,
             false,
             false,
@@ -1648,19 +1727,17 @@ mod tests {
         // Solved at minute 20. A contestant 30 minutes late is at their own
         // minute 15 when the contest is at minute 45: they could still solve
         // it earlier, so nobody is first yet. Five minutes on, it stands.
-        let solve = [StandingsSubmission {
-            submission_id: 1,
-            user_id: 7,
-            problem_id: 100,
-            verdict: Some(Verdict::Accepted),
-            status: "Judged".into(),
-            elapsed_ms: 20 * 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        }];
-        let held = compute_first_solvers(&solve, i64::MAX, 15 * 60_000, false, false);
+        let solve = [SealedSubmission::judged_as(
+            1,
+            7,
+            100,
+            20 * 60_000,
+            SubmissionLifecycle::Judged,
+            Some(Verdict::Accepted),
+        )];
+        let held = compute_first_solvers(&live(&solve), 15 * 60_000, false, false);
         assert!(held.is_empty(), "{held:?}");
-        let stands = compute_first_solvers(&solve, i64::MAX, 20 * 60_000, false, false);
+        let stands = compute_first_solvers(&live(&solve), 20 * 60_000, false, false);
         assert_eq!(stands.get(&100), Some(&7));
     }
 
@@ -1671,17 +1748,14 @@ mod tests {
         // global property that someone else may already own - so the restricted
         // path must NOT crown the viewer. Suppressed entirely -> empty map.
         let first = compute_first_solvers(
-            &[StandingsSubmission {
-                submission_id: 1,
-                user_id: 7,
-                problem_id: 100,
-                verdict: Some(Verdict::Accepted),
-                status: "Judged".into(),
-                elapsed_ms: 30 * 60_000,
-                submitted_at_ms: 0,
-                judged_at_ms: None,
-            }],
-            i64::MAX,
+            &live(&[SealedSubmission::judged_as(
+                1,
+                7,
+                100,
+                30 * 60_000,
+                SubmissionLifecycle::Judged,
+                Some(Verdict::Accepted),
+            )]),
             i64::MAX,
             false,
             true,
@@ -1694,26 +1768,133 @@ mod tests {
 
     #[test]
     fn an_in_freeze_solve_earns_no_balloon_while_frozen() {
-        let accepted = |submission_id, user_id, elapsed_ms| StandingsSubmission {
-            submission_id,
-            user_id,
-            problem_id: 100,
-            verdict: Some(Verdict::Accepted),
-            status: "Judged".into(),
-            elapsed_ms,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
+        let accepted = |submission_id, user_id, elapsed_ms| {
+            SealedSubmission::judged_as(
+                submission_id,
+                user_id,
+                100,
+                elapsed_ms,
+                SubmissionLifecycle::Judged,
+                Some(Verdict::Accepted),
+            )
         };
         let freeze_start = 240 * 60_000;
         // The viewer (user 7) solved inside the freeze, and its own solve is in
         // its live set; user 8 solved earlier, also inside the freeze.
         let viewers_live = [accepted(2, 7, 250 * 60_000)];
-        let frozen = compute_first_solvers(&viewers_live, freeze_start, i64::MAX, false, false);
+        let frozen = compute_first_solvers(
+            &frozen_board(&viewers_live, freeze_start),
+            i64::MAX,
+            false,
+            false,
+        );
         assert!(frozen.is_empty(), "no balloon while frozen: {frozen:?}");
 
         // Revealed: everyone's solves count and the true first solver wins.
         let all = [accepted(1, 8, 245 * 60_000), accepted(2, 7, 250 * 60_000)];
-        let revealed = compute_first_solvers(&all, i64::MAX, i64::MAX, false, false);
+        let revealed = compute_first_solvers(&live(&all), i64::MAX, false, false);
         assert_eq!(revealed.get(&100), Some(&8));
+    }
+
+    /// What one submission may turn out as, by status and verdict.
+    fn every_outcome() -> Vec<(SubmissionLifecycle, Option<Verdict>)> {
+        vec![
+            (SubmissionLifecycle::Judged, Some(Verdict::Accepted)),
+            (SubmissionLifecycle::Judged, Some(Verdict::WrongAnswer)),
+            (SubmissionLifecycle::CompilationError, None),
+            (SubmissionLifecycle::SystemError, None),
+            (SubmissionLifecycle::Running, None),
+        ]
+    }
+
+    /// Everything a board split at minute 240 shows of `subs`, as the
+    /// `/standings`, `/cell` and `/runs` routes compute it.
+    fn shown_on_the_frozen_board(subs: &[SealedSubmission]) -> String {
+        let subs = &frozen_board(subs, 240 * 60_000);
+        let states = compute_problem_states(subs, false);
+        let pending = compute_pending(subs, &states);
+        let first = compute_first_solvers(subs, i64::MAX, false, false);
+        let ranks = shared_board_ranks(subs, &[1, 2], false, 20);
+        let mut shown = format!("{first:?} {:?}", feed_of(subs, &first, 10));
+        for team in [1, 2] {
+            let own: Vec<_> = subs.iter().filter(|s| s.user_id == team).cloned().collect();
+            let key = (team, 10);
+            let cell = problem_cell(
+                &states.get(&key).cloned().unwrap_or_default(),
+                pending.get(&key).copied(),
+                first.get(&10) == Some(&team),
+                20,
+            );
+            shown += &format!("{cell:?} {} {:?}", ranks[&team], cell_attempts(&own, false));
+        }
+        shown
+    }
+
+    /// A try that ended without a verdict says why it was rejected, and one
+    /// that was judged gives its own verdict.
+    #[test]
+    fn a_shown_try_names_the_verdict_it_ended_with() {
+        for (status, verdict, shown) in [
+            (
+                SubmissionLifecycle::CompilationError,
+                None,
+                Some(Verdict::CompileError),
+            ),
+            (
+                SubmissionLifecycle::SystemError,
+                None,
+                Some(Verdict::SystemError),
+            ),
+            (
+                SubmissionLifecycle::Judged,
+                Some(Verdict::WrongAnswer),
+                Some(Verdict::WrongAnswer),
+            ),
+            (SubmissionLifecycle::Judged, None, None),
+        ] {
+            let row = with_result(tried(1, 10, Verdict::Accepted), status, verdict, None);
+            let attempts = cell_attempts(&live(&[row]), false);
+            assert_eq!(attempts[0].result, AttemptResult::Rejected, "{status:?}");
+            assert_eq!(attempts[0].verdict, shown, "{status:?}");
+        }
+    }
+
+    /// Whatever a team's tries before the freeze came to, the result of a try
+    /// inside it changes nothing any viewer of the frozen board is shown.
+    #[test]
+    fn no_result_inside_the_freeze_shows_on_the_frozen_board() {
+        let outcomes = every_outcome();
+        let at =
+            |id: i32, team: i32, minute: i64, outcome: &(SubmissionLifecycle, Option<Verdict>)| {
+                let sealed = SealedSubmission {
+                    user_id: team,
+                    ..tried(id, minute, Verdict::Accepted)
+                };
+                with_result(
+                    sealed,
+                    outcome.0,
+                    outcome.1.clone(),
+                    (outcome.0 != SubmissionLifecycle::Running).then_some(i64::from(id)),
+                )
+            };
+        for a in &outcomes {
+            for b in &outcomes {
+                let boards: Vec<String> = outcomes
+                    .iter()
+                    .flat_map(|c| outcomes.iter().map(move |d| (c, d)))
+                    .map(|(c, d)| {
+                        shown_on_the_frozen_board(&[
+                            at(1, 1, 100, a),
+                            at(2, 2, 200, b),
+                            at(3, 1, 240, c),
+                            at(4, 2, 250, d),
+                        ])
+                    })
+                    .collect();
+                for board in &boards {
+                    assert_eq!(board, &boards[0], "after {a:?} and {b:?}");
+                }
+            }
+        }
     }
 }

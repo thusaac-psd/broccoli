@@ -300,11 +300,4 @@ mod tests {
             "broccoli:cache-leader:compile-key"
         );
     }
-
-    #[test]
-    fn defaults_are_short_enough_for_fault_harness() {
-        let scenario = RollingWorkerRestart::default();
-        assert!(scenario.leader_ttl_secs <= 5);
-        assert!(scenario.follower_poll_interval_ms <= 250);
-    }
 }

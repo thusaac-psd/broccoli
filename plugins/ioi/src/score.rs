@@ -2,6 +2,8 @@
 use std::collections::HashMap;
 
 use broccoli_server_sdk::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use broccoli_server_sdk::sealed::Sealed;
 use serde::{Deserialize, Serialize};
 
 use crate::case_ratios::CaseRatios;
@@ -55,13 +57,14 @@ pub(crate) fn score_submission_subtask_details(
 }
 
 /// The subtask results a submission's current judgement was scored with,
-/// once the submission holds it as its standing result.
+/// once the submission holds it as its standing result: sealed, for the level
+/// its viewer reads at to open.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn load_current_judged_subtasks(
     host: &Host,
     contest_id: i32,
     submission_id: i32,
-) -> Result<Option<Vec<SubtaskScoreDetail>>, SdkError> {
+) -> Result<Sealed<Option<Vec<SubtaskScoreDetail>>>, SdkError> {
     let mut p = Params::new();
     let sql = format!(
         "SELECT cr.subtasks \
@@ -74,10 +77,10 @@ pub(crate) fn load_current_judged_subtasks(
         p.bind(contest_id),
         standing = broccoli_server_sdk::contest::standing_result("s"),
     );
-    Ok(host
+    let row = host
         .db
-        .query_one_with_args::<JudgedSubtasks>(&sql, &p.into_args())?
-        .map(|row| row.subtasks))
+        .query_one_with_args::<JudgedSubtasks>(&sql, &p.into_args())?;
+    Ok(Sealed::new(row.map(|row| row.subtasks)))
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { CaptureMachine, MachineReport } from '../feed/types.ts';
 import {
+  cpuLoad,
   expiresIn,
   machineNeedsAttention,
   machineState,
@@ -21,8 +22,12 @@ const report = (cam: boolean, screen: boolean): MachineReport => ({
   version: '1.0.0',
   no_tee: false,
   copy_lost: [],
+  hub: false,
+  fallback: null,
   no_meter: false,
   activity: null,
+  rates: [],
+  cpu_busy: null,
 });
 
 const machine = (over: Partial<CaptureMachine> = {}): CaptureMachine => ({
@@ -171,4 +176,44 @@ test('a code expiry rounds up to the minute', () => {
   assert.deepEqual(expiresIn(61), { hours: 0, minutes: 2 });
   assert.deepEqual(expiresIn(3_599), { hours: 1, minutes: 0 });
   assert.deepEqual(expiresIn(-5), { hours: 0, minutes: 0 });
+});
+
+test('a machine whose feed sends under its rate is behind and needs someone', () => {
+  const switches = { paused: false, started: false };
+  const rated = (camFps: number, screenFps: number) =>
+    machine({
+      report: {
+        ...report(true, true),
+        rates: [
+          { feed: 'cam', fps: camFps, want: 30 },
+          { feed: 'screen', fps: screenFps, want: 5 },
+        ],
+        cpu_busy: 0.98,
+      },
+    });
+  assert.equal(machineState(rated(29.8, 4.9), switches), 'capturing');
+  assert.equal(machineState(rated(27, 4.5), switches), 'capturing');
+  assert.equal(machineState(rated(10, 5), switches), 'behind');
+  assert.equal(machineState(rated(30, 1.7), switches), 'behind');
+  assert.equal(needsAttention('behind'), true);
+  // The screen behind on an idle CPU is behind too; its row says the CPU
+  // is not the cause.
+  const idle = rated(30, 2);
+  idle.report!.cpu_busy = 0.2;
+  assert.equal(machineState(idle, switches), 'behind');
+  assert.equal(cpuLoad(0.2), 'idle');
+  assert.equal(cpuLoad(0.9), 'busy');
+  assert.equal(cpuLoad(null), null);
+  // A missing feed comes before a slow one.
+  const sorted = troubleFirst(
+    [
+      { ...rated(10, 5), id: 1, hostname: 'a' },
+      { ...machine({ report: report(true, false) }), id: 2, hostname: 'b' },
+    ],
+    switches,
+  );
+  assert.deepEqual(
+    sorted.map(({ state }) => state),
+    ['camOnly', 'behind'],
+  );
 });

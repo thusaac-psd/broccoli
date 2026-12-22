@@ -1,3 +1,4 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -270,7 +271,7 @@ function SaveCannedReplyDialog({
             <Input
               id={titleId}
               value={title}
-              maxLength={80}
+              maxLength={API_LIMITS.cannedReplyTitleMaxChars}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && save()}
             />

@@ -1,4 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Faces } from '@broccoli/web-sdk/motion';
 import { type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 
 import { type ClockView, formatClock } from '../clock.ts';
@@ -26,35 +27,42 @@ export function Bar({ title, clock, heldBack, notice }: BarProps) {
         : clock.state === 'ended'
           ? t('studio.screen.bar.ended')
           : t('studio.screen.bar.left');
+  const freezing =
+    !heldBack && clock.toHoldMs !== null && clock.state !== 'before';
+  // What the bar is made of: a change to it dissolves the bar into its new
+  // make-up, while the clock ticks in place.
+  const makeUp = [clock.state, freezing, heldBack, notice ?? ''].join('\n');
   return (
     <div className="panel bar">
-      <div className="brand">{title}</div>
-      <div className="times">
-        <div className="clock">
-          <span className="lbl">{clockLabel}</span>
-          {clock.state === 'ended' ? null : formatClock(clock.leftMs)}
+      <Faces id={makeUp} className="fade">
+        <div className="brand">{title}</div>
+        <div className="times">
+          <div className="clock">
+            <span className="lbl">{clockLabel}</span>
+            {clock.state === 'ended' ? null : formatClock(clock.leftMs)}
+          </div>
+          {freezing ? (
+            <>
+              <span className="sep" aria-hidden />
+              <div className="freeze">
+                <span className="lbl">{t('studio.screen.bar.toHold')}</span>
+                <b>{formatClock(clock.toHoldMs ?? 0)}</b>
+              </div>
+            </>
+          ) : null}
         </div>
-        {!heldBack && clock.toHoldMs !== null && clock.state !== 'before' ? (
-          <>
-            <span className="sep" aria-hidden />
-            <div className="freeze">
-              <span className="lbl">{t('studio.screen.bar.toHold')}</span>
-              <b>{formatClock(clock.toHoldMs)}</b>
-            </div>
-          </>
+        {heldBack ? (
+          <div className="freeze on">{t('studio.screen.bar.held')}</div>
         ) : null}
-      </div>
-      {heldBack ? (
-        <div className="freeze on">{t('studio.screen.bar.held')}</div>
-      ) : null}
-      {notice ? (
-        <div className="news">
-          <span className="tag">{t('studio.screen.bar.notice')}</span>
-          <Scroller text={notice} />
-        </div>
-      ) : (
-        <div className="news" />
-      )}
+        {notice ? (
+          <div className="news">
+            <span className="tag">{t('studio.screen.bar.notice')}</span>
+            <Scroller text={notice} />
+          </div>
+        ) : (
+          <div className="news" />
+        )}
+      </Faces>
     </div>
   );
 }
@@ -95,7 +103,8 @@ function Scroller({ text }: { text: string }) {
           overflow > 0
             ? ({
                 '--bc-scroll-by': `-${overflow}px`,
-                '--bc-scroll-s': `${Math.max(8, (2 * overflow) / SCROLL_PX_PER_S + 6)}s`,
+                // One way of the scroll: three fifths of it moving.
+                '--bc-scroll-s': `${Math.max(4, overflow / SCROLL_PX_PER_S / 0.6)}s`,
               } as CSSProperties)
             : undefined
         }

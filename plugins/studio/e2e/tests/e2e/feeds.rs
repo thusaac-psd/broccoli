@@ -57,7 +57,9 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
 
     assert_eq!(
         read_with_key().await,
-        read(json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false }))
+        read(
+            json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false, "small_copies": true })
+        )
     );
 
     // Saved trimmed, without its trailing slash.
@@ -72,7 +74,8 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
     let saved = json!({
         "relay_url": "http://10.0.0.5:8889",
         "tokens_enforced": false,
-        "screens_while_held": false
+        "screens_while_held": false,
+        "small_copies": true
     });
     assert_eq!(res.body, saved);
     assert_eq!(read_with_key().await, read(saved.clone()));
@@ -111,7 +114,9 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
         read_with_key().await,
-        read(json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false }))
+        read(
+            json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false, "small_copies": true })
+        )
     );
 }
 

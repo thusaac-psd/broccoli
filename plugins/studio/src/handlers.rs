@@ -25,6 +25,7 @@ use crate::store::{self, Mover, Stored};
 use crate::suggestions::{self, Post, Taken};
 use crate::venue::{self, Item, Plan};
 use crate::venues;
+use crate::warm;
 
 /// The live topic a move of what is on air announces (take, undo, hold):
 /// pages hear `studio.show`.
@@ -99,11 +100,14 @@ fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayN
     #[derive(Deserialize)]
     struct Row {
         results_held_at_ms: Option<i64>,
+        results_unknown: Option<bool>,
         cam_up_since_ms: Option<i64>,
     }
     let row: Option<Row> = host.db.query_one_with_args(
         "SELECT (SELECT (extract(epoch FROM s.results_held_at) * 1000)::bigint \
                  FROM studio_suggestion s WHERE s.contest_id = $1) AS results_held_at_ms, \
+                (SELECT s.results_unknown \
+                 FROM studio_suggestion s WHERE s.contest_id = $1) AS results_unknown, \
                 (SELECT (e.v->>'up_since_ms')::bigint \
                  FROM studio_feed f, jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) e(v) \
                  WHERE f.contest_id = $1 AND e.v->>'path' = $2 \
@@ -119,6 +123,10 @@ fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayN
         .is_some_and(|secs| secs <= suggestions::RELAY_FRESH_SECS);
     Ok(show::ReplayNeeds {
         results_held_at_ms: row.as_ref().and_then(|row| row.results_held_at_ms),
+        results_unknown: row
+            .as_ref()
+            .and_then(|row| row.results_unknown)
+            .unwrap_or(false),
         webcams_recorded: recording.recording_webcams && heard,
         cam_up_since_ms: row.and_then(|row| row.cam_up_since_ms),
     })
@@ -754,6 +762,8 @@ pub fn handle_relay_config(
         "mediamtx": relay::mediamtx_config(info.id, recording::retention_days(host, info.id)?),
         "auth_path": relay::auth_path(&secret),
         "report_path": relay::report_path(&secret),
+        "warm_path": relay::warm_path(&secret),
+        "hub_port": relay::HUB_PORT,
     }))
 }
 
@@ -806,6 +816,7 @@ pub fn handle_relay_report(
             report.disk.as_ref(),
             report.deleted.as_deref(),
         )?);
+        answer.warm = warm::current(host, contest_id);
         ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
     } else {
         Err(PluginHttpResponse::refuse(
@@ -815,6 +826,68 @@ pub fn handle_relay_report(
         )
         .into())
     }
+}
+
+/// Which feeds each machine sends at full rate, for the relay's order hub:
+/// read with the relay's secret in the query, on each studio event the relay
+/// hears, so a take or a hover reaches the machines within a second.
+pub fn handle_relay_warm(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let Some(contest_id) = relay::contest_of(host, relay_secret(req))? else {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::RelayReplaced,
+            "Another relay took over this contest",
+        )
+        .into());
+    };
+    // A set that could not be read is a failed read for the relay, which
+    // keeps the set it has.
+    match warm::current(host, contest_id) {
+        Some(set) => json(&set),
+        None => Err(ApiError::internal("the warm set could not be read")),
+    }
+}
+
+#[derive(Deserialize)]
+struct Looking {
+    hovered: Option<i32>,
+    selected: Option<i32>,
+}
+
+/// What a console hovers and selects on its feed wall: their feeds warm so a
+/// cut to them is clean. The console says it again while it holds, and a
+/// word unheard for a while counts for nothing.
+pub fn handle_feeds_looking(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let looking: Looking = parse_body(req)?;
+    let viewer = req
+        .user_id()
+        .map_or_else(|| by(req).to_string(), |id| id.to_string());
+    if !warm::is_on(host, contest_id)? {
+        return json(&serde_json::json!({ "on": false }));
+    }
+    // A repeat of the same word only keeps it fresh; a change reads the
+    // set again so the relay hears of it at once.
+    let changed = warm::look(host, contest_id, &viewer, looking.hovered, looking.selected)?;
+    let teams = if changed {
+        match warm::current(host, contest_id) {
+            Some(set) => set.teams,
+            None => warm::last_teams(host, contest_id)?,
+        }
+    } else {
+        warm::last_teams(host, contest_id)?
+    };
+    json(&serde_json::json!({
+        "on": true,
+        "repeat_secs": warm::LOOKING_REPEAT_SECS,
+        "warm": teams,
+    }))
 }
 
 /// The relay and every team's feeds, for the setup page.
@@ -873,25 +946,83 @@ struct Switch {
     paused: Option<bool>,
     thumbs: Option<bool>,
     activity: Option<bool>,
+    on_demand: Option<bool>,
+    /// Turn on-demand feeds even though the contest has started, knowing
+    /// every feed blinks once.
+    #[serde(default)]
+    confirm: bool,
 }
 
 /// Pauses capture on every machine, or resumes it, and turns the small
-/// copies for the feed wall and the screen activity meter on or off: each
-/// machine follows within one beat.
+/// copies for the feed wall, the screen activity meter and on-demand feeds
+/// on or off: each machine follows within one beat.
+///
+/// Turning on-demand feeds restarts every machine's capture and every feed
+/// path on the relay, so every feed blinks once: once the contest has
+/// started it is refused unless confirmed. It needs the small copies,
+/// which stand in for a feed while it warms: they cannot be turned off
+/// while it is on.
 pub fn handle_capture_switch(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = contest_id(req)?;
     let switch: Switch = parse_body(req)?;
+    // Everything is checked before anything is written, against the
+    // switches as they stand once this request is applied.
+    let now = capture::read(host, contest_id)?;
+    let on_demand = switch.on_demand.filter(|on| *on != now.on_demand);
+    let thumbs = switch.thumbs.unwrap_or(now.thumbs);
+    if !thumbs && switch.on_demand.unwrap_or(now.on_demand) {
+        return Err(if on_demand.is_some() {
+            PluginHttpResponse::refuse(
+                409,
+                Refusal::OnDemandNeedsCopies,
+                "On-demand feeds need the small copies on",
+            )
+        } else {
+            PluginHttpResponse::refuse(
+                409,
+                Refusal::CopiesHoldOnDemand,
+                "The small copies stay on while on-demand feeds are on",
+            )
+        }
+        .into());
+    }
+    if on_demand.is_some() && now.started && !switch.confirm {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::OnDemandBlinks,
+            "Turning on-demand feeds restarts every feed once; confirm it during the contest",
+        )
+        .into());
+    }
     if let Some(paused) = switch.paused {
         capture::set_paused(host, contest_id, paused, by(req))?;
     }
+    // On-demand goes off before the small copies do, and on after they
+    // are on, so the machines never see it on without them.
+    if on_demand == Some(false) {
+        capture::set_on_demand(host, contest_id, false, by(req))?;
+    }
     if let Some(thumbs) = switch.thumbs {
         capture::set_thumbs(host, contest_id, thumbs, by(req))?;
+        // The overlays ask for a feed's small copy only while it is sent.
+        if thumbs != now.thumbs
+            && let Err(error) = host
+                .live
+                .publish(contest_id, FEEDS_TOPIC, LiveAudience::Contest)
+        {
+            let _ = host
+                .log
+                .info(&format!("Could not announce the feed settings: {error}"));
+        }
     }
     if let Some(activity) = switch.activity {
         capture::set_activity(host, contest_id, activity, by(req))?;
+    }
+    if on_demand == Some(true) {
+        capture::set_on_demand(host, contest_id, true, by(req))?;
     }
     json(&capture::read(host, contest_id)?)
 }
@@ -1903,6 +2034,7 @@ fn showable_now(
     host: &Host,
     req: &PluginHttpRequest,
     contest_id: i32,
+    warm_only: bool,
 ) -> Result<impl Fn(i32, bool) -> bool + use<>, ApiError> {
     let settings = feeds::read(host, contest_id)?;
     let relay = match settings.relay_url {
@@ -1912,7 +2044,13 @@ fn showable_now(
     let capture = capture::read(host, contest_id)?;
     let screens_on = screens_on_air(host, req, contest_id)?;
     Ok(move |team, screens| {
-        suggestions::showable(team, relay.as_ref(), Some(&capture), screens_on(screens))
+        suggestions::showable(
+            team,
+            relay.as_ref(),
+            Some(&capture),
+            screens_on(screens),
+            warm_only,
+        )
     })
 }
 
@@ -1977,10 +2115,11 @@ pub fn handle_post_suggestions(
         announce(host, info.id, ON_AIR_TOPIC);
     }
     let Taken { version, changed } = suggestions::store(host, info.id, &post)?;
-    let results_open = info.results_held.is_some_and(|held| held.is_open());
-    if !results_open {
-        suggestions::note_held(host, info.id)?;
-    }
+    suggestions::note_results(
+        host,
+        info.id,
+        info.results_held.unwrap_or(ResultsHeld::Unknown),
+    )?;
     if changed
         && let Err(error) = host
             .live
@@ -1990,6 +2129,9 @@ pub fn handle_post_suggestions(
             .log
             .info(&format!("Could not announce the suggestions: {error}"));
     }
+    // Auto's list and the board's top warm their teams; the relay hears of a
+    // change at once. A set that cannot be read never fails the post.
+    warm::current(host, info.id);
     let auto = run_auto(host, req, info.id, roster.teams.len(), post.screens)?;
     ok(serde_json::json!({ "version": version, "changed": changed, "auto": auto }))
 }
@@ -2013,7 +2155,9 @@ fn run_auto(
     let Some(driver) = stored.show.auto.driver.clone() else {
         return Ok(None);
     };
-    let showable = showable_now(host, req, contest_id)?;
+    // Auto never cuts to a cold feed: its team waits on the list, warm
+    // because it is there, and Auto takes the next warm one meanwhile.
+    let showable = showable_now(host, req, contest_id, true)?;
     let served = suggestions::read(host, contest_id, showable)?;
     if served.stale {
         return Ok(None);
@@ -2065,8 +2209,9 @@ pub fn handle_suggestions(
         )
         .into());
     }
-    // Staff and the desk get one list, served by one function.
-    let showable = showable_now(host, req, info.id)?;
+    // Staff and the desk get one list, served by one function. A cold team
+    // stays on it: a cut by hand plays its small copy until it warms.
+    let showable = showable_now(host, req, info.id, false)?;
     let served = suggestions::read(host, info.id, showable)?;
     ok(serde_json::to_value(&served).map_err(|e| ApiError::internal(e.to_string()))?)
 }

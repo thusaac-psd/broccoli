@@ -23,7 +23,7 @@ Run the export against the server, with an account that manages the contest. It
 only reads.
 
 ```bash
-BROCCOLI_PASSWORD=... node .claude/skills/broccoli-ai-use-review/export.mjs \
+BROCCOLI_PASSWORD=... node .agents/skills/broccoli-ai-use-review/export.mjs \
   --url https://judge.example --contest 5 --username admin --out /tmp/contest-5
 ```
 
@@ -184,5 +184,5 @@ and that only the quoted evidence should be put to a team.
   person to look at and means nothing as a probability. Treat a score without
   direct evidence as a reason to ask the team to explain their solution, nothing
   more.
-- Contestant code is read by the Claude session that runs this skill. Run it
-  only where the contest's rules and the person allow that.
+- Contestant code is read by the AI agent that runs this skill. Run it only
+  where the contest's rules and the person allow that.

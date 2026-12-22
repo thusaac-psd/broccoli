@@ -1,5 +1,5 @@
-/** Rows an export asks for in one request: the most a page holds. */
-const EXPORT_PAGE_SIZE = 200;
+import { API_LIMITS } from '../api/limits.ts';
+
 /** Times an export reads a board again that changed while it was read. */
 const EXPORT_ATTEMPTS = 3;
 
@@ -38,7 +38,7 @@ async function readOnce<
     const body = await fetchPage(
       new URLSearchParams({
         page: String(page),
-        per_page: String(EXPORT_PAGE_SIZE),
+        per_page: String(API_LIMITS.scoreboardPageMax),
       }).toString(),
     );
     version ??= body.list_version;

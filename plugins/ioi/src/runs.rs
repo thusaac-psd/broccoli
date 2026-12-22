@@ -14,16 +14,27 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
+use broccoli_server_sdk::sealed::Sealed;
 use broccoli_server_sdk::types::{ParticipantTime, TestCaseRow, UserIdentity};
 use serde::Deserialize;
 
 use crate::case_ratios::CaseRatios;
-use crate::config::{SubtaskDef, round_score};
+use crate::config::{ScoreDetail, SubtaskDef, round_score};
 use crate::scoreboard::{BoardView, SCORE_EPSILON};
 use crate::scoring::{score_best_tokened_or_last, score_max_submission};
 
 #[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
+
+/// Whether a run's result has landed, which a board that holds scores back
+/// does not tell either.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub(crate) struct Landed {
+    /// It holds its standing result (`contest::standing_result`).
+    pub(crate) standing: bool,
+    /// When, in epoch ms; `None` while it waits.
+    pub(crate) judged_ms: Option<i64>,
+}
 
 /// One of the contest's latest runs, as the feed lists it.
 #[derive(Debug, Clone, Deserialize)]
@@ -32,12 +43,10 @@ pub(crate) struct LatestRun {
     pub(crate) problem_id: i32,
     /// When it was made, in epoch ms.
     pub(crate) created_ms: i64,
-    /// When its result landed, in epoch ms; `None` while it waits.
-    pub(crate) judged_ms: Option<i64>,
     /// The language it is written in.
     pub(crate) language: String,
-    /// It holds its standing result (`contest::standing_result`).
-    pub(crate) standing: bool,
+    #[serde(flatten)]
+    pub(crate) landed: Sealed<Landed>,
     #[serde(flatten)]
     pub(crate) who: UserIdentity,
     /// Its contestant's own time (`contest::participant_time_sql`), which
@@ -185,20 +194,24 @@ pub(crate) fn run_feed(
     let runs = rows
         .into_iter()
         .map(|row| {
-            let judged = row.standing && !held_back;
-            let cell = (judged && !feed.undecided.contains(&row.who.user_id)).then(|| {
-                let runs = cells
-                    .get(&(row.who.user_id, row.problem_id))
-                    .map_or(&[][..], Vec::as_slice);
-                let upto = &runs[..runs.partition_point(|counted| counted.at() <= row.at())];
-                let score = round_score(feed.rule.score(row.problem_id, upto));
-                let max = feed
-                    .rule
-                    .max_score(upto, score, feed.problem_max.get(&row.problem_id).copied())
-                    .map(round_score);
-                let accepted = max.map(|max| max > 0.0 && score >= max - SCORE_EPSILON);
-                (score, accepted)
-            });
+            let landed = row
+                .landed
+                .open(&feed.view.level, &ScoreDetail::Parts)
+                .filter(|landed| landed.standing);
+            let cell =
+                (landed.is_some() && !feed.undecided.contains(&row.who.user_id)).then(|| {
+                    let runs = cells
+                        .get(&(row.who.user_id, row.problem_id))
+                        .map_or(&[][..], Vec::as_slice);
+                    let upto = &runs[..runs.partition_point(|counted| counted.at() <= row.at())];
+                    let score = round_score(feed.rule.score(row.problem_id, upto));
+                    let max = feed
+                        .rule
+                        .max_score(upto, score, feed.problem_max.get(&row.problem_id).copied())
+                        .map(round_score);
+                    let accepted = max.map(|max| max > 0.0 && score >= max - SCORE_EPSILON);
+                    (score, accepted)
+                });
             FeedRun {
                 id: row.id,
                 user_id: row.who.user_id,
@@ -212,7 +225,7 @@ pub(crate) fn run_feed(
                     .unwrap_or_default(),
                 language: Some(row.language.clone()),
                 contest_seconds: contest_seconds(row),
-                status: if judged {
+                status: if landed.is_some() {
                     RunStatus::Judged
                 } else {
                     RunStatus::Pending
@@ -223,7 +236,7 @@ pub(crate) fn run_feed(
                 first_solve: false,
                 disqualified: false,
                 submitted_at_ms: row.created_ms,
-                judged_at_ms: row.judged_ms.filter(|_| judged),
+                judged_at_ms: landed.and_then(|landed| landed.judged_ms),
             }
         })
         .collect();
@@ -305,7 +318,7 @@ fn load_counted_runs(
     contest_id: i32,
     mode: crate::config::ScoringMode,
     latest: &[LatestRun],
-) -> Result<Vec<CountedRun>, SdkError> {
+) -> Result<Sealed<Vec<CountedRun>>, SdkError> {
     use crate::case_ratios::JUDGED_MAX_SCORE;
     use crate::config::ScoringMode;
 
@@ -314,7 +327,7 @@ fn load_counted_runs(
         .map(|row| (row.who.user_id, row.problem_id))
         .collect();
     if cells.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Sealed::new(Vec::new()));
     }
     let users: BTreeSet<i32> = cells.iter().map(|(user_id, _)| *user_id).collect();
     let problems: BTreeSet<i32> = cells.iter().map(|(_, problem_id)| *problem_id).collect();
@@ -348,7 +361,9 @@ fn load_counted_runs(
         problems = problem_placeholders.join(","),
         cells = cell_placeholders.join(","),
     );
-    host.db.query_with_args(&sql, &p.into_args())
+    host.db
+        .query_with_args(&sql, &p.into_args())
+        .map(Sealed::new)
 }
 
 /// The contest's latest runs, latest first, for whoever reads the full
@@ -449,8 +464,11 @@ pub(crate) fn handle_runs(
     let counted = if scores {
         load_counted_runs(host, contest_id, config.scoring_mode, &latest)?
     } else {
-        Vec::new()
+        Sealed::new(Vec::new())
     };
+    let counted = counted
+        .open(&view.level, &ScoreDetail::Parts)
+        .map_or(&[][..], Vec::as_slice);
     // A problem's current maximum, only where a cell may be shown against
     // it: under the sum of best subtasks (its subtasks are loaded), or a
     // judgement that stored no maximum of its own.
@@ -481,7 +499,7 @@ pub(crate) fn handle_runs(
     let clocks = OwnClocks::new(clock, &times);
     let feed = run_feed(
         &latest,
-        &counted,
+        counted,
         &FeedView {
             view,
             rule,
@@ -513,9 +531,11 @@ mod tests {
             id,
             problem_id,
             created_ms: i64::from(id) * 1_000,
-            judged_ms: Some(i64::from(id) * 1_000 + 500),
             language: "cpp".into(),
-            standing: true,
+            landed: Sealed::new(Landed {
+                standing: true,
+                judged_ms: Some(i64::from(id) * 1_000 + 500),
+            }),
             who: UserIdentity {
                 user_id,
                 username: format!("u{user_id}"),
@@ -527,8 +547,10 @@ mod tests {
 
     fn pending(row: LatestRun) -> LatestRun {
         LatestRun {
-            standing: false,
-            judged_ms: None,
+            landed: Sealed::new(Landed {
+                standing: false,
+                judged_ms: None,
+            }),
             ..row
         }
     }

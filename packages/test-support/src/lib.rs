@@ -30,8 +30,8 @@ use std::time::Duration;
 
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
 use serde_json::Value;
+use testcontainers::ContainerAsync;
 use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, ImageExt};
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::redis::Redis;
 use tokio::sync::{Mutex, OnceCell};
@@ -90,18 +90,14 @@ fn remove_at_exit(container_id: &str) {
 pub async fn shared_pg_port() -> u16 {
     let (_, port) = SHARED_PG
         .get_or_init(|| async {
-            let container = common::test_util::postgres_image()
+            let container = common::test_util::postgres_image_with(&[
+                "max_connections=500",
                 // pg_stat_statements lets a test count the SQL a flow runs.
-                .with_cmd([
-                    "postgres",
-                    "-c",
-                    "max_connections=500",
-                    "-c",
-                    "shared_preload_libraries=pg_stat_statements",
-                ])
-                .start()
-                .await
-                .expect("Failed to start PostgreSQL container");
+                "shared_preload_libraries=pg_stat_statements",
+            ])
+            .start()
+            .await
+            .expect("Failed to start PostgreSQL container");
             let port = container
                 .get_host_port_ipv4(5432)
                 .await

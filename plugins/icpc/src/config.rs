@@ -1,6 +1,8 @@
 use broccoli_server_sdk::types::ResultsHold;
 use serde::{Deserialize, Serialize};
 
+use crate::standings::BoardGate;
+
 /// The `contest` config namespace. Its defaults and bounds live in the
 /// namespace's schema in `plugin.toml`; the host fills them in, so every
 /// field is present here.
@@ -63,11 +65,11 @@ impl ContestConfig {
 }
 
 /// The freeze-gating decision for one viewer, computed purely (no DB/host) so it
-/// can be unit-tested. `freeze_start_ms` is the elapsed time at/after which a
-/// submission is frozen (`i64::MAX` = nothing is frozen).
+/// can be unit-tested. `gate` is what opens each submission's result for the
+/// viewer's board.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreezeView {
-    pub freeze_start_ms: i64,
+    pub gate: BoardGate,
     pub frozen: bool,
     pub can_reveal: bool,
     /// An organizer's live board while contestants read a frozen one: the
@@ -228,11 +230,11 @@ pub fn freeze_view(
     let window_open =
         freeze_window_open(freeze_minutes, phase, revealed, duration_ms, now_elapsed_ms);
     FreezeView {
-        // Only a frozen CONTESTANT view splits submissions at the window start.
-        freeze_start_ms: if window_open && !can_view_all {
-            window_start
+        // Only a CONTESTANT's board freezes, at the window start.
+        gate: if window_open && !can_view_all {
+            BoardGate::frozen_from(window_start)
         } else {
-            i64::MAX
+            BoardGate::LIVE
         },
         frozen: window_open && !can_view_all,
         can_reveal: window_open && can_view_all && phase == "after",
@@ -429,9 +431,9 @@ mod tests {
     #[test]
     fn freeze_off_before_contest_or_when_zero() {
         let before = freeze_view(60, "before", false, false, DUR, 0);
-        assert!(!before.frozen && !before.can_reveal && before.freeze_start_ms == i64::MAX);
+        assert!(!before.frozen && !before.can_reveal && before.gate == BoardGate::LIVE);
         let zero = freeze_view(0, "during", false, false, DUR, 290 * 60_000);
-        assert!(!zero.frozen && !zero.can_reveal && zero.freeze_start_ms == i64::MAX);
+        assert!(!zero.frozen && !zero.can_reveal && zero.gate == BoardGate::LIVE);
     }
 
     #[test]
@@ -439,15 +441,11 @@ mod tests {
         // before the window opens: not frozen, and no split (freeze_start = MAX).
         let before = freeze_view(60, "during", false, false, DUR, 200 * 60_000);
         assert!(!before.frozen, "before the window: live");
-        assert_eq!(
-            before.freeze_start_ms,
-            i64::MAX,
-            "no split before the window"
-        );
+        assert_eq!(before.gate, BoardGate::LIVE, "no split before the window");
         // inside the window: frozen, split at the window start.
         let inside = freeze_view(60, "during", false, false, DUR, 250 * 60_000);
         assert!(inside.frozen, "inside the window: frozen");
-        assert_eq!(inside.freeze_start_ms, FREEZE_START);
+        assert_eq!(inside.gate, BoardGate::frozen_from(FREEZE_START));
     }
 
     #[test]
@@ -455,9 +453,9 @@ mod tests {
         let now = 400 * 60_000; // past end
         let unrevealed = freeze_view(60, "after", false, false, DUR, now);
         assert!(unrevealed.frozen);
-        assert_eq!(unrevealed.freeze_start_ms, FREEZE_START);
+        assert_eq!(unrevealed.gate, BoardGate::frozen_from(FREEZE_START));
         let revealed = freeze_view(60, "after", false, true, DUR, now);
-        assert!(!revealed.frozen && revealed.freeze_start_ms == i64::MAX);
+        assert!(!revealed.frozen && revealed.gate == BoardGate::LIVE);
     }
 
     #[test]
@@ -468,11 +466,7 @@ mod tests {
             !before_window.can_reveal,
             "no reveal before the window opens"
         );
-        assert_eq!(
-            before_window.freeze_start_ms,
-            i64::MAX,
-            "organizer never split"
-        );
+        assert_eq!(before_window.gate, BoardGate::LIVE, "organizer never split");
         // Mid-contest, even inside the window, the board stays frozen.
         assert!(!freeze_view(60, "during", true, false, DUR, 250 * 60_000).can_reveal);
         assert!(freeze_view(60, "after", true, false, DUR, 400 * 60_000).can_reveal);
@@ -567,7 +561,7 @@ mod tests {
         assert_eq!(freeze_window_start_ms(60, length), FREEZE_START);
         let view = freeze_view(60, "during", false, false, length, 250 * 60_000);
         assert!(view.frozen);
-        assert_eq!(view.freeze_start_ms, FREEZE_START);
+        assert_eq!(view.gate, BoardGate::frozen_from(FREEZE_START));
     }
 
     #[test]

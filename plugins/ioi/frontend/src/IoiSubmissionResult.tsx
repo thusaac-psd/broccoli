@@ -340,12 +340,12 @@ function TestCaseTile({
       )}
       <span className="flex-1" />
       {tc.time_used != null && (
-        <span className="font-mono tabular-nums text-2xs text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-2xs text-muted-foreground">
           {formatMs(tc.time_used)}
         </span>
       )}
       {tc.memory_used != null && (
-        <span className="font-mono tabular-nums text-2xs text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-2xs text-muted-foreground">
           {formatKibibytes(tc.memory_used)}
         </span>
       )}
@@ -401,7 +401,7 @@ function TestCaseResultList({ submission }: { submission: Submission }) {
         }}
       >
         {(cases, offset) => (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-0.5 px-2.5 py-2">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-0.5 px-2.5 py-2">
             {cases.map((tc, pageIndex) => {
               const i = offset + pageIndex;
               return (
@@ -615,7 +615,7 @@ function SubtaskCard({
             }}
           >
             {(cases, offset) => (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-0.5">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-0.5">
                 {cases.map((tc, pageIndex) => {
                   const i = offset + pageIndex;
                   return (

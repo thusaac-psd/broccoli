@@ -349,6 +349,7 @@ function useProblemColumns({
     },
     {
       id: 'actions',
+      pinEnd: true,
       header: '',
       size: 50,
       cell: ({ row }) => (
@@ -403,6 +404,7 @@ function useContestProblemColumns({
     },
     {
       id: 'actions',
+      pinEnd: true,
       header: '',
       size: 50,
       cell: ({ row }) => (

@@ -19,7 +19,6 @@ async-trait.workspace = true
 broccoli-api-types.workspace = true
 broccoli-server-sdk.workspace = true
 common = { workspace = true, features = ["sea-orm", "object-storage"] }
-crossbeam.workspace = true
 dashmap.workspace = true
 flume.workspace = true
 futures.workspace = true

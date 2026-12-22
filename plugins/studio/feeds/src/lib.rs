@@ -19,10 +19,13 @@ pub mod clics;
 pub mod danmaku;
 pub mod devices;
 pub mod director;
+pub mod gate;
+pub mod hub;
 #[cfg(target_os = "linux")]
 pub mod install;
 pub mod notice;
 pub mod operations;
+pub mod pace;
 pub mod paths;
 pub mod recording;
 pub mod relay;

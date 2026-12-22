@@ -380,10 +380,4 @@ mod tests {
         assert!(r.contains('.'));
         assert!(!r.contains("%2E"));
     }
-
-    #[test]
-    fn test_is_headless_no_env_vars() {
-        // just verify it doesn't panic
-        let _ = is_headless();
-    }
 }

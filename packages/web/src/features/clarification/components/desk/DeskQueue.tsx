@@ -1,4 +1,4 @@
-import { useServerNow } from '@broccoli/web-sdk/api';
+import { API_LIMITS, useServerNow } from '@broccoli/web-sdk/api';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -20,7 +20,6 @@ import { type ReactNode, useEffect, useRef } from 'react';
 
 import { useListPage } from '../../hooks/use-list-page';
 import {
-  ANSWER_MANY_MAX,
   DESK_VIEWS,
   type DeskView,
   liveClaimant,
@@ -132,11 +131,13 @@ export function DeskQueue({
     pickedAt,
   );
   const shown = items.slice(start, start + PAGE);
-  const full = checked.size >= ANSWER_MANY_MAX;
+  const full = checked.size >= API_LIMITS.answerQuestionsMax;
   const checkable = items.filter((c) => c.clarification_type === 'question');
   const allChecked =
     checkable.length > 0 &&
-    checkable.slice(0, ANSWER_MANY_MAX).every((c) => checked.has(c.id));
+    checkable
+      .slice(0, API_LIMITS.answerQuestionsMax)
+      .every((c) => checked.has(c.id));
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -158,7 +159,10 @@ export function DeskQueue({
                 allChecked
                   ? t('clarification.desk.clearSelection')
                   : t('clarification.desk.selectAll', {
-                      count: Math.min(checkable.length, ANSWER_MANY_MAX),
+                      count: Math.min(
+                        checkable.length,
+                        API_LIMITS.answerQuestionsMax,
+                      ),
                     })
               }
               checked={
@@ -175,7 +179,7 @@ export function DeskQueue({
                   {full && (
                     <span className="ml-1 font-normal text-muted-foreground">
                       {t('clarification.desk.selectedMax', {
-                        max: ANSWER_MANY_MAX,
+                        max: API_LIMITS.answerQuestionsMax,
                       })}
                     </span>
                   )}
@@ -190,9 +194,9 @@ export function DeskQueue({
               </>
             ) : (
               <span className="text-xs text-muted-foreground">
-                {checkable.length > ANSWER_MANY_MAX
+                {checkable.length > API_LIMITS.answerQuestionsMax
                   ? t('clarification.desk.selectFirst', {
-                      count: ANSWER_MANY_MAX,
+                      count: API_LIMITS.answerQuestionsMax,
                     })
                   : t('clarification.desk.selectAll', {
                       count: checkable.length,
@@ -310,7 +314,9 @@ function QueueRow({
           <WithTooltip
             content={
               checkDisabled
-                ? t('clarification.desk.selectedMax', { max: ANSWER_MANY_MAX })
+                ? t('clarification.desk.selectedMax', {
+                    max: API_LIMITS.answerQuestionsMax,
+                  })
                 : undefined
             }
           >

@@ -535,8 +535,10 @@ async fn a_judgement_whose_last_capable_worker_loses_a_tool_mid_run_shows_only_i
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let j = current().await;
+        // Handed back. The queue may already have started it again, only to
+        // hand it back once more while no worker takes work, so which status
+        // this read finds is up to timing; the status log has them all.
         if j.judge_epoch > first.judge_epoch {
-            assert_eq!(j.status, common::SubmissionStatus::Queued, "handed back");
             break;
         }
         assert!(
@@ -568,6 +570,13 @@ async fn a_judgement_whose_last_capable_worker_loses_a_tool_mid_run_shows_only_i
             Some(seen.len() - 1),
             "{table} reads Judged only for the verdict that stands: {seen:?}"
         );
-        assert!(seen.contains(&"Queued"), "{table}: {seen:?}");
+        let started = seen
+            .iter()
+            .position(|s| *s == "Compiling")
+            .unwrap_or_else(|| panic!("{table} never started: {seen:?}"));
+        assert!(
+            seen[started..].contains(&"Queued"),
+            "{table} goes back to the queue once started: {seen:?}"
+        );
     }
 }

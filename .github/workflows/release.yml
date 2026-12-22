@@ -33,7 +33,9 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  # A release always finishes; a pull request's dry run stops when a newer
+  # push replaces it, freeing its runners.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

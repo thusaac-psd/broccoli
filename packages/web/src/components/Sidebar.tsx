@@ -251,6 +251,60 @@ function ContestProblemsGroup() {
     return <ContestStaffGroup contestId={contestId} />;
   }
 
+  // Under the staff pages for whoever has them: a full problem set would
+  // push those below the fold.
+  const isStaff = isContestStaff(user?.permissions);
+  const problemItems = (
+    <>
+      {problemsQuery.isError && !problems && (
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            onClick={() => void problemsQuery.refetch()}
+            disabled={problemsQuery.isFetching}
+            tooltip={t('sidebar.problemsRetry')}
+          >
+            <RotateCcw />
+            <span>{t('sidebar.problemsRetry')}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      )}
+      {problems?.map((p) => {
+        const isActive =
+          pathname === `/contests/${contestId}/problems/${p.problem_id}`;
+        return (
+          <SidebarMenuItem key={p.problem_id}>
+            <SidebarMenuButton
+              asChild
+              isActive={isActive}
+              tooltip={
+                hideLabels
+                  ? contestProblemTitle(p, t)
+                  : `${p.label}. ${contestProblemTitle(p, t)}`
+              }
+            >
+              <Link to={`/contests/${contestId}/problems/${p.problem_id}`}>
+                {!hideLabels && (
+                  <span className="relative flex size-4 shrink-0 items-center justify-center">
+                    <span
+                      className={`absolute flex size-5 items-center justify-center rounded text-2xs font-bold leading-none ${
+                        isActive
+                          ? 'bg-sidebar-primary text-sidebar-primary-foreground'
+                          : 'bg-sidebar-foreground/10 text-sidebar-foreground/60'
+                      }`}
+                    >
+                      {p.label}
+                    </span>
+                  </span>
+                )}
+                <span>{contestProblemTitle(p, t)}</span>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        );
+      })}
+    </>
+  );
+
   return (
     <>
       <SidebarGroup>
@@ -297,58 +351,19 @@ function ContestProblemsGroup() {
               as={null}
               slotProps={{ contestId }}
             />
-            {problemsQuery.isError && !problems && (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  onClick={() => void problemsQuery.refetch()}
-                  disabled={problemsQuery.isFetching}
-                  tooltip={t('sidebar.problemsRetry')}
-                >
-                  <RotateCcw />
-                  <span>{t('sidebar.problemsRetry')}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
-            {problems?.map((p) => {
-              const isActive =
-                pathname === `/contests/${contestId}/problems/${p.problem_id}`;
-              return (
-                <SidebarMenuItem key={p.problem_id}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={isActive}
-                    tooltip={
-                      hideLabels
-                        ? contestProblemTitle(p, t)
-                        : `${p.label}. ${contestProblemTitle(p, t)}`
-                    }
-                  >
-                    <Link
-                      to={`/contests/${contestId}/problems/${p.problem_id}`}
-                    >
-                      {!hideLabels && (
-                        <span className="relative flex size-4 shrink-0 items-center justify-center">
-                          <span
-                            className={`absolute flex size-5 items-center justify-center rounded text-2xs font-bold leading-none ${
-                              isActive
-                                ? 'bg-sidebar-primary text-sidebar-primary-foreground'
-                                : 'bg-sidebar-foreground/10 text-sidebar-foreground/60'
-                            }`}
-                          >
-                            {p.label}
-                          </span>
-                        </span>
-                      )}
-                      <span>{contestProblemTitle(p, t)}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              );
-            })}
+            {!isStaff && problemItems}
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
       <ContestStaffGroup contestId={contestId} />
+      {isStaff && (
+        <SidebarGroup>
+          <SidebarGroupLabel>{t('contests.problems')}</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>{problemItems}</SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      )}
     </>
   );
 }
@@ -360,6 +375,9 @@ const CONTEST_STAFF_PERMISSIONS = [
   CONTEST_REVIEW_ACTIVITY,
 ];
 
+const isContestStaff = (permissions: string[] | undefined) =>
+  CONTEST_STAFF_PERMISSIONS.some((p) => permissions?.includes(p));
+
 /**
  * The pages for the people running a contest, under its contestant pages:
  * the host's own and every page a plugin adds through the
@@ -370,7 +388,7 @@ function ContestStaffGroup({ contestId }: { contestId: number }) {
   const { user } = useAuth();
   const { pathname } = useLocation();
   const permissions = user?.permissions ?? [];
-  if (!CONTEST_STAFF_PERMISSIONS.some((p) => permissions.includes(p))) {
+  if (!isContestStaff(permissions)) {
     return null;
   }
   return (
@@ -522,6 +540,8 @@ export function Sidebar() {
   const viewerUnknown = isLoading || unreachable;
   const { pathname, search } = useLocation();
   const { setOpenMobile } = useSidebar();
+  const contestFirst =
+    /^\/contests\/\d+/.test(pathname) && isContestStaff(user?.permissions);
   const [reportOpen, setReportOpen] = useState(false);
 
   // On a phone the sidebar is a sheet over the page: a link followed from it
@@ -549,9 +569,19 @@ export function Sidebar() {
 
       <SidebarContent>
         <Slot name="sidebar.content.before" as="div" />
-        <PlatformGroup />
-
-        <ContestProblemsGroup />
+        {/* Staff working in a contest get its pages first: under the whole
+            admin menu they start below a laptop's fold. */}
+        {contestFirst ? (
+          <>
+            <ContestProblemsGroup />
+            <PlatformGroup />
+          </>
+        ) : (
+          <>
+            <PlatformGroup />
+            <ContestProblemsGroup />
+          </>
+        )}
 
         <Slot name="sidebar.groups" as="div" />
 

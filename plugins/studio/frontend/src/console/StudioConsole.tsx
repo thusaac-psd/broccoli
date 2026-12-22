@@ -295,11 +295,21 @@ function Desk({
       [],
     ),
   );
-  /** Makes `mv`; true when the server answered it. */
+  /**
+   * Makes `mv`, unless the move it `needs` failed; true when the server
+   * answered it.
+   */
   const send = useCallback(
-    (mv: Move): Promise<boolean> =>
-      queue(mv).then(
+    (mv: Move, needs?: Promise<boolean>): Promise<boolean> =>
+      queue(mv, needs).then(
         (outcome) => {
+          if ('dropped' in outcome) {
+            // An Undo dropped with its Take needs no message of its own.
+            if (mv.kind === 'take') {
+              toast.error(t('studio.console.takeDropped'));
+            }
+            return false;
+          }
           if ('unknown' in outcome) {
             toast.warning(t('studio.console.moveUnknown'));
             reread();
@@ -351,19 +361,35 @@ function Desk({
   // Local typing reaches preview a moment later, so every console (and the
   // log) sees what is ready to take.
   const timer = useRef<number | null>(null);
+  // Previews sent and not yet answered: until they are, the show's preview
+  // is about to change, so a draft matching it now is not yet in step.
+  const [sending, setSending] = useState(0);
+  /** The last edit sent to preview. */
+  const sentUpTo = useRef(0);
   const sendPreview = useCallback(
-    (shot: Shot, upTo: number) =>
-      send({ kind: 'preview', shot }).then((answered) => {
-        if (answered) ack(upTo);
-      }),
+    (shot: Shot, upTo: number) => {
+      sentUpTo.current = upTo;
+      setSending((n) => n + 1);
+      return send({ kind: 'preview', shot })
+        .then((answered) => {
+          if (answered) ack(upTo);
+          return answered;
+        })
+        .finally(() => setSending((n) => n - 1));
+    },
     [ack, send],
   );
   useEffect(() => {
     if (!dirty || !cleanDraft || !serverPreview) return;
     if (!differs) {
-      ack(edits.made);
+      // An edit taking back one still on its way: the answer brings that
+      // one, and this draft goes after it.
+      if (sending === 0) ack(edits.made);
       return;
     }
+    // On its way already: sent again it could land after a Take. An edit the
+    // server refused goes again once nothing is on its way.
+    if (sending > 0 && edits.made <= sentUpTo.current) return;
     // A slate scene goes to preview once a slate is picked; until then the
     // draft stays the console's own.
     if (!complete(cleanDraft)) return;
@@ -376,7 +402,16 @@ function Desk({
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
     };
-  }, [ack, cleanDraft, differs, dirty, edits.made, sendPreview, serverPreview]);
+  }, [
+    ack,
+    cleanDraft,
+    differs,
+    dirty,
+    edits.made,
+    sendPreview,
+    sending,
+    serverPreview,
+  ]);
   const previewPending =
     dirty && differs && cleanDraft !== null && complete(cleanDraft);
   /** Preview shows what is already on air: Take would change nothing. */
@@ -384,18 +419,32 @@ function Desk({
     show && cleanDraft && sameShot(cleanDraft, show.program),
   );
 
+  /** The last Take, until the server answers it. */
+  const taking = useRef<Promise<boolean> | null>(null);
   const take = useCallback(() => {
     if (!show || !cleanDraft) return;
     if (timer.current !== null) {
       window.clearTimeout(timer.current);
       timer.current = null;
     }
-    if (!sameShot(cleanDraft, show.preview)) {
-      void sendPreview(cleanDraft, edits.made);
-    }
-    void send({ kind: 'take' });
-  }, [cleanDraft, edits.made, send, sendPreview, show]);
-  const undo = useCallback(() => void send({ kind: 'undo' }), [send]);
+    // A preview on its way is about to change what the show has ready, so
+    // the shot goes again even when the show's preview matches it now. A
+    // Take whose preview did not go through would air the one before it.
+    const ready =
+      sending > 0 || !sameShot(cleanDraft, show.preview)
+        ? sendPreview(cleanDraft, edits.made)
+        : undefined;
+    const taken = send({ kind: 'take' }, ready).finally(() => {
+      if (taking.current === taken) taking.current = null;
+    });
+    taking.current = taken;
+  }, [cleanDraft, edits.made, send, sendPreview, sending, show]);
+  // An Undo pressed behind a Take takes that cut back: when the Take did not
+  // go there is no cut, and the Undo would swap out the shot still on air.
+  const undo = useCallback(
+    () => void send({ kind: 'undo' }, taking.current ?? undefined),
+    [send],
+  );
   const hold = useCallback(
     () => void send({ kind: 'hold', held: !(latest.current?.held ?? false) }),
     [send],

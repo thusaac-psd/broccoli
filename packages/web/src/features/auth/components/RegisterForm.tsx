@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 
 import { DisplayNameField } from '@/components/DisplayNameField';
 import { useRegistrationStatus } from '@/features/auth/hooks/use-registration-status';
+import { isValidPassword, isValidUsername } from '@/lib/account-rules';
 
 export default function RegisterForm() {
   const { t } = useTranslation();
@@ -39,16 +40,12 @@ export default function RegisterForm() {
     e.preventDefault();
     setError('');
 
-    if (
-      !username.trim() ||
-      username.length > 32 ||
-      !/^[A-Za-z0-9_]+$/.test(username)
-    ) {
+    if (!isValidUsername(username)) {
       setError(t('validation.usernameFormat'));
       return;
     }
 
-    if (password.length < 8 || password.length > 128) {
+    if (!isValidPassword(password)) {
       setError(t('validation.passwordLength'));
       return;
     }

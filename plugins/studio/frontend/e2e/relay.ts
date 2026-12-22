@@ -1,15 +1,15 @@
 import type { Page } from '../../../../packages/web/e2e/api';
 
 /**
- * The media relay: refuses the first `refuse` offers, then answers each
- * with a peer in the page that sends a painted canvas, as a real relay
- * would send a team's feed.
+ * The media relay: refuses the first `refuse` offers, or each whose path
+ * `refuse` says to, then answers each with a peer in the page that sends a
+ * painted canvas, as a real relay would send a team's feed.
  */
 export async function serveRelay(
   page: Page,
   relay: string,
   key: string,
-  refuse = Number.POSITIVE_INFINITY,
+  refuse: number | ((path: string) => boolean) = Number.POSITIVE_INFINITY,
 ) {
   const offers: { path: string; keyed: boolean; bearer: string | null }[] = [];
   const cors = {
@@ -40,7 +40,11 @@ export async function serveRelay(
         request.url().includes(key) || 'x-broadcast-key' in request.headers(),
       bearer: request.headers()['authorization'] ?? null,
     });
-    if (offers.length <= refuse) {
+    const refused =
+      typeof refuse === 'number'
+        ? offers.length <= refuse
+        : refuse(offers.at(-1)!.path);
+    if (refused) {
       return route.fulfill({ status: 503, headers: cors });
     }
     const session = `/session/${offers.length}`;
