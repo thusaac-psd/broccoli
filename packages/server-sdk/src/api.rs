@@ -158,6 +158,19 @@ impl From<String> for ApiError {
     }
 }
 
+/// The request's body as `T`, for a handler that takes one parsed. A missing
+/// or malformed body is refused with 400 and the plugin's own `code`.
+pub fn parse_body<T: serde::de::DeserializeOwned>(
+    req: &crate::types::PluginHttpRequest,
+    code: impl crate::types::RefusalCode,
+) -> Result<T, ApiError> {
+    let parsed = match &req.body {
+        Some(body) => T::deserialize(body).map_err(|e| format!("Invalid request body: {e}")),
+        None => Err("Missing request body".to_owned()),
+    };
+    parsed.map_err(|message| PluginHttpResponse::refuse(400, code, message).into())
+}
+
 /// Run a route handler on the proxy's JSON request. A client error is
 /// returned as the response; an internal error fails the call, which the
 /// host logs and answers with 500 `INTERNAL_ERROR`.
@@ -208,6 +221,41 @@ mod tests {
         let named = SharedAnswer::<i32>::PerViewer.into_response().unwrap();
         assert!(named.per_viewer);
         assert_eq!(named.body, None);
+    }
+
+    #[test]
+    fn a_missing_or_malformed_body_is_refused_with_the_plugins_code() {
+        crate::refusal_codes! {
+            enum Refusal {
+                BadBody = "BAD_BODY",
+            }
+        }
+        let mut req = crate::types::PluginHttpRequest {
+            method: "POST".into(),
+            path: String::new(),
+            params: Default::default(),
+            query: Default::default(),
+            headers: Default::default(),
+            body: None,
+            auth: None,
+            contest: None,
+            problem_id: None,
+            viewer: None,
+        };
+        let refusal = |req: &_| {
+            let resp = parse_body::<Vec<i32>>(req, Refusal::BadBody)
+                .unwrap_err()
+                .into_response();
+            (resp.status, resp.body.unwrap()["code"].clone())
+        };
+        assert_eq!(refusal(&req), (400, "BAD_BODY".into()));
+        req.body = Some(serde_json::json!({ "not": "a list" }));
+        assert_eq!(refusal(&req), (400, "BAD_BODY".into()));
+        req.body = Some(serde_json::json!([1, 2]));
+        assert_eq!(
+            parse_body::<Vec<i32>>(&req, Refusal::BadBody).unwrap(),
+            [1, 2]
+        );
     }
 
     #[test]

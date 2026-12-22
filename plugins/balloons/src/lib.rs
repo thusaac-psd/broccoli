@@ -41,7 +41,11 @@ mod entry {
             #[plugin_fn]
             pub fn $name(input: String) -> FnResult<String> {
                 run_api_handler(&input, |host, req| {
-                    $handler(host, req, handlers::parse_body(req)?)
+                    $handler(
+                        host,
+                        req,
+                        parse_body(req, crate::refusal::Refusal::InvalidRequestBody)?,
+                    )
                 })
             }
         };
