@@ -1,14 +1,39 @@
 use broccoli_server_sdk::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{ContestConfig, ProblemConfig};
 use crate::refusal::Refusal;
-use crate::standings::{Participant, Problem, Ranking, Submission, SubmissionRow, calculate};
+use crate::standings::{
+    Advancement, Participant, Problem, Ranking, Standings, Submission, SubmissionRow, calculate,
+};
+
+/// The contest's rules and where it stands.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ContestInfo {
+    #[serde(flatten)]
+    config: ContestConfig,
+    phase: ContestStage,
+    problem_count: usize,
+}
+
+/// The board in the ranking asked for.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct StandingsView {
+    #[serde(flatten)]
+    standings: Standings,
+    phase: ContestStage,
+    /// Null until the contest has ended and every submission is judged.
+    advancement: Option<Advancement>,
+    /// The ranking the rows are in.
+    ranking: Ranking,
+}
 
 pub fn handle_contest_info(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ContestInfo>, ApiError> {
     let (contest_id, info, config) = load_context(host, req)?;
     #[derive(Deserialize)]
     struct ProblemCount {
@@ -24,14 +49,11 @@ pub fn handle_contest_info(
         .query_one_with_args::<ProblemCount>(&sql, &p.into_args())?
         .ok_or_else(|| SdkError::Other("Missing Codelink problem count".into()))?
         .problem_count;
-    let mut body = serde_json::to_value(config)?;
-    body["phase"] = serde_json::json!(info.phase.stage());
-    body["problem_count"] = serde_json::json!(problem_count);
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(body),
-        per_viewer: false,
-    })
+    Ok(Answer(ContestInfo {
+        config,
+        phase: info.phase.stage(),
+        problem_count,
+    }))
 }
 
 fn load_context<'r>(
@@ -96,7 +118,7 @@ pub fn validate_contest_config(
 pub fn handle_standings(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<StandingsView>, ApiError> {
     let (contest_id, info, config) = load_context(host, req)?;
     let Some(ranking) = Ranking::named(req.query.get("ranking").map(String::as_str)) else {
         return Err(PluginHttpResponse::refuse(
@@ -137,16 +159,12 @@ pub fn handle_standings(
     let mut standings = calculate(participants, problems, submissions, &config)?;
     standings.rank_by(ranking);
     let advancement = standings.advancement(info.phase.has_ended());
-    let mut body = serde_json::to_value(standings)?;
-    body["phase"] = serde_json::json!(info.phase.stage());
-    body["advancement"] = serde_json::to_value(advancement)?;
-    body["ranking"] = serde_json::json!(ranking.name());
-
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(body),
-        per_viewer: false,
-    })
+    Ok(Answer(StandingsView {
+        standings,
+        phase: info.phase.stage(),
+        advancement,
+        ranking,
+    }))
 }
 
 /// Each contest submission as the host shows it, for the contest bound as
@@ -169,4 +187,17 @@ fn submissions_sql() -> String {
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
         own = broccoli_server_sdk::contest::participant_time_sql("cu"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frontend_contract_is_current() {
+        broccoli_server_sdk::testing::Contract::new()
+            .route("api_contest_info", handle_contest_info)
+            .route("api_standings", handle_standings)
+            .check();
+    }
 }

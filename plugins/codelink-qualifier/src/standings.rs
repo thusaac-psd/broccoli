@@ -67,6 +67,7 @@ impl SubmissionRow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CreditStatus {
     Credited,
@@ -75,6 +76,7 @@ pub enum CreditStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum QualificationVerdict {
     /// Unfinished evaluations prevent confirming whether the contestant qualifies.
@@ -84,6 +86,7 @@ pub enum QualificationVerdict {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemCell {
     pub status: CreditStatus,
     pub submission_id: i32,
@@ -92,6 +95,7 @@ pub struct ProblemCell {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Standing {
     /// The row's place under the board's [`Ranking`].
     pub rank: usize,
@@ -113,6 +117,7 @@ pub struct Standing {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SlotAward {
     pub user_id: i32,
     pub username: String,
@@ -122,6 +127,7 @@ pub struct SlotAward {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemSlots {
     pub problem_id: i32,
     pub label: String,
@@ -131,8 +137,10 @@ pub struct ProblemSlots {
     pub awards: Vec<SlotAward>,
 }
 
-/// How a board orders its rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a board orders its rows, by the name a request gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
 pub enum Ranking {
     /// The official order: credit points, then when they were reached. Each
     /// row has its own rank.
@@ -152,17 +160,10 @@ impl Ranking {
             Some(_) => None,
         }
     }
-
-    /// The name a request gives it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Points => "points",
-            Self::Accepted => "accepted",
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Standings {
     #[serde(flatten)]
     pub config: ContestConfig,
@@ -203,6 +204,7 @@ impl Standings {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Advancement {
     /// Sorted by user ID, without assigning afternoon seeds.
     pub direct_user_ids: Vec<i32>,
