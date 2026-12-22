@@ -1,7 +1,7 @@
 //! The contest's run feed: its latest runs, latest first, for an overlay's
 //! "latest runs" ticker, in the run-feed shape every contest plugin serves
 //! (`broccoli_server_sdk::run_feed`). A run shows its score only as the
-//! scoreboard the same viewer reads shows it ([`BoardView`]): the problem's
+//! scoreboard the same viewer reads shows it (`BoardView`): the problem's
 //! score on the board once the run counted, never the run's own score, which
 //! the board never shows (a run below the contestant's best leaves the board
 //! as it was).
