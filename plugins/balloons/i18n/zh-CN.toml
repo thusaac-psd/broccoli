@@ -147,3 +147,6 @@
 'balloons.apiError.DELIVERIES_HIDDEN' = '配送情况仅限直播密钥或本场比赛工作人员查看。'
 'balloons.apiError.NO_DELIVERIES' = '本场比赛未启用气球。'
 'balloons.feed.deliveries' = '气球'
+
+# Contest overview, for staff
+'balloons.attention' = '{count} 个气球待发放'

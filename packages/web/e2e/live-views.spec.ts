@@ -71,6 +71,21 @@ const VIEWS: LiveView[] = [
     },
   },
   {
+    name: "how many solved each of a contest's problems",
+    viewer: 'admin',
+    path: '/contests/1',
+    reads: /^\/contests\/1\/report$/,
+    change: { topic: 'submissions', contest: 1 },
+    // It reads the report twice a minute at most.
+    delayMs: 30_000,
+    pollsWithinMs: 40_000,
+    pending: async (page) => {
+      await page.route('**/api/v1/contests/1/report', (route) =>
+        route.fulfill({ json: { phase: 'running', problems: [] } }),
+      );
+    },
+  },
+  {
     name: "a judge's contest submissions",
     viewer: 'admin',
     path: '/contests/1/submissions',

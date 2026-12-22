@@ -156,3 +156,8 @@
 'config.print.print.stations.token.description' = '不透明的密钥，每个打印站各不相同。'
 'config.print.print.stations.rooms.title' = '负责的赛场'
 'config.print.print.stations.rooms.description' = '该打印站负责打印的赛场，写法与座位表一致。留空表示负责所有未被其他打印站列出的赛场，一两台打印机服务整个赛场时通常留空。'
+
+# Contest overview, for staff
+'print.attention.stalled' = '{count} 台打印机卡住'
+'print.attention.noStation' = '{count} 个打印任务在等待，没有在线的打印站'
+'print.attention.separator' = '、'

@@ -147,3 +147,6 @@
 'balloons.apiError.DELIVERIES_HIDDEN' = 'Deliveries are read with a broadcast key or by the contest staff.'
 'balloons.apiError.NO_DELIVERIES' = 'This contest does not use balloons.'
 'balloons.feed.deliveries' = 'Balloons'
+
+# Contest overview, for staff
+'balloons.attention' = '{count, plural, one {# balloon} other {# balloons}} waiting'
