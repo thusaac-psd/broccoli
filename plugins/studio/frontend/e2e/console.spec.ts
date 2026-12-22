@@ -543,25 +543,48 @@ test.describe('director console', () => {
     expect(state.program.scene).toBe('board');
   });
 
-  test('a Take whose preview the server refuses airs nothing, and a Hold pressed after it still goes', async ({
-    page,
-  }) => {
-    const { state } = await open(page);
-    await page.route(/\/contests\/1\/preview$/, (route) =>
-      route.fulfill({
-        status: 422,
-        json: { code: 'VALIDATION_ERROR', message: 'refused' },
-      }),
-    );
-    await page.clock.pauseAt(NOW + 60_000);
-    await page.locator('[role="radio"][data-scene="blank"]').click();
-    await page.getByTestId('take').click();
-    // Moves go one at a time in the order made, so Hold lands after a Take
-    // that was sent.
-    await page.getByRole('button', { name: /Hold/ }).click();
-    await expect.poll(() => state.moves.at(-1)?.action).toBe('hold');
-    expect(state.moves.map((m) => m.action)).toEqual(['hold']);
-  });
+  for (const [how, status, code] of [
+    ['is refused', 422, 'VALIDATION_ERROR'],
+    ['may or may not have gone', 409, 'IDEMPOTENCY_OUTCOME_UNKNOWN'],
+  ] as const) {
+    test(`a Take whose preview ${how} airs nothing and says so, an Undo behind it takes nothing back, and a Hold still goes`, async ({
+      page,
+    }) => {
+      const { state } = await open(page);
+      // Something to undo: a shot taken over the board.
+      await page.locator('[role="radio"][data-scene="blank"]').click();
+      await page.getByTestId('take').click();
+      await expect.poll(() => state.program.scene).toBe('blank');
+      await expect(page.getByRole('button', { name: /Undo/ })).toBeEnabled();
+      const before = state.moves.length;
+
+      // The server holds its answer until let go, so the Undo and the Hold
+      // wait behind the Take.
+      let letGo = () => {};
+      const held = new Promise<void>((resolve) => (letGo = resolve));
+      await page.route(/\/contests\/1\/preview$/, async (route) => {
+        await held;
+        await route.fulfill({ status, json: { code, message: how } });
+      });
+      await page.clock.pauseAt(NOW + 60_000);
+      await page.locator('[role="radio"][data-scene="board"]').click();
+      await page.getByTestId('take').click();
+      await page.getByRole('button', { name: /Undo/ }).click();
+      await page.getByRole('button', { name: /Hold/ }).click();
+      letGo();
+      // Moves go one at a time in the order made, so Hold lands last.
+      await expect.poll(() => state.moves.at(-1)?.action).toBe('hold');
+      expect(state.moves.slice(before).map((m) => m.action)).toEqual(['hold']);
+      expect(state.program.scene).toBe('blank');
+      // A message shows on the page's timers.
+      await page.clock.resume();
+      await expect(page.getByText(/^Take did not go:/)).toHaveCount(1);
+
+      // The Take is settled, so an Undo pressed now goes as normal.
+      await page.getByRole('button', { name: /Undo/ }).click();
+      await expect.poll(() => state.program.scene).toBe('board');
+    });
+  }
 
   test('a team’s row readies its card, and the filter finds it by school', async ({
     page,

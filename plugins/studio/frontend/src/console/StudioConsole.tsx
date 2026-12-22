@@ -303,8 +303,13 @@ function Desk({
     (mv: Move, needs?: Promise<boolean>): Promise<boolean> =>
       queue(mv, needs).then(
         (outcome) => {
-          // The director heard why when the move it needs failed.
-          if ('dropped' in outcome) return false;
+          if ('dropped' in outcome) {
+            // An Undo dropped with its Take needs no message of its own.
+            if (mv.kind === 'take') {
+              toast.error(t('studio.console.takeDropped'));
+            }
+            return false;
+          }
           if ('unknown' in outcome) {
             toast.warning(t('studio.console.moveUnknown'));
             reread();
@@ -414,6 +419,8 @@ function Desk({
     show && cleanDraft && sameShot(cleanDraft, show.program),
   );
 
+  /** The last Take, until the server answers it. */
+  const taking = useRef<Promise<boolean> | null>(null);
   const take = useCallback(() => {
     if (!show || !cleanDraft) return;
     if (timer.current !== null) {
@@ -427,9 +434,17 @@ function Desk({
       sending > 0 || !sameShot(cleanDraft, show.preview)
         ? sendPreview(cleanDraft, edits.made)
         : undefined;
-    void send({ kind: 'take' }, ready);
+    const taken = send({ kind: 'take' }, ready).finally(() => {
+      if (taking.current === taken) taking.current = null;
+    });
+    taking.current = taken;
   }, [cleanDraft, edits.made, send, sendPreview, sending, show]);
-  const undo = useCallback(() => void send({ kind: 'undo' }), [send]);
+  // An Undo pressed behind a Take takes that cut back: when the Take did not
+  // go there is no cut, and the Undo would swap out the shot still on air.
+  const undo = useCallback(
+    () => void send({ kind: 'undo' }, taking.current ?? undefined),
+    [send],
+  );
   const hold = useCallback(
     () => void send({ kind: 'hold', held: !(latest.current?.held ?? false) }),
     [send],
