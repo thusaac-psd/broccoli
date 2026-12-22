@@ -17,6 +17,7 @@ import {
   formatDurationMs,
   xiaojuTimingFromMatch,
 } from './countdown.ts';
+import { makeGame, makeMatch } from './fixtures.test-util.ts';
 
 test('no timing data yields "no-data", not a silent zero countdown', () => {
   assert.deepEqual(deriveCountdownStatus(null, 1_000), { kind: 'no-data' });
@@ -78,19 +79,23 @@ test('decided also wins past the deadline (the ordinary case)', () => {
 
 test('xiaojuTimingFromMatch returns null (no clock) when the deadline field is absent', () => {
   assert.equal(
-    xiaojuTimingFromMatch({
-      current_xiaoju_deadline_ms: null,
-      state: 'ordering',
-    }),
+    xiaojuTimingFromMatch(
+      makeMatch({
+        current_xiaoju_deadline_ms: null,
+        state: 'ordering',
+      }),
+    ),
     null,
   );
 });
 
 test('xiaojuTimingFromMatch carries the real deadline through for an in-progress match', () => {
-  const timing = xiaojuTimingFromMatch({
-    current_xiaoju_deadline_ms: 65_000,
-    state: 'in_progress',
-  });
+  const timing = xiaojuTimingFromMatch(
+    makeMatch({
+      current_xiaoju_deadline_ms: 65_000,
+      state: 'in_progress',
+    }),
+  );
   assert.deepEqual(timing, { deadlineMs: 65_000, decided: false });
 });
 
@@ -101,18 +106,22 @@ test('xiaojuTimingFromMatch marks decided=true once the MATCH is decided, even w
   // `decided` must come from `state`, not from field-presence, or a decided
   // match would be reported as still counting down / waiting for the
   // server.
-  const timing = xiaojuTimingFromMatch({
-    current_xiaoju_deadline_ms: 65_000,
-    state: 'decided',
-  });
+  const timing = xiaojuTimingFromMatch(
+    makeMatch({
+      current_xiaoju_deadline_ms: 65_000,
+      state: 'decided',
+    }),
+  );
   assert.deepEqual(timing, { deadlineMs: 65_000, decided: true });
 });
 
 test('xiaojuTimingFromMatch marks decided=true for needs_adjudication too', () => {
-  const timing = xiaojuTimingFromMatch({
-    current_xiaoju_deadline_ms: 65_000,
-    state: 'needs_adjudication',
-  });
+  const timing = xiaojuTimingFromMatch(
+    makeMatch({
+      current_xiaoju_deadline_ms: 65_000,
+      state: 'needs_adjudication',
+    }),
+  );
   assert.deepEqual(timing, { deadlineMs: 65_000, decided: true });
 });
 
@@ -122,10 +131,12 @@ test('xiaojuTimingFromMatch feeding into deriveCountdownStatus reproduces Awaiti
   // deadline-math branch of `deriveCountdownStatus` should classify this as
   // "waiting for the server" on its own, with no AwaitingJudge-specific
   // branch anywhere in this module.
-  const timing = xiaojuTimingFromMatch({
-    current_xiaoju_deadline_ms: 10_000,
-    state: 'awaiting_judge',
-  });
+  const timing = xiaojuTimingFromMatch(
+    makeMatch({
+      current_xiaoju_deadline_ms: 10_000,
+      state: 'awaiting_judge',
+    }),
+  );
   const status = deriveCountdownStatus(timing, 12_500);
   assert.deepEqual(status, { kind: 'waiting-for-server', overdueMs: 2_500 });
 });
@@ -141,7 +152,9 @@ test('xiaojuTimingFromMatch: every MatchPhase is handled without throwing', () =
   ];
   for (const state of allPhases) {
     assert.doesNotThrow(() =>
-      xiaojuTimingFromMatch({ current_xiaoju_deadline_ms: 1_000, state }),
+      xiaojuTimingFromMatch(
+        makeMatch({ current_xiaoju_deadline_ms: 1_000, state }),
+      ),
     );
   }
 });
@@ -222,32 +235,34 @@ test('exhausted extra time leaves a base-only game and does not invent a result'
 });
 
 test('server timing enables shared clocks only for regular games', () => {
-  const match = {
-    state: 'in_progress' as const,
+  const match = makeMatch({
+    state: 'in_progress',
     current_xiaoju_index: 0,
     current_xiaoju_deadline_ms: 15_000,
     current_game_base_deadline_ms: 10_000,
     match_extra_time_seconds: 5,
-    games: [{ index: 0, tiebreak: false }],
-  };
+    games: [makeGame()],
+  });
   assert.deepEqual(xiaojuTimingFromMatch(match), {
     deadlineMs: 15_000,
     decided: false,
     baseDeadlineMs: 10_000,
   });
   assert.deepEqual(
-    xiaojuTimingFromMatch({ ...match, match_extra_time_seconds: 0 }),
+    xiaojuTimingFromMatch(makeMatch({ ...match, match_extra_time_seconds: 0 })),
     {
       deadlineMs: 15_000,
       decided: false,
     },
   );
   assert.deepEqual(
-    xiaojuTimingFromMatch({
-      ...match,
-      state: 'tiebreak',
-      games: [{ index: 0, tiebreak: true }],
-    }),
+    xiaojuTimingFromMatch(
+      makeMatch({
+        ...match,
+        state: 'tiebreak',
+        games: [makeGame({ tiebreak: true })],
+      }),
+    ),
     { deadlineMs: 15_000, decided: false },
   );
 });

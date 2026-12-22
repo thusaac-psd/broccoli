@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { GameView } from '../types.ts';
-import { makeMatch } from './fixtures.test-util.ts';
+import { makeGame, makeMatch } from './fixtures.test-util.ts';
 import { gameNotificationText, gameUpdates } from './notifications.ts';
 
 function game(index: number, winner: number | null, decided = true): GameView {
-  return {
+  return makeGame({
     index,
     winner,
     decided,
@@ -15,7 +15,7 @@ function game(index: number, winner: number | null, decided = true): GameView {
     deadline_ms: 2000 + index,
     problem_a: 101,
     problem_b: 201,
-  };
+  });
 }
 
 test('first snapshot establishes a baseline without replaying history', () => {

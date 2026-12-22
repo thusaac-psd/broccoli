@@ -1,6 +1,7 @@
-// Shared `MatchView` builder for the lib tests. Not imported by app code.
+// Builders of the bracket's answers for the tests and browser checks. Not
+// imported by app code.
 
-import type { MatchView } from '../types.ts';
+import type { BracketResponse, GameView, MatchView } from '../types.ts';
 
 export function makeMatch(overrides: Partial<MatchView> = {}): MatchView {
   return {
@@ -34,8 +35,39 @@ export function makeMatch(overrides: Partial<MatchView> = {}): MatchView {
     current_xiaoju_index: null,
     current_xiaoju_deadline_ms: null,
     current_xiaoju_opened_at_ms: null,
+    current_game_base_deadline_ms: null,
+    match_extra_time_seconds: 0,
+    extra_time_remaining_ms: 0,
     games: [],
     starts_at_ms: null,
     ...overrides,
+  };
+}
+
+export function makeGame(overrides: Partial<GameView> = {}): GameView {
+  return {
+    index: 0,
+    tiebreak: false,
+    problem_a: null,
+    problem_b: null,
+    opened_at_ms: 0,
+    deadline_ms: 0,
+    base_deadline_ms: 0,
+    extra_time_used_ms: 0,
+    winner: null,
+    decided: false,
+    ...overrides,
+  };
+}
+
+/** A bracket of two players per match in `matches`; by default, none set up. */
+export function makeBracket(matches: MatchView[] = []): BracketResponse {
+  return {
+    player_count: matches.length * 2,
+    third_place_enabled: false,
+    total_matches: matches.length,
+    stages: [],
+    matches,
+    contest_end_ms: null,
   };
 }

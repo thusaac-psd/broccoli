@@ -31,6 +31,9 @@ use extism_pdk::{FnResult, plugin_fn};
 #[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
 
+#[cfg(target_arch = "wasm32")]
+use crate::refusal::Refusal;
+
 // -- Plugin entry points -------------------------------------------------
 
 #[cfg(target_arch = "wasm32")]
@@ -67,7 +70,9 @@ pub fn api_get_setup(input: String) -> FnResult<String> {
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_setup(input: String) -> FnResult<String> {
-    run_api_handler(&input, setup::handle_setup)
+    run_api_handler(&input, |host, req| {
+        setup::handle_setup(host, req, parse_body(req, Refusal::InvalidRequestBody)?)
+    })
 }
 
 // -- API: POST /contests/{contest_id}/matches/{match_id}/order -----------
@@ -75,7 +80,9 @@ pub fn api_setup(input: String) -> FnResult<String> {
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_order(input: String) -> FnResult<String> {
-    run_api_handler(&input, ordering::handle_order)
+    run_api_handler(&input, |host, req| {
+        ordering::handle_order(host, req, parse_body(req, Refusal::InvalidRequestBody)?)
+    })
 }
 
 // -- API: POST /contests/{contest_id}/matches/{match_id}/start -----------
@@ -91,7 +98,9 @@ pub fn api_start(input: String) -> FnResult<String> {
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_force_decide(input: String) -> FnResult<String> {
-    run_api_handler(&input, routes::handle_force_decide)
+    run_api_handler(&input, |host, req| {
+        routes::handle_force_decide(host, req, parse_body(req, Refusal::InvalidRequestBody)?)
+    })
 }
 
 // -- API: GET /contests/{contest_id}/bracket ------------------------------
@@ -108,4 +117,20 @@ pub fn api_get_bracket(input: String) -> FnResult<String> {
 #[plugin_fn]
 pub fn api_get_match(input: String) -> FnResult<String> {
     run_api_handler(&input, routes::handle_get_match)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_frontend_contract_is_current() {
+        broccoli_server_sdk::testing::Contract::new()
+            .route("api_get_setup", crate::setup::handle_get_setup)
+            .route_with_body("api_setup", crate::setup::handle_setup)
+            .route_with_body("api_order", crate::ordering::handle_order)
+            .route("api_start", crate::routes::handle_start)
+            .route_with_body("api_force_decide", crate::routes::handle_force_decide)
+            .route("api_get_bracket", crate::routes::handle_get_bracket)
+            .route("api_get_match", crate::routes::handle_get_match)
+            .check();
+    }
 }

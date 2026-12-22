@@ -79,10 +79,10 @@ export function BracketManagementPage() {
       title={t('codelink-bracket.manage.title')}
       subtitle={contest.data.title}
     >
-      {bracket.data?.stages && (
+      {bracket.data && bracket.data.stages.length > 0 && (
         <StageSchedule
           stages={bracket.data.stages}
-          thirdPlace={bracket.data.third_place_enabled ?? false}
+          thirdPlace={bracket.data.third_place_enabled}
         />
       )}
       <SetupPanel contestId={contestId} onClose={() => navigate(home)} />
