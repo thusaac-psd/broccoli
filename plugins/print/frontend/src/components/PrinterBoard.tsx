@@ -21,7 +21,7 @@ const DOT: Record<PrinterTone, string> = {
 };
 
 /** The rooms no station prints for, as one warning line. */
-export function UnservedRooms({ rooms }: { rooms: string[] | undefined }) {
+export function UnservedRooms({ rooms }: { rooms: string[] | null }) {
   const { t } = useTranslation();
   const format = useFormat();
   if (!rooms?.length) return null;

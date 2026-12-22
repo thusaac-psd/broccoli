@@ -73,6 +73,7 @@ pub struct JobFilters {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct JobWithSource {
     pub id: i64,
     pub source: String,

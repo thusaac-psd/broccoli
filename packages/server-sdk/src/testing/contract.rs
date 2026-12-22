@@ -6,7 +6,7 @@ use broccoli_types::manifest::PluginManifest;
 use broccoli_types::types::PluginHttpRequest;
 use ts_rs::{Config, TS, TypeVisitor};
 
-use crate::api::{Answer, ApiError};
+use crate::api::{ApiError, TypedAnswer};
 use crate::sdk::Host;
 
 /// Where a plugin keeps its contract, from its crate's directory.
@@ -29,8 +29,8 @@ const WRITE_ENV: &str = "WRITE_PLUGIN_CONTRACT";
 /// #[test]
 /// fn the_frontend_contract_is_current() {
 ///     Contract::new()
-///         .get("api_board", handlers::handle_board)
-///         .post("api_claim", handlers::handle_claim)
+///         .route("api_board", handlers::handle_board)
+///         .route_with_body("api_claim", handlers::handle_claim)
 ///         .limit("MAX_ITEMS", MAX_ITEMS)
 ///         .check();
 /// }
@@ -57,23 +57,30 @@ impl Contract {
         Self::default()
     }
 
-    /// The route whose handler takes no body: its answer is `T`.
-    pub fn get<T: TS + 'static>(
+    /// A route whose handler reads no body.
+    pub fn route<A>(
         self,
         export: &str,
-        _handler: fn(&Host, &PluginHttpRequest) -> Result<Answer<T>, ApiError>,
-    ) -> Self {
-        self.route::<T>(export, None)
+        _handler: fn(&Host, &PluginHttpRequest) -> Result<A, ApiError>,
+    ) -> Self
+    where
+        A: TypedAnswer<Body: TS + 'static>,
+    {
+        self.named::<A::Body>(export, None)
     }
 
-    /// The route whose handler takes the parsed body `B`: its answer is `T`.
-    pub fn post<B: TS + 'static, T: TS + 'static>(
+    /// A route whose handler takes the parsed body `B`.
+    pub fn route_with_body<B, A>(
         mut self,
         export: &str,
-        _handler: fn(&Host, &PluginHttpRequest, B) -> Result<Answer<T>, ApiError>,
-    ) -> Self {
+        _handler: fn(&Host, &PluginHttpRequest, B) -> Result<A, ApiError>,
+    ) -> Self
+    where
+        B: TS + 'static,
+        A: TypedAnswer<Body: TS + 'static>,
+    {
         let body = self.types.name::<B>();
-        self.route::<T>(export, Some(body))
+        self.named::<A::Body>(export, Some(body))
     }
 
     /// A route the frontend does not call: the contract leaves it out.
@@ -94,7 +101,7 @@ impl Contract {
         self
     }
 
-    fn route<T: TS + 'static>(mut self, export: &str, body: Option<String>) -> Self {
+    fn named<T: TS + 'static>(mut self, export: &str, body: Option<String>) -> Self {
         let answer = self.types.name::<T>();
         self.insert(export, Some(Route { answer, body }));
         self
@@ -286,6 +293,7 @@ fn laid_out(decl: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Answer;
 
     /// One thing.
     #[derive(serde::Serialize, TS)]
@@ -354,8 +362,8 @@ mod tests {
     #[test]
     fn a_contract_types_every_route_from_its_handler() {
         let text = Contract::new()
-            .get("api_things", things)
-            .post("api_push", push)
+            .route("api_things", things)
+            .route_with_body("api_push", push)
             .not_for_the_frontend("api_feed")
             .limit("MAX_PUSH", 9)
             .render(&manifest());
@@ -406,8 +414,8 @@ export interface Routes {
     #[should_panic(expected = "does not name: [\"api_feed\"]")]
     fn a_route_left_out_fails() {
         Contract::new()
-            .get("api_things", things)
-            .post("api_push", push)
+            .route("api_things", things)
+            .route_with_body("api_push", push)
             .render(&manifest());
     }
 
@@ -415,10 +423,10 @@ export interface Routes {
     #[should_panic(expected = "no route for: [\"api_gone\"]")]
     fn a_handler_without_a_route_fails() {
         Contract::new()
-            .get("api_things", things)
-            .post("api_push", push)
+            .route("api_things", things)
+            .route_with_body("api_push", push)
             .not_for_the_frontend("api_feed")
-            .get("api_gone", things)
+            .route("api_gone", things)
             .render(&manifest());
     }
 
