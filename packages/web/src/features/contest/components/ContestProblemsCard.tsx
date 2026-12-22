@@ -15,6 +15,11 @@ import { Link } from 'react-router';
 import { ProblemProgressMark } from '@/features/contest/components/ProblemProgressMark';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useContestProgress } from '@/features/contest/hooks/use-contest-progress';
+import {
+  useCanReadReport,
+  useProblemNumbers,
+} from '@/features/contest-report/hooks';
+import type { ReportProblem } from '@/features/contest-report/report-model';
 
 export function ContestProblemsCard({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
@@ -22,8 +27,11 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const problemsQuery = useContestProblems(contestId);
   const { awaitingStart } = problemsQuery;
+  // Staff read how the field does on each problem, a contestant how they do.
+  const canReadReport = useCanReadReport();
+  const numbers = useProblemNumbers(contestId, canReadReport);
   const progress = useContestProgress(contestId);
-  const showProgress = !!progress?.size;
+  const showProgress = !canReadReport && !!progress?.size;
   // On a narrow screen the mark takes the arrow's place, so a long title
   // keeps its width.
   const arrowCell = showProgress && 'max-xl:hidden';
@@ -66,6 +74,16 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
                     <th className={TABLE_HEAD_CELL}>
                       {t('problems.titleColumn')}
                     </th>
+                    {numbers && (
+                      <>
+                        <th className={cn(TABLE_HEAD_CELL, 'w-px text-right')}>
+                          {t('contests.numbers.tried')}
+                        </th>
+                        <th className={cn(TABLE_HEAD_CELL, 'w-px text-right')}>
+                          {t('contests.numbers.solved')}
+                        </th>
+                      </>
+                    )}
                     {showProgress && (
                       <th className={cn(TABLE_HEAD_CELL, 'w-px max-xl:pl-0')}>
                         <span className="max-xl:sr-only">
@@ -99,6 +117,9 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
                             {contestProblemTitle(p, t)}
                           </Link>
                         </td>
+                        {numbers && (
+                          <ProblemNumbers of={numbers.get(p.problem_id)} />
+                        )}
                         {showProgress && (
                           <td className="whitespace-nowrap py-2 pr-3 xl:pl-3">
                             {mark && <ProblemProgressMark progress={mark} />}
@@ -117,5 +138,29 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
         </QueryView>
       )}
     </div>
+  );
+}
+
+/** This many tried it with no solve: its tests or statement need a look. */
+const UNSOLVED_AFTER = 5;
+
+function ProblemNumbers({ of }: { of: ReportProblem | undefined }) {
+  const { t } = useTranslation();
+  const tried = of?.attempted_users ?? 0;
+  const solved = of?.solved_users ?? 0;
+  const suspect = solved === 0 && tried >= UNSOLVED_AFTER;
+  return (
+    <>
+      <td className="px-3 py-2 text-right tabular-nums">{tried}</td>
+      <td
+        className={cn(
+          'px-3 py-2 text-right tabular-nums',
+          suspect && 'font-semibold text-amber-700 dark:text-amber-400',
+        )}
+        title={suspect ? t('contests.numbers.unsolved') : undefined}
+      >
+        {solved}
+      </td>
+    </>
   );
 }
