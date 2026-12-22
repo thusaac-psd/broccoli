@@ -45,7 +45,7 @@ function Seat({ team }: { team: Team | null }) {
 function Who({ team, room }: { team: Team | null; room: boolean }) {
   const { t } = useTranslation();
   return (
-    <p className="truncate text-sm font-medium sm:w-56 sm:shrink-0">
+    <p className="truncate text-sm font-medium lg:w-56 lg:shrink-0">
       {team?.display_name ?? t('balloons.row.unknownTeam')}
       {room && team?.room && (
         <span className="ml-1.5 font-normal text-muted-foreground">
@@ -72,7 +72,7 @@ function Balloons({
     .map((id) => problems.get(id))
     .filter((p): p is Problem => p !== undefined);
   return (
-    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1 sm:mt-0">
+    <div className="flex min-w-0 flex-wrap items-center gap-1 max-lg:mt-1">
       {balloons.map((b) => {
         const problem = problems.get(b.problem_id);
         if (!problem) return null;
@@ -157,7 +157,7 @@ export function TeamRow({
         </span>
       )}
       <Seat team={team} />
-      <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-4">
+      <div className="min-w-0 flex-1 lg:flex lg:items-center lg:gap-4">
         <Who team={team} room={room} />
         <Balloons balloons={balloons} has={has} problems={problems} />
       </div>

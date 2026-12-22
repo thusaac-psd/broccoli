@@ -139,6 +139,9 @@ async function open(
 
 const check = (page: Page, id: string) => page.locator(`[data-check="${id}"]`);
 
+const keysTab = (page: Page) =>
+  page.getByRole('tab', { name: /^(Broadcast keys|直播密钥)$/ });
+
 test.describe('broadcast setup', () => {
   test('says not ready until OBS has a key and an overlay reports', async ({
     page,
@@ -153,7 +156,13 @@ test.describe('broadcast setup', () => {
     await expect(check(page, 'overlays')).toHaveAttribute('data-state', 'fail');
     await expect(check(page, 'onAir')).toHaveAttribute('data-state', 'warn');
     await expect(check(page, 'boardTeams')).toContainText('200 teams');
+    await keysTab(page).click();
     await expect(page.getByText('Console', { exact: true })).toBeVisible();
+    // The verdict stays in view on the tab while another is open.
+    await expect(page.getByTestId('preflight-mark')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
     expect(unanswered).toEqual([]);
   });
 
@@ -486,7 +495,9 @@ test.describe('broadcast setup', () => {
         locale,
         routes: [['GET', at(RELAY), () => relayStatus()]],
       });
-      await page.getByTestId('studio-setup').getByRole('tab').nth(2).click();
+      await page
+        .getByRole('tab', { name: locale === 'en' ? 'Team feeds' : '选手画面' })
+        .click();
       const relay = page.getByTestId('relay');
       await expect(relay.getByTestId('relay-state')).toHaveText(
         locale === 'en'
@@ -782,6 +793,7 @@ test.describe('broadcast setup', () => {
         key(3, 'MC tablet', false, 'desk'),
       ],
     });
+    await keysTab(page).click();
     const list = page.getByRole('list', { name: 'Broadcast keys' });
     await expect(list.locator('[data-key-id="1"]')).toContainText('Console');
     await expect(list.locator('[data-key-id="2"]')).toContainText('OBS');
@@ -808,6 +820,7 @@ test.describe('broadcast setup', () => {
         ],
       ],
     });
+    await keysTab(page).click();
     const list = page.getByRole('list', { name: 'Broadcast keys' });
     await expect(list.getByRole('listitem')).toHaveCount(1);
     await page.getByLabel('Show revoked keys').click();
@@ -840,6 +853,7 @@ test.describe('broadcast setup', () => {
       // no key for OBS, and is named in this page's language.
       await open(page, { keys: [key(1, 'studio-console:lihua')], locale });
       await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
+      await keysTab(page).click();
       await expect(page.locator('[data-key-id="1"]')).toContainText(
         locale === 'en' ? 'Director console · lihua' : '导播台 · lihua',
       );
@@ -1022,7 +1036,7 @@ test.describe('team machines', () => {
       .filter({ has: page.getByText(hostname, { exact: true }) });
 
   const machinesTab = (page: Page) =>
-    page.getByTestId('studio-setup').getByRole('tab').nth(3);
+    page.getByRole('tab', { name: /^(Team machines|选手机器)$/ });
 
   /** The capture route answering `state`, and every write it took. */
   /** This server's capture agent downloads, as `/downloads` lists them. */

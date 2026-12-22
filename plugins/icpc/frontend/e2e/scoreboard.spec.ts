@@ -5,6 +5,7 @@ import {
   runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
+import { listedPage } from '../../../../packages/web/e2e/listed';
 import { checkPage } from '../../../../packages/web/e2e/page-check';
 import {
   openScoreboardContest,
@@ -231,4 +232,62 @@ test('a cell opens its tries when the board shows them', async ({ page }) => {
   await expect(dialog.getByRole('listitem')).toHaveCount(2);
   await expect(dialog.getByText(/Wrong/)).toBeVisible();
   await expect(dialog.getByText('Accepted', { exact: true })).toBeVisible();
+});
+
+// A thirteen-problem set is a usual one, and a laptop shows all of it.
+test('thirteen problems fit a 1280px window, in rows of one height', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'a phone scrolls the board');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const labels = [...'ABCDEFGHIJKLM'];
+  const every = <T>(value: (i: number) => T) =>
+    Object.fromEntries(labels.map((label, i) => [label, value(i)]));
+  await mockApi(page, 'contestant', {
+    plugins: ['icpc'],
+    contestType: 'icpc',
+    pluginRoutes: [
+      [
+        'GET',
+        /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/standings$/,
+        (url) =>
+          listedPage(
+            {
+              phase: 'during',
+              live: true,
+              penalty_minutes: 20,
+              problem_labels: labels,
+              full_board: true,
+              problem_stats: every(() => ({ solved: 185, attempted: 201 })),
+              rows: ['Alice', 'A Team With A Rather Long Name Of Its Own'].map(
+                (name, r) => ({
+                  rank: r + 1,
+                  user_id: r + 2,
+                  username: `team${r}`,
+                  display_name: name,
+                  solved: 12,
+                  penalty: 1234,
+                  problems: every((i) =>
+                    r === 1 && i === 5
+                      ? { attempts: 13, solved: false, pending: 2 }
+                      : { attempts: 3, solved: true, time: 288, penalty: 328 },
+                  ),
+                }),
+              ),
+            },
+            url,
+          ),
+      ],
+    ],
+  });
+  await page.goto('/contests/1/rankings');
+  const rows = page.locator('tbody tr').filter({ hasText: '1234' });
+  await expect(rows).toHaveCount(2);
+  await expect(
+    page.getByRole('columnheader', { name: 'M', exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  const heights = await rows.evaluateAll((all) =>
+    all.map((row) => Math.round(row.getBoundingClientRect().height)),
+  );
+  expect(heights[0]).toBe(heights[1]);
 });

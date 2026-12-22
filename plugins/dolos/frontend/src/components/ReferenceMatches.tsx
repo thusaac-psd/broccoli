@@ -203,7 +203,7 @@ export function ReferenceMatchesTable({
         cell: ({ row }) => (
           <span className="flex items-center gap-2">
             <ProblemLabel label={row.original.label ?? '?'} />
-            <span className="max-w-48 truncate text-xs text-muted-foreground max-xl:hidden">
+            <span className="max-w-48 truncate text-xs text-muted-foreground max-2xl:hidden">
               {row.original.title}
             </span>
           </span>
@@ -248,6 +248,7 @@ export function ReferenceMatchesTable({
       },
       {
         id: 'actions',
+        pinEnd: true,
         header: '',
         cell: ({ row }) => (
           <div className="flex justify-end">
@@ -461,7 +462,7 @@ function MatchReview({ match }: { match: ReferenceMatch }) {
     <span className="inline-flex flex-col items-start gap-1">
       <ReviewPill review={match.review} kind="reference" />
       {match.versions_changed && (
-        <span className="text-xs text-muted-foreground">
+        <span className="min-w-40 text-xs text-muted-foreground">
           {t('dolos.matches.previous', {
             submission: match.reviewed_submission_id ?? '',
             reference: match.reviewed_reference_id ?? '',

@@ -130,6 +130,7 @@ function Setup({ contestId }: { contestId: number }) {
     ).length ?? 0;
 
   const [made, setMade] = useState<Made | null>(null);
+  const [verdict, setVerdict] = useState<PreflightCheck['state'] | null>(null);
   // With a relay set, the relay's key brings the suggestions key with it;
   // only a site with no relay makes one on its own.
   const studio = useStudioApi(contestId);
@@ -166,54 +167,20 @@ function Setup({ contestId }: { contestId: number }) {
         </div>
       }
     >
-      <div
-        className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"
-        data-testid="studio-setup"
-      >
-        <div className="flex min-w-0 flex-col gap-4">
-          {consoleKey.state === 'ready' ? (
-            <Preflight
-              contestId={contestId}
-              consoleKey={consoleKey.key}
-              renewKey={renew}
-              overlayKeys={keys === null ? null : overlayKeys}
-            />
-          ) : consoleKey.state === 'failed' ? (
-            <section className="flex flex-col gap-2">
-              <h2 className="text-sm font-semibold">
-                {t('studio.setup.preflight.title')}
-              </h2>
-              <KeyFailed
-                message={errorMessage(
-                  consoleKey.error,
-                  t('studio.console.keyFailed'),
-                )}
-                onRetry={retry}
-              />
-            </section>
-          ) : null}
-        </div>
-        <section
-          className="flex flex-col items-start gap-2"
-          aria-labelledby="studio-tablet"
-        >
-          <h2 id="studio-tablet" className="text-sm font-semibold">
-            {t('studio.setup.tablet.title')}
-          </h2>
-          <Qr
-            text={consoleAddress(origin, contestId)}
-            label={t('studio.setup.tablet.qr')}
-          />
-          <p className="text-xs text-muted-foreground">
-            {t('studio.setup.tablet.hint')}
-          </p>
-          <LoopbackWarning origin={origin} />
-        </section>
-        <Tabs
-          defaultValue="keys"
-          className="flex min-w-0 flex-col gap-3 lg:col-span-2"
-        >
+      <div data-testid="studio-setup">
+        <Tabs defaultValue="preflight" className="flex min-w-0 flex-col gap-3">
           <TabsList className="max-w-full self-start overflow-x-auto">
+            <TabsTrigger value="preflight" className="gap-1.5">
+              {verdict ? (
+                <span
+                  className={`size-2 rounded-full ${MARK[verdict]}`}
+                  data-testid="preflight-mark"
+                  data-state={verdict}
+                  aria-hidden
+                />
+              ) : null}
+              {t('studio.setup.preflight.title')}
+            </TabsTrigger>
             <TabsTrigger value="keys">
               {t('studio.setup.keys.title')}
             </TabsTrigger>
@@ -233,6 +200,54 @@ function Setup({ contestId }: { contestId: number }) {
               {t('studio.setup.danmaku.title')}
             </TabsTrigger>
           </TabsList>
+          {/* Kept running under the other tabs, so its mark on the tab stays
+              true while a check is being put right there. */}
+          <TabsContent
+            value="preflight"
+            forceMount
+            className="grid gap-4 data-[state=inactive]:hidden lg:grid-cols-[minmax(0,1fr)_20rem]"
+          >
+            <div className="flex min-w-0 flex-col gap-4">
+              {consoleKey.state === 'ready' ? (
+                <Preflight
+                  contestId={contestId}
+                  consoleKey={consoleKey.key}
+                  renewKey={renew}
+                  overlayKeys={keys === null ? null : overlayKeys}
+                  onVerdict={setVerdict}
+                />
+              ) : consoleKey.state === 'failed' ? (
+                <section className="flex flex-col gap-2">
+                  <h2 className="text-sm font-semibold">
+                    {t('studio.setup.preflight.title')}
+                  </h2>
+                  <KeyFailed
+                    message={errorMessage(
+                      consoleKey.error,
+                      t('studio.console.keyFailed'),
+                    )}
+                    onRetry={retry}
+                  />
+                </section>
+              ) : null}
+            </div>
+            <section
+              className="flex flex-col items-start gap-2"
+              aria-labelledby="studio-tablet"
+            >
+              <h2 id="studio-tablet" className="text-sm font-semibold">
+                {t('studio.setup.tablet.title')}
+              </h2>
+              <Qr
+                text={consoleAddress(origin, contestId)}
+                label={t('studio.setup.tablet.qr')}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t('studio.setup.tablet.hint')}
+              </p>
+              <LoopbackWarning origin={origin} />
+            </section>
+          </TabsContent>
           <TabsContent value="keys">
             <section
               className="flex flex-col gap-2"
@@ -705,11 +720,14 @@ function Preflight({
   consoleKey,
   renewKey,
   overlayKeys,
+  onVerdict,
 }: {
   contestId: number;
   consoleKey: string;
   renewKey: () => void;
   overlayKeys: number | null;
+  /** Told how the checks stand together, each time that changes. */
+  onVerdict: (verdict: PreflightCheck['state']) => void;
 }) {
   const { t } = useTranslation();
   const broadcast = useBroadcastApi(contestId);
@@ -839,6 +857,7 @@ function Preflight({
       : check,
   );
   const verdict = overall(checks);
+  useEffect(() => onVerdict(verdict), [onVerdict, verdict]);
 
   return (
     <section className="flex flex-col gap-2" aria-labelledby="studio-preflight">

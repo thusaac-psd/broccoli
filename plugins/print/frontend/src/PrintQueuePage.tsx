@@ -274,8 +274,11 @@ export function PrintQueuePage() {
         cell: ({ row }) => {
           const { seat, room } = row.original;
           return (
-            <div className="flex min-w-0 flex-col">
-              <span className="font-medium text-foreground">
+            <div className="flex min-w-36 max-w-52 flex-col">
+              <span
+                className="truncate font-medium text-foreground"
+                title={row.original.display_name || row.original.username}
+              >
                 {row.original.display_name || row.original.username}
               </span>
               {(seat || room) && (
@@ -306,21 +309,20 @@ export function PrintQueuePage() {
           ),
       },
       {
-        id: 'language',
-        header: t('print.queue.col.language'),
-        cell: ({ row }) => (
-          <span className="text-xs text-muted-foreground">
-            {row.original.language}
-          </span>
-        ),
-      },
-      {
         id: 'file',
         header: t('print.queue.col.file'),
         cell: ({ row }) => (
-          <code className="font-mono text-xs text-foreground">
-            {row.original.filename}
-          </code>
+          <div className="flex flex-col">
+            <code
+              className="max-w-44 truncate font-mono text-xs text-foreground 2xl:max-w-xs"
+              title={row.original.filename}
+            >
+              {row.original.filename}
+            </code>
+            <span className="text-xs text-muted-foreground">
+              {row.original.language}
+            </span>
+          </div>
         ),
       },
       {
@@ -342,15 +344,22 @@ export function PrintQueuePage() {
         header: t('print.queue.col.station'),
         cell: ({ row }) =>
           row.original.claimed_by ? (
-            <span className="text-xs text-foreground">
-              {row.original.claimed_by}
+            <div className="flex max-w-40 flex-col text-xs">
               {row.original.claimed_printer && (
-                <span className="text-muted-foreground">
-                  {' '}
-                  · {row.original.claimed_printer}
+                <span
+                  className="truncate text-foreground"
+                  title={row.original.claimed_printer}
+                >
+                  {row.original.claimed_printer}
                 </span>
               )}
-            </span>
+              <span
+                className="truncate text-muted-foreground"
+                title={row.original.claimed_by}
+              >
+                {row.original.claimed_by}
+              </span>
+            </div>
           ) : (
             <span className="text-muted-foreground">—</span>
           ),
@@ -368,6 +377,7 @@ export function PrintQueuePage() {
       },
       {
         id: 'actions',
+        pinEnd: true,
         header: '',
         cell: ({ row }) => {
           const job = row.original;

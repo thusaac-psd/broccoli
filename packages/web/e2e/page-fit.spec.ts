@@ -53,3 +53,31 @@ for (const { viewer, path, fills } of PAGES) {
     });
   }
 }
+
+// Beside the sidebar a tablet has half its width left: the overview stacks
+// there, so a problem's title is not squeezed to a word a line.
+test('a problem title takes one line on a tablet overview', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'a tablet-width check');
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await mockApi(page, 'contestant');
+  await page.goto('/contests/1');
+  const title = page
+    .getByRole('main')
+    .getByText('Shortest Path on a Very Long Named Grid Problem')
+    .first();
+  await expect(title).toBeVisible();
+  expect((await title.boundingBox())!.height).toBeLessThan(30);
+});
+
+test('a contestant on a staff page is told so and led to their contests', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  await page.goto('/contests');
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText("You don't have access to this page.");
+  await alert.getByRole('link', { name: 'Contest selector' }).click();
+  await expect(page).toHaveURL(/\/$/);
+});

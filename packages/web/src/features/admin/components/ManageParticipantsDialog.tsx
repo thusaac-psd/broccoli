@@ -422,6 +422,7 @@ function EnrolledTab({
     },
     {
       id: 'actions',
+      pinEnd: true,
       header: '',
       size: 48,
       cell: ({ row }) => (
