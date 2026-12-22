@@ -1,4 +1,5 @@
 import {
+  API_LIMITS,
   type ApiSchemas,
   serverNow,
   useApiClient,
@@ -157,7 +158,7 @@ function CopyForm({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
-            maxLength={256}
+            maxLength={API_LIMITS.titleMaxChars}
           />
         </div>
         <div className="space-y-2">
