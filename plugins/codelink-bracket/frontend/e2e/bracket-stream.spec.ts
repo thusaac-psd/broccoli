@@ -40,6 +40,7 @@ const SNAPSHOT = {
       order_a: null,
       order_b: null,
       tiebreak_problem: null,
+      viewer_problem_ids: [4, 5, 6],
       wins_to_advance: 2,
       score_a: 0,
       score_b: 0,

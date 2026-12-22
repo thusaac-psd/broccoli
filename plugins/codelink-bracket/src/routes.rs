@@ -191,6 +191,10 @@ struct MatchView {
     order_a: Option<Vec<Option<i32>>>,
     order_b: Option<Vec<Option<i32>>>,
     tiebreak_problem: Option<i32>,
+    /// The problems of this match the viewer may open now, by the same
+    /// [`mask_problem`] rule as the fields above: what the page shows and
+    /// keeps, so it never works the rule out for itself.
+    viewer_problem_ids: Vec<i32>,
     wins_to_advance: usize,
     score_a: u8,
     score_b: u8,
@@ -321,17 +325,14 @@ fn match_view(
     // The latest 小局, if any. Read once here so the timing fields below
     // cannot disagree with each other.
     let current = m.xiaoju.last();
-    let ctx = VisibilityCtx {
-        player_a: m.player_a,
-        player_b: m.player_b,
-        group_a: m.group_a.clone(),
-        group_b: m.group_b.clone(),
-        order_a: m.order_a.clone(),
-        order_b: m.order_b.clone(),
-        state: m.phase_name(),
-        current_xiaoju_index: m.xiaoju.last().map(|x| x.index),
-        tiebreak_problem: round_def.tiebreak.get(m.tiebreak_attempt()).copied(),
-    };
+    let ctx = visibility::ctx_from_match(m, round_def);
+    let viewer_problem_ids = m
+        .group_a
+        .iter()
+        .chain(&m.group_b)
+        .chain(&ctx.tiebreak_problem)
+        .filter_map(|&pid| mask_problem(&ctx, pid, viewer, staff))
+        .collect();
 
     MatchView {
         own_feedback: None,
@@ -364,6 +365,7 @@ fn match_view(
             .order_b
             .as_ref()
             .map(|o| mask_group(&ctx, o, viewer, staff)),
+        viewer_problem_ids,
         tiebreak_problem: ctx
             .tiebreak_problem
             .and_then(|pid| mask_problem(&ctx, pid, viewer, staff)),
@@ -1062,6 +1064,7 @@ mod tests {
         // at the current ranking position (103, sitting at `group_a[2]`) is
         // visible, so it is the third element here, not the first.
         assert_eq!(body["group_a"], serde_json::json!([null, null, 103]));
+        assert_eq!(body["viewer_problem_ids"], serde_json::json!([103]));
     }
 
     #[test]
@@ -1083,6 +1086,7 @@ mod tests {
         let body = resp.body.unwrap();
         assert_eq!(body["group_a"], serde_json::json!([null, null, null]));
         assert_eq!(body["group_b"], serde_json::json!([null, null, null]));
+        assert_eq!(body["viewer_problem_ids"], serde_json::json!([]));
         // Structural fields are never masked.
         assert_eq!(body["player_a"], 10);
         assert_eq!(body["state"], "in_progress");
