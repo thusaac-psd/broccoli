@@ -23,7 +23,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use tracing::{Level, debug, error, info, warn};
 
-use crate::hub::Hub;
+use crate::hub::{ClipReport, Hub};
 use crate::operations::{Conditions, Operations};
 use crate::recording::{self, DiskReport, RecordAnswer};
 
@@ -295,7 +295,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
 
     // The order hub, the event stream that tells it to read the warm set
     // again, and the reads. They stop with the relay.
-    let hub = Hub::new(options.contest);
+    let hub = Hub::new(options.contest).with_auth(&auth);
     let hub_stop = stop.child_token();
     let _hub = hub_stop.clone().drop_guard();
     let mut hub_down = None;
@@ -424,7 +424,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                 }
                 if let Some(feeds) = &feeds {
                     let deleted = recorder.deleted.clone();
-                    match report_feeds(&client, &report, feeds, recorder.disk.as_ref(), deleted.as_deref()).await {
+                    match report_feeds(&client, &report, feeds, recorder.disk.as_ref(), deleted.as_deref(), &hub.clip_reports()).await {
                         Reported::Done(new) => {
                             if deleted.is_some() {
                                 recorder.deleted = None;
@@ -717,14 +717,22 @@ async fn report_feeds(
     feeds: &[FeedReport],
     disk: Option<&DiskReport>,
     deleted: Option<&str>,
+    clips: &[ClipReport],
 ) -> Reported {
+    // MediaMTX stamps what it records on this machine's clock, so studio
+    // hears that clock to name a moment on it. Studio keeps only how far it
+    // runs ahead of its own.
+    #[allow(clippy::disallowed_methods)]
+    let now_ms = chrono::Utc::now().timestamp_millis();
     match client
         .post(url)
         .json(&json!({
+            "now_ms": now_ms,
             "feeds": feeds,
             "addresses": own_addresses(),
             "disk": disk,
             "deleted": deleted,
+            "clips": clips,
         }))
         .send()
         .await
@@ -777,13 +785,19 @@ pub fn on_demand_line(hub: &Hub) -> Option<String> {
     } else {
         String::new()
     };
+    let unkept = match hub.warm().and_then(|set| set.unkept) {
+        Some(unkept) if unkept > 0 => {
+            format!(", {unkept} send their webcam full until they keep enough of it for replays")
+        }
+        _ => String::new(),
+    };
     let stale = if hub.stale() {
         "; studio's warm set could not be read for a while, so machines fall back to sending everything"
     } else {
         ""
     };
     Some(format!(
-        "{full} of {all} feeds full, {hearing} of {machines} machines on the hub{deaf}{stale}"
+        "{full} of {all} feeds full, {hearing} of {machines} machines on the hub{deaf}{unkept}{stale}"
     ))
 }
 
@@ -1303,6 +1317,8 @@ mod tests {
                 user_id: 4,
                 full: crate::hub::Full { cam, screen: false },
             }],
+            clips: Vec::new(),
+            unkept: None,
         }
     }
 
@@ -1346,5 +1362,10 @@ mod tests {
             on_demand_line(&hub).unwrap(),
             "1 of 2 feeds full, 0 of 1 machines on the hub, 1 off it send everything"
         );
+        let mut set = warm_set(true, 2, true);
+        set.unkept = Some(1);
+        follow_warm(&hub, Some(set));
+        let line = on_demand_line(&hub).unwrap();
+        assert!(line.contains(", 1 send their webcam full until"), "{line}");
     }
 }

@@ -88,7 +88,7 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
             json!({ "path": format!("c{contest}/u{t1}/{kind}"), "ready": ready,
                     "readers": 0, "bytes_received": 1000, "ready_secs": ready_secs })
         };
-        let body = json!({ "feeds": [feed("cam"), feed("screen")] });
+        let body = json!({ "now_ms": 0, "feeds": [feed("cam"), feed("screen")] });
         let app = &app;
         let report = report.clone();
         async move {
@@ -369,7 +369,10 @@ async fn a_verdict_between_a_held_post_and_the_first_open_one_is_never_replayed(
                 "readers": 0, "bytes_received": 1000, "ready_secs": 60.0 })
     };
     let res = app
-        .post_without_token(&report, &json!({ "feeds": [feed("cam"), feed("screen")] }))
+        .post_without_token(
+            &report,
+            &json!({ "now_ms": 0, "feeds": [feed("cam"), feed("screen")] }),
+        )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
 

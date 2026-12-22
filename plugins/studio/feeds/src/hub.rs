@@ -14,6 +14,10 @@
 //! reads it, which holds `POST /demand` on loopback until MediaMTX stops it.
 //! While it holds, that feed goes full whatever the set says.
 //!
+//! The set also names the clips replays need. The hub orders each from its
+//! team's machine with the same poll, takes it on `PUT /clip`, keeps it in
+//! memory while the set names it, and serves it to the program overlay.
+//!
 //! A read of the set that fails (studio unreachable, or studio could not
 //! tell) changes nothing: the hub keeps the set it has. Only when no set has
 //! come for [`STALE_AFTER`] does it answer polls 503, so each machine falls
@@ -25,9 +29,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::Body;
-use axum::extract::{ConnectInfo, RawQuery, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::body::{Body, Bytes};
+use axum::extract::{ConnectInfo, RawQuery, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
@@ -74,7 +79,45 @@ pub struct WarmSet {
     pub on: bool,
     pub teams: Vec<WarmTeam>,
     pub machines: Vec<Machine>,
+    /// The replay clips wanted now, from the machines that keep them.
+    pub clips: Vec<Clip>,
+    /// How many machines send their webcam full only because they keep too
+    /// little of it for replays; none while machines are not asked to.
+    pub unkept: Option<usize>,
 }
+
+/// A clip of team `user_id`'s webcam around the verdict given at
+/// `verdict_at_ms`, which names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Clip {
+    pub user_id: i32,
+    #[serde(flatten)]
+    pub order: ClipOrder,
+}
+
+/// The clip one machine is asked for: server times, epoch milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipOrder {
+    pub verdict_at_ms: i64,
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+/// What the relay reports of each clip that came: whether the machine had
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ClipReport {
+    pub user_id: i32,
+    pub verdict_at_ms: i64,
+    pub ready: bool,
+}
+
+/// The largest clip taken: ten seconds of webcam are about 1.3 MB.
+pub const CLIP_MAX: usize = 8 * 1024 * 1024;
+
+/// How long a clip ordered and not here yet is waited for: the overlay
+/// asks a second after the clip's end.
+pub const CLIP_WAIT: Duration = Duration::from_secs(3);
 
 /// What an agent is told. It sends the orders it has back with its next
 /// poll (`have`), and the poll is held while they still hold for it, so a
@@ -85,32 +128,34 @@ pub struct Orders {
     pub on: bool,
     pub cam: bool,
     pub screen: bool,
+    /// The replay clip to send the relay now.
+    pub clip: Option<ClipOrder>,
 }
 
 impl Orders {
-    /// The orders as a poll's `have`: three digits, on, cam and screen.
+    /// The orders as a poll's `have`: three digits, on, cam and screen, and
+    /// the verdict of the clip ordered, if one is.
     pub fn have(&self) -> String {
-        [self.on, self.cam, self.screen]
+        let mut have: String = [self.on, self.cam, self.screen]
             .iter()
             .map(|b| if *b { '1' } else { '0' })
-            .collect()
-    }
-
-    fn from_have(have: &str) -> Option<Self> {
-        let bit = |c: u8| match c {
-            b'1' => Some(true),
-            b'0' => Some(false),
-            _ => None,
-        };
-        match have.as_bytes() {
-            [on, cam, screen] => Some(Self {
-                on: bit(*on)?,
-                cam: bit(*cam)?,
-                screen: bit(*screen)?,
-            }),
-            _ => None,
+            .collect();
+        if let Some(clip) = &self.clip {
+            have.push_str(&format!(":{}", clip.verdict_at_ms));
         }
+        have
     }
+}
+
+/// Whether `have` is one [`Orders::have`] writes.
+fn is_have(have: &str) -> bool {
+    let (bits, clip) = match have.split_once(':') {
+        Some((bits, clip)) => (bits, Some(clip)),
+        None => (have, None),
+    };
+    bits.len() == 3
+        && bits.bytes().all(|b| matches!(b, b'0' | b'1'))
+        && clip.is_none_or(|clip| clip.parse::<i64>().is_ok())
 }
 
 #[derive(Debug, Default)]
@@ -119,6 +164,10 @@ struct Held {
     /// Paths read while nobody publishes them, by how many demands hold.
     demand: BTreeMap<String, u32>,
     version: u64,
+    /// The clips that came, by team and verdict: the footage, or none when
+    /// the machine did not hold it. Kept in memory only, and only while the
+    /// set names them.
+    clips: BTreeMap<(i32, i64), Option<Bytes>>,
     /// When the last set came from studio, taken or not.
     good_at: Option<Instant>,
 }
@@ -131,9 +180,21 @@ pub struct Hub {
     changed: watch::Sender<u64>,
     polls: Arc<std::sync::atomic::AtomicUsize>,
     stale_after: Duration,
+    /// Studio's sign-in check, asked before a clip is served.
+    auth: Option<Arc<str>>,
+    client: reqwest::Client,
 }
 
 impl Hub {
+    /// A hub that serves a clip to whoever studio's sign-in check at `auth`
+    /// lets play the team's recording.
+    pub fn with_auth(self, auth: &str) -> Self {
+        Self {
+            auth: Some(auth.into()),
+            ..self
+        }
+    }
+
     pub fn new(contest: i32) -> Self {
         Self {
             contest,
@@ -141,6 +202,8 @@ impl Hub {
             changed: watch::channel(0).0,
             polls: Arc::default(),
             stale_after: STALE_AFTER,
+            auth: None,
+            client: reqwest::Client::new(),
         }
     }
 
@@ -161,6 +224,11 @@ impl Hub {
         {
             return;
         }
+        held.clips.retain(|(user_id, verdict), _| {
+            set.clips
+                .iter()
+                .any(|c| c.user_id == *user_id && c.order.verdict_at_ms == *verdict)
+        });
         held.set = Some(set);
         self.bump(&mut held);
     }
@@ -212,7 +280,77 @@ impl Hub {
             on: set.on,
             cam: !set.on || machine.full.cam || demanded("cam"),
             screen: !set.on || machine.full.screen || demanded("screen"),
+            clip: set
+                .clips
+                .iter()
+                .find(|c| {
+                    c.user_id == machine.user_id
+                        && !held.clips.contains_key(&(c.user_id, c.order.verdict_at_ms))
+                })
+                .map(|c| c.order),
         })
+    }
+
+    /// The team whose machine's secret hashes to `hash`, while it still owes
+    /// the clip of the verdict at `verdict`.
+    fn owes(&self, hash: &str, verdict: i64) -> Result<i32, StatusCode> {
+        let held = self.held.lock().expect("hub lock");
+        let set = held.set.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        let machine = set
+            .machines
+            .iter()
+            .find(|m| m.secret_hash == hash)
+            .ok_or(StatusCode::FORBIDDEN)?;
+        let ordered = set
+            .clips
+            .iter()
+            .any(|c| c.user_id == machine.user_id && c.order.verdict_at_ms == verdict);
+        if !ordered || held.clips.contains_key(&(machine.user_id, verdict)) {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok(machine.user_id)
+    }
+
+    /// Takes the clip the machine with `hash` owes for `verdict`, none when
+    /// it does not hold it.
+    fn take_clip(&self, hash: &str, verdict: i64, clip: Option<Bytes>) -> Result<(), StatusCode> {
+        let user_id = self.owes(hash, verdict)?;
+        let mut held = self.held.lock().expect("hub lock");
+        held.clips.insert((user_id, verdict), clip);
+        self.bump(&mut held);
+        Ok(())
+    }
+
+    /// What the set asks for of team `user_id`'s verdict at `verdict`; none
+    /// when it asks for no clip.
+    fn clip_order(&self, user_id: i32, verdict: i64) -> Option<ClipOrder> {
+        let held = self.held.lock().expect("hub lock");
+        held.set
+            .as_ref()?
+            .clips
+            .iter()
+            .find(|c| c.user_id == user_id && c.order.verdict_at_ms == verdict)
+            .map(|c| c.order)
+    }
+
+    /// The clip that came for it: none until one does, and an inner none
+    /// when the machine did not hold it.
+    fn came(&self, user_id: i32, verdict: i64) -> Option<Option<Bytes>> {
+        let held = self.held.lock().expect("hub lock");
+        held.clips.get(&(user_id, verdict)).cloned()
+    }
+
+    /// The clips that came, for the relay's report.
+    pub fn clip_reports(&self) -> Vec<ClipReport> {
+        let held = self.held.lock().expect("hub lock");
+        held.clips
+            .iter()
+            .map(|((user_id, verdict_at_ms), clip)| ClipReport {
+                user_id: *user_id,
+                verdict_at_ms: *verdict_at_ms,
+                ready: clip.is_some(),
+            })
+            .collect()
     }
 
     /// How many feeds go full now, out of a webcam and a screen per machine,
@@ -243,16 +381,11 @@ fn query_value(raw: Option<&str>, key: &str) -> Option<String> {
 }
 
 async fn orders(State(hub): State<Hub>, RawQuery(query): RawQuery, headers: HeaderMap) -> Response {
-    let have = match query_value(query.as_deref(), "have").map(|v| Orders::from_have(&v)) {
-        None => None,
-        Some(Some(have)) => Some(have),
-        Some(None) => return StatusCode::BAD_REQUEST.into_response(),
-    };
-    let Some(secret) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-    else {
+    let have = query_value(query.as_deref(), "have");
+    if have.as_deref().is_some_and(|have| !is_have(have)) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(secret) = bearer(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let hash = hash_of(secret);
@@ -265,7 +398,7 @@ async fn orders(State(hub): State<Hub>, RawQuery(query): RawQuery, headers: Head
     let wait = async {
         loop {
             changed.borrow_and_update();
-            if have.is_none() || hub.orders_for(&hash) != have || hub.stale() {
+            if have.is_none() || hub.orders_for(&hash).map(|o| o.have()) != have || hub.stale() {
                 return;
             }
             let stale_at = hub.stale_at().unwrap_or_else(|| Instant::now() + HOLD);
@@ -288,6 +421,150 @@ async fn orders(State(hub): State<Hub>, RawQuery(query): RawQuery, headers: Head
         None if hub.warm().is_none() => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         None => StatusCode::FORBIDDEN.into_response(),
     }
+}
+
+/// The bearer token of a request.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
+
+/// A machine's clip, `PUT /clip?verdict=` with its secret as bearer: an MP4,
+/// or nothing when the machine does not hold the footage. Taken only from a
+/// machine that owes that clip, for its own team, up to [`CLIP_MAX`]; the
+/// body is not read otherwise.
+async fn put_clip(
+    State(hub): State<Hub>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let Some(verdict) = query_value(query.as_deref(), "verdict").and_then(|v| v.parse().ok())
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(secret) = bearer(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let hash = hash_of(secret);
+    if let Err(status) = hub.owes(&hash, verdict) {
+        return status.into_response();
+    }
+    let Ok(clip) = axum::body::to_bytes(body, CLIP_MAX).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    // An MP4 opens with its `ftyp` box.
+    if !clip.is_empty() && clip.get(4..8) != Some(b"ftyp") {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let clip = (!clip.is_empty()).then_some(clip);
+    info!(
+        verdict,
+        bytes = clip.as_ref().map(Bytes::len),
+        "a replay's clip came"
+    );
+    match hub.take_clip(&hash, verdict, clip) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(status) => status.into_response(),
+    }
+}
+
+/// A clip for the replay on air, `GET /clip?user=&verdict=` with its replay
+/// token as bearer: studio's sign-in check, the one MediaMTX asks before it
+/// plays a recording, decides whether the token plays it. One still on its
+/// way is waited for, up to [`CLIP_WAIT`].
+async fn get_clip(
+    State(hub): State<Hub>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let number = |key: &str| query_value(query.as_deref(), key).and_then(|v| v.parse::<i64>().ok());
+    let (Some(user_id), Some(verdict)) = (
+        number("user").and_then(|id| i32::try_from(id).ok()),
+        number("verdict"),
+    ) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(token) = bearer(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    // What is ordered is told only to a token that may play it.
+    let order = hub.clip_order(user_id, verdict);
+    if !may_play(&hub, user_id, order.as_ref(), token).await {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut changed = hub.changed.subscribe();
+    let wait = async {
+        loop {
+            changed.borrow_and_update();
+            if let Some(came) = hub.came(user_id, verdict) {
+                return came;
+            }
+            hub.clip_order(user_id, verdict)?;
+            changed.changed().await.ok()?;
+        }
+    };
+    match tokio::time::timeout(CLIP_WAIT, wait).await {
+        Ok(Some(clip)) => (
+            [
+                (header::CONTENT_TYPE, "video/mp4"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            clip,
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Whether studio lets `token` play team `user_id`'s webcam over `order`, or
+/// list it when nothing is ordered. Not when studio cannot be asked.
+async fn may_play(hub: &Hub, user_id: i32, order: Option<&ClipOrder>, token: &str) -> bool {
+    let Some(auth) = &hub.auth else {
+        return false;
+    };
+    let query = order.and_then(|order| {
+        let start = chrono::DateTime::from_timestamp_millis(order.from_ms)?;
+        Some(format!(
+            "start={}&duration={}",
+            start.format("%Y-%m-%dT%H:%M:%S%.3fZ"),
+            (order.to_ms - order.from_ms) as f64 / 1000.0
+        ))
+    });
+    hub.client
+        .post(auth.as_ref())
+        .timeout(Duration::from_secs(3))
+        .json(&serde_json::json!({
+            "action": "playback",
+            "path": format!("c{}/u{user_id}/cam", hub.contest),
+            "token": token,
+            "query": query.unwrap_or_default(),
+        }))
+        .send()
+        .await
+        .is_ok_and(|res| res.status().is_success())
+}
+
+/// Lets the program overlay, a page of Broccoli's own address, read a clip
+/// with its token in a header.
+async fn cross_origin(request: Request, next: Next) -> Response {
+    let mut response = if request.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+        (header::ACCESS_CONTROL_ALLOW_METHODS, "GET"),
+        (header::ACCESS_CONTROL_ALLOW_HEADERS, "Authorization"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
 }
 
 /// Counts a held poll down when it ends, however it ends.
@@ -345,6 +622,12 @@ pub async fn serve(
     stop: CancellationToken,
 ) -> anyhow::Result<()> {
     let app = Router::new()
+        .route(
+            "/clip",
+            get(get_clip)
+                .put(put_clip)
+                .layer(axum::middleware::from_fn(cross_origin)),
+        )
         .route("/orders", get(orders))
         .route("/demand", post(demand))
         .with_state(hub);
@@ -553,6 +836,8 @@ mod tests {
                 user_id: 4,
                 full: Full { cam, screen: false },
             }],
+            clips: Vec::new(),
+            unkept: None,
         }
     }
 
@@ -620,23 +905,26 @@ mod tests {
     }
 
     #[test]
-    fn orders_go_back_and_forth_as_have() {
-        for orders in [
-            Orders {
-                on: true,
-                cam: false,
-                screen: true,
-            },
-            Orders {
-                on: false,
-                cam: true,
-                screen: true,
-            },
-        ] {
-            assert_eq!(Orders::from_have(&orders.have()), Some(orders));
+    fn orders_are_written_as_have() {
+        let orders = |on, cam, clip| Orders {
+            on,
+            cam,
+            screen: true,
+            clip,
+        };
+        let clip = ClipOrder {
+            verdict_at_ms: 1_700_000_000_000,
+            from_ms: 0,
+            to_ms: 1,
+        };
+        assert_eq!(orders(true, false, None).have(), "101");
+        assert_eq!(orders(false, true, Some(clip)).have(), "011:1700000000000");
+        for have in ["101", "011:1700000000000"] {
+            assert!(is_have(have), "{have}");
         }
-        assert_eq!(Orders::from_have("12"), None);
-        assert_eq!(Orders::from_have("1x0"), None);
+        for have in ["12", "1x0", "1011", "101:", "101:x"] {
+            assert!(!is_have(have), "{have}");
+        }
     }
 
     fn two(on_a: bool) -> WarmSet {
@@ -650,6 +938,8 @@ mod tests {
             on: true,
             teams: Vec::new(),
             machines: vec![machine("s3cret", 4, on_a), machine("b-secret", 5, false)],
+            clips: Vec::new(),
+            unkept: None,
         }
     }
 
@@ -758,6 +1048,7 @@ mod tests {
             screen: true,
             held: false,
             fallback: false,
+            clip: None,
         });
         let error = Arc::new(Mutex::new(None));
         let spread = Duration::from_millis(200);
@@ -787,6 +1078,130 @@ mod tests {
         assert!(why.contains("503"), "{why}");
         // The hub keeps the set it had: a real set changes orders again.
         assert_eq!(hub.warm().map(|s| s.version), Some(1));
+        stop.cancel();
+    }
+
+    /// Studio's sign-in check as a clip asks it: `replay` may play team 4's
+    /// webcam and nothing else.
+    async fn sign_in(stop: CancellationToken) -> String {
+        let check = |axum::Json(ask): axum::Json<serde_json::Value>| async move {
+            let allowed = ask["action"] == "playback"
+                && ask["token"] == "replay"
+                && ask["path"] == "c7/u4/cam"
+                && ask["query"] == "start=2023-11-14T22:13:17.000Z&duration=10";
+            if allowed {
+                StatusCode::OK
+            } else {
+                StatusCode::FORBIDDEN
+            }
+        };
+        let app = Router::new().route("/auth", post(check));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move { stop.cancelled().await })
+                .await
+        });
+        format!("http://127.0.0.1:{port}/auth")
+    }
+
+    const VERDICT: i64 = 1_700_000_000_000;
+
+    fn with_clip(user_id: i32, version: i64) -> WarmSet {
+        WarmSet {
+            version,
+            clips: vec![Clip {
+                user_id,
+                order: ClipOrder {
+                    verdict_at_ms: VERDICT,
+                    from_ms: VERDICT - 3_000,
+                    to_ms: VERDICT + 7_000,
+                },
+            }],
+            ..two(false)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_clip_is_taken_only_from_the_machine_that_owes_it_and_served_only_to_its_replay() {
+        let stop = CancellationToken::new();
+        let hub = Hub::new(7).with_auth(&sign_in(stop.clone()).await);
+        hub.set_warm(two(false));
+        let (base, served) = served(&hub).await;
+        let client = reqwest::Client::new();
+        let url = format!("{base}/clip");
+        let mp4 = |len: usize| {
+            let mut clip = vec![0u8; len];
+            clip[4..8].copy_from_slice(b"ftyp");
+            clip
+        };
+        let put = |secret: &'static str, verdict: i64, body: Vec<u8>| {
+            let request = client
+                .put(&url)
+                .query(&[("verdict", verdict)])
+                .bearer_auth(secret)
+                .body(body);
+            async move { request.send().await.unwrap().status().as_u16() }
+        };
+        let ask = |token: &'static str, user: i64| {
+            client
+                .get(&url)
+                .query(&[("user", user), ("verdict", VERDICT)])
+                .bearer_auth(token)
+                .send()
+        };
+        // Nothing ordered yet.
+        assert_eq!(put("s3cret", VERDICT, mp4(100)).await, 409);
+        hub.set_warm(with_clip(4, 2));
+        let order = hub.orders_for(&hash_of("s3cret")).unwrap().clip.unwrap();
+        assert_eq!(order.verdict_at_ms, VERDICT);
+        assert_eq!(hub.orders_for(&hash_of("b-secret")).unwrap().clip, None);
+
+        // A stranger, another team's machine, another verdict, too much, and
+        // what is no MP4.
+        assert_eq!(put("nope", VERDICT, mp4(100)).await, 403);
+        assert_eq!(put("b-secret", VERDICT, mp4(100)).await, 409);
+        assert_eq!(put("s3cret", VERDICT + 1, mp4(100)).await, 409);
+        assert_eq!(put("s3cret", VERDICT, mp4(CLIP_MAX + 1)).await, 413);
+        assert_eq!(put("s3cret", VERDICT, vec![1; 100]).await, 415);
+        assert!(hub.clip_reports().is_empty());
+
+        // The replay asks before the clip came: it gets it once it does.
+        let waiting = tokio::spawn(ask("replay", 4));
+        assert_eq!(put("s3cret", VERDICT, mp4(100)).await, 204);
+        let res = waiting.await.unwrap().unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()["access-control-allow-origin"], "*");
+        assert_eq!(res.bytes().await.unwrap(), mp4(100));
+        assert!(hub.clip_reports()[0].ready);
+        // The machine owes nothing more, and cannot replace it.
+        assert_eq!(hub.orders_for(&hash_of("s3cret")).unwrap().clip, None);
+        assert_eq!(put("s3cret", VERDICT, mp4(50)).await, 409);
+        // Another token, or that token for another team.
+        assert_eq!(ask("other", 4).await.unwrap().status(), 403);
+        assert_eq!(ask("replay", 5).await.unwrap().status(), 403);
+        // A browser asks first whether it may send its token.
+        let res = client.request(Method::OPTIONS, &url).send().await.unwrap();
+        assert_eq!(res.status(), 204);
+        assert_eq!(
+            res.headers()["access-control-allow-headers"],
+            "Authorization"
+        );
+
+        // No longer wanted, the footage is gone.
+        hub.set_warm(WarmSet {
+            version: 3,
+            ..two(false)
+        });
+        assert!(hub.clip_reports().is_empty());
+
+        // A machine that does not hold it says so with an empty body.
+        hub.set_warm(with_clip(4, 4));
+        assert_eq!(put("s3cret", VERDICT, Vec::new()).await, 204);
+        assert!(!hub.clip_reports()[0].ready);
+        assert_eq!(ask("replay", 4).await.unwrap().status(), 404);
+        served.cancel();
         stop.cancel();
     }
 }

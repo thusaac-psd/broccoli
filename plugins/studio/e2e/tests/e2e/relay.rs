@@ -207,7 +207,7 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     assert_eq!(res.status, 403, "{}", res.text);
 
     // The relay reports its feeds with its secret.
-    let feeds = json!({ "feeds": [
+    let feeds = json!({ "now_ms": 0, "feeds": [
         { "path": feed, "ready": true, "readers": 2, "bytes_received": 1000 },
     ] });
     let res = app.post_without_token(&report, &feeds).await;
@@ -227,7 +227,7 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let team_id = team["user_id"].as_i64().unwrap();
     let team_cam = format!("c{contest}/u{team_id}/cam");
     for bytes in [1_000, 2_000_000] {
-        let report_body = json!({ "feeds": [
+        let report_body = json!({ "now_ms": 0, "feeds": [
             { "path": team_cam, "ready": true, "readers": 3, "bytes_received": bytes },
             { "path": format!("c{contest}/u{team_id}/screen"), "ready": false,
               "readers": 0, "bytes_received": 0 },
@@ -256,7 +256,7 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     // publisher left, no longer lists the feed: it was published, so it is
     // down, not never seen.
     let res = app
-        .post_without_token(&report, &json!({ "feeds": [] }))
+        .post_without_token(&report, &json!({ "now_ms": 0, "feeds": [] }))
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let res = app.get_with_token(&status_route, &admin).await;
@@ -268,7 +268,7 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let res = app
         .post_without_token(
             &report,
-            &json!({ "feeds": [
+            &json!({ "now_ms": 0, "feeds": [
         { "path": team_cam, "ready": true, "readers": 1, "bytes_received": 10 },
     ] }),
         )

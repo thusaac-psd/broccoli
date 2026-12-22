@@ -4959,6 +4959,8 @@ test.describe('program overlay replay', () => {
 
   const PLAYBACK = 'http://relay.test:9996';
   const REPLAY_TOKEN = 'rt_e2e_token';
+  /** The relay's clock runs this far ahead of the server's. */
+  const RELAY_AHEAD_MS = 90_000;
   const TOKEN = SHOW.replace(/\/show$/, '/replay/token');
   const END = SHOW.replace(/\/show$/, '/replay/end');
   const team = board(false).rows[3]!;
@@ -5044,7 +5046,10 @@ test.describe('program overlay replay', () => {
     return asked;
   }
 
-  const routes = (verdictAtMs: number): MockRoute[] => [
+  const routes = (
+    verdictAtMs: number,
+    clip: string | null = null,
+  ): MockRoute[] => [
     ['GET', at(SHOW), () => replayShow(verdictAtMs)],
     ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
     [
@@ -5052,6 +5057,8 @@ test.describe('program overlay replay', () => {
       at(TOKEN),
       () => ({
         token: REPLAY_TOKEN,
+        clip,
+        recorded_from_ms: verdictAtMs - 3_000 + RELAY_AHEAD_MS,
         expires_in_secs: 60,
         base: PLAYBACK,
         path,
@@ -5070,7 +5077,8 @@ test.describe('program overlay replay', () => {
     const verdict = NOW - 10_000;
     const asked = await servePlayback(
       page,
-      [{ start: iso(NOW - 60_000), duration: 60 }],
+      // The webcam dropped 2 s ago, after the clip.
+      [{ start: iso(NOW + RELAY_AHEAD_MS - 60_000), duration: 58 }],
       clip,
     );
     const ended = page.waitForRequest((request) =>
@@ -5088,16 +5096,13 @@ test.describe('program overlay replay', () => {
       at_ms: NOW - 1_000,
       unavailable: false,
     });
-    // The clip: from about 3 s before the verdict, 10 s long, of the team's
+    // The clip: from 3 s before the verdict, 10 s long, of the team's
     // webcam, asked with the replay token as a bearer token alone.
     const get = asked.find((ask) => ask.url.pathname === '/get')!;
     expect(get.url.searchParams.get('path')).toBe(path);
-    // The relay's list ends where the fixture says, while the page's
-    // server clock runs on from the read: the start lands up to a second
-    // early, never late.
-    const start = Date.parse(get.url.searchParams.get('start')!);
-    expect(start).toBeLessThanOrEqual(verdict - 3_000);
-    expect(start).toBeGreaterThan(verdict - 4_000);
+    expect(get.url.searchParams.get('start')).toBe(
+      iso(verdict - 3_000 + RELAY_AHEAD_MS),
+    );
     expect(get.url.searchParams.get('duration')).toBe('10');
     expect(asked.every((ask) => ask.bearer === `Bearer ${REPLAY_TOKEN}`)).toBe(
       true,
@@ -5107,6 +5112,41 @@ test.describe('program overlay replay', () => {
     );
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
+  });
+
+  test('plays the clip the team’s machine sent when the relay did not record it', async ({
+    page,
+  }) => {
+    await page.goto('about:blank');
+    const clip = Buffer.from(await recordClip(page));
+    const address = `http://relay.test:8890/clip?user=${team.user_id}&verdict=${NOW - 10_000}`;
+    const bearers: (string | null)[] = [];
+    await page.route('http://relay.test:8890/**', (route, request) => {
+      const cors = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Authorization',
+      };
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      expect(request.url()).toBe(address);
+      bearers.push(request.headers()['authorization'] ?? null);
+      return route.fulfill({
+        headers: { ...cors, 'Content-Type': 'video/mp4' },
+        body: clip,
+      });
+    });
+    const asked = await servePlayback(page, [], null);
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    await open(page, routes(NOW - 10_000, address));
+    expect((await ended).postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: false,
+    });
+    expect(bearers).toEqual([`Bearer ${REPLAY_TOKEN}`]);
+    expect(asked).toEqual([]);
   });
 
   for (const [locale, mark, story] of [

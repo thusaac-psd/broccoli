@@ -6,7 +6,8 @@
 //! Broccoli. [`capture`] runs on each contestant machine and sends its
 //! team's screen and webcam to the relay, from the inputs [`devices`]
 //! finds, and [`notice`] tells the contestant at their desktop that capture
-//! is on. [`clics`] serves a contest to ICPC tools as the CLICS Contest API,
+//! is on. [`replay`] keeps the webcam's last minutes on that machine for
+//! replays. [`clics`] serves a contest to ICPC tools as the CLICS Contest API,
 //! from the same board and run feeds the overlays read. [`director`] runs
 //! studio's broadcast engine on those feeds and posts its suggestions,
 //! inside the relay or on its own. [`install`] makes
@@ -29,4 +30,5 @@ pub mod pace;
 pub mod paths;
 pub mod recording;
 pub mod relay;
+pub mod replay;
 pub mod shutdown;

@@ -305,6 +305,16 @@ impl Aired {
     }
 }
 
+/// The team and verdict a replay shot plays.
+pub fn replayed(shot: &Shot) -> Option<(i32, i64)> {
+    if shot.scene != REPLAY {
+        return None;
+    }
+    let team = shot.params.get("team").and_then(Value::as_i64)?;
+    let verdict_at_ms = shot.params.get("verdict_at_ms").and_then(Value::as_i64)?;
+    Some((i32::try_from(team).ok()?, verdict_at_ms))
+}
+
 /// A replay on air, and what it gives back when it ends: the shot it
 /// replaced, when that shot first went on air, and whether it was Auto's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -332,9 +342,51 @@ pub struct ReplayNeeds {
     pub results_unknown: bool,
     /// The relay records webcams now, and said so lately.
     pub webcams_recorded: bool,
+    /// Team machines are asked for their clips now
+    /// ([`crate::recording::asks_machines`]), and the relay that asks them
+    /// was heard lately.
+    pub clips_asked: bool,
     /// Since when the team's webcam has been up without a break, epoch
     /// milliseconds, while it is up.
     pub cam_up_since_ms: Option<i64>,
+    /// Since when the team's machine has kept its webcam without a break,
+    /// epoch milliseconds, while it does and the relay can ask it for a clip.
+    pub kept_since_ms: Option<i64>,
+    /// Whether the machine had the clip the relay asked it for; none until
+    /// it answers.
+    pub clip: Option<bool>,
+    /// How far the relay's clock runs ahead of the server's, by its last
+    /// report: where its recording holds a moment the server timed.
+    pub relay_ahead_ms: Option<i64>,
+}
+
+/// Where a replay's footage comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Footage {
+    /// The relay's own recording.
+    Relay,
+    /// The clip the team's machine sends the relay.
+    Clip,
+}
+
+impl ReplayNeeds {
+    /// Where the replay of the verdict at `verdict_at_ms` plays from: the
+    /// relay's recording when the webcam was up at full rate since before
+    /// the clip, else the machine's clip when it came or can still come.
+    pub fn footage(&self, verdict_at_ms: i64) -> Result<Footage, Unoffered> {
+        let from = verdict_at_ms - REPLAY_BEFORE_MS;
+        if self.webcams_recorded && self.cam_up_since_ms.is_some_and(|up| up <= from) {
+            return Ok(Footage::Relay);
+        }
+        let kept = self.kept_since_ms.is_some_and(|kept| kept <= from);
+        match self.clip.filter(|_| self.clips_asked) {
+            Some(true) => Ok(Footage::Clip),
+            Some(false) => Err(Unoffered::ClipMissing),
+            None if self.clips_asked && kept => Ok(Footage::Clip),
+            None if self.webcams_recorded => Err(Unoffered::FeedDropped),
+            None => Err(Unoffered::NotRecorded),
+        }
+    }
 }
 
 /// What the posts of the director's suggestions have found of a contest's
@@ -396,8 +448,9 @@ pub struct Offer {
 /// [`REPLAY_OFFER_MS`] of the verdict, when the last post knew whether the
 /// results were held, that verdict was given after the results were last
 /// held (a reaction never tells a held verdict, even once the results are
-/// out), the relay records webcams, and the team's webcam
-/// has been up since [`REPLAY_BEFORE_MS`] before the verdict.
+/// out), webcams are recorded, and the relay or the team's machine has the
+/// webcam since [`REPLAY_BEFORE_MS`] before the verdict
+/// ([`ReplayNeeds::footage`]).
 pub fn replay_offer(show: &Show, now_ms: i64, needs: &ReplayNeeds) -> Result<Offer, Unoffered> {
     let aired = show.aired.as_ref().ok_or(Unoffered::NoStory)?;
     let verdict = aired.verdict_at_ms;
@@ -410,15 +463,7 @@ pub fn replay_offer(show: &Show, now_ms: i64, needs: &ReplayNeeds) -> Result<Off
     if needs.results_held_at_ms.is_some_and(|held| held >= verdict) {
         return Err(Unoffered::ResultsHeld);
     }
-    if !needs.webcams_recorded {
-        return Err(Unoffered::NotRecorded);
-    }
-    let covered = needs
-        .cam_up_since_ms
-        .is_some_and(|up| up <= verdict - REPLAY_BEFORE_MS);
-    if !covered {
-        return Err(Unoffered::FeedDropped);
-    }
+    needs.footage(verdict)?;
     Ok(Offer {
         team: aired.team,
         verdict_at_ms: verdict,
@@ -444,13 +489,14 @@ pub enum Unoffered {
     NotRecorded,
     /// The team's webcam was not up through the clip.
     FeedDropped,
+    /// The team's machine did not hold the clip.
+    ClipMissing,
 }
 
 /// Whether `shot` replays what `offer` offers.
 pub fn replays(shot: &Shot, offer: &Offer) -> bool {
-    shot.scene == REPLAY
-        && shot.params.get("team").and_then(Value::as_i64) == Some(offer.team)
-        && shot.params.get("verdict_at_ms").and_then(Value::as_i64) == Some(offer.verdict_at_ms)
+    replayed(shot)
+        .is_some_and(|(team, at)| i64::from(team) == offer.team && at == offer.verdict_at_ms)
 }
 
 /// What the clock did to a show on a read ([`settle`]).
@@ -1641,7 +1687,9 @@ mod tests {
             results_held_at_ms: Some(5_000),
             results_unknown: false,
             webcams_recorded: true,
+            clips_asked: true,
             cam_up_since_ms: Some(1_000),
+            ..ReplayNeeds::default()
         };
         let offer = replay_offer(&show, 15_000, &needs).unwrap();
         assert_eq!((offer.team, offer.verdict_at_ms), (7, 10_000));
@@ -1677,6 +1725,7 @@ mod tests {
             (
                 ReplayNeeds {
                     webcams_recorded: false,
+                    clips_asked: false,
                     ..needs
                 },
                 Unoffered::NotRecorded,
@@ -1697,6 +1746,43 @@ mod tests {
             ),
         ] {
             assert_eq!(replay_offer(&show, 15_000, &needs), Err(why), "{needs:?}");
+        }
+        // A webcam the relay did not hear plays from the machine's clip: one
+        // that came, or one it can still send. A clip it did not have, or
+        // footage it began to keep too late, is no replay.
+        let cold = ReplayNeeds {
+            cam_up_since_ms: None,
+            ..needs
+        };
+        let from = 10_000 - REPLAY_BEFORE_MS;
+        for (clip, kept_since_ms, plays) in [
+            (Some(true), None, Ok(Footage::Clip)),
+            (None, Some(from), Ok(Footage::Clip)),
+            (None, Some(from + 1), Err(Unoffered::FeedDropped)),
+            (Some(false), Some(from), Err(Unoffered::ClipMissing)),
+        ] {
+            let needs = ReplayNeeds {
+                clip,
+                kept_since_ms,
+                ..cold
+            };
+            assert_eq!(needs.footage(10_000), plays, "{needs:?}");
+            let offered = replay_offer(&show, 15_000, &needs);
+            assert_eq!(offered.err(), plays.err(), "{needs:?}");
+        }
+        assert_eq!(needs.footage(10_000), Ok(Footage::Relay));
+        // A relay that records nothing, its disk full, still plays a clip a
+        // machine sends it, whatever the relay hears of the webcam.
+        for (kept_since_ms, plays) in [
+            (Some(from), Ok(Footage::Clip)),
+            (None, Err(Unoffered::NotRecorded)),
+        ] {
+            let needs = ReplayNeeds {
+                webcams_recorded: false,
+                kept_since_ms,
+                ..needs
+            };
+            assert_eq!(needs.footage(10_000), plays, "{needs:?}");
         }
         // Results never held, a webcam up since just in time: offered.
         let needs = ReplayNeeds {
@@ -1724,7 +1810,9 @@ mod tests {
             results_held_at_ms: seen.held_at_ms,
             results_unknown: seen.unknown,
             webcams_recorded: true,
+            clips_asked: true,
             cam_up_since_ms: Some(1_000),
+            ..ReplayNeeds::default()
         };
         replay_offer(&on_a_high_story(), 15_000, &needs)
     }

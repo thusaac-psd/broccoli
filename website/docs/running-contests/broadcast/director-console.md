@@ -136,8 +136,8 @@ time beneath, then the shot it replaced comes back by itself.
 - It may be taken before the clip's end is recorded: the button counts down
   (**Ready in 5 s**), and the stream shows the team photo until it plays.
 - When nothing can be replayed, the row says why: no story on air yet, the last
-  one is over 2 minutes old, results were hidden, webcams are not recorded, or
-  the webcam dropped.
+  one is over 2 minutes old, results were hidden, webcams are not recorded, the
+  webcam dropped, or the team's machine did not have the clip.
 - A story is offered only when the team's webcam was up through the clip, and
   never for a verdict given while results were hidden.
 - If the clip cannot play (the webcam dropped inside it), the stream keeps the

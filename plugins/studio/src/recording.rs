@@ -161,6 +161,13 @@ pub fn record_now(mode: Mode, in_window: bool, disk: Option<&DiskReport>) -> (bo
     (mode.webcams(), mode.screens())
 }
 
+/// Whether team machines that keep their own webcam are asked for the clips
+/// of replays: in `Replays`, within the window. The relay's disk has no say,
+/// since a clip never touches it, and nor has a delete of what is on it.
+pub fn asks_machines(mode: Mode, in_window: bool) -> bool {
+    mode == Mode::Replays && in_window
+}
+
 /// The bytes `machines` capturing machines record in `secs` under `mode`,
 /// at the bitrates the agents encode at. Replays hold their minutes and one
 /// 60 s segment not yet deleted, however long the window.
@@ -224,6 +231,16 @@ fn mode_of(host: &Host, contest_id: i32, row: &Row) -> Result<Mode, SdkError> {
     Ok(default_mode(
         crate::feeds::read(host, contest_id)?.relay_url.is_some(),
     ))
+}
+
+/// The mode a contest records in, from its stored `mode` once staff chose
+/// one, and whether a relay is set until then: what `mode_of` reads, for a
+/// query that has both.
+pub fn mode_in(chosen: Option<&str>, relay_set: bool) -> Result<Mode, SdkError> {
+    match chosen {
+        Some(mode) => Mode::parse(mode),
+        None => Ok(default_mode(relay_set)),
+    }
 }
 
 /// The mode before staff choose: replays with a relay, else off.
@@ -396,16 +413,18 @@ pub fn on_report(
 pub fn recorded_now(host: &Host, contest_id: i32) -> Result<crate::warm::Recorded, SdkError> {
     let row = row(host, contest_id)?;
     let mode = mode_of(host, contest_id, &row)?;
+    let in_window = window(host, contest_id)?.contains_now();
     let (webcams, screens) = if row.delete_id.is_some() {
         (false, false)
     } else {
-        record_now(
-            mode,
-            window(host, contest_id)?.contains_now(),
-            disk_of(&row)?.as_ref(),
-        )
+        record_now(mode, in_window, disk_of(&row)?.as_ref())
     };
-    Ok(crate::warm::Recorded { webcams, screens })
+    Ok(crate::warm::Recorded {
+        webcams,
+        screens,
+        replays_only: mode == Mode::Replays,
+        clips_asked: asks_machines(mode, in_window),
+    })
 }
 
 /// Recording as the setup page shows it.

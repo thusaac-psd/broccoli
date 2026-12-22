@@ -393,6 +393,10 @@ pub struct FeedReport {
 /// What the relay reports every 2 seconds.
 #[derive(Debug, Deserialize)]
 pub struct RelayReport {
+    /// The relay's clock as it sent the report, epoch milliseconds. Only its
+    /// distance from the server's is kept, which places a moment the server
+    /// timed in what the relay recorded.
+    pub now_ms: i64,
     pub feeds: Vec<FeedReport>,
     /// The relay machine's own IPv4 addresses on the lab network, which
     /// the setup page offers as the relay's address.
@@ -405,6 +409,36 @@ pub struct RelayReport {
     /// The delete studio asked for, once the relay carried it out.
     #[serde(default)]
     pub deleted: Option<String>,
+    /// The replay clips the team machines sent it.
+    #[serde(default)]
+    pub clips: Vec<ClipReport>,
+}
+
+/// What came of a clip the relay asked a team's machine for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ClipReport {
+    pub user_id: i32,
+    /// The verdict it shows, epoch milliseconds: its name.
+    pub verdict_at_ms: i64,
+    /// The machine had it; false when it did not.
+    pub ready: bool,
+}
+
+/// The most clips one report keeps: a set names three at most, the replay
+/// on air, the one in preview and the one offered.
+pub const REPORT_CLIPS_MAX: usize = 16;
+
+/// Keeps the clips contest `contest_id`'s relay reports, and says whether
+/// they changed.
+pub fn record_clips(host: &Host, contest_id: i32, clips: &[ClipReport]) -> Result<bool, SdkError> {
+    let clips = serde_json::to_string(&clips[..clips.len().min(REPORT_CLIPS_MAX)])
+        .map_err(|e| SdkError::Other(format!("the relay's clips: {e}")))?;
+    let changed = host.db.execute_with_args(
+        "UPDATE studio_feed SET relay_clips = $2::jsonb \
+         WHERE contest_id = $1 AND COALESCE(relay_clips, '[]'::jsonb) <> $2::jsonb",
+        &[Value::from(contest_id), Value::from(clips)],
+    )?;
+    Ok(changed > 0)
 }
 
 /// The port the relay serves WHEP on.
@@ -512,6 +546,7 @@ pub fn record_report(
     let recorded = host.db.execute_with_args(
         &format!(
             "UPDATE studio_feed f SET relay_seen_at = now(), relay_addresses = $3::jsonb, \
+             relay_ahead_ms = $5::bigint - (extract(epoch FROM now()) * 1000)::bigint, \
              relay_feeds = COALESCE(( \
                SELECT jsonb_agg(feed) FROM ( \
                  SELECT n.v || jsonb_build_object('kbps', \
@@ -545,6 +580,7 @@ pub fn record_report(
             Value::from(feeds.to_string()),
             Value::from(addresses),
             Value::from(REPORT_FEEDS_MAX as i64),
+            Value::from(report.now_ms),
         ],
     )?;
     if recorded == 0 {
