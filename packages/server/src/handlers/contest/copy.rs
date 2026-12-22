@@ -32,7 +32,7 @@ use super::find_contest_for_update;
     tag = "Contests",
     operation_id = "copyContest",
     summary = "Copy a contest",
-    description = "Creates a contest with the settings, problems and plugin settings of another, starting at `start_time`: its end, activation and deactivation move by as much. The copy is private, whatever the contest it comes from, and has no contestants, submissions, questions or attachments. A plugin's secrets (a print station's token) are never copied, and the settings of a plugin this server does not serve are left out; the response names both. Requires `contest:create` and `contest:manage`.",
+    description = "Creates a contest with the settings, problems and plugin settings of another, starting at `start_time`: its end, activation and deactivation move by as much. The copy is private, whatever the contest it comes from, and has no contestants, submissions, questions or attachments. A plugin's secrets are never copied, and the settings of a plugin this server does not serve are left out; the response names both. Requires `contest:create` and `contest:manage`.",
     params(("id" = i32, Path, description = "The contest to copy")),
     request_body = CopyContestRequest,
     responses(
