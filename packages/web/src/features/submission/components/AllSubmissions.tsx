@@ -195,8 +195,6 @@ export function AllSubmissions() {
     pace: (page: SubmissionListPage | undefined) => listPollPace(page?.data),
     live: {
       channel: SITE_CHANNEL,
-      topics: 'submissions',
-      invalidates: submissionViewKeys.list('admin'),
       spreadMs: 0,
       minIntervalMs: LIST_POLL_MS,
     },

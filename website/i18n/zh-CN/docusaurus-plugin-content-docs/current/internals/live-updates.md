@@ -73,6 +73,8 @@ sidebar_position: 8
 
 ## 客户端
 
+每个页面显示什么、什么会改变它，都写在同一张表里：`packages/web/src/lib/reads.ts` 按查询键的开头列出每个查询、影响它的变更（`changedBy`）以及通知这些变更的实时主题（`heardOn`）。没有对应条目的查询无法通过编译。页面做出更改后只需声明改变了什么（`useAnnounceChange`），所有列出该变更的查询都会重新读取；具体是哪些查询，从不由页面决定。
+
 `@broccoli/web-sdk/live` 持有标签页唯一的 `LiveConnection`。视图通过 `useLiveQuery` 读取数据，它把 TanStack 查询与改变它的主题配对；守卫测试（`eslint-rules/no-direct-poll.test.ts`）禁止任何视图自己设置 `refetchInterval` 或调用 `pollInterval`，没有例外。同时挂载的视图会合并为一次重连。每个频道会报告自己的状态（`useLiveStatus`）：实时，或因连接中、重新连接中、服务器不可用、被缓冲、已关闭、被拒绝或标签页隐藏而轮询。`LiveIndicator` 用于显示该状态。
 
 服务端分页表格（`DataTable`、`useServerTable`）同样通过 `useLiveQuery` 读取，使用其 `poll` 属性。数据随时间而非随事件变化的视图用 `pollOnly` 写明原因：运维页面的概览与告警、队列、工作节点、日志尾部和直播信号源，以及队列表和正在进行的导出；演播室中的叠加层信号源、采集机器、中继报告和广播密钥的最近使用时间。

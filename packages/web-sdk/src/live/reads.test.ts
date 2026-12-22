@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { QueryClient } from '@tanstack/react-query';
 
 import {
   announceChange,
+  heardRead,
+  HOST_TOPICS,
   isChanged,
   type ReadKey,
   type Reads,
@@ -95,4 +99,32 @@ test('only a declared read has a key', () => {
     ['rooster', 1],
   ];
   assert.equal(keys.length, 3);
+});
+
+test('a live read is heard on its topics and read again with its other pages', () => {
+  const client = new QueryClient();
+  registerReads(client, {
+    rows: { changedBy: ['problems'] },
+    'rows/of': {
+      scope: ['contest'],
+      changedBy: ['problems'],
+      heardOn: ['contest'],
+    },
+  });
+  assert.deepEqual(heardRead(client, ['rows', 'of', 5, { page: 2 }]), {
+    topics: ['contest'],
+    invalidates: ['rows', 'of', 5],
+  });
+  assert.equal(heardRead(client, ['rows', 'all']), null);
+  assert.equal(heardRead(client, ['unheard-of']), null);
+});
+
+test('the topics are the ones the server publishes', () => {
+  const server = readFileSync(
+    join(import.meta.dirname, '../../../server/src/services/live_events.rs'),
+    'utf8',
+  );
+  const topics = /pub mod topics \{([\s\S]*?)\n\}/.exec(server)?.[1] ?? '';
+  const published = [...topics.matchAll(/pub const \w+: &str = "([^"]+)"/g)];
+  assert.deepEqual(published.map(([, name]) => name).sort(), [...HOST_TOPICS]);
 });

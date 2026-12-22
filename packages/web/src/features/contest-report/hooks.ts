@@ -55,7 +55,6 @@ export function useProblemNumbers(
     pace: (report) => report?.phase !== 'ended' && LIVE_REPORT_MS,
     live: {
       channel: contestChannel(contestId),
-      topics: 'submissions',
       minIntervalMs: LIVE_REPORT_MS,
     },
   });

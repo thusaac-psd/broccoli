@@ -46,7 +46,6 @@ export function useSubmissionDetail(submissionId: number) {
     // and reads it then: sooner than the poll for one a plugin outage holds.
     live: {
       channel,
-      topics: 'submission',
       subject: (subject) => subject === submissionId,
       spreadMs: 0,
       livePace: null,

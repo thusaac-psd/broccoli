@@ -22,6 +22,7 @@ import {
   type LiveStatus,
 } from './connection.ts';
 import { LIVE_POLL_FACTOR } from './pace.ts';
+import { heardRead, type Topic } from './reads.ts';
 
 /**
  * How far apart in time, at most, the pages of one contest read a change
@@ -111,7 +112,7 @@ export function useLiveStatus(channel: LiveChannel | null): LiveStatus {
  */
 export function useLiveTopic(
   channel: LiveChannel | null,
-  topics: string | readonly string[],
+  topics: Topic | readonly Topic[],
   onChange: (subject: number | undefined) => void,
   {
     spreadMs = LIVE_SPREAD_MS,
@@ -149,8 +150,12 @@ export function useLiveTopic(
 export interface LiveSource extends LiveTopicOptions {
   /** The channel (`contestChannel(id)`, `SITE_CHANNEL`); none while unknown. */
   channel: LiveChannel | null;
-  /** The topics that change what the query reads. */
-  topics: string | readonly string[];
+  /**
+   * The topics that change what the query reads: by default those its line
+   * of the map names (`Reads`, `heardOn`), read again with every page and
+   * filter of the same records.
+   */
+  topics?: Topic | readonly Topic[];
   /**
    * Which events concern this query, by the subject they name (an event
    * that names none always does). All by default.
@@ -158,7 +163,7 @@ export interface LiveSource extends LiveTopicOptions {
   subject?: (subject: number) => boolean;
   /**
    * The queries an event reads again (by prefix, as `invalidateQueries`):
-   * the query's own key by default; a shorter one also reads the other
+   * the query's own key by default when `topics` is given; a shorter one also reads the other
    * pages of a paged list.
    */
   invalidates?: QueryKey;
@@ -229,21 +234,31 @@ export function useLiveQuery<
   const heard = 'pollOnly' in source ? null : source;
   const enabled = query.enabled !== false;
   const channel = heard && enabled ? heard.channel : null;
-  const invalidates = heard?.invalidates ?? query.queryKey;
-  const topics = heard
-    ? typeof heard.topics === 'string'
-      ? heard.topics
-      : heard.topics.join('\n')
-    : '';
+  const mapped =
+    heard && !heard.topics ? heardRead(queryClient, query.queryKey) : null;
+  if (heard && !heard.topics && !mapped) {
+    throw new Error(
+      `No read declares where ${JSON.stringify(query.queryKey[0])} is heard: ` +
+        'give its line `heardOn`, or this view its `topics`',
+    );
+  }
+  const invalidates =
+    heard?.invalidates ?? mapped?.invalidates ?? query.queryKey;
+  const topics = [heard?.topics ?? mapped?.topics ?? []].flat().join('\n');
   const accepts = useRef(heard?.subject);
   accepts.current = heard?.subject;
   const spreadMs = heard?.spreadMs;
   const minIntervalMs = heard?.minIntervalMs;
   const minDelayMs = heard?.minDelayMs;
+  // Names the key in the subscription's own name only: read back from JSON it
+  // would match no query, since an id not set there comes back as null.
   const invalidatesKey = JSON.stringify(invalidates);
+  const reread = useRef(invalidates);
+  reread.current = invalidates;
 
   useEffect(() => {
     if (!connection || !channel || !topics) return;
+    const queryKey = reread.current;
     return joinInvalidation(
       connection,
       // Views that pace their reads differently share no subscription.
@@ -252,10 +267,7 @@ export function useLiveQuery<
         channel,
         topics: topics.split('\n'),
         options: { spreadMs, minIntervalMs, minDelayMs },
-        invalidate: () =>
-          void queryClient.invalidateQueries({
-            queryKey: JSON.parse(invalidatesKey) as QueryKey,
-          }),
+        invalidate: () => void queryClient.invalidateQueries({ queryKey }),
       }),
       (subject) => accepts.current?.(subject) ?? true,
     );

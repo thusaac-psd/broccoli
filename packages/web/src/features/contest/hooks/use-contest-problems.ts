@@ -33,8 +33,6 @@ export function useContestProblems(contestId: number | null | undefined) {
     pace: () => problemListRefetchInterval(contest),
     live: {
       channel: contestChannel(contestId),
-      topics: 'contest',
-      invalidates: ['contest-problems', contestId],
       livePace: null,
     },
   });

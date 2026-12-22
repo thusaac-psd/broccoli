@@ -225,8 +225,6 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       // One who may read every submission also hears every new row and
       // result, so their poll slows; another's poll keeps its pace for the
       // other rows it shows. Either reads no faster than the poll would.
-      topics: canPickUser ? ['submission', 'submissions'] : 'submission',
-      invalidates: submissionViewKeys.list('contest', String(contestId)),
       spreadMs: 0,
       minIntervalMs: LIST_POLL_MS,
       livePace: canPickUser ? undefined : null,

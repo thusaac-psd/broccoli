@@ -200,8 +200,6 @@ function useClientIssues(filter: {
     // resolved: every page reads again, no more often than it polled.
     live: {
       channel: SITE_CHANNEL,
-      topics: 'ops.issues',
-      invalidates: clientIssuesKey,
       minIntervalMs: ISSUES_POLL_MS,
     },
     ...LIVE_LIST,

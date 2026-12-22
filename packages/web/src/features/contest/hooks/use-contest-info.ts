@@ -42,7 +42,6 @@ export function useContestInfo(contestId: number) {
       contest ? contestPollPace(contest, serverNow(), undefined, live) : false,
     live: {
       channel: contestChannel(contestId),
-      topics: 'contest',
       livePace: null,
     },
   });

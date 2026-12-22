@@ -118,7 +118,6 @@ export default function PluginsPage() {
       plugins?.some((p) => p.fleet.state === 'pending') ? 3000 : false,
     live: {
       channel: SITE_CHANNEL,
-      topics: 'plugins',
       livePace: null,
     },
     queryFn: async () => {

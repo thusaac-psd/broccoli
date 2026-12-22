@@ -14,6 +14,7 @@ export const READS = {
   contest: {
     scope: ['contest'],
     changedBy: ['contests', 'participants'],
+    heardOn: ['contest'],
   },
   'admin-contests': {
     changedBy: ['contest-list', 'contests', 'contest-problems', 'configs'],
@@ -33,7 +34,11 @@ export const READS = {
     scope: ['contest'],
     changedBy: ['contests', 'participants', 'disqualifications'],
   },
-  'contest-spectate': { scope: ['contest'], changedBy: ['contests'] },
+  'contest-spectate': {
+    scope: ['contest'],
+    changedBy: ['contests'],
+    heardOn: ['contest'],
+  },
   'contest-attendance': { scope: ['contest'], changedBy: ['participants'] },
   'contest-has-submissions': {
     scope: ['contest'],
@@ -53,6 +58,7 @@ export const READS = {
       'problems',
       'configs',
     ],
+    heardOn: ['contest'],
   },
   'all-problems-for-contest': {
     scope: ['contest'],
@@ -71,6 +77,7 @@ export const READS = {
       'disqualifications',
       'judgements',
     ],
+    heardOn: ['submissions'],
   },
   'prewarm-status': { scope: ['contest'], changedBy: ['prewarm'] },
   integrity: {
@@ -97,6 +104,7 @@ export const READS = {
   'contest-clarifications': {
     scope: ['contest'],
     changedBy: ['clarifications', 'clarification-judges'],
+    heardOn: ['clarifications'],
   },
   'contest-clarification-templates': {
     scope: ['contest'],
@@ -151,7 +159,22 @@ export const READS = {
     ],
   },
 
-  // Submissions
+  // Submissions. `submissions` is told to those who may read every one, and
+  // `submission` to its author.
+  'submission-views/list/contest': {
+    scope: ['contest'],
+    changedBy: ['submissions', 'judgements', 'submission-visibility'],
+    heardOn: ['submission', 'submissions'],
+  },
+  'submission-views/list/problem-recent': {
+    scope: ['contest', 'problem'],
+    changedBy: ['submissions', 'judgements', 'submission-visibility'],
+    heardOn: ['submission'],
+  },
+  'submission-views/list/admin': {
+    changedBy: ['submissions', 'judgements', 'submission-visibility'],
+    heardOn: ['submissions'],
+  },
   'submission-selection-matching': { changedBy: ['submissions', 'judgements'] },
 
   // Accounts
@@ -171,7 +194,7 @@ export const READS = {
   'config-cascade': { changedBy: ['configs', 'plugins'] },
   'config-form': { fixed: FORM },
   'plugin-enablement': { changedBy: ['configs', 'plugins'] },
-  'admin-plugins': { changedBy: ['plugins', 'configs'] },
+  'admin-plugins': { changedBy: ['plugins', 'configs'], heardOn: ['plugins'] },
   'admin-plugin-detail': { changedBy: ['plugins', 'configs'] },
   'admin-plugin-upload-policy': {
     fixed: 'the server reads it from its configuration when it starts',
@@ -182,14 +205,18 @@ export const READS = {
   'admin-archives': { changedBy: ['archives'] },
   'alert-channels': { changedBy: ['alert-channels'] },
   'staff-alerts': { changedBy: ['holds', 'issues', 'dlq', 'workers'] },
-  dlq: { changedBy: ['dlq'] },
+  dlq: { changedBy: ['dlq'], heardOn: ['dlq'] },
   'ops/broadcast-sources': { changedBy: ['sources'] },
-  'ops/client-issues': { changedBy: ['issues'] },
+  'ops/client-issues': { changedBy: ['issues'], heardOn: ['ops.issues'] },
   'ops/client-issue-screenshot': { fixed: 'a report keeps its picture' },
   'ops/fleet': { changedBy: ['workers'] },
   'ops/logs': { fixed: 'a log only grows; its panel polls it' },
   'ops/queue': { changedBy: ['holds', 'judgements', 'dlq'] },
-  'ops/system-errors': { fixed: 'no page clears an error; its panel polls' },
+  'ops/system-errors': {
+    // A rejudge is what clears one.
+    changedBy: ['judgements'],
+    heardOn: ['submissions'],
+  },
   'system/overview': {
     changedBy: ['holds', 'issues', 'dlq', 'workers', 'sources'],
   },

@@ -83,7 +83,6 @@ export function useClarifications(
     pace,
     live: {
       channel: pace === false ? null : contestChannel(contestId),
-      topics: 'clarifications',
       minDelayMs: PUBLIC_THREADS_TURNOVER_MS,
     },
   });

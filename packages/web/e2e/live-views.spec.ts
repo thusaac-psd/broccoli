@@ -104,6 +104,19 @@ const VIEWS: LiveView[] = [
     pending: servePendingList,
   },
   {
+    name: "a practice problem's own recent submissions",
+    viewer: 'contestant',
+    path: '/problems/1',
+    reads: /^\/submissions$/,
+    change: { topic: 'submission', subject: 3 },
+    pollsWithinMs: 15_000,
+    pending: async (page) => {
+      await page.route(/\/api\/v1\/submissions(\?|$)/, (route) =>
+        route.fulfill({ json: cursorPage([judging]) }),
+      );
+    },
+  },
+  {
     name: 'a submission',
     viewer: 'contestant',
     path: '/submissions/1',

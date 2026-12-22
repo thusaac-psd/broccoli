@@ -271,7 +271,6 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
     // Every row is the viewer's own, whose results they hear at once.
     live: {
       channel: contestId ? contestChannel(contestId) : SITE_CHANNEL,
-      topics: 'submission',
       spreadMs: 0,
       minIntervalMs: LIST_POLL_MS,
     },

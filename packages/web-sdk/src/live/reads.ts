@@ -45,6 +45,24 @@ export type HostChange = (typeof HOST_CHANGES)[number];
 
 export type Change = HostChange | `${string}.${string}`;
 
+/**
+ * The live topics the host publishes, as the server names them
+ * (`services::live_events::topics`); pinned by `reads.test.ts`.
+ */
+export const HOST_TOPICS = [
+  'clarifications',
+  'contest',
+  'dlq',
+  'ops.issues',
+  'plugins',
+  'registries',
+  'submission',
+  'submissions',
+] as const;
+
+/** A topic of the host's, or a plugin's own as `<plugin_id>.<name>`. */
+export type Topic = (typeof HOST_TOPICS)[number] | `${string}.${string}`;
+
 /** The records a change or a read can be about. */
 export type ChangeScope = 'contest' | 'problem' | 'submission' | 'user';
 
@@ -60,6 +78,8 @@ export type Read =
        */
       scope?: readonly ChangeScope[];
       changedBy: readonly Change[];
+      /** The live topics that tell of a change made elsewhere, if any do. */
+      heardOn?: readonly Topic[];
     }
   /** No page changes it; `fixed` says why, for the reader. */
   | { fixed: string };
@@ -91,10 +111,14 @@ const SDK_READS = {
     changedBy: ['disqualifications', 'participants', 'users'],
   },
   i18n: { changedBy: ['plugins'] },
-  'plugin-registries': { changedBy: ['plugins', 'registries'] },
+  'plugin-registries': {
+    changedBy: ['plugins', 'registries'],
+    heardOn: ['registries'],
+  },
   'submission-views/detail': {
     scope: ['submission'],
     changedBy: ['judgements', 'submission-visibility'],
+    heardOn: ['submission'],
   },
   'submission-views/judgements': {
     scope: ['submission'],
@@ -130,18 +154,27 @@ export function registerReads(queryClient: QueryClient, reads: Reads): void {
   registered.set(queryClient, all.add(reads));
 }
 
+function readsOf(queryClient: QueryClient): Iterable<Reads> {
+  return registered.get(queryClient) ?? [SDK_READS];
+}
+
+interface FoundRead {
+  read: Read;
+  /** How many parts of the key the read's name takes. */
+  named: number;
+  /** The rest of the key: the ids its scope names, then what filters it. */
+  ids: readonly unknown[];
+}
+
 /** The line of `reads` that `key` falls under: the longest name it starts with. */
-function readOf(
-  reads: Reads,
-  key: readonly unknown[],
-): { read: Read; ids: readonly unknown[] } | null {
+function readOf(reads: Reads, key: readonly unknown[]): FoundRead | null {
   let name = '';
-  let found: { read: Read; ids: readonly unknown[] } | null = null;
+  let found: FoundRead | null = null;
   for (const [i, part] of key.entries()) {
     if (typeof part !== 'string') break;
     name = i === 0 ? part : `${name}/${part}`;
     if (Object.hasOwn(reads, name)) {
-      found = { read: reads[name]!, ids: key.slice(i + 1) };
+      found = { read: reads[name]!, named: i + 1, ids: key.slice(i + 1) };
     }
   }
   return found;
@@ -177,11 +210,32 @@ export async function announceChange(
   change: Change,
   ids?: ChangedIds,
 ): Promise<void> {
-  const all = registered.get(queryClient) ?? [SDK_READS];
+  const all = readsOf(queryClient);
   await queryClient.invalidateQueries({
     predicate: ({ queryKey }) =>
       [...all].some((reads) => isChanged(reads, queryKey, change, ids)),
   });
+}
+
+/**
+ * Where a change to what `key` reads is heard, and the start of the key that
+ * every page and filter of the same records shares, which is read again.
+ * `null` for a read no line of the map gives a topic.
+ */
+export function heardRead(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+): { topics: readonly Topic[]; invalidates: readonly unknown[] } | null {
+  let found: FoundRead | null = null;
+  for (const reads of readsOf(queryClient)) {
+    const here = readOf(reads, key);
+    if (here && here.named > (found?.named ?? 0)) found = here;
+  }
+  if (!found || 'fixed' in found.read || !found.read.heardOn) return null;
+  return {
+    topics: found.read.heardOn,
+    invalidates: key.slice(0, found.named + (found.read.scope?.length ?? 0)),
+  };
 }
 
 /** `announceChange` on the page's own client. */
