@@ -157,5 +157,15 @@ export function onScreen(
     if (last) entries.push(last);
   }
 
-  return entries.sort((a, b) => bySubmit(b.run, a.run)).slice(0, QUEUE.rows);
+  // First solves and the pinned run are never pushed off above, so they can
+  // be more than the rows: the oldest go, never the pinned one.
+  entries.sort((a, b) => bySubmit(a.run, b.run));
+  let over = entries.length - QUEUE.rows;
+  return entries
+    .filter((e) => {
+      if (over <= 0 || e.run.id === pinned) return true;
+      over -= 1;
+      return false;
+    })
+    .reverse();
 }

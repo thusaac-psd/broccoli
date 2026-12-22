@@ -10,6 +10,7 @@ import {
 } from '../feed/use-screen-feed.ts';
 import { useFontsReady } from '../fonts.ts';
 import { useHeartbeat } from '../heartbeat.ts';
+import { useHeldData } from '../held.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { resolveShot, type SceneShot } from '../shot.ts';
 import { ShotFrame, shotName } from '../ShotFrame.tsx';
@@ -69,6 +70,13 @@ export function VenueScreen() {
     known.current,
   );
   known.current = shot;
+  // Hold is the program's: a screen on a shot of its own follows the contest.
+  const held = item?.kind === 'program' && (feed.show.data?.held ?? false);
+  const { board, runs, ceremony } = useHeldData(held, {
+    board: feed.board.data,
+    runs: feed.runs.data,
+    ceremony: feed.ceremony.data,
+  });
   const age = key ? dataAgeMs(feed, performance.now()) : null;
   const holding =
     !key || !feed.contest.data || (age !== null && age > HOLD_AFTER_MS);
@@ -120,12 +128,12 @@ export function VenueScreen() {
         <ShotFrame
           shot={shot}
           contest={contest}
-          board={feed.board.data}
-          runs={feed.runs.data}
-          ceremony={feed.ceremony.data}
+          board={board}
+          runs={runs}
+          ceremony={ceremony}
           pictures={feed.pictures}
           now={now}
-          held={item?.kind === 'program' && (feed.show.data?.held ?? false)}
+          held={held}
           pinnedRun={feed.show.data?.pinned_run ?? null}
           teamRuns={feed.teamRuns}
           feeds={feed.feeds.data}

@@ -3,7 +3,6 @@ import { screenKey, screenParams } from '@broccoli/web-sdk/screen';
 import { useMemo, useRef } from 'react';
 import { useLocation } from 'react-router';
 
-import type { BoardFeed, CeremonyFeed, RunFeed } from './feed/types.ts';
 import {
   dataAgeMs,
   screensOnAir,
@@ -12,6 +11,7 @@ import {
 import { useWorkingMarks } from './feed/working.ts';
 import { useFontsReady } from './fonts.ts';
 import { useHeartbeat } from './heartbeat.ts';
+import { useHeldData } from './held.ts';
 import { useRelayReach } from './relay-reach.ts';
 import { Check } from './scenes/Check.tsx';
 import { resolveShot, type SceneShot } from './shot.ts';
@@ -44,23 +44,12 @@ export function ProgramScreen() {
   const shot = resolveShot(feed.show.data?.program, known.current);
   known.current = shot;
 
-  // A held show keeps the contest data it had when the hold began; the
-  // clock still runs. A screen that opens while the show is held has no
-  // such data, so it keeps the first it reads.
   const held = feed.show.data?.held ?? false;
-  const pinned = useRef<{
-    board: BoardFeed | null;
-    runs: RunFeed | null;
-    ceremony: CeremonyFeed | null;
-  }>({ board: null, runs: null, ceremony: null });
-  const hold = <T,>(kept: T | null, now: T | null) =>
-    held ? (kept ?? now) : now;
-  pinned.current = {
-    board: hold(pinned.current.board, feed.board.data),
-    runs: hold(pinned.current.runs, feed.runs.data),
-    ceremony: hold(pinned.current.ceremony, feed.ceremony.data),
-  };
-  const { board, runs, ceremony } = pinned.current;
+  const { board, runs, ceremony } = useHeldData(held, {
+    board: feed.board.data,
+    runs: feed.runs.data,
+    ceremony: feed.ceremony.data,
+  });
 
   const checking = params.has('check');
   const showing = checking ? 'check' : fontsReady ? shotName(shot) : 'loading';

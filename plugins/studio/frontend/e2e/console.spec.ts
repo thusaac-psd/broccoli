@@ -275,7 +275,7 @@ async function open(
       if (body.version !== state.version) {
         return route.fulfill({
           status: 409,
-          json: { code: 'SHOW_CHANGED', message: 'changed' },
+          json: { code: 'studio.SHOW_CHANGED', message: 'changed' },
         });
       }
       state.moves.push({ action, version: body.version });
@@ -336,7 +336,7 @@ async function open(
       if (body.version !== state.version) {
         return route.fulfill({
           status: 409,
-          json: { code: 'SHOW_CHANGED', message: 'changed' },
+          json: { code: 'studio.SHOW_CHANGED', message: 'changed' },
         });
       }
       state.version += 1;
@@ -541,6 +541,64 @@ test.describe('director console', () => {
       .poll(() => state.moves.map((m) => m.action))
       .toEqual(['preview', 'preview', 'take']);
     expect(state.program.scene).toBe('board');
+  });
+
+  test('a preview the server refuses is said once and dropped, and preview shows what is ready', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, (route) => {
+      asked += 1;
+      return route.fulfill({
+        status: 404,
+        json: { code: 'studio.NO_SUCH_SLATE', message: 'No such slate' },
+      });
+    });
+    await page.locator('[role="radio"][data-scene="stats"]').click();
+    await expect.poll(() => asked).toBe(1);
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
+    for (let i = 0; i < 6; i++) await page.clock.runFor(1_000);
+    expect(asked).toBe(1);
+    expect(state.preview.scene).toBe('board');
+  });
+
+  test('a preview the server is too busy for is kept and sent again at a slow pace, said once', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    let busy = true;
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, (route) => {
+      if (!busy) return route.fallback();
+      asked += 1;
+      return route.fulfill({
+        status: 503,
+        json: { code: 'PLUGIN_UNAVAILABLE', message: 'busy' },
+      });
+    });
+    await page.clock.pauseAt(NOW + 60_000);
+    await page.locator('[role="radio"][data-scene="stats"]').click();
+    await page.clock.runFor(300);
+    await expect.poll(() => asked).toBe(1);
+    // Under the wait between tries, nothing goes.
+    for (let i = 0; i < 5; i++) await page.clock.runFor(300);
+    expect(asked).toBe(1);
+    const goOn = async () => {
+      await page.clock.runFor(300);
+      return asked;
+    };
+    await expect.poll(goOn).toBe(2);
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(1);
+    busy = false;
+    await expect
+      .poll(async () => {
+        await goOn();
+        return state.preview.scene;
+      })
+      .toBe('stats');
   });
 
   for (const [how, status, code] of [

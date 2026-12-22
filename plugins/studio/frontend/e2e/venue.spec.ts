@@ -167,6 +167,45 @@ test.describe('venue screen', () => {
     expect(asked.some((url) => /replay\/(token|end)/.test(url))).toBe(false);
   });
 
+  test('following the program, keeps the standings it had when the show was held', async ({
+    page,
+  }) => {
+    const screen = new FakeScreen();
+    screen.paired = true;
+    screen.followsProgram = true;
+    let held = false;
+    let renamed = false;
+    await openScreen(page, screen, 'en', [
+      ['GET', at(SHOW), () => ({ ...show('board'), held })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () => {
+          const live = board(false);
+          if (renamed) live.rows[0]!.display_name = 'Renamed after the hold';
+          return live;
+        },
+      ],
+    ]);
+    const first = page.locator('.bc-screen .board .row').first();
+    await expect(first).toContainText('炸鸡块不加辣');
+    const read = async (path: string) => {
+      const answer = page.waitForResponse((r) => r.url().endsWith(path));
+      await page.clock.runFor(5_000);
+      await answer;
+    };
+    held = true;
+    await read('/show');
+    renamed = true;
+    await read('/board');
+    await page.clock.runFor(1_000);
+    await expect(first).toContainText('炸鸡块不加辣');
+    // Released, it follows the contest again.
+    held = false;
+    await page.clock.runFor(5_000);
+    await expect(first).toContainText('Renamed after the hold');
+  });
+
   test('shows a code, then its name and its group’s item once paired', async ({
     page,
   }) => {

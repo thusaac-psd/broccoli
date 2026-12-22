@@ -255,6 +255,34 @@ test.describe('OBS dock', () => {
     await expect(page.getByText('Connected to OBS')).toBeVisible();
   });
 
+  test('a danmaku that comes off leaves a cut made in OBS alone', async ({
+    page,
+  }) => {
+    const chat = { name: 'Ada', text: 'AC!' };
+    let program = show('board', { chat });
+    let version = 1;
+    const { obs } = await open(page, [
+      ['GET', at(SHOW), () => ({ ...program, version })],
+    ]);
+    await signIn(page);
+    obs.scenes = [...obs.scenes, 'Hall camera'];
+    obs.cutByHand('Hall camera');
+    program = show('board');
+    version = 2;
+    await page.clock.runFor(4_000);
+    await expect(page.getByText('OBS: Hall camera')).toBeVisible();
+    expect(obs.cuts).toEqual([]);
+  });
+
+  test('a replay is named in the page’s words and has an OBS scene of its own', async ({
+    page,
+  }) => {
+    await open(page, [['GET', at(SHOW), () => show('replay', { team: 1 })]]);
+    await signIn(page);
+    await expect(page.getByText(/On air: Replay/)).toBeVisible();
+    await expect(page.locator('[data-scene="replay"]')).toHaveText('Program');
+  });
+
   test('a scene can be left to the director, and following can be paused', async ({
     page,
   }) => {

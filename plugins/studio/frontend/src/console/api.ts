@@ -1,4 +1,6 @@
 import {
+  errorKind,
+  parseApiError,
   toRequestError,
   useApiClient,
   usePluginApi,
@@ -23,6 +25,9 @@ import type { SlateSummary } from '../slate/model.ts';
 import type { Served } from '../suggestions/suggestions.ts';
 import type { LogExport } from './log-csv.ts';
 import type { Source } from './model.ts';
+
+/** The server's refusal of a move made on an older show than the current. */
+const SHOW_CHANGED = 'studio.SHOW_CHANGED';
 
 const ROUTES = '/api/plugins/studio/contests';
 
@@ -66,6 +71,30 @@ function movePath(version: number, mv: Move): [string, object] {
       return ['danmaku/off', { version }];
     default:
       return mv satisfies never;
+  }
+}
+
+/**
+ * Why a move did not go: `changed`, another move came first; `refused`, the
+ * server will not make it however often it is asked; `unanswered`, no
+ * answer or a server too busy for one, so it may go next time.
+ */
+export type MoveFailure = 'changed' | 'refused' | 'unanswered';
+
+export function moveFailure(error: unknown): MoveFailure {
+  if (parseApiError(error)?.code === SHOW_CHANGED) return 'changed';
+  switch (errorKind(error)) {
+    case 'forbidden':
+    case 'notFound':
+    case 'conflict':
+    case 'invalid':
+      return 'refused';
+    case 'network':
+    case 'temporary':
+    case 'unauthenticated':
+    case 'rateLimited':
+    case 'server':
+      return 'unanswered';
   }
 }
 

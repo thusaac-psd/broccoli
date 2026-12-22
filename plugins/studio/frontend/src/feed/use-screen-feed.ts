@@ -16,7 +16,7 @@ import type { Served } from '../suggestions/suggestions.ts';
 import { Coalescer } from './coalesce.ts';
 import { type DeliveryReader, DeliveryReads } from './deliveries.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
-import { PictureCache, pictureHashes } from './pictures.ts';
+import { PICTURE_RETRY_MS, PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
 import { notUpdatingFor, READ_TIMEOUT_MS } from './stale.ts';
 import type {
@@ -249,13 +249,22 @@ export function useScreenFeed(
       },
     [apiFetch, key],
   );
+  // A read that hangs is cut, so it fails and is asked again.
+  const keyedRead = useCallback(
+    (url: string, init: RequestInit = {}) =>
+      keyedFetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+      }),
+    [keyedFetch],
+  );
 
   // Team pictures: an image address cannot carry the key, so each picture
   // is fetched with it and drawn from an object URL. A hash names its bytes
   // for good, so the browser's cache may answer, and a renewed key keeps
   // the pictures loaded with the old one.
-  const fetchRef = useRef(keyedFetch);
-  fetchRef.current = keyedFetch;
+  const readRef = useRef(keyedRead);
+  readRef.current = keyedRead;
   const [cache, setCache] = useState<PictureCache | null>(null);
   // A new lookup each time pictures arrive, so the screen redraws with them.
   const [pictures, setPictures] = useState<Pictures>(() => NO_PICTURES);
@@ -264,7 +273,7 @@ export function useScreenFeed(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const next = new PictureCache({
       load: async (hash) => {
-        const response = await fetchRef.current(
+        const response = await readRef.current(
           `${base}/contests/${contestId}/team-images/${hash}`,
           { cache: 'default' },
         );
@@ -294,13 +303,15 @@ export function useScreenFeed(
   }, [base, contestId]);
   // The contest's broadcast pictures, for slates: fetched with the key as
   // team pictures are, and loaded only when a slate draws one.
-  const [artworkCache, setArtworkCache] = useState<PictureCache | null>(null);
+  const [wantArtwork, setWantArtwork] = useState<SlateSource['want']>(
+    () => () => {},
+  );
   const [artwork, setArtwork] = useState<Pictures>(() => NO_PICTURES);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const next = new PictureCache({
       load: async (hash) => {
-        const response = await fetchRef.current(
+        const response = await readRef.current(
           `${base}/contests/${contestId}/broadcast-assets/${hash}`,
           { cache: 'default' },
         );
@@ -317,9 +328,16 @@ export function useScreenFeed(
         }, PICTURE_DRAW_MS);
       },
     });
-    setArtworkCache(next);
+    // Nothing else asks for these again: a slate names its pictures once.
+    const wanted = new Set<string>();
+    const again = setInterval(() => next.want(wanted), PICTURE_RETRY_MS);
+    setWantArtwork(() => (hashes: string[]) => {
+      for (const hash of hashes) wanted.add(hash);
+      next.want(hashes);
+    });
     setArtwork(() => NO_PICTURES);
     return () => {
+      clearInterval(again);
       clearTimeout(timer);
       next.close();
     };
@@ -331,8 +349,8 @@ export function useScreenFeed(
   );
   // The kit's pictures load as soon as it is read: a slate may bind to any.
   useEffect(() => {
-    artworkCache?.want(kitPictures(kit));
-  }, [artworkCache, kit]);
+    wantArtwork(kitPictures(kit));
+  }, [wantArtwork, kit]);
   const floorBody = feed.floor.data;
   const floor = useMemo(() => readFloor(floorBody), [floorBody]);
   // Delivery feeds, read only for the floor maps drawn that ask for one.
@@ -342,8 +360,7 @@ export function useScreenFeed(
     const next = new DeliveryReads({
       lookupUrl: `${base}/contests/${contestId}/feeds?kind=deliveries`,
       urlOf: (found) => `${base}/p/${found.plugin_id}${found.path}`,
-      fetch: (url) =>
-        fetchRef.current(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) }),
+      fetch: (url) => readRef.current(url),
       sleep,
       onChange: () => setDeliveryVersion((v) => v + 1),
       lookupAlways: withDeliveryFeeds,
@@ -366,42 +383,40 @@ export function useScreenFeed(
         : null,
     [reads, want, deliveryVersion],
   );
-  const slates = useMemo<SlateSource>(() => {
+  const readSlateVersion = useMemo<SlateSource['read']>(() => {
     // One version of a slate never changes: each is read once.
     const versions = new Map<string, Promise<unknown>>();
-    return {
-      read: (id, version) => {
-        const at = `${id}@${version}`;
-        let read = versions.get(at);
-        if (!read) {
-          read = keyedFetch(
+    return (id, version) => {
+      const at = `${id}@${version}`;
+      let read = versions.get(at);
+      if (!read) {
+        read = readRef
+          .current(
             `${base}/p/studio/api/plugins/studio/contests/${contestId}/slates/${id}?version=${version}`,
-          ).then(async (response) => {
+          )
+          .then(async (response) => {
+            if (response.status === 404) return null;
             if (!response.ok) throw new ReadFailed(response.status);
             return response.json() as Promise<unknown>;
           });
-          // A failed read is asked again next time.
-          read.catch(() => versions.delete(at));
-          versions.set(at, read);
-        }
-        return read;
-      },
+        // A failed read is asked again next time.
+        read.catch(() => versions.delete(at));
+        versions.set(at, read);
+      }
+      return read;
+    };
+  }, [base, contestId]);
+  const slates = useMemo<SlateSource>(
+    () => ({
+      read: readSlateVersion,
       artwork,
-      want: (hashes) => artworkCache?.want(hashes),
+      want: wantArtwork,
       kit,
       floor,
       deliveries,
-    };
-  }, [
-    keyedFetch,
-    base,
-    contestId,
-    artwork,
-    artworkCache,
-    kit,
-    floor,
-    deliveries,
-  ]);
+    }),
+    [readSlateVersion, artwork, wantArtwork, kit, floor, deliveries],
+  );
   const boardRows = feed.board.data?.rows;
   useEffect(() => {
     if (withPictures && cache && boardRows) {
@@ -448,11 +463,12 @@ export function useScreenFeed(
         if (!url) return;
         const startedAt = performance.now();
         try {
-          // A read that hangs is cut, so it fails and is asked again.
-          const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
           const response = await (name === 'show' && staffShow
-            ? apiFetch(url, { cache: 'no-store', signal })
-            : keyedFetch(url, { signal }));
+            ? apiFetch(url, {
+                cache: 'no-store',
+                signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+              })
+            : keyedRead(url));
           if (!response.ok) throw new ReadFailed(response.status);
           const data: unknown = await response.json();
           update(name, (source) => ({
@@ -552,6 +568,7 @@ export function useScreenFeed(
     contestId,
     contestType,
     keyedFetch,
+    keyedRead,
     staffShow,
     withActivity,
     withCrib,
@@ -562,20 +579,20 @@ export function useScreenFeed(
   const read = useCallback(
     async (team: number): Promise<RunFeed> => {
       if (!contestType) throw new ReadFailed(0);
-      const response = await keyedFetch(
+      const response = await keyedRead(
         `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/runs?user_id=${team}`,
       );
       if (!response.ok) throw new ReadFailed(response.status);
       return (await response.json()) as RunFeed;
     },
-    [keyedFetch, base, contestType, contestId],
+    [keyedRead, base, contestType, contestId],
   );
   const version = feed.runs.okAt;
   const teamRuns = useMemo(() => ({ read, version }), [read, version]);
   const feedToken = useMemo<FeedToken>(() => {
     const tokens = new FeedTokens(
       async () => {
-        const response = await keyedFetch(
+        const response = await keyedRead(
           `${base}/p/studio/api/plugins/studio/contests/${contestId}/feeds/token`,
         );
         if (!response.ok) throw new ReadFailed(response.status);
@@ -584,7 +601,7 @@ export function useScreenFeed(
       () => performance.now(),
     );
     return () => tokens.get();
-  }, [keyedFetch, base, contestId]);
+  }, [keyedRead, base, contestId]);
   const studio = useCallback<StudioCall>(
     (path, init) =>
       keyedFetch(

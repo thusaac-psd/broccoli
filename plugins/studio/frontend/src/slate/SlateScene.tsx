@@ -10,8 +10,10 @@ import { SlateCanvas, type SlateData } from './SlateCanvas.tsx';
 /** Where a screen reads slates and the pictures they draw. */
 export interface SlateSource {
   /** Slate `id` at `version`: one version's slate never changes, so a
-      source may answer from what it read before. Rejects when the slate
-      or the version is gone. */
+      source may answer from what it read before. Null when the slate or
+      the version is gone; rejects when it could not be read, so asking
+      again may answer. The same function while the source reads the same
+      contest. */
   read: (id: number, version: number) => Promise<unknown>;
   /** The broadcast pictures loaded so far, by hash. */
   artwork: Pictures;
@@ -26,6 +28,10 @@ export interface SlateSource {
   deliveries?: DeliveryReader | null;
 }
 
+/** How long a slate that could not be read waits before it is asked for
+    again. */
+const RETRY_MS = 2_000;
+
 type Loaded =
   | { at: string; slate: Slate }
   | { at: string; failed: true }
@@ -33,8 +39,9 @@ type Loaded =
 
 /**
  * The `slate` scene: the version of the slate the show names, drawn whole.
- * Until it loads, the frame stays as it was; a slate that is gone or does
- * not read draws `fallback`, the text hold.
+ * Until it loads, the frame stays as it was; a slate that is gone or could
+ * not be read draws `fallback`, the text hold, and one that could not be
+ * read is asked for until it is.
  */
 export function SlateScene({
   id,
@@ -51,28 +58,38 @@ export function SlateScene({
 }) {
   const at = id !== null && version !== null ? `${id}@${version}` : null;
   const [loaded, setLoaded] = useState<Loaded>(null);
+  const read = source?.read;
+  const want = source?.want;
   useEffect(() => {
-    if (!source || id === null || version === null || at === null) return;
+    if (!read || id === null || version === null || at === null) return;
     let live = true;
-    source.read(id, version).then(
-      (value) => {
-        if (!live) return;
-        const slate = readSlate((value as { slate?: unknown })?.slate);
-        if (slate) {
-          source.want(slatePictures(slate));
-          setLoaded({ at, slate });
-        } else {
-          setLoaded({ at, failed: true });
-        }
-      },
-      () => {
-        if (live) setLoaded({ at, failed: true });
-      },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () =>
+      read(id, version).then(
+        (value) => {
+          if (!live) return;
+          const slate = readSlate((value as { slate?: unknown } | null)?.slate);
+          setLoaded(slate ? { at, slate } : { at, failed: true });
+        },
+        () => {
+          if (!live) return;
+          // A version drawn already stays: what it says cannot have changed.
+          setLoaded((was) =>
+            was?.at === at && 'slate' in was ? was : { at, failed: true },
+          );
+          timer = setTimeout(() => void load(), RETRY_MS);
+        },
+      );
+    void load();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [source, id, version, at]);
+  }, [read, id, version, at]);
+  const drawn = loaded && 'slate' in loaded ? loaded.slate : null;
+  useEffect(() => {
+    if (drawn) want?.(slatePictures(drawn));
+  }, [drawn, want]);
 
   if (at === null || !source) return <>{fallback}</>;
   if (!loaded || loaded.at !== at) {

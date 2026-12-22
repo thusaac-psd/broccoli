@@ -19,6 +19,10 @@ export const RETRY_MS = [1_000, 2_000, 5_000] as const;
 export const RETRY_LAST_MS = 10_000;
 /** A feed that shows no new frame for this long is asked for again. */
 export const STALL_MS = 5_000;
+/** The longest an offer waits for the relay's answer, past the 4 s the relay
+    waits for a cold feed: a relay that takes the offer and says nothing is
+    asked again. */
+export const ANSWER_MS = 10_000;
 /** The longest an offer waits for its ICE candidates. */
 const GATHER_MS = 1_000;
 
@@ -83,17 +87,18 @@ export function playWhep(
   let retry: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
 
+  // The relay frees the session at once rather than when it times out.
+  const end = (url: string) =>
+    void fetch(url, { method: 'DELETE', headers: authorised() }).catch(
+      () => {},
+    );
+
   const close = () => {
     clearTimeout(watchdog);
     pc?.close();
     pc = null;
     video.srcObject = null;
-    // The relay frees the session at once rather than when it times out.
-    if (session) {
-      void fetch(session, { method: 'DELETE', headers: authorised() }).catch(
-        () => {},
-      );
-    }
+    if (session) end(session);
     session = null;
   };
   const again = () => {
@@ -181,15 +186,30 @@ export function playWhep(
         onState('down');
         return;
       }
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: authorised({ 'Content-Type': 'application/sdp' }),
-        body: peer.localDescription?.sdp ?? '',
-      });
-      if (!response.ok) throw new Error(`WHEP ${response.status}`);
-      const location = response.headers.get('Location');
-      session = location ? new URL(location, url).toString() : null;
-      const answer = await response.text();
+      const giveUp = new AbortController();
+      const timer = setTimeout(() => giveUp.abort(), ANSWER_MS);
+      let answer: string;
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: authorised({ 'Content-Type': 'application/sdp' }),
+          body: peer.localDescription?.sdp ?? '',
+          signal: giveUp.signal,
+        });
+        if (!response.ok) throw new Error(`WHEP ${response.status}`);
+        const location = response.headers.get('Location');
+        const made = location ? new URL(location, url).toString() : null;
+        if (pc !== peer) {
+          // Answered after this slot stopped or asked again: nobody plays
+          // the session.
+          if (made) end(made);
+          return;
+        }
+        session = made;
+        answer = await response.text();
+      } finally {
+        clearTimeout(timer);
+      }
       if (pc !== peer) return;
       await peer.setRemoteDescription({ type: 'answer', sdp: answer });
       watchFrames(peer);

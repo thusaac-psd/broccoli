@@ -112,3 +112,10 @@ function readChat(value: unknown): SceneShot['chat'] {
   const said = text(chat.text, 80);
   return said ? { name: text(chat.name, 40) ?? '', text: said } : undefined;
 }
+
+/** `shot` without a danmaku. */
+export function withoutChat(shot: Shot): Shot {
+  if (!('chat' in shot.params)) return shot;
+  const { chat: _chat, ...params } = shot.params;
+  return { ...shot, params };
+}
