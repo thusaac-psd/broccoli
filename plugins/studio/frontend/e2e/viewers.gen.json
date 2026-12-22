@@ -1,0 +1,220 @@
+{
+  "GET /activity": {
+    "always": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /capture": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /crib": {
+    "before": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "desk": {"blank":{"problems[].idea":"","problems[].note":""},"missing":["problems[].title"]},
+      "director": {"blank":{"problems[].idea":"","problems[].note":"","teams":[]},"missing":["problems[].title"]},
+      "display": {"blank":{"problems[].idea":"","problems[].note":"","teams":[]},"missing":["problems[].title"]},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "overlay": {"blank":{"problems[].idea":"","problems[].note":"","teams":[]},"missing":["problems[].title"]},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    },
+    "running": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "director": {"blank":{"problems[].idea":"","problems[].note":"","teams":[]},"missing":[]},
+      "display": {"blank":{"problems[].idea":"","problems[].note":"","teams":[]},"missing":[]},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "overlay": {"blank":{"problems[].idea":"","problems[].note":"","teams":[]},"missing":[]},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /danmaku": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /feeds": {
+    "always": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /feeds/token": {
+    "always": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "director": {"code":"studio.DIRECTOR_KEY","status":403},
+      "display": {"blank":{"screens":false},"missing":[]},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /floor": {
+    "always": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /kit": {
+    "always": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /log": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /log/export": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /presets": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /recording": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /recording/notice": {
+    "always": {
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401},
+      "staff": {"blank":{"":null},"missing":[]}
+    }
+  },
+  "GET /relay/feeds": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /replay/token": {
+    "before": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    },
+    "running": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "desk": {"code":"studio.NO_REPLAY","status":409},
+      "director": {"code":"studio.NO_REPLAY","status":409},
+      "display": {"code":"studio.NO_REPLAY","status":409},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /show": {
+    "before": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "desk": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
+      "director": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
+      "display": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "overlay": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    },
+    "running": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "desk": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
+      "director": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
+      "display": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "overlay": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /slates": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  },
+  "GET /slates/{slate_id}": {
+    "always": {
+      "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "relay": {"code":"studio.RELAY_KEY","status":403}
+    }
+  },
+  "GET /suggestions": {
+    "always": {
+      "contestant": {"code":"studio.SUGGESTIONS_HIDDEN","status":403},
+      "director": {"code":"studio.SUGGESTIONS_HIDDEN","status":403},
+      "display": {"code":"studio.SUGGESTIONS_HIDDEN","status":403},
+      "guest": {"code":"NOT_FOUND","status":404},
+      "overlay": {"code":"studio.SUGGESTIONS_HIDDEN","status":403},
+      "relay": {"code":"studio.SUGGESTIONS_HIDDEN","status":403}
+    }
+  },
+  "GET /venue": {
+    "always": {
+      "contestant": {"code":"PERMISSION_DENIED","status":403},
+      "desk": {"code":"TOKEN_MISSING","status":401},
+      "director": {"code":"TOKEN_MISSING","status":401},
+      "display": {"code":"TOKEN_MISSING","status":401},
+      "guest": {"code":"TOKEN_MISSING","status":401},
+      "overlay": {"code":"TOKEN_MISSING","status":401},
+      "relay": {"code":"TOKEN_MISSING","status":401}
+    }
+  }
+}

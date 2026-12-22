@@ -7,9 +7,10 @@ import {
   type MockRoute,
   NOW,
   type Page,
+  RUNNING,
   test,
 } from '../../../../packages/web/e2e/api';
-import type { RecordingMode } from '../src/contract.gen';
+import type { RecordingMode, RecordingNotice } from '../src/contract.gen';
 import {
   board,
   broadcastKey,
@@ -22,13 +23,13 @@ import {
   relayStatus,
   show,
 } from './data';
-import { studio } from './studio';
+import { keyOf, studio } from './studio';
 
 // Broadcast setup: a key for OBS with its addresses and scene collection,
 // the keys the contest has, and the preflight before going on air.
 
-const CONSOLE_KEY = 'bk_console_e2e';
-const OBS_KEY = 'bk_obs_e2e';
+const CONSOLE_KEY = keyOf('overlay', 'console');
+const OBS_KEY = keyOf('overlay', 'obs');
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 const CRIB_BODY = {
@@ -236,18 +237,18 @@ test.describe('broadcast setup', () => {
       name: 'Overlay address (main OBS)',
     });
     await expect(main).toHaveValue(
-      /\/screen\/contests\/1\/program#key=bk_obs_e2e&source=program%40obs-main$/,
+      /\/screen\/contests\/1\/program#key=bk_overlay_obs&source=program%40obs-main$/,
     );
     await expect(
       dialog.getByRole('textbox', { name: 'Check card address' }),
-    ).toHaveValue(/#key=bk_obs_e2e&source=check%40obs-main&check$/);
+    ).toHaveValue(/#key=bk_overlay_obs&source=check%40obs-main&check$/);
     // Each OBS has its own dock, which reports under its own name.
     await expect(
       dialog.getByRole('textbox', { name: 'OBS dock address (main OBS)' }),
-    ).toHaveValue(/\/dock#key=bk_obs_e2e&source=dock%40obs-main$/);
+    ).toHaveValue(/\/dock#key=bk_overlay_obs&source=dock%40obs-main$/);
     await expect(
       dialog.getByRole('textbox', { name: 'OBS dock address (backup OBS)' }),
-    ).toHaveValue(/\/dock#key=bk_obs_e2e&source=dock%40obs-backup$/);
+    ).toHaveValue(/\/dock#key=bk_overlay_obs&source=dock%40obs-backup$/);
     // An OBS key never opens the MC's page: that is a desk key's.
     await expect(
       dialog.getByRole('textbox', { name: 'MC tablet' }),
@@ -987,7 +988,7 @@ test.describe('broadcast setup', () => {
   });
 
   test('makes the page a new key once its own is revoked', async ({ page }) => {
-    const FRESH = 'bk_console_fresh';
+    const FRESH = keyOf('overlay', 'fresh');
     const made: string[] = [];
     await open(page, {
       before: (p: Page) =>
@@ -1871,25 +1872,40 @@ test.describe('recording', () => {
     ).toBeVisible();
   });
 
+  /** A page of the contest as `viewer` sees it, where the notice shows. */
+  async function contestPage(
+    page: Page,
+    viewer: 'admin' | 'contestant',
+    notice: RecordingNotice,
+    locale = 'en',
+  ) {
+    await page.addInitScript((lang) => {
+      if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+    }, locale);
+    await mockApi(page, viewer, {
+      plugins: ['studio'],
+      pluginRoutes: [studio('GET /recording/notice', () => notice)],
+    });
+    await page.goto('/contests/1');
+  }
+
   test('tells contestants on the contest pages until they close it', async ({
     page,
   }) => {
-    await open(page, {
-      routes: [
-        studio('GET /recording/notice', () => ({
-          capture: true,
-          mode: 'both',
-          retention_days: 14,
-          activity: false,
-        })),
-      ],
+    await contestPage(page, 'contestant', {
+      capture: true,
+      mode: 'both',
+      retention_days: 14,
+      activity: false,
     });
     const line = page.getByTestId('recording-notice-line');
     await expect(line).toContainText('Recordings are kept for 14 days');
     await line.getByRole('button', { name: 'Close the notice' }).click();
     await expect(line).toHaveCount(0);
     await page.reload();
-    await expect(page.getByTestId('studio-setup')).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: RUNNING.title }),
+    ).toBeVisible();
     await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
   });
 
@@ -1908,17 +1924,17 @@ test.describe('recording', () => {
     }) => {
       // Once a relay is set and staff chose nothing, the server answers
       // replays, whatever retention the row holds.
-      await open(page, {
+      await contestPage(
+        page,
+        'contestant',
+        {
+          capture: true,
+          mode: 'replays',
+          retention_days: 30,
+          activity: false,
+        },
         locale,
-        routes: [
-          studio('GET /recording/notice', () => ({
-            capture: true,
-            mode: 'replays',
-            retention_days: 30,
-            activity: false,
-          })),
-        ],
-      });
+      );
       await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
     });
   }
@@ -1936,24 +1952,33 @@ test.describe('recording', () => {
     test(`tells contestants their screen's changes are counted (${locale})`, async ({
       page,
     }) => {
-      await open(page, {
+      await contestPage(
+        page,
+        'contestant',
+        {
+          capture: true,
+          mode: 'off',
+          retention_days: 30,
+          activity: true,
+        },
         locale,
-        routes: [
-          studio('GET /recording/notice', () => ({
-            capture: true,
-            mode: 'off',
-            retention_days: 30,
-            activity: true,
-          })),
-        ],
-      });
+      );
       await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
     });
   }
 
   test('tells staff nothing on the contest pages', async ({ page }) => {
-    await open(page, { routes: [studio('GET /recording/notice', () => null)] });
-    await expect(page.getByTestId('studio-setup')).toBeVisible();
+    const answered = page.waitForResponse(/\/recording\/notice$/);
+    await contestPage(page, 'admin', {
+      capture: true,
+      mode: 'both',
+      retention_days: 14,
+      activity: false,
+    });
+    expect(await (await answered).json()).toBeNull();
+    await expect(
+      page.getByRole('heading', { name: RUNNING.title }),
+    ).toBeVisible();
     await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
   });
 

@@ -30,7 +30,7 @@ import {
   show,
 } from '../data';
 import { serveRelay } from '../relay';
-import { studio } from '../studio';
+import { keyOf, studio } from '../studio';
 
 // The program screen's reels for the frame checker (`scripts/frame-check`):
 // every scene and every cut between them, each data change landing both
@@ -96,7 +96,7 @@ class Reel extends Shot {
   }
 }
 
-const KEY = 'bk_e2e_secret';
+const KEY = keyOf('overlay', 'obs');
 const RELAY = 'http://relay.test:8889';
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const SLATES = SHOW.replace(/\/show$/, '/slates');

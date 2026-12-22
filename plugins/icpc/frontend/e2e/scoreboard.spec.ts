@@ -12,6 +12,7 @@ import {
   scoreboardChecks,
   UNAVAILABLE,
 } from '../../../../packages/web/e2e/scoreboard-checks';
+import { askedBy } from '../../../../packages/web/e2e/viewers';
 import type { StandingsView, TeamAttempts } from '../src/contract.gen';
 import { STANDINGS } from './routes';
 
@@ -97,6 +98,7 @@ test('a board without problem counts draws no summary row', async ({
       'contestant',
       [],
       {},
+      askedBy(route.request()),
     )) as Record<string, unknown>;
     body.problem_stats = null;
     await route.fulfill({ json: body });
@@ -168,6 +170,7 @@ async function boardWithTeams(page: Page, triesShown: boolean) {
       'contestant',
       [],
       {},
+      askedBy(route.request()),
     )) as { rows: Record<string, unknown>[] } & Record<string, unknown>;
     body.rows[0].members = ['Ann Lee', 'Bo Chen'];
     body.tries_shown = triesShown;

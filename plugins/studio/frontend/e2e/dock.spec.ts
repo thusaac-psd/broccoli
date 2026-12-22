@@ -12,14 +12,14 @@ import {
 } from '../../../../packages/web/e2e/api';
 import type { Show } from '../src/contract.gen';
 import { show } from './data';
-import { studio } from './studio';
+import { keyOf, studio } from './studio';
 
 // The dock inside OBS: it signs in to OBS's own WebSocket server, switches
 // OBS to the scene that goes with each take, says how the stream stands and
 // reloads an overlay that went silent. OBS is played here by a fake server
 // that answers as obs-websocket 5 does.
 
-const KEY = 'bk_dock_secret';
+const KEY = keyOf('overlay', 'dock');
 const PAGE = `/screen/contests/1/dock#key=${KEY}&source=dock%40obs-main`;
 const PASSWORD = 'obs-pass';
 const OVERLAY_URL = `http://venue.lan/screen/contests/1/program#key=${KEY}&source=program%40obs-main`;

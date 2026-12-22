@@ -9,12 +9,12 @@ import {
 } from '../../../../packages/web/e2e/api';
 import type { Served } from '../src/contract.gen';
 import { board, FEED, servePictures, show } from './data';
-import { studio } from './studio';
+import { keyOf, studio } from './studio';
 
 // The MC's tablet: the crib for what is on air, read with the broadcast key
 // in the address's fragment, with no sign-in.
 
-const KEY = 'bk_mc_secret';
+const KEY = keyOf('desk', 'mc');
 const PAGE = `/screen/contests/1/mc#key=${KEY}`;
 
 /** The engine's list as studio serves the desk key: two stories. */
@@ -58,17 +58,6 @@ const crib = {
   limits: { idea: 200, note: 2000 },
 };
 
-// What the server serves the desk key before the start: how to say each
-// team's name, and no problem's title or notes.
-const cribBefore = {
-  ...crib,
-  problems: crib.problems.map(({ title: _title, ...problem }) => ({
-    ...problem,
-    idea: '',
-    note: '',
-  })),
-};
-
 async function open(
   page: Page,
   routes: MockRoute[] = [],
@@ -82,7 +71,7 @@ async function open(
     plugins: ['studio'],
     pluginRoutes: [
       ...routes,
-      studio('GET /crib', () => (before ? cribBefore : crib)),
+      studio('GET /crib', () => crib),
       studio('GET /suggestions', suggestions),
     ],
     dateFollowsClock: before,

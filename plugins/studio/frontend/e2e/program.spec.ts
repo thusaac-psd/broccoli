@@ -32,13 +32,13 @@ import {
   show,
 } from './data';
 import { serveRelay as serveFakeRelay } from './relay';
-import { studio } from './studio';
+import { keyOf, studio } from './studio';
 
 // The program overlay OBS lays over the broadcast: the director's shot,
 // drawn on a transparent 1920×1080 frame from the contest-neutral board and
 // run feeds, read with the broadcast key in the address's fragment.
 
-const KEY = 'bk_e2e_secret';
+const KEY = keyOf('overlay', 'obs');
 const PAGE = `/screen/contests/1/program#key=${KEY}`;
 
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);

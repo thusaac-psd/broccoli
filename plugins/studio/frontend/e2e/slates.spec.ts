@@ -6,13 +6,13 @@ import {
 } from '../../../../packages/web/e2e/api';
 import type { Floor } from '../src/contract.gen';
 import { board, broadcastKey, FEED, floor, png, show } from './data';
-import { studio } from './studio';
+import { keyOf, studio } from './studio';
 
 // The slate editor: blocks dragged on the real renderer, snapping to each
 // other with guides, undone and redone, and a refused save that keeps the
 // editor's copy.
 
-const KEY = 'bk_slates_e2e';
+const KEY = keyOf('overlay', 'console');
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const BASE = '/api/v1/p/studio/api/plugins/studio/contests/1/slates';
 

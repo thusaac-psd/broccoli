@@ -17,6 +17,10 @@
   `Answer<T>`, a test ends in `testing::Contract::check`, and the frontend calls
   `usePluginRoutes<Routes>`. `just gen-plugin-contract <plugin>` writes
   `frontend/src/contract.gen.ts`. `plugins/balloons` is the example.
+- Routes that answer staff, keys and contestants differently have what each is
+  served recorded from the real server, and the browser checks' mocks answer by
+  it: `plugins/studio/e2e/tests/e2e/viewers.rs` writes `viewers.gen.json` with
+  `WRITE_VIEWER_ANSWERS=1`, and `frontend/e2e/studio.ts` reads it.
 - A problem's own failure (its checker or program) is reported in
   `TestCaseVerdict::problem_failure`, never through a verdict the host would
   have to know.

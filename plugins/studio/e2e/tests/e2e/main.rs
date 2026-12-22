@@ -32,4 +32,5 @@ mod show;
 mod slates;
 mod suggestions;
 mod venue;
+mod viewers;
 mod warm;

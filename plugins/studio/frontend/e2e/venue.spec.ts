@@ -9,13 +9,13 @@ import {
 import type { Venue } from '../src/contract.gen';
 import { board, broadcastKey, FEED, feeds, servePictures, show } from './data';
 import { serveRelay } from './relay';
-import { studio } from './studio';
+import { keyOf, studio } from './studio';
 
 // Venue screens: a screen with no key shows a code, picks up its own key
 // once it is paired and shows its name, then what its group shows; and the
 // Screens page pairs a screen by its code and forgets one, revoking its key.
 
-const KEY = 'bk_venue_screen';
+const KEY = keyOf('display', 'hall');
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const HELLO = '/p/studio/api/plugins/studio/venue/hello';
 const CODE = '7K3-M9Q';
