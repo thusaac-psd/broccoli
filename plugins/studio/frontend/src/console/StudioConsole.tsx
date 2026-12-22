@@ -58,7 +58,7 @@ import {
   type SceneShot,
   withoutChat,
 } from '../shot.ts';
-import { shotName } from '../ShotFrame.tsx';
+import { chatUp, shotName } from '../ShotFrame.tsx';
 import type { SlateSummary } from '../slate/model.ts';
 import { toggleTeam } from '../split.ts';
 import {
@@ -72,6 +72,7 @@ import {
   type MoveFailure,
   moveFailure,
   type Presets,
+  type PresetsEdit,
   useBroadcastApi,
   useMoveQueue,
   useStudioApi,
@@ -592,7 +593,7 @@ function Desk({
   );
   autoSwitch.current = setAuto;
 
-  // The desk's presets: read once, replaced whole on each change.
+  // The desk's presets: read once, and again with each change made to them.
   const queryClient = useQueryClient();
   const presetsKey = useMemo(
     () => ['studio', String(contestId), 'presets'],
@@ -606,8 +607,9 @@ function Desk({
   const presets =
     presetsState.status === 'data' ? (presetsState.data as Presets) : null;
   const savePresets = useCallback(
-    (next: Presets) => {
-      studio.savePresets(next).then(
+    (edit: PresetsEdit) => {
+      if (!presets) return;
+      studio.editPresets(presets, edit).then(
         (saved) => queryClient.setQueryData(presetsKey, saved),
         (error: unknown) =>
           toast.error(
@@ -615,7 +617,7 @@ function Desk({
           ),
       );
     },
-    [errorMessage, presetsKey, queryClient, studio, t],
+    [errorMessage, presets, presetsKey, queryClient, studio, t],
   );
 
   // The contest's slates: what the composer picks from, and whether the
@@ -1158,7 +1160,11 @@ function Desk({
                 <TabsContent value="danmaku" className="flex min-h-0 flex-col">
                   <DanmakuPanel
                     danmaku={danmaku}
-                    onAir={chatOf(show?.program.params)}
+                    onAir={
+                      chatUp(show?.on_air_at_ms, now)
+                        ? chatOf(show?.program.params)
+                        : null
+                    }
                     inPreview={chatOf(show?.preview.params)?.msgId ?? null}
                     onPick={(msgId) =>
                       void send({ kind: 'chat-preview', msgId })
