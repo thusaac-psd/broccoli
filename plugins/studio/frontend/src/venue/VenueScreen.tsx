@@ -71,12 +71,17 @@ export function VenueScreen() {
   );
   known.current = shot;
   // Hold is the program's: a screen on a shot of its own follows the contest.
-  const held = item?.kind === 'program' && (feed.show.data?.held ?? false);
-  const { board, runs, ceremony } = useHeldData(held, {
+  // The data is kept from the moment the show is held whatever the screen
+  // shows, so one moved to the program then draws what the stream draws.
+  const showHeld = feed.show.data?.held ?? false;
+  const held = item?.kind === 'program' && showHeld;
+  const live = {
     board: feed.board.data,
     runs: feed.runs.data,
     ceremony: feed.ceremony.data,
-  });
+  };
+  const kept = useHeldData(showHeld, live);
+  const { board, runs, ceremony } = held ? kept : live;
   const age = key ? dataAgeMs(feed, performance.now()) : null;
   const holding =
     !key || !feed.contest.data || (age !== null && age > HOLD_AFTER_MS);

@@ -206,6 +206,40 @@ test.describe('venue screen', () => {
     await expect(first).toContainText('Renamed after the hold');
   });
 
+  test('moved to the program while the show is held, shows the standings the stream holds', async ({
+    page,
+  }) => {
+    const screen = new FakeScreen();
+    screen.paired = true;
+    let held = false;
+    let renamed = false;
+    await openScreen(page, screen, 'en', [
+      ['GET', at(SHOW), () => ({ ...show('board'), held })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () => {
+          const live = board(false);
+          if (renamed) live.rows[0]!.display_name = 'Renamed after the hold';
+          return live;
+        },
+      ],
+    ]);
+    const first = page.locator('.bc-screen .board .row').first();
+    await expect(first).toContainText('炸鸡块不加辣');
+    const answer = page.waitForResponse((r) => r.url().endsWith('/show'));
+    held = true;
+    await page.clock.runFor(5_000);
+    await answer;
+    // On a shot of its own it follows the contest, held or not.
+    renamed = true;
+    await page.clock.runFor(5_000);
+    await expect(first).toContainText('Renamed after the hold');
+    screen.followsProgram = true;
+    await page.clock.runFor(5_000);
+    await expect(first).toContainText('炸鸡块不加辣');
+  });
+
   test('shows a code, then its name and its group’s item once paired', async ({
     page,
   }) => {

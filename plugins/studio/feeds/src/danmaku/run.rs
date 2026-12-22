@@ -398,8 +398,8 @@ enum Posting {
     Off,
     /// The token is not the contest's current one.
     Refused(String),
-    /// Studio will never take these danmaku: they are dropped, so the ones
-    /// behind them get through.
+    /// Studio will never take this post: one of its danmaku is refused, or
+    /// together they are too large.
     Invalid(String),
     /// The server could not be reached or answered with an error: try again.
     Failed(String),
@@ -453,6 +453,9 @@ async fn post_loop(
     let mut every = tokio::time::interval(Duration::from_secs(1));
     let mut last_post: Option<Instant> = None;
     let mut off_said = false;
+    // How many danmaku the next post carries: halved while studio refuses
+    // the post, so only one refused alone is dropped.
+    let mut carry = BATCH_MAX;
     let mut open = true;
     loop {
         tokio::select! {
@@ -476,10 +479,11 @@ async fn post_loop(
             continue;
         }
         let now = state.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let batch: Vec<Posted> = held.iter().take(BATCH_MAX).cloned().collect();
+        let batch: Vec<Posted> = held.iter().take(carry).cloned().collect();
         match inbox.post(&now, &batch).await {
             Posting::Taken => {
                 held.drain(..batch.len());
+                carry = BATCH_MAX;
                 off_said = false;
             }
             Posting::Off => {
@@ -497,9 +501,14 @@ async fn post_loop(
                     ops.issue("danmaku-inbox", &format!("{why}: issue a new one on the broadcast setup page and run `danmaku init` again")).await;
                 }
             }
+            Posting::Invalid(_) if batch.len() > 1 => {
+                carry = batch.len() / 2;
+                every.reset_immediately();
+            }
             Posting::Invalid(why) => {
                 warn!("dropping {} danmaku: {why}", batch.len());
                 held.drain(..batch.len());
+                carry = BATCH_MAX;
             }
             Posting::Failed(why) => warn!("posting to the inbox: {why}"),
         }
@@ -566,7 +575,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn danmaku_studio_calls_invalid_do_not_hold_up_the_ones_behind_them() {
+    async fn a_danmaku_studio_calls_invalid_is_dropped_alone() {
         let (seen, mut posts) = mpsc::unbounded_channel();
         let app = axum::Router::new().fallback(
             move |axum::Json(body): axum::Json<serde_json::Value>| async move {
@@ -612,10 +621,20 @@ mod tests {
             text: "hello".into(),
             at: 0,
         };
-        sender.send(posted("bad")).await.unwrap();
-        assert_eq!(posts.recv().await.unwrap(), ["bad"]);
-        sender.send(posted("good")).await.unwrap();
-        assert_eq!(posts.recv().await.unwrap(), ["good"]);
+        for id in ["one", "bad", "two", "three"] {
+            sender.send(posted(id)).await.unwrap();
+        }
+        let mut arrived = Vec::new();
+        while arrived.len() < 3 {
+            let ids = tokio::time::timeout(Duration::from_secs(10), posts.recv())
+                .await
+                .expect("the good ones never arrived")
+                .unwrap();
+            if !ids.iter().any(|id| id == "bad") {
+                arrived.extend(ids);
+            }
+        }
+        assert_eq!(arrived, ["one", "two", "three"]);
         stop.cancel();
         posting.await.unwrap();
     }

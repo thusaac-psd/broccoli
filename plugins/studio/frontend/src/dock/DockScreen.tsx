@@ -22,7 +22,7 @@ import { dataAgeMs, useScreenFeed } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
 import type { Issue } from '../issue-reports.ts';
 import { CANVAS } from '../setup/obs.ts';
-import { type Scene, SCENES, withoutChat } from '../shot.ts';
+import { cutOf, type Scene, SCENES } from '../shot.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
 import { fpsShown, FULL_FPS, underFull } from './frame-rate.ts';
 import type { ObsLink } from './obs-socket.ts';
@@ -117,10 +117,9 @@ export function DockScreen() {
   // Each take cuts OBS once, when the program changes; what the director
   // does in OBS by hand stays until the next take.
   const show = feed.show.data;
-  // The shot on air, not the version nor a danmaku over the shot: a preview
-  // edit moves the version, a danmaku comes and goes by itself, and neither
-  // may undo a cut the director made in OBS.
-  const taken = show ? JSON.stringify(withoutChat(show.program)) : null;
+  // The shot on air, not the show's version nor what changes within the shot:
+  // none of those may undo a cut the director made in OBS.
+  const taken = show ? JSON.stringify(cutOf(show.program)) : null;
   const lastTaken = useRef<string | null>(null);
   const [cutError, setCutError] = useState(false);
   useEffect(() => {

@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  ErrorReply,
   expect,
   mockApi,
   NOW,
@@ -60,8 +61,9 @@ const MARKS: Marks = {
       ownAnimations: ['bc-fade-in', 'bc-fade-out'],
     },
     {
-      // A cut to or from a slate: the scenes dissolve, one over the other.
-      group: '.scene:has(.bc-slate)',
+      // A cut to or from a slate: the scenes dissolve, one over the other,
+      // and so do slates within theirs.
+      group: '.scene:has(> .bc-slate)',
       kind: 'award',
       parts: ':scope',
       ownAnimations: ['bc-fade-in', 'bc-fade-out'],
@@ -916,6 +918,64 @@ test('slate control: a cut between slates in one frame', async ({ page }) => {
     () => (w.shot = show('slate', { slate: 8, version: 1 })),
   );
   await settle(reel);
+});
+
+/** A slate that two reads could not get, read in the end, then updated on
+    air: the text hold stands in for it, and each dissolves into the next. */
+async function lateReel(page: Page, name: string, css?: string) {
+  const w = new World('en');
+  const t = words('en');
+  const slate = (version: number, id: string) => ({
+    id: 7,
+    name: 'slate',
+    version,
+    slate: instantiate(TEMPLATES.find((x) => x.id === id)!, t)!,
+  });
+  w.slates[7] = new ErrorReply(503, { code: 'UNAVAILABLE', message: '' });
+  await open(page, w);
+  if (css) await page.addStyleTag({ content: css });
+  const reel = new Reel(page, name);
+  const drawn = (selector: string) =>
+    expect(page.locator(`.bc-screen .scene.in ${selector}`)).toHaveCount(1, {
+      timeout: 20_000,
+    });
+  reel.mark('load board');
+  await settle(reel);
+  reel.mark('cut to a slate that cannot be read');
+  await land(
+    page,
+    w,
+    'show',
+    () => (w.shot = show('slate', { slate: 7, version: 2 })),
+  );
+  await drawn('.hold');
+  await settle(reel);
+  reel.mark('the slate is read');
+  w.slates[7] = slate(2, TEMPLATES[0]!.id);
+  await drawn('.bc-slate');
+  await settle(reel);
+  reel.mark('updated on air');
+  w.slates[7] = slate(3, 'floor');
+  await land(
+    page,
+    w,
+    'show',
+    () => (w.shot = show('slate', { slate: 7, version: 3 })),
+  );
+  await drawn('.bc-floor');
+  await settle(reel);
+}
+
+test('slate: read late, then updated on air', async ({ page }) => {
+  test.setTimeout(1_800_000);
+  await lateReel(page, 'slate-late');
+});
+
+test('slate control: read late, then updated, each in one frame', async ({
+  page,
+}) => {
+  test.setTimeout(1_800_000);
+  await lateReel(page, 'control-slate-late', INSTANT('.bc-screen .scene'));
 });
 
 test('floor control: a ring that thins in one frame as its balloon lands', async ({

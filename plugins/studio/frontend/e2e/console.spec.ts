@@ -601,9 +601,16 @@ test.describe('director console', () => {
       .toBe('stats');
   });
 
-  for (const [how, status, code] of [
-    ['is refused', 422, 'VALIDATION_ERROR'],
-    ['may or may not have gone', 409, 'IDEMPOTENCY_OUTCOME_UNKNOWN'],
+  // Refused, the edit is let go, so another Take would air the shot that was
+  // ready before it; with no answer it is kept, to take again.
+  for (const [how, status, code, says] of [
+    ['is refused', 422, 'VALIDATION_ERROR', /Preview is back to the shot/],
+    [
+      'may or may not have gone',
+      409,
+      'IDEMPOTENCY_OUTCOME_UNKNOWN',
+      /Take again\.$/,
+    ],
   ] as const) {
     test(`a Take whose preview ${how} airs nothing and says so, an Undo behind it takes nothing back, and a Hold still goes`, async ({
       page,
@@ -636,7 +643,9 @@ test.describe('director console', () => {
       expect(state.program.scene).toBe('blank');
       // A message shows on the page's timers.
       await page.clock.resume();
-      await expect(page.getByText(/^Take did not go:/)).toHaveCount(1);
+      const said = page.getByText(/^Take did not go:/);
+      await expect(said).toHaveCount(1);
+      await expect(said).toHaveText(says);
 
       // The Take is settled, so an Undo pressed now goes as normal.
       await page.getByRole('button', { name: /Undo/ }).click();

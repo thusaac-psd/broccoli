@@ -274,6 +274,35 @@ test.describe('OBS dock', () => {
     expect(obs.cuts).toEqual([]);
   });
 
+  for (const [what, before, after] of [
+    [
+      'a page of the standings',
+      show('board', { page: 0 }),
+      show('board', { page: 1 }),
+    ],
+    [
+      'a slate updated on air',
+      show('slate', { slate: 7, version: 1 }),
+      show('slate', { slate: 7, version: 2 }),
+    ],
+  ] as const) {
+    test(`${what} leaves a cut made in OBS alone`, async ({ page }) => {
+      let program: object = before;
+      let version = 1;
+      const { obs } = await open(page, [
+        ['GET', at(SHOW), () => ({ ...program, version })],
+      ]);
+      await signIn(page);
+      obs.scenes = [...obs.scenes, 'Hall camera'];
+      obs.cutByHand('Hall camera');
+      program = after;
+      version = 2;
+      await page.clock.runFor(4_000);
+      await expect(page.getByText('OBS: Hall camera')).toBeVisible();
+      expect(obs.cuts).toEqual([]);
+    });
+  }
+
   test('a replay is named in the page’s words and has an OBS scene of its own', async ({
     page,
   }) => {

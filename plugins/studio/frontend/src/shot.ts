@@ -113,6 +113,18 @@ function readChat(value: unknown): SceneShot['chat'] {
   return said ? { name: text(chat.name, 40) ?? '', text: said } : undefined;
 }
 
+/**
+ * What a cut in OBS follows: `shot` without what changes over or within it
+ * while it stays on air. A danmaku comes and goes by itself, Auto turns the
+ * standings' page, and a slate updated on air is the same slate.
+ */
+export function cutOf(shot: Shot): Shot {
+  const params = { ...withoutChat(shot).params };
+  if (shot.scene === 'board') delete params.page;
+  if (shot.scene === 'slate') delete params.version;
+  return { ...shot, params };
+}
+
 /** `shot` without a danmaku. */
 export function withoutChat(shot: Shot): Shot {
   if (!('chat' in shot.params)) return shot;

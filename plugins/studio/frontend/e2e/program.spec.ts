@@ -2951,7 +2951,41 @@ test.describe('program overlay', () => {
     },
   });
 
-  test('a slate that could not be read is asked for again until it is drawn', async ({
+  test('one failed read of a slate is asked again before anything stands in for it', async ({
+    page,
+  }) => {
+    let reads = 0;
+    await page.addInitScript(() => {
+      const w = window as { holds?: number };
+      w.holds = 0;
+      new MutationObserver(() => {
+        w.holds! += document.querySelectorAll('.bc-screen .hold').length;
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => {
+          reads += 1;
+          return reads === 1
+            ? new ErrorReply(503, { code: 'UNAVAILABLE', message: '' })
+            : pictured();
+        },
+      ],
+    ]);
+    await page.clock.runFor(400);
+    await expect(page.locator('.bc-screen .bc-slate')).toContainText(
+      'Back in ten minutes',
+    );
+    expect(reads).toBe(2);
+    expect(
+      await page.evaluate(() => (window as { holds?: number }).holds),
+    ).toBe(0);
+  });
+
+  test('a slate that could not be read is asked for until it is, and dissolves in over the text hold', async ({
     page,
   }) => {
     let up = false;
@@ -2966,14 +3000,50 @@ test.describe('program overlay', () => {
             : new ErrorReply(503, { code: 'UNAVAILABLE', message: '' }),
       ],
     ]);
+    await page.clock.runFor(500);
     await expect(page.locator('.bc-screen .hold')).toBeVisible();
     up = true;
+    // Stopped at their start, the two faces of the dissolve stay.
+    await page.addStyleTag({
+      content: '.bc-screen * { animation-play-state: paused !important; }',
+    });
     await page.clock.runFor(3_000);
-    await expect(page.locator('.bc-screen .bc-slate')).toContainText(
+    await expect(page.locator('.bc-screen .in .bc-slate')).toContainText(
       'Back in ten minutes',
     );
-    await page.clock.runFor(2_000);
-    await expect(page.locator('.bc-screen .hold')).toHaveCount(0);
+    await expect(page.locator('.bc-screen .out .hold')).toHaveCount(1);
+  });
+
+  test('a slate updated on air stays up until its new version is read', async ({
+    page,
+  }) => {
+    let version = 2;
+    let take = () => {};
+    const held = new Promise<void>((resolve) => (take = resolve));
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version }, version)],
+      ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+    ]);
+    await page.route(/\/slates\/7\?version=3$/, async (route) => {
+      await held;
+      const next = pictured();
+      Object.assign(next.slate.blocks[0]!.props, {
+        text: 'Back in five minutes',
+      });
+      await route.fulfill({ json: { ...next, version: 3 } });
+    });
+    const slate = page.locator('.bc-screen .bc-slate');
+    await expect(slate).toContainText('Back in ten minutes');
+    const asked = page.waitForRequest((r) => r.url().includes('version=3'));
+    version = 3;
+    await page.clock.runFor(4_000);
+    await asked;
+    await settled(page);
+    await expect(slate).toContainText('Back in ten minutes');
+    take();
+    await expect(page.locator('.bc-screen .in .bc-slate').last()).toContainText(
+      'Back in five minutes',
+    );
   });
 
   test('a slate on air is read once and stays while the server is down', async ({

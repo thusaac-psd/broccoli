@@ -280,8 +280,8 @@ function Desk({
     ),
   );
   /**
-   * Makes `mv`, unless the move it `needs` failed, and says when it did not
-   * go: a `repeat` of one that failed before says nothing again.
+   * Makes `mv`, unless the move it `needs` failed (`dropped`, which the
+   * caller tells of), and says when it did not go: a `repeat` of one that failed before says nothing again.
    */
   const make = useCallback(
     (
@@ -291,13 +291,7 @@ function Desk({
     ): Promise<'made' | 'dropped' | MoveFailure> =>
       queue(mv, needs).then(
         (outcome) => {
-          if ('dropped' in outcome) {
-            // An Undo dropped with its Take needs no message of its own.
-            if (mv.kind === 'take') {
-              toast.error(t('studio.console.takeDropped'));
-            }
-            return 'dropped';
-          }
+          if ('dropped' in outcome) return 'dropped';
           if ('unknown' in outcome) {
             if (!repeat) toast.warning(t('studio.console.moveUnknown'));
             reread();
@@ -382,7 +376,7 @@ function Desk({
               againAt: performance.now() + PREVIEW_RETRY_MS,
             };
           }
-          return outcome === 'made';
+          return outcome;
         })
         .finally(() => setSending((n) => n - 1));
     },
@@ -450,11 +444,27 @@ function Desk({
       sending > 0 || !sameShot(cleanDraft, show.preview)
         ? sendPreview(cleanDraft, edits.made)
         : undefined;
-    const taken = send({ kind: 'take' }, ready).finally(() => {
-      if (taking.current === taken) taking.current = null;
-    });
+    const taken = make(
+      { kind: 'take' },
+      ready?.then((outcome) => outcome === 'made'),
+    )
+      .then(async (outcome) => {
+        if (outcome === 'dropped') {
+          // A refused edit is let go: another Take airs the shot that was
+          // ready before it, so only an edit still kept is to take again.
+          toast.error(
+            (await ready) === 'refused'
+              ? t('studio.console.takeRefused')
+              : t('studio.console.takeDropped'),
+          );
+        }
+        return outcome === 'made';
+      })
+      .finally(() => {
+        if (taking.current === taken) taking.current = null;
+      });
     taking.current = taken;
-  }, [cleanDraft, edits.made, send, sendPreview, sending, show]);
+  }, [cleanDraft, edits.made, make, sendPreview, sending, show, t]);
   // An Undo pressed behind a Take takes that cut back: when the Take did not
   // go there is no cut, and the Undo would swap out the shot still on air.
   const undo = useCallback(

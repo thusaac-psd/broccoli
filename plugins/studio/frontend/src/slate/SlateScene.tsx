@@ -1,3 +1,4 @@
+import { Faces } from '@broccoli/web-sdk/motion';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import type { DeliveryReader } from '../feed/deliveries.ts';
@@ -29,7 +30,9 @@ export interface SlateSource {
 }
 
 /** How long a slate that could not be read waits before it is asked for
-    again. */
+    again: at once after its first failure, before anything stands in for
+    it, then at a slow pace. */
+const FIRST_RETRY_MS = 250;
 const RETRY_MS = 2_000;
 
 type Loaded =
@@ -39,9 +42,10 @@ type Loaded =
 
 /**
  * The `slate` scene: the version of the slate the show names, drawn whole.
- * Until it loads, the frame stays as it was; a slate that is gone or could
- * not be read draws `fallback`, the text hold, and one that could not be
- * read is asked for until it is.
+ * Until it is read the one before it stays up, then dissolves into it. A
+ * slate that is gone, or that two reads in a row could not get, draws
+ * `fallback`, the text hold, and one that could not be read is asked for
+ * until it is.
  */
 export function SlateScene({
   id,
@@ -64,6 +68,7 @@ export function SlateScene({
     if (!read || id === null || version === null || at === null) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
     const load = () =>
       read(id, version).then(
         (value) => {
@@ -73,11 +78,17 @@ export function SlateScene({
         },
         () => {
           if (!live) return;
+          failures += 1;
           // A version drawn already stays: what it says cannot have changed.
-          setLoaded((was) =>
-            was?.at === at && 'slate' in was ? was : { at, failed: true },
+          if (failures > 1) {
+            setLoaded((was) =>
+              was?.at === at && 'slate' in was ? was : { at, failed: true },
+            );
+          }
+          timer = setTimeout(
+            () => void load(),
+            failures === 1 ? FIRST_RETRY_MS : RETRY_MS,
           );
-          timer = setTimeout(() => void load(), RETRY_MS);
         },
       );
     void load();
@@ -91,29 +102,29 @@ export function SlateScene({
     if (drawn) want?.(slatePictures(drawn));
   }, [drawn, want]);
 
-  if (at === null || !source) return <>{fallback}</>;
-  if (!loaded || loaded.at !== at) {
-    // The previous slate stays up until the next one loads.
-    return loaded && 'slate' in loaded ? (
-      <SlateCanvas
-        slate={loaded.slate}
-        artwork={source.artwork}
-        {...data}
-        kit={source.kit}
-        floor={source.floor}
-        deliveries={source.deliveries}
-      />
-    ) : null;
-  }
-  if ('failed' in loaded) return <>{fallback}</>;
+  const face =
+    at === null || !source
+      ? { id: 'hold', node: fallback }
+      : loaded === null
+        ? { id: null, node: null }
+        : 'failed' in loaded
+          ? { id: 'hold', node: fallback }
+          : {
+              id: loaded.at,
+              node: (
+                <SlateCanvas
+                  slate={loaded.slate}
+                  artwork={source.artwork}
+                  {...data}
+                  kit={source.kit}
+                  floor={source.floor}
+                  deliveries={source.deliveries}
+                />
+              ),
+            };
   return (
-    <SlateCanvas
-      slate={loaded.slate}
-      artwork={source.artwork}
-      {...data}
-      kit={source.kit}
-      floor={source.floor}
-      deliveries={source.deliveries}
-    />
+    <Faces id={face.id} className="scene">
+      {face.node}
+    </Faces>
   );
 }
