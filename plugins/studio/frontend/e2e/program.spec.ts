@@ -2549,7 +2549,9 @@ test.describe('program overlay', () => {
       await expect(ring).toHaveCount(0);
       const under = locale === 'en' ? 'The contest is under way' : '比赛进行中';
       await expect(
-        page.locator('.bc-screen .scene.in').getByText(under, { exact: true }),
+        page
+          .locator('.bc-screen .scene.in > .bc-slate')
+          .getByText(under, { exact: true }),
       ).toBeVisible();
       await expect(page.getByText(label, { exact: true })).toHaveCount(0);
       await expect(page.getByText('00:00')).toHaveCount(0);
@@ -2566,7 +2568,9 @@ test.describe('program overlay', () => {
       await page.clock.runFor(1_500);
       const over = locale === 'en' ? 'The contest is over' : '比赛已结束';
       await expect(
-        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+        page
+          .locator('.bc-screen .scene.in > .bc-slate')
+          .getByText(over, { exact: true }),
       ).toBeVisible();
       // So does a count to the start, once the contest is over too.
       style = { mode: 'to_start', style: 'digits' };
@@ -2574,7 +2578,9 @@ test.describe('program overlay', () => {
       await page.clock.runFor(1_500);
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);
       await expect(
-        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+        page
+          .locator('.bc-screen .scene.in > .bc-slate')
+          .getByText(over, { exact: true }),
       ).toBeVisible();
       style = {
         mode: 'to_end',
@@ -2585,7 +2591,7 @@ test.describe('program overlay', () => {
       await page.clock.runFor(1_500);
       await expect(
         page
-          .locator('.bc-screen .scene.in')
+          .locator('.bc-screen .scene.in > .bc-slate')
           .getByText('See you at the awards', { exact: true }),
       ).toBeVisible();
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);

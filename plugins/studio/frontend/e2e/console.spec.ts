@@ -1199,7 +1199,7 @@ test.describe('director console', () => {
     );
     await cards.getByRole('radio', { name: 'Opening' }).click();
     await expect(
-      pane(page, 'preview').locator('.scene.in .bc-slate'),
+      pane(page, 'preview').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v3');
     await expect
       .poll(() => state.preview)
@@ -1213,7 +1213,7 @@ test.describe('director console', () => {
     );
     await page.getByTestId('take').click();
     await expect(
-      pane(page, 'program').locator('.scene.in .bc-slate'),
+      pane(page, 'program').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v3');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     // A save in the editor: the program keeps the version taken.
@@ -1222,16 +1222,16 @@ test.describe('director console', () => {
       timeout: 10_000,
     });
     await expect(
-      pane(page, 'program').locator('.scene.in .bc-slate'),
+      pane(page, 'program').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v3');
     // Preview draws the latest save, and says it is not on air.
     await expect(
-      pane(page, 'preview').locator('.scene.in .bc-slate'),
+      pane(page, 'preview').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v4');
     await expect(page.getByTestId('preview-latest-save')).toBeVisible();
     await page.getByTestId('slate-update-on-air').click();
     await expect(
-      pane(page, 'program').locator('.scene.in .bc-slate'),
+      pane(page, 'program').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v4');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     await expect(page.getByTestId('preview-latest-save')).toHaveCount(0);
