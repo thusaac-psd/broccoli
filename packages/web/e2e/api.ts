@@ -1422,3 +1422,12 @@ export async function openFilters(page: Page) {
     await toggle.first().click();
   }
 }
+
+/** Open the staff search by its button, which a phone keeps in its menu. */
+export async function openStaffSearch(page: Page) {
+  const search = page.getByRole('button', { name: 'Search' });
+  const menu = page.getByRole('button', { name: 'Toggle sidebar' });
+  // Under this width the app draws the sidebar as a drawer (`use-mobile`).
+  if (page.viewportSize()!.width < 768) await menu.click();
+  await search.click();
+}

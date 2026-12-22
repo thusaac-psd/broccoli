@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, openStaffSearch } from './api';
 
 // The staff search: what it lists, where a pick leads, and that the keyboard
 // alone reaches it.
@@ -11,7 +11,10 @@ const options = (page: Page) => page.getByRole('option');
 
 async function openWithKeys(page: Page) {
   await page.goto('/contests/1');
-  await expect(page.getByRole('button', { name: 'Search' })).toBeVisible();
+  // Staff read this once the page knows who they are, on a phone too.
+  await expect(
+    page.getByRole('button', { name: 'Copy contest' }),
+  ).toBeVisible();
   await page.keyboard.press('Control+k');
 }
 
@@ -29,7 +32,7 @@ test('before anything is typed it lists the pages the sidebar has', async ({
 }) => {
   await mockApi(page, 'admin');
   await page.goto('/contests/1');
-  await page.getByRole('button', { name: 'Search' }).click();
+  await openStaffSearch(page);
   const pages = page.getByRole('group', { name: 'Spring Training Contest' });
   await expect(
     pages.getByRole('option', { name: 'Contest report' }),
@@ -158,7 +161,9 @@ test('an open dialog keeps the keys to itself', async ({ page }) => {
 test('a contestant has no such search', async ({ page }) => {
   await mockApi(page, 'contestant');
   await page.goto('/contests/1');
-  await expect(page.getByRole('link', { name: 'Submissions' })).toBeVisible();
+  await expect(
+    page.getByRole('main').getByText('Sum of Two Integers'),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Search' })).toHaveCount(0);
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog')).toHaveCount(0);
