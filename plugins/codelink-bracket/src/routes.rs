@@ -161,7 +161,7 @@ pub fn handle_force_decide(
 
 /// One match, as returned by `GET /bracket` and `GET /matches/{id}` --
 /// every problem-id-bearing field has already been masked for the
-/// requesting viewer (see [`mask_problem`]). Structural fields (who is
+/// requesting viewer (see `mask_problem`). Structural fields (who is
 /// playing whom, the round, scores, phase, winner) are never masked: the
 /// visibility rules are about PROBLEMS, not about bracket shape.
 #[derive(Debug, Serialize)]
