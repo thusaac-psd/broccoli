@@ -450,7 +450,7 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
 
     // A machine stopped a while and let on again is ordered full anew: its
     // webcam reads as warming, not as down since the first order.
-    assert_eq!(full(&read().await, c).0, true);
+    assert!(full(&read().await, c).0);
     as_owner(
         &app,
         &format!(
