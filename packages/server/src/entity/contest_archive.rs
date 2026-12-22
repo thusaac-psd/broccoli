@@ -16,6 +16,11 @@ pub struct Model {
 
     pub requested_by: Option<i32>,
 
+    /// Whether the archive holds its contests' sign-in activity: account
+    /// events and submission addresses. Downloading it then also needs
+    /// `contest:review_activity`.
+    pub includes_activity: bool,
+
     /// `queued`, `running`, `done` or `failed` ([`crate::archive::job::Status`]).
     #[sea_orm(column_type = "Text")]
     pub status: String,

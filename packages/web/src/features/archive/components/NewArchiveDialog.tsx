@@ -28,6 +28,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { ARCHIVES_QUERY_KEY } from '@/features/archive/api/archives';
+import { useCanReviewActivity } from '@/features/integrity/hooks';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
 async function fetchContests(apiClient: ApiClient, params: ServerTableParams) {
@@ -85,6 +86,8 @@ export function NewArchiveDialog({
     () => new Map(),
   );
   const [pending, setPending] = useState(false);
+  const canReviewActivity = useCanReviewActivity();
+  const [includeActivity, setIncludeActivity] = useState(false);
   const full = selected.size >= API_LIMITS.archiveContestsMax;
 
   function toggle(contests: ContestSummary[], on: boolean) {
@@ -148,7 +151,10 @@ export function NewArchiveDialog({
   ];
 
   async function start() {
-    const body = { contest_ids: [...selected.keys()] };
+    const body = {
+      contest_ids: [...selected.keys()],
+      include_activity: canReviewActivity && includeActivity,
+    };
     setPending(true);
     const { error } = await sendIdempotent(body, (key) =>
       apiClient.POST('/archives', {
@@ -167,6 +173,7 @@ export function NewArchiveDialog({
     toast.success(t('archives.queued'));
     refetch();
     setSelected(new Map());
+    setIncludeActivity(false);
     onOpenChange(false);
   }
 
@@ -189,6 +196,21 @@ export function NewArchiveDialog({
             emptyMessage={t('admin.noContests')}
           />
         </div>
+        {canReviewActivity && (
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox
+              checked={includeActivity}
+              onCheckedChange={(next) => setIncludeActivity(next === true)}
+              className="mt-0.5"
+            />
+            <span>
+              {t('archives.dialog.includeActivity')}
+              <span className="block text-xs text-muted-foreground">
+                {t('archives.dialog.includeActivityHint')}
+              </span>
+            </span>
+          </label>
+        )}
         <DialogFooter className="items-center gap-2 sm:justify-between">
           <div className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
             {t('archives.dialog.selected', { count: selected.size })}

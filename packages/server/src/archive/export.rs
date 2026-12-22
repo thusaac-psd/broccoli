@@ -103,6 +103,7 @@ pub async fn export(
     archive_id: i32,
     contest_ids: &[i32],
     requested_by: Option<i32>,
+    includes_activity: bool,
     progress: &Progress,
 ) -> anyhow::Result<Exported> {
     anyhow::ensure!(!contest_ids.is_empty(), "the archive names no contest");
@@ -169,8 +170,11 @@ pub async fn export(
 
     let mut sink = Sink::create(now)?;
     let mut notes = Notes::default();
-    sink.file("README.txt", readme(&contests).into_bytes())
-        .await?;
+    sink.file(
+        "README.txt",
+        readme(&contests, includes_activity).into_bytes(),
+    )
+    .await?;
     let problem_dirs: HashMap<i32, String> =
         problems.iter().map(|p| (p.id, p.dir.clone())).collect();
     let mut pending = Vec::with_capacity(problems.len());
@@ -188,6 +192,7 @@ pub async fn export(
                 &mut notes,
                 contest,
                 &problem_dirs,
+                includes_activity,
                 progress,
             )
             .await?,
@@ -259,6 +264,7 @@ pub async fn export(
     manifest.insert("generated_at".into(), json!(now));
     manifest.insert("server_version".into(), env!("CARGO_PKG_VERSION").into());
     manifest.insert("requested_by".into(), json!(requested_by_name));
+    manifest.insert("includes_activity".into(), includes_activity.into());
     manifest.insert(
         "contests".into(),
         contests
@@ -390,7 +396,7 @@ contests/<比赛>/ 下是比赛设置、选手名单、提交记录（submission
 sha256sum -c SHA256SUMS 校验。时间均为 UTC。归档不含密码和插件的密钥设置。
 "#;
 
-fn readme(contests: &[Contest]) -> String {
+fn readme(contests: &[Contest], includes_activity: bool) -> String {
     let mut text = String::from(
         "Broccoli contest archive / Broccoli 比赛归档\n\
          ==========================================\n\n",
@@ -405,8 +411,26 @@ fn readme(contests: &[Contest]) -> String {
         ));
     }
     text.push_str(README_LAYOUT);
+    if includes_activity {
+        text.push_str(README_ACTIVITY);
+    }
     text
 }
+
+/// The part of `README.txt` an archive with sign-in activity adds.
+const README_ACTIVITY: &str = r#"
+This archive also holds sign-in activity, which is personal data:
+contests/<contest>/activity/
+  account_events.jsonl        sign-ins, failed sign-ins, sign-outs, ended
+                              sessions and address changes of everyone who
+                              took part, from an hour before the start to an
+                              hour after the end, with address and browser
+  submission_addresses.jsonl  the address and session of each submission
+
+本归档还包含登录记录（个人信息）：contests/<比赛>/activity/ 下是参赛者在比赛开始前
+一小时至结束后一小时内的登录、登录失败、退出、会话失效与地址变化（含 IP 和浏览器），
+以及每次提交的 IP 与会话。
+"#;
 
 /// A file written in pieces into a temporary file, then copied into the
 /// archive whole: for files written beside others (a contest's
@@ -925,6 +949,7 @@ async fn jsonl(
     Ok(count)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn write_contest(
     tx: &mut Transaction<'_, Postgres>,
     sink: &mut Sink,
@@ -932,6 +957,7 @@ async fn write_contest(
     notes: &mut Notes,
     contest: &Contest,
     problem_dirs: &HashMap<i32, String>,
+    includes_activity: bool,
     progress: &Progress,
 ) -> anyhow::Result<Vec<PendingBlob>> {
     progress.check()?;
@@ -1386,6 +1412,12 @@ async fn write_contest(
     )
     .await?;
 
+    let activity = if includes_activity {
+        Some(write_activity(tx, sink, dir, id, progress).await?)
+    } else {
+        None
+    };
+
     let mut record = match &contest.row {
         Value::Object(map) => map.clone(),
         _ => Map::new(),
@@ -1413,12 +1445,82 @@ async fn write_contest(
             "disqualifications": disqualifications,
         }),
     );
+    if let Some((account_events, submission_addresses)) = activity {
+        record.insert(
+            "activity".into(),
+            json!({
+                "from": "an hour before the start",
+                "to": "an hour after the end",
+                "account_events": account_events,
+                "submission_addresses": submission_addresses,
+            }),
+        );
+    }
     sink.file(
         &format!("{dir}contest.json"),
         serde_json::to_vec_pretty(&record)?,
     )
     .await?;
     Ok(blobs)
+}
+
+/// The contest's sign-in activity under `activity/`: the account events of
+/// everyone who took part (on the roster, or who submitted or asked), over
+/// the span a staff review looks at, and each submission's address and
+/// session, which `data/submissions.jsonl` leaves out. Returns how many
+/// lines each file holds.
+async fn write_activity(
+    tx: &mut Transaction<'_, Postgres>,
+    sink: &mut Sink,
+    dir: &str,
+    id: i32,
+    progress: &Progress,
+) -> anyhow::Result<(u64, u64)> {
+    use crate::services::account_activity::WINDOW_MARGIN_MINUTES;
+    let events_sql = format!(
+        "WITH span AS ( \
+             SELECT c.start_time - make_interval(mins => {WINDOW_MARGIN_MINUTES}) AS from_at, \
+                    {closes} + make_interval(mins => {WINDOW_MARGIN_MINUTES}) AS to_at \
+             FROM contest c WHERE c.id = $1), \
+         took_part AS ( \
+             SELECT user_id FROM contest_user WHERE contest_id = $1 \
+             UNION SELECT user_id FROM submission WHERE contest_id = $1 \
+             UNION SELECT author_id FROM clarification WHERE contest_id = $1) \
+         SELECT (to_jsonb(e) || jsonb_build_object('username', u.username))::text \
+         FROM account_event e \
+         JOIN took_part t ON t.user_id = e.user_id \
+         CROSS JOIN span \
+         LEFT JOIN \"user\" u ON u.id = e.user_id \
+         WHERE e.at >= span.from_at AND e.at <= span.to_at \
+         ORDER BY e.at, e.id",
+        closes = crate::utils::contest::closes_sql("c", "now()"),
+    );
+    let events = jsonl(
+        tx,
+        sink,
+        &format!("{dir}activity/account_events.jsonl"),
+        &events_sql,
+        id,
+        progress,
+        false,
+    )
+    .await?;
+    let addresses = jsonl(
+        tx,
+        sink,
+        &format!("{dir}activity/submission_addresses.jsonl"),
+        "SELECT jsonb_build_object( \
+             'submission_id', s.id, 'user_id', s.user_id, 'username', u.username, \
+             'created_at', s.created_at, 'session_id', s.session_id, \
+             'client_addr', s.client_addr)::text \
+         FROM submission s LEFT JOIN \"user\" u ON u.id = s.user_id \
+         WHERE s.contest_id = $1 ORDER BY s.id",
+        id,
+        progress,
+        false,
+    )
+    .await?;
+    Ok((events, addresses))
 }
 
 #[cfg(test)]

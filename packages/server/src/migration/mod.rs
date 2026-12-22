@@ -101,6 +101,7 @@ mod m0066_live_dlq_notify;
 mod m0067_participant_machine;
 mod m0068_broadcast_key_director_scope;
 mod m0069_clarification_judges;
+mod m0070_archive_activity;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -343,6 +344,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0067_participant_machine::Migration),
             Box::new(m0068_broadcast_key_director_scope::Migration),
             Box::new(m0069_clarification_judges::Migration),
+            Box::new(m0070_archive_activity::Migration),
         ]
     }
 }

@@ -19,7 +19,10 @@ You need the contest export permission. The admin role has it.
 3. Tick the contests to include. The newest contests are listed first, and the
    search box finds older ones. One archive holds up to 50 contests, so a day
    with several contests fits in one file.
-4. Click **Export**.
+4. To keep the record staff use to settle appeals and integrity reports, tick
+   **Include sign-in activity**. The option shows only to accounts that may
+   review activity (the admin role can).
+5. Click **Export**.
 
 The export runs on the server in the background. The list shows how far it
 has got, and you can leave the page while it runs. A contest with thousands of
@@ -92,6 +95,26 @@ holds one JSON record per line. Times are in UTC.
 
 Passwords and plugin settings marked secret are left out. The manifest lists
 every secret it withheld.
+
+### Sign-in activity
+
+An archive exported with **Include sign-in activity** also holds, for each
+contest:
+
+```text
+contests/<id>-<title>/activity/
+    account_events.jsonl        sign-ins, failed sign-ins, sign-outs, ended sessions and
+                                address changes of everyone who took part, from an hour
+                                before the start to an hour after the end, with the
+                                address and browser of each
+    submission_addresses.jsonl  the address and session each submission came from
+```
+
+These are the records the contest's activity review shows. They are personal
+data, so only accounts that may review activity can download such an archive,
+and the list marks it **With sign-in activity**. An archive without it holds no
+addresses at all. Server and worker logs are not in any archive: they stay on
+each machine, so keep them with the deployment's backup.
 
 A plugin adds its own records under `plugins/`. If a plugin could not answer,
 or is not running on the server that made the archive, the archive is still

@@ -32,6 +32,7 @@ import {
   downloadArchive,
   fetchArchives,
 } from '@/features/archive/api/archives';
+import { useCanReviewActivity } from '@/features/integrity/hooks';
 
 /** How many contest titles a row names before "+N more". */
 const SHOWN_CONTESTS = 2;
@@ -63,6 +64,11 @@ function ContestsCell({ archive }: { archive: Archive }) {
         {archive.requested_by &&
           ` · ${archive.requested_by.display_name || archive.requested_by.username}`}
       </div>
+      {archive.includes_activity && (
+        <Badge variant="outline" className="mt-1 font-normal">
+          {t('archives.withActivity')}
+        </Badge>
+      )}
     </div>
   );
 }
@@ -136,6 +142,9 @@ function useColumns({
   onDelete: (archive: Archive) => void;
 }): DataTableColumn<Archive>[] {
   const { t } = useTranslation();
+  // An archive with sign-in activity downloads only for those who may
+  // review it.
+  const canReviewActivity = useCanReviewActivity();
   return [
     {
       id: 'contests',
@@ -154,18 +163,21 @@ function useColumns({
       size: 96,
       cell: ({ row }) => (
         <div className="flex items-center justify-end gap-1">
-          {row.original.status === 'done' && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8"
-              aria-label={t('archives.download')}
-              onClick={() => onDownload(row.original)}
-            >
-              <Download className="h-3.5 w-3.5 sm:mr-1" />
-              <span className="hidden sm:inline">{t('archives.download')}</span>
-            </Button>
-          )}
+          {row.original.status === 'done' &&
+            (canReviewActivity || !row.original.includes_activity) && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8"
+                aria-label={t('archives.download')}
+                onClick={() => onDownload(row.original)}
+              >
+                <Download className="h-3.5 w-3.5 sm:mr-1" />
+                <span className="hidden sm:inline">
+                  {t('archives.download')}
+                </span>
+              </Button>
+            )}
           <Button
             size="icon"
             variant="ghost"

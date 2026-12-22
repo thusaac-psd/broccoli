@@ -204,6 +204,7 @@ PrintSubmissionButton = "PrintSubmissionButton"
 PrintToolbarButton = "PrintToolbarButton"
 PrintQueuePage = "PrintQueuePage"
 PrintNavItem = "PrintNavItem"
+PrintsHeldUp = "PrintsHeldUp"
 MyPrintsPanel = "MyPrintsPanel"
 
 # "Print" action on a submission result (slotProps include `submission`).
@@ -223,6 +224,13 @@ component = "PrintToolbarButton"
 name = "sidebar.contest.staff"
 position = "append"
 component = "PrintNavItem"
+permission = "contest:assist"
+
+# Printing that is held up, among what needs attention on the staff's overview.
+[[web.slots]]
+name = "contest-overview.attention"
+position = "append"
+component = "PrintsHeldUp"
 permission = "contest:assist"
 
 # Contestant's own print jobs on the problem-detail sidebar.

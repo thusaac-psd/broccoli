@@ -226,4 +226,5 @@ broccoli-dev plugin watch my-plugin --server http://localhost:3000
 - 在 `plugin.toml` 中声明 `[config.<namespace>]` 段，即可在管理界面获得一个设置表单，其作用
   域可以是题目、比赛或比赛题目。参见[配置](./configuration.md)。
 - 使用 web SDK 将前端组件挂载到具名插槽中。参见完整插件清单中的 `[web]` 与
-  `[[web.slots]]` 段。
+  `[[web.slots]]` 段。如果有事项需要比赛工作人员处理，把 `@broccoli/web-sdk/ui` 的
+  `AttentionItem` 放进 `contest-overview.attention` 插槽，没有事项时不渲染任何内容。

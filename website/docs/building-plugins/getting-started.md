@@ -283,4 +283,7 @@ permission and a server with plugin uploads switched on.
   in the admin UI, scoped to a problem, a contest, or a contest problem. See
   [Configuration](./configuration.md).
 - Mount frontend components into named slots with the web SDK. See the
-  `[web]` and `[[web.slots]]` sections of a full plugin manifest.
+  `[web]` and `[[web.slots]]` sections of a full plugin manifest. For work that
+  waits on a contest's staff, put an `AttentionItem` from
+  `@broccoli/web-sdk/ui` in the `contest-overview.attention` slot, and render
+  nothing while nothing waits.

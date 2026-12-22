@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { PluginApi } from './plugin-api.ts';
+import { createPluginRoutes } from './plugin-routes.ts';
+
+interface Routes {
+  'GET /contests/{contest_id}/things': { answer: { id: number }[] };
+  'GET /rooms/{room}/things/{id}': { answer: { id: number } };
+  'POST /contests/{contest_id}/push': {
+    answer: { pushed: boolean };
+    body: { by: number };
+  };
+}
+
+function client() {
+  const calls: unknown[][] = [];
+  const api: PluginApi = {
+    get: async (path) => {
+      calls.push(['GET', path]);
+      return undefined as never;
+    },
+    post: async (path, body) => {
+      calls.push(['POST', path, body]);
+      return { settled: true, data: undefined };
+    },
+    fetch: async () => new Response(),
+  };
+  return { calls, routes: createPluginRoutes<Routes>(api) };
+}
+
+test('a route is called at its path, with its names filled in', async () => {
+  const { calls, routes } = client();
+  await routes.get('/rooms/{room}/things/{id}', {
+    path: { room: 'A/1', id: 7 },
+  });
+  await routes.post('/contests/{contest_id}/push', {
+    path: { contest_id: 3 },
+    body: { by: 2 },
+  });
+  assert.deepEqual(calls, [
+    ['GET', '/rooms/A%2F1/things/7'],
+    ['POST', '/contests/3/push', { by: 2 }],
+  ]);
+});
+
+test('a query leaves out what is empty', async () => {
+  const { calls, routes } = client();
+  const path = { contest_id: 3 };
+  await routes.get('/contests/{contest_id}/things', {
+    path,
+    query: { room: '', q: 'a b', page: 0, all: undefined },
+  });
+  await routes.get('/contests/{contest_id}/things', { path, query: { q: '' } });
+  assert.deepEqual(calls, [
+    ['GET', '/contests/3/things?q=a+b&page=0'],
+    ['GET', '/contests/3/things'],
+  ]);
+});
+
+test('the types refuse a route, a name or a body the plugin does not have', () => {
+  const { routes } = client();
+  const misuses = () => [
+    // @ts-expect-error no such route
+    routes.get('/contests/{contest_id}/gone', { path: { contest_id: 1 } }),
+    // @ts-expect-error the path needs contest_id
+    routes.get('/contests/{contest_id}/things', { path: {} }),
+    routes.post('/contests/{contest_id}/push', {
+      path: { contest_id: 1 },
+      // @ts-expect-error the body holds a number
+      body: { by: '2' },
+    }),
+  ];
+  assert.equal(typeof misuses, 'function');
+});

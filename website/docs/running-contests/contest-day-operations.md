@@ -81,6 +81,28 @@ Desktop notifications need the site to be served over HTTPS. On a contest
 network served over plain HTTP, use the tone; the tab title still shows the
 count.
 
+## What waits in one contest
+
+Operations covers the whole platform. For one contest, open its **Overview**,
+which also works for organizers and runners who can't open Operations.
+
+**Needs attention** has one line for each thing that waits, and each line
+opens the place that handles it:
+
+- Questions waiting for an answer, with the longest wait. It turns red at 15
+  minutes. Only organizers see it, and a judge assigned to some problems sees
+  the questions they answer.
+- Contestants who haven't signed in, from an hour before the start until the
+  end. Open it for their rooms and seats. A contestant who signed out counts
+  as not signed in, and a disqualified one isn't counted.
+- What plugins add, such as balloons waiting, a stalled printer, or print jobs
+  with no print station online.
+
+A line goes away once nothing waits behind it. The problem list below it shows
+organizers how many contestants tried and solved each problem so far. A solved
+count of 0 turns amber once five have tried, because the problem's tests or
+statement may be wrong. The **Contest report** has the full breakdown.
+
 ## What contestants feel
 
 Six tiles give the figures contestants feel. They show how long verdicts take, how many

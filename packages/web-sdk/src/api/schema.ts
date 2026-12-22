@@ -712,7 +712,7 @@ export interface paths {
     put?: never;
     /**
      * Export contests to an archive
-     * @description Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`.
+     * @description Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`, and `contest:review_activity` with `include_activity`.
      */
     post: operations['createArchive'];
     delete?: never;
@@ -752,7 +752,7 @@ export interface paths {
     put?: never;
     /**
      * Get a download ticket for an archive
-     * @description A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, checked against the account as it is now.
+     * @description A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, and `contest:review_activity` for an archive with sign-in activity, checked against the account as it is now.
      */
     post: operations['createArchiveDownload'];
     delete?: never;
@@ -770,7 +770,7 @@ export interface paths {
     };
     /**
      * Download an archive
-     * @description The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`.
+     * @description The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`, and `contest:review_activity` for an archive with sign-in activity.
      */
     get: operations['downloadArchive'];
     put?: never;
@@ -1316,6 +1316,26 @@ export interface paths {
      * @description Removes the attachment from the contest. The underlying blob is preserved for GC. Requires `contest:manage` permission.
      */
     delete: operations['deleteContestAttachment'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/attendance': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Who has not signed in to a contest
+     * @description Participants with no session in use since an hour before the contest starts, ordered by room and seat, at most 200 of them named. A disqualified participant is not counted. Requires `contest:manage` or `contest:assist`.
+     */
+    get: operations['getContestAttendance'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -4113,6 +4133,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description A participant who has not signed in. */
+    AbsentParticipant: {
+      display_name: string;
+      /** @description The room staff gave them, if any. */
+      room?: string | null;
+      /** @description The seat staff gave them, if any. */
+      seat?: string | null;
+      /** Format: int32 */
+      user_id: number;
+      username: string;
+    };
     ActivePluginResponse: {
       components: components['schemas']['ComponentMap'];
       /**
@@ -4438,6 +4469,11 @@ export interface components {
       finished_at?: string | null;
       /** Format: int32 */
       id: number;
+      /**
+       * @description Whether the archive holds sign-in activity; downloading it then also
+       *     needs `contest:review_activity`.
+       */
+      includes_activity: boolean;
       progress: components['schemas']['ArchiveProgress'];
       requested_by?: components['schemas']['ArchiveRequester'] | null;
       /** Format: int64 */
@@ -5659,6 +5695,20 @@ export interface components {
       /** Format: date-time */
       window_to: string;
     };
+    /** @description Who has turned up for a contest. */
+    ContestAttendance: {
+      /** @description The absent, by room and seat; at most 200. */
+      absent: components['schemas']['AbsentParticipant'][];
+      /** Format: int64 */
+      absent_count: number;
+      /** Format: int64 */
+      participants: number;
+      /**
+       * Format: date-time
+       * @description A participant signed in since then counts as present.
+       */
+      since: string;
+    };
     /** @description One feed of a contest. */
     ContestFeed: {
       /** @example deliveries */
@@ -6241,6 +6291,12 @@ export interface components {
        *     ]
        */
       contest_ids: number[];
+      /**
+       * @description Also hold the contests' sign-in activity: every participant's account
+       *     events around the contest and each submission's address and session.
+       *     Needs `contest:review_activity`, as does downloading the archive.
+       */
+      include_activity?: boolean;
     };
     CreateBroadcastKeyRequest: {
       /**
@@ -14618,6 +14674,56 @@ export interface operations {
         };
       };
       /** @description Attachment not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestAttendance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's attendance */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestAttendance'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

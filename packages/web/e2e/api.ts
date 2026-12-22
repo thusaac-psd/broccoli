@@ -507,6 +507,7 @@ const REPORT_ROUTES: MockRoute[] = [
       id: 7,
       contests: [{ id: 1, title: 'Weekly Round' }],
       requested_by: null,
+      includes_activity: false,
       status: 'queued',
       progress: { done: 0, total: 0 },
       file_name: null,
@@ -931,6 +932,31 @@ const ROUTES: [string, RegExp, Handler][] = [
     }),
   ],
   ['GET', /^\/contests\/1\/problems$/, () => contestProblems],
+  [
+    'GET',
+    /^\/contests\/\d+\/attendance$/,
+    () => ({
+      since: at(-120),
+      participants: 40,
+      absent_count: 2,
+      absent: [
+        {
+          user_id: 21,
+          username: 'team21',
+          display_name: 'Binary Beans',
+          room: 'Lab 1',
+          seat: 'A7',
+        },
+        {
+          user_id: 34,
+          username: 'team34',
+          display_name: 'team34',
+          room: 'Lab 2',
+          seat: 'C3',
+        },
+      ],
+    }),
+  ],
   [
     'GET',
     /^\/contests\/1\/problems\/(\d+)$/,

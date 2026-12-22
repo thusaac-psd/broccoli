@@ -18,6 +18,7 @@ import { AlertTriangle, Check, Printer, Sparkles, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
+import { LIMITS } from '../contract.gen';
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { colorClashes } from '../lib/board';
 import { isLight, PALETTE, paletteKey } from '../lib/palette';
@@ -283,7 +284,7 @@ function ColorsSection({ board }: Props) {
               aria-label={t('balloons.setup.colorName', {
                 label: problem.label,
               })}
-              maxLength={24}
+              maxLength={LIMITS.MAX_COLOR_NAME_CHARS}
               disabled={!problem.color}
               onChange={(e) =>
                 update(problem.problem_id, { color_name: e.target.value })

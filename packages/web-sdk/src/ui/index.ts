@@ -1,3 +1,4 @@
+export * from '@/ui/attention-item';
 export * from '@/ui/back-button';
 export * from '@/ui/badge';
 export * from '@/ui/bulk-action-bar';

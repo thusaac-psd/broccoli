@@ -143,12 +143,20 @@ css = ["styles.css"]
 [web.components]
 BalloonsPage = "BalloonsPage"
 BalloonsNavItem = "BalloonsNavItem"
+BalloonsWaiting = "BalloonsWaiting"
 
 # A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
 name = "sidebar.contest.staff"
 position = "append"
 component = "BalloonsNavItem"
+permission = "contest:assist"
+
+# The balloons to hand out, among what needs attention on the staff's overview.
+[[web.slots]]
+name = "contest-overview.attention"
+position = "append"
+component = "BalloonsWaiting"
 permission = "contest:assist"
 
 [[web.routes]]

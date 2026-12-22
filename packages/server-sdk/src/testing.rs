@@ -5,25 +5,34 @@ use std::path::Path;
 use broccoli_types::manifest::PluginManifest;
 use broccoli_types::types::{RefusalCode, SdkRefusal};
 
+#[cfg(all(feature = "guest", feature = "typescript"))]
+mod contract;
+#[cfg(all(feature = "guest", feature = "typescript"))]
+pub use contract::Contract;
+
+/// The crate directory and `plugin.toml` of the plugin whose tests run.
+fn plugin_under_test() -> (std::path::PathBuf, PluginManifest) {
+    let dir =
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo runs tests with CARGO_MANIFEST_DIR");
+    let dir = Path::new(&dir).to_path_buf();
+    let path = dir.join("plugin.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let manifest =
+        toml::from_str(&text).unwrap_or_else(|e| panic!("{} does not parse: {e}", path.display()));
+    (dir, manifest)
+}
+
 /// Assert that every refusal code of `C`, and every code the SDK refuses the
 /// plugin's routes with ([`SdkRefusal`]), has a text under
 /// `<plugin id>.apiError.<CODE>` in every pack of the plugin whose tests run:
 /// the packs its `plugin.toml` declares under `[translations]`, read from the
 /// crate's directory (`CARGO_MANIFEST_DIR`).
 pub fn assert_refusal_codes_translated<C: RefusalCode>() {
-    let dir =
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo runs tests with CARGO_MANIFEST_DIR");
-    let dir = Path::new(&dir);
-    let manifest_path = dir.join("plugin.toml");
-    let manifest: PluginManifest = toml::from_str(
-        &std::fs::read_to_string(&manifest_path)
-            .unwrap_or_else(|e| panic!("{}: {e}", manifest_path.display())),
-    )
-    .unwrap_or_else(|e| panic!("{} does not parse: {e}", manifest_path.display()));
+    let (dir, manifest) = plugin_under_test();
     assert!(
         !manifest.translations.is_empty(),
-        "{} declares no packs for its refusal codes",
-        manifest_path.display()
+        "{}/plugin.toml declares no packs for its refusal codes",
+        dir.display()
     );
     let codes = C::ALL
         .iter()
