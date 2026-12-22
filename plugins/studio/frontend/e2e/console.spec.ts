@@ -515,6 +515,77 @@ test.describe('director console', () => {
     ]);
   });
 
+  test('Take airs the shot the console shows when it takes back a preview still being sent', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await expect.poll(() => asked).toBe(1);
+    // Back to what preview was, and on air, before the server answers.
+    await page.locator('[role="radio"][data-scene="board"]').click();
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
+    await page.getByTestId('take').click();
+    letGo();
+    await expect
+      .poll(() => state.moves.map((m) => m.action))
+      .toEqual(['preview', 'preview', 'take']);
+    expect(state.program.scene).toBe('board');
+  });
+
+  for (const [how, status, code] of [
+    ['is refused', 422, 'VALIDATION_ERROR'],
+    ['may or may not have gone', 409, 'IDEMPOTENCY_OUTCOME_UNKNOWN'],
+  ] as const) {
+    test(`a Take whose preview ${how} airs nothing and says so, an Undo behind it takes nothing back, and a Hold still goes`, async ({
+      page,
+    }) => {
+      const { state } = await open(page);
+      // Something to undo: a shot taken over the board.
+      await page.locator('[role="radio"][data-scene="blank"]').click();
+      await page.getByTestId('take').click();
+      await expect.poll(() => state.program.scene).toBe('blank');
+      await expect(page.getByRole('button', { name: /Undo/ })).toBeEnabled();
+      const before = state.moves.length;
+
+      // The server holds its answer until let go, so the Undo and the Hold
+      // wait behind the Take.
+      let letGo = () => {};
+      const held = new Promise<void>((resolve) => (letGo = resolve));
+      await page.route(/\/contests\/1\/preview$/, async (route) => {
+        await held;
+        await route.fulfill({ status, json: { code, message: how } });
+      });
+      await page.clock.pauseAt(NOW + 60_000);
+      await page.locator('[role="radio"][data-scene="board"]').click();
+      await page.getByTestId('take').click();
+      await page.getByRole('button', { name: /Undo/ }).click();
+      await page.getByRole('button', { name: /Hold/ }).click();
+      letGo();
+      // Moves go one at a time in the order made, so Hold lands last.
+      await expect.poll(() => state.moves.at(-1)?.action).toBe('hold');
+      expect(state.moves.slice(before).map((m) => m.action)).toEqual(['hold']);
+      expect(state.program.scene).toBe('blank');
+      // A message shows on the page's timers.
+      await page.clock.resume();
+      await expect(page.getByText(/^Take did not go:/)).toHaveCount(1);
+
+      // The Take is settled, so an Undo pressed now goes as normal.
+      await page.getByRole('button', { name: /Undo/ }).click();
+      await expect.poll(() => state.program.scene).toBe('board');
+    });
+  }
+
   test('a team’s row readies its card, and the filter finds it by school', async ({
     page,
   }) => {
