@@ -719,10 +719,15 @@ async fn report_feeds(
     deleted: Option<&str>,
     clips: &[ClipReport],
 ) -> Reported {
+    // MediaMTX stamps what it records on this machine's clock, so studio
+    // hears that clock to name a moment on it. Studio keeps only how far it
+    // runs ahead of its own.
+    #[allow(clippy::disallowed_methods)]
+    let now_ms = chrono::Utc::now().timestamp_millis();
     match client
         .post(url)
         .json(&json!({
-            "now_ms": chrono::Utc::now().timestamp_millis(),
+            "now_ms": now_ms,
             "feeds": feeds,
             "addresses": own_addresses(),
             "disk": disk,
