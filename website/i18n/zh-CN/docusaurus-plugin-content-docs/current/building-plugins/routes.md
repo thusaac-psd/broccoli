@@ -214,6 +214,63 @@ list = { field = "rows", key = "user_id", search = ["username", "display_name"] 
 
 答案是处理函数返回的对象，其中 `field` 只含这一页，并加上 `pagination`（`page`、`per_page`、与搜索匹配的总行数 `total`、`total_pages`）、`pinned`（指定的行，或 `null`）以及 `list_version`。整个列表一变，`list_version` 就跟着变：逐页读取全部数据的客户端（例如导出 CSV）应检查每一页的 `list_version` 是否相同，若有不同，就从第一页重新读取。各行保留处理函数给出的字段，因此处理函数在整个列表上算出的名次在每一页、每次搜索中都保持正确。声明了 `shared` 的路由不能再在 `query` 中声明这些参数。
 
+## 为前端生成返回类型
+
+处理函数返回 `Answer<T>` 时，以 200 状态返回以 `T` 为内容的 JSON，返回什么也写在函数签名里。`testing::Contract` 根据这些签名生成 `frontend/src/contract.gen.ts`，其中包含路由返回和读取的每个类型，以及说明每条路由返回什么的 `Routes` 接口。这样，在 Rust 中改了字段名，前端的类型检查就会失败，而不会在运行时读到 `undefined`。
+
+只为测试启用生成器，WASM 模块就不会带上它：
+
+```toml
+[dev-dependencies]
+broccoli-server-sdk = { version = "0.2", features = ["guest", "typescript"] }
+ts-rs = "12.0.1"
+```
+
+为这些类型派生 `TS`，并列出 `plugin.toml` 中的每条路由及其处理函数：
+
+```rust
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Status {
+    pub enabled: bool,
+    pub wait_seconds: Option<u32>,
+}
+
+pub fn handle_status(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<Status>, ApiError> {
+    // ...
+}
+
+#[test]
+fn the_frontend_contract_is_current() {
+    broccoli_server_sdk::testing::Contract::new()
+        .get("api_status", handle_status)
+        .post("api_reset", handle_reset)
+        .limit("MAX_REASON_CHARS", MAX_REASON_CHARS)
+        .check();
+}
+```
+
+`POST` 处理函数的第三个参数是解析后的请求体。前端不调用的路由用 `not_for_the_frontend` 列出；只用于查询参数的类型用 `query_value` 添加。缺少路由或文件过期时，测试会失败。设置 `WRITE_PLUGIN_CONTRACT=1` 运行该测试即可写入文件，然后提交它。
+
+带有 `skip_serializing_if` 的字段还需要 `#[serde(default)]`，这样生成的字段才会标记为可能缺失。
+
+前端用 `usePluginRoutes` 调用路由，它会检查路径、路径参数和请求体，并给出返回值的类型：
+
+```tsx
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
+
+import { LIMITS, type Routes } from './contract.gen';
+
+const routes = usePluginRoutes<Routes>('my-plugin');
+const status = await routes.get(
+  '/api/plugins/my-plugin/contests/{contest_id}/status',
+  { path: { contest_id: contestId } },
+);
+```
+
 ## 错误
 
 处理函数返回 `Result<PluginHttpResponse, ApiError>`，而 `ApiError` 只有两种：

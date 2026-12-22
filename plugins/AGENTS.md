@@ -13,6 +13,10 @@
 - A route declares its access in `plugin.toml` (`access`, `permission`,
   `contest`, `problem`); the host checks it before the plugin runs, so a handler
   reads `req.contest()` / `req.problem_id()` instead of checking access itself.
+- A frontend's types come from the plugin's Rust types: handlers return
+  `Answer<T>`, a test ends in `testing::Contract::check`, and the frontend calls
+  `usePluginRoutes<Routes>`. `just gen-plugin-contract <plugin>` writes
+  `frontend/src/contract.gen.ts`. `plugins/balloons` is the example.
 - A problem's own failure (its checker or program) is reported in
   `TestCaseVerdict::problem_failure`, never through a verdict the host would
   have to know.

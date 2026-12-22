@@ -369,6 +369,74 @@ fields the handler gave them, so a rank the handler computed over the whole
 list stays right on every page and in every search. A `shared` route may not
 also declare these parameters in its `query`.
 
+## Type the answers for your frontend
+
+A handler that returns `Answer<T>` answers 200 with `T` as its JSON body, and
+says so in its signature. `testing::Contract` turns those signatures into
+`frontend/src/contract.gen.ts`: every type your routes answer with or read, and a
+`Routes` interface that says which route answers with what. A field renamed in
+Rust then fails your frontend's type check instead of reading as `undefined`.
+
+Turn the generator on for your tests only, so the WASM module never carries it:
+
+```toml
+[dev-dependencies]
+broccoli-server-sdk = { version = "0.2", features = ["guest", "typescript"] }
+ts-rs = "12.0.1"
+```
+
+Derive `TS` on the types, and name every route of `plugin.toml` with its
+handler:
+
+```rust
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Status {
+    pub enabled: bool,
+    pub wait_seconds: Option<u32>,
+}
+
+pub fn handle_status(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<Status>, ApiError> {
+    // ...
+}
+
+#[test]
+fn the_frontend_contract_is_current() {
+    broccoli_server_sdk::testing::Contract::new()
+        .get("api_status", handle_status)
+        .post("api_reset", handle_reset)
+        .limit("MAX_REASON_CHARS", MAX_REASON_CHARS)
+        .check();
+}
+```
+
+A `POST` handler takes its parsed body as a third argument. A route your
+frontend does not call is named with `not_for_the_frontend`, and `query_value`
+adds a type that only a query parameter takes. The test fails when a route is
+missing or the file is out of date. Write the file by running the test with
+`WRITE_PLUGIN_CONTRACT=1`, and commit it.
+
+A field with `skip_serializing_if` also needs `#[serde(default)]`. Only then is
+it written as a field that may be missing.
+
+Call the routes with `usePluginRoutes`, which checks the path, its parameters and
+the body, and types the answer:
+
+```tsx
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
+
+import { LIMITS, type Routes } from './contract.gen';
+
+const routes = usePluginRoutes<Routes>('my-plugin');
+const status = await routes.get(
+  '/api/plugins/my-plugin/contests/{contest_id}/status',
+  { path: { contest_id: contestId } },
+);
+```
+
 ## Errors
 
 A handler returns `Result<PluginHttpResponse, ApiError>`, and an `ApiError` is

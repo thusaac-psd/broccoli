@@ -37,6 +37,14 @@ mod entry {
                 run_api_handler(&input, $handler)
             }
         };
+        ($name:ident(body) => $handler:path) => {
+            #[plugin_fn]
+            pub fn $name(input: String) -> FnResult<String> {
+                run_api_handler(&input, |host, req| {
+                    $handler(host, req, handlers::parse_body(req)?)
+                })
+            }
+        };
     }
 
     http_entry!(api_board => handlers::handle_board);
@@ -44,11 +52,11 @@ mod entry {
     http_entry!(api_lines => handlers::handle_lines);
     http_entry!(api_summary => handlers::handle_summary);
     http_entry!(api_mine => handlers::handle_mine);
-    http_entry!(api_claim => handlers::handle_claim);
-    http_entry!(api_release => handlers::handle_release);
-    http_entry!(api_deliver => handlers::handle_deliver);
-    http_entry!(api_undeliver => handlers::handle_undeliver);
-    http_entry!(api_retrieved => handlers::handle_retrieved);
-    http_entry!(api_set_colors => handlers::handle_set_colors);
+    http_entry!(api_claim(body) => handlers::handle_claim);
+    http_entry!(api_release(body) => handlers::handle_release);
+    http_entry!(api_deliver(body) => handlers::handle_deliver);
+    http_entry!(api_undeliver(body) => handlers::handle_undeliver);
+    http_entry!(api_retrieved(body) => handlers::handle_retrieved);
+    http_entry!(api_set_colors(body) => handlers::handle_set_colors);
     http_entry!(api_deliveries => handlers::handle_deliveries);
 }

@@ -205,6 +205,7 @@ pub const MAX_ITEMS: usize = 200;
 /// One balloon: a contestant and a problem. Ordered by contestant, then
 /// problem: the order every move locks its balloons in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Item {
     pub user_id: i32,
     pub problem_id: i32,
@@ -326,6 +327,15 @@ pub fn teams(host: &Host, contest_id: i32, users: &[i32]) -> Result<Vec<TeamRow>
     )
 }
 
+/// What a runner did with a balloon, as `balloon.state` stores it.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Taken {
+    Claimed,
+    Delivered,
+}
+
 /// A balloon as the queue shows it: earned, stored, or both.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct BalloonRow {
@@ -335,8 +345,8 @@ pub struct BalloonRow {
     pub solved_at: Option<f64>,
     pub first_solve: bool,
     pub held: bool,
-    /// `claimed` or `delivered` when a runner acted on it, else `None`.
-    pub state: Option<String>,
+    /// `None` until a runner acted on it.
+    pub state: Option<Taken>,
     pub runner_id: Option<i32>,
     pub runner_name: Option<String>,
     pub claimed_at: Option<f64>,
@@ -776,11 +786,12 @@ fn move_sql(
 
 /// Where a balloon stands after a move.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Outcome {
     pub user_id: i32,
     pub problem_id: i32,
-    /// `claimed` or `delivered`, or `None` when no runner holds it.
-    pub state: Option<String>,
+    /// `None` when no runner holds it.
+    pub state: Option<Taken>,
     pub runner_id: Option<i32>,
     pub runner_name: Option<String>,
 }
@@ -811,6 +822,7 @@ pub fn apply(
 
 /// One problem's balloon color, as organizers set it.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ColorEntry {
     pub problem_id: i32,
     pub color: String,

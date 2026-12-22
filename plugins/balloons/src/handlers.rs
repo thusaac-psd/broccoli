@@ -10,22 +10,17 @@ use broccoli_server_sdk::types::{BroadcastScope, ResultsHold};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::board::{self, BalloonRow, ColorEntry, ContestRow, Item, MAX_ITEMS, Move, TeamRow};
+use crate::board::{
+    self, BalloonRow, ColorEntry, ContestRow, Item, MAX_ITEMS, Move, Taken, TeamRow,
+};
 use crate::config;
 use crate::refusal::Refusal;
 
 /// The longest color name a runner reads off a card.
 pub const MAX_COLOR_NAME_CHARS: usize = 24;
 
-fn ok(body: impl Serialize) -> Result<PluginHttpResponse, ApiError> {
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::to_value(body).map_err(|e| ApiError::internal(e.to_string()))?),
-        per_viewer: false,
-    })
-}
-
-fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
+/// The request's body, for a handler that takes one parsed.
+pub fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
     let value = req.body.clone().ok_or_else(|| {
         PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
     })?;
@@ -48,6 +43,7 @@ fn contest_of(host: &Host, req: &PluginHttpRequest) -> Result<ContestRow, ApiErr
 
 /// A team as a card shows it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Team {
     pub username: String,
     pub display_name: String,
@@ -68,6 +64,7 @@ impl From<&TeamRow> for Team {
 
 /// Where a balloon stands, as runners see it.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// Earned, and no runner has it yet.
@@ -85,10 +82,12 @@ pub enum State {
 
 /// One balloon on the board.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Balloon {
     pub user_id: i32,
     pub problem_id: i32,
     pub state: State,
+    /// Epoch seconds; none when the solve no longer stands.
     pub solved_at: Option<f64>,
     pub first_solve: bool,
     pub runner_id: Option<i32>,
@@ -98,10 +97,10 @@ pub struct Balloon {
 }
 
 pub fn state_of(row: &BalloonRow) -> State {
-    match (row.solved_at.is_some(), row.state.as_deref()) {
+    match (row.solved_at.is_some(), row.state) {
         (false, _) => State::Revoked,
-        (true, Some("delivered")) => State::Delivered,
-        (true, Some(_)) => State::Claimed,
+        (true, Some(Taken::Delivered)) => State::Delivered,
+        (true, Some(Taken::Claimed)) => State::Claimed,
         (true, None) if row.held => State::Held,
         (true, None) => State::Waiting,
     }
@@ -124,6 +123,7 @@ impl From<&BalloonRow> for Balloon {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Problem {
     pub problem_id: i32,
     pub label: String,
@@ -132,7 +132,21 @@ pub struct Problem {
     pub color_name: Option<String>,
 }
 
+/// `rows` as the page reads them: an empty color name is none.
+fn named(rows: Vec<board::ProblemRow>) -> Vec<Problem> {
+    rows.into_iter()
+        .map(|p| Problem {
+            problem_id: p.problem_id,
+            label: p.label,
+            title: p.title,
+            color: p.color,
+            color_name: p.color_name.filter(|n| !n.is_empty()),
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BoardContest {
     pub id: i32,
     pub title: String,
@@ -140,6 +154,7 @@ pub struct BoardContest {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Settings {
     pub enabled: bool,
     pub hold_last_minutes: i32,
@@ -177,6 +192,7 @@ impl PageQuery {
 
 /// Where a page sits in its list. A page past the end reads as the last one.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Pagination {
     pub page: usize,
     pub per_page: usize,
@@ -186,6 +202,7 @@ pub struct Pagination {
 
 /// One page of a list, in the shape the host's lists read.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Page<T> {
     pub data: Vec<T>,
     pub pagination: Pagination,
@@ -366,7 +383,9 @@ fn walk_cmp(a: Option<&Team>, b: Option<&Team>) -> std::cmp::Ordering {
 }
 
 /// The views of the board that list teams.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
 pub enum TeamView {
     /// Waiting for a runner, whoever waited longest first.
     Queue,
@@ -375,7 +394,9 @@ pub enum TeamView {
 }
 
 /// The views of the board that list single balloons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
 pub enum LineView {
     /// Every balloon a runner is carrying, the longest out first.
     Out,
@@ -387,6 +408,7 @@ pub enum LineView {
 
 /// One team's balloons that go to its desk together.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TeamCard {
     pub user_id: i32,
     pub team: Option<Team>,
@@ -399,6 +421,7 @@ pub struct TeamCard {
 
 /// One balloon with the team it goes to.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Line {
     #[serde(flatten)]
     pub balloon: Balloon,
@@ -504,6 +527,7 @@ pub fn line_page(snap: &Snapshot, view: LineView, filter: &Filter, q: PageQuery)
 /// only; fetching back counts every room, since a team removed from the
 /// contest sits in none.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Counts {
     pub waiting: usize,
     pub waiting_teams: usize,
@@ -548,6 +572,7 @@ impl Counts {
 
 /// How many balloons of one problem a runner fetches from the desk.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Pickup {
     pub problem_id: i32,
     pub count: usize,
@@ -555,6 +580,7 @@ pub struct Pickup {
 
 /// What every view of the page needs, without the lists themselves.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Board {
     pub contest: BoardContest,
     pub settings: Settings,
@@ -574,6 +600,7 @@ pub struct Board {
 /// What the caller carries: the part of the board that is theirs alone, read
 /// on its own so the rest is computed once for every runner.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Mine {
     /// The caller, so the page knows which claims are theirs.
     pub me: i32,
@@ -632,16 +659,6 @@ pub fn assemble(
     counts: &[board::CountRow],
     roster: board::Roster,
 ) -> Board {
-    let problems: Vec<Problem> = problems
-        .into_iter()
-        .map(|p| Problem {
-            problem_id: p.problem_id,
-            label: p.label,
-            title: p.title,
-            color: p.color,
-            color_name: p.color_name.filter(|n| !n.is_empty()),
-        })
-        .collect();
     let mut rooms = roster.rooms.unwrap_or_default();
     rooms.sort_by(|a, b| natural_cmp(a, b));
     Board {
@@ -657,7 +674,7 @@ pub fn assemble(
         )
         .map(|ms| ms as f64 / 1000.0),
         settings,
-        problems,
+        problems: named(problems),
         rooms,
         counts: Counts::from_rows(counts),
         participant_count: usize::try_from(roster.participants).unwrap_or(0),
@@ -670,7 +687,7 @@ pub fn assemble(
 /// shared read (`plugin.toml`), so a poll burst at a freeze release costs
 /// one computation a room. Names no runner; [`handle_mine`] has the caller's
 /// own.
-pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Board>, ApiError> {
     let contest = contest_of(host, req)?;
     let cfg = config::load(host, &contest)?;
     let filter = Filter::from_request(req);
@@ -683,7 +700,7 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     )?;
     let problems = board::problems(host, contest.id)?;
     let roster = board::roster(host, contest.id, UNSEATED_NAMED)?;
-    ok(assemble(
+    Ok(Answer(assemble(
         &contest,
         Settings {
             enabled: cfg.enabled,
@@ -692,11 +709,11 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         problems,
         &counts,
         roster,
-    ))
+    )))
 }
 
 /// What the caller carries, read at once after each of their moves.
-pub fn handle_mine(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_mine(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Mine>, ApiError> {
     let me = req.require_user_id()?;
     let contest = contest_of(host, req)?;
     let cfg = config::load(host, &contest)?;
@@ -707,7 +724,7 @@ pub fn handle_mine(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         me,
     )?;
     let problems = board::problems(host, contest.id)?;
-    ok(Mine::from_rows(me, &problems, &rows))
+    Ok(Answer(Mine::from_rows(me, &problems, &rows)))
 }
 
 /// The balloons in `scope` with their teams, and with what those teams have
@@ -730,21 +747,26 @@ fn snapshot(
     Ok(Snapshot::new(&rows, &teams, &hand))
 }
 
-fn bad_view(view: &str) -> ApiError {
-    PluginHttpResponse::refuse(400, Refusal::InvalidView, format!("Unknown view '{view}'"))
-        .detail("view", view)
-        .into()
+/// The view a list was asked for, `default` when the query names none.
+fn view_of<V: DeserializeOwned>(req: &PluginHttpRequest, default: V) -> Result<V, ApiError> {
+    let Some(view) = req.query.get("view") else {
+        return Ok(default);
+    };
+    serde_json::from_value(view.as_str().into()).map_err(|_| {
+        PluginHttpResponse::refuse(400, Refusal::InvalidView, format!("Unknown view '{view}'"))
+            .detail("view", view.as_str())
+            .into()
+    })
 }
 
 /// One page of teams: `view` is `queue` or `mine`. Held balloons are only
 /// counted: listing them would show the frozen results.
-pub fn handle_teams(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_teams(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<Page<TeamCard>>, ApiError> {
     let me = req.require_user_id()?;
-    let view = match req.query.get("view").map(String::as_str).unwrap_or("queue") {
-        "queue" => TeamView::Queue,
-        "mine" => TeamView::Mine,
-        other => return Err(bad_view(other)),
-    };
+    let view = view_of(req, TeamView::Queue)?;
     let contest = contest_of(host, req)?;
     let cfg = config::load(host, &contest)?;
     let scope = match view {
@@ -758,24 +780,19 @@ pub fn handle_teams(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         scope,
         true,
     )?;
-    ok(team_page(
+    Ok(Answer(team_page(
         &snap,
         view,
         &Filter::from_request(req),
         me,
         PageQuery::from_request(req),
-    ))
+    )))
 }
 
 /// One page of single balloons: `view` is `out`, `fetch` or `delivered`.
-pub fn handle_lines(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_lines(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Page<Line>>, ApiError> {
     req.require_user_id()?;
-    let view = match req.query.get("view").map(String::as_str).unwrap_or("out") {
-        "out" => LineView::Out,
-        "fetch" => LineView::Fetch,
-        "delivered" => LineView::Delivered,
-        other => return Err(bad_view(other)),
-    };
+    let view = view_of(req, LineView::Out)?;
     let contest = contest_of(host, req)?;
     let cfg = config::load(host, &contest)?;
     let scope = match view {
@@ -790,36 +807,34 @@ pub fn handle_lines(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         scope,
         false,
     )?;
-    ok(line_page(
+    Ok(Answer(line_page(
         &snap,
         view,
         &Filter::from_request(req),
         PageQuery::from_request(req),
-    ))
+    )))
 }
 
 #[derive(Debug, Serialize)]
-struct Summary {
-    enabled: bool,
-    waiting: i64,
-    mine: i64,
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Summary {
+    pub enabled: bool,
+    pub waiting: i64,
+    pub mine: i64,
 }
 
 /// What the sidebar shows: whether the contest uses balloons, and how many
 /// wait. A contest without balloons reads nothing more.
-pub fn handle_summary(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_summary(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Summary>, ApiError> {
     let me = req.require_user_id()?;
     let contest = contest_of(host, req)?;
     let cfg = config::load(host, &contest)?;
     if !cfg.enabled {
-        return ok(Summary {
+        return Ok(Answer(Summary {
             enabled: false,
             waiting: 0,
             mine: 0,
-        });
+        }));
     }
     let counts = board::summary(
         host,
@@ -827,11 +842,11 @@ pub fn handle_summary(
         &contest.windows(cfg.hold_last_minutes),
         me,
     )?;
-    ok(Summary {
+    Ok(Answer(Summary {
         enabled: true,
         waiting: counts.waiting,
         mine: counts.mine,
-    })
+    }))
 }
 
 /// `ms` in whole minutes, rounded up.
@@ -910,7 +925,7 @@ pub fn deliveries_of(
 pub fn handle_deliveries(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<DeliveryFeed>, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     let reader = matches!(
         info.broadcast,
@@ -936,13 +951,17 @@ pub fn handle_deliveries(
     }
     let held = req.query.get(VERSION_PARAM).map(String::as_str);
     let Some(board) = board_hold(info.results_hold, contest.time.clock.duration_ms()) else {
-        return ok(DeliveryFeed::answer(BTreeMap::new(), Vec::new(), held));
+        return Ok(Answer(DeliveryFeed::answer(
+            BTreeMap::new(),
+            Vec::new(),
+            held,
+        )));
     };
     let windows =
         contest.windows_holding(cfg.hold_last_minutes.max(board.minutes), board.past_close);
     let rows = board::deliveries(host, contest.id, &windows)?;
     let problems = board::problems(host, contest.id)?;
-    ok(deliveries_of(&rows, &problems, held))
+    Ok(Answer(deliveries_of(&rows, &problems, held)))
 }
 
 /// The topic every runner's view hears (`balloons.board`).
@@ -979,7 +998,15 @@ pub fn announce_result(host: &Host, input: &str) -> Result<String, SdkError> {
     )?)
 }
 
+/// Where the balloons of a move stand after it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Moved {
+    pub items: Vec<board::Outcome>,
+}
+
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MoveRequest {
     pub items: Vec<Item>,
     /// Deliver, or put back, a balloon another runner holds.
@@ -1015,12 +1042,11 @@ pub fn checked_items(mut items: Vec<Item>) -> Result<Vec<Item>, ApiError> {
 fn handle_move(
     host: &Host,
     req: &PluginHttpRequest,
-    mv: impl FnOnce(&MoveRequest) -> Move,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: MoveRequest,
+    mv: Move,
+) -> Result<Answer<Moved>, ApiError> {
     let me = req.require_user_id()?;
     let contest = contest_of(host, req)?;
-    let body: MoveRequest = parse_body(req)?;
-    let mv = mv(&body);
     let items = checked_items(body.items)?;
     let cfg = config::load(host, &contest)?;
     if !cfg.enabled {
@@ -1040,42 +1066,60 @@ fn handle_move(
         &items,
     )?;
     announce(host, contest.id);
-    ok(serde_json::json!({ "items": outcomes }))
+    Ok(Answer(Moved { items: outcomes }))
 }
 
-pub fn handle_claim(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    handle_move(host, req, |_| Move::Claim)
+pub fn handle_claim(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: MoveRequest,
+) -> Result<Answer<Moved>, ApiError> {
+    handle_move(host, req, body, Move::Claim)
 }
 
 pub fn handle_release(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    handle_move(host, req, |body| Move::Release { force: body.force })
+    body: MoveRequest,
+) -> Result<Answer<Moved>, ApiError> {
+    let force = body.force;
+    handle_move(host, req, body, Move::Release { force })
 }
 
 pub fn handle_deliver(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    handle_move(host, req, |body| Move::Deliver { force: body.force })
+    body: MoveRequest,
+) -> Result<Answer<Moved>, ApiError> {
+    let force = body.force;
+    handle_move(host, req, body, Move::Deliver { force })
 }
 
 pub fn handle_undeliver(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    handle_move(host, req, |_| Move::Undeliver)
+    body: MoveRequest,
+) -> Result<Answer<Moved>, ApiError> {
+    handle_move(host, req, body, Move::Undeliver)
 }
 
 pub fn handle_retrieved(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    handle_move(host, req, |_| Move::Retrieved)
+    body: MoveRequest,
+) -> Result<Answer<Moved>, ApiError> {
+    handle_move(host, req, body, Move::Retrieved)
+}
+
+/// The contest's problems with their new colors.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ColorsSet {
+    pub problems: Vec<Problem>,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ColorsRequest {
     pub colors: Vec<ColorEntry>,
 }
@@ -1125,18 +1169,43 @@ pub fn checked_colors(colors: Vec<ColorEntry>) -> Result<Vec<ColorEntry>, ApiErr
 pub fn handle_set_colors(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: ColorsRequest,
+) -> Result<Answer<ColorsSet>, ApiError> {
     let contest = contest_of(host, req)?;
-    let body: ColorsRequest = parse_body(req)?;
     let colors = checked_colors(body.colors)?;
     board::set_colors(host, contest.id, &colors)?;
     announce(host, contest.id);
-    ok(serde_json::json!({ "problems": board::problems(host, contest.id)? }))
+    Ok(Answer(ColorsSet {
+        problems: named(board::problems(host, contest.id)?),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_frontend_contract_is_current() {
+        broccoli_server_sdk::testing::Contract::new()
+            .get("api_board", handle_board)
+            .get("api_mine", handle_mine)
+            .get("api_teams", handle_teams)
+            .get("api_lines", handle_lines)
+            .get("api_summary", handle_summary)
+            .post("api_claim", handle_claim)
+            .post("api_release", handle_release)
+            .post("api_deliver", handle_deliver)
+            .post("api_undeliver", handle_undeliver)
+            .post("api_retrieved", handle_retrieved)
+            .post("api_set_colors", handle_set_colors)
+            .not_for_the_frontend("api_deliveries")
+            .query_value::<TeamView>()
+            .query_value::<LineView>()
+            .limit("MAX_COLOR_NAME_CHARS", MAX_COLOR_NAME_CHARS)
+            .limit("PER_PAGE", PER_PAGE)
+            .check();
+    }
+
     use broccoli_server_sdk::contest::ContestTime;
     use broccoli_server_sdk::types::{ContestClock, ContestPause, ParticipantTime};
     use std::collections::HashMap;
@@ -1285,23 +1354,23 @@ mod tests {
         assert_eq!(state_of(&held), State::Held);
 
         let claimed = BalloonRow {
-            state: Some("claimed".into()),
+            state: Some(Taken::Claimed),
             ..row(1, 1)
         };
         assert_eq!(state_of(&claimed), State::Claimed);
 
         let delivered = BalloonRow {
-            state: Some("delivered".into()),
+            state: Some(Taken::Delivered),
             ..row(1, 1)
         };
         assert_eq!(state_of(&delivered), State::Delivered);
 
         // A stored balloon whose solve a rejudge took away is fetched back,
         // whatever a runner did with it.
-        for state in ["claimed", "delivered"] {
+        for state in [Taken::Claimed, Taken::Delivered] {
             let revoked = BalloonRow {
                 solved_at: None,
-                state: Some(state.into()),
+                state: Some(state),
                 ..row(1, 1)
             };
             assert_eq!(state_of(&revoked), State::Revoked);
@@ -1329,7 +1398,7 @@ mod tests {
 
     fn claimed(user_id: i32, problem_id: i32, runner: i32, at: f64) -> BalloonRow {
         BalloonRow {
-            state: Some("claimed".into()),
+            state: Some(Taken::Claimed),
             runner_id: Some(runner),
             runner_name: Some(format!("runner{runner}")),
             claimed_at: Some(at),
@@ -1339,7 +1408,7 @@ mod tests {
 
     fn delivered(user_id: i32, problem_id: i32, at: f64) -> BalloonRow {
         BalloonRow {
-            state: Some("delivered".into()),
+            state: Some(Taken::Delivered),
             runner_id: Some(7),
             runner_name: Some("runner7".into()),
             delivered_at: Some(at),
