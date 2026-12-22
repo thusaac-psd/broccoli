@@ -1856,6 +1856,80 @@ test.describe('program overlay', () => {
     });
   }
 
+  test('balloons sent before the map went on air never fly, though the board is read after the deliveries', async ({
+    page,
+  }) => {
+    const live = board(true, { teams: 240 });
+    const { body } = deliveriesOver(live);
+    const template = TEMPLATES.find((t) => t.id === 'floor')!;
+    const slate = instantiate(template, words('en'))!;
+    const map = slate.blocks.find((b) => b.kind === 'floor')!;
+    Object.assign(map.props, {
+      room: 'Hall A',
+      deliveries: DESK_PLUGIN,
+      desk_row: 1,
+      desk_col: 1,
+    });
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      (window as unknown as { flights: string[] }).flights = seen;
+      new MutationObserver((changes) => {
+        for (const change of changes) {
+          for (const node of Array.from(change.addedNodes)) {
+            const key = (node as HTMLElement).dataset?.flight;
+            if (key) seen.push(key);
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
+    let boardUp = false;
+    let asked = 0;
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () =>
+            boardUp
+              ? live
+              : new ErrorReply(503, { code: 'NOT_YET', message: '' }),
+        ],
+        ['GET', at(FLOOR), () => floor(240)],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'floor', version: 2, slate }),
+        ],
+        ...deliveryRoutes((held) => {
+          asked += 1;
+          return held === body.version ? { version: held } : body;
+        }),
+      ],
+      PAGE,
+      new Set(),
+      {},
+      false,
+      DESK_NAMES,
+    );
+    const floorMap = page.locator('.bc-floor');
+    await expect(floorMap.locator('.seat').first()).toBeVisible();
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await page.clock.runFor(6_000);
+    await expect(floorMap.locator('.marks')).toHaveCount(0);
+    boardUp = true;
+    await page.clock.runFor(10_000);
+    await expect(
+      floorMap.locator('.marks i[data-state="out"]').first(),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { flights: string[] }).flights,
+      ),
+    ).toEqual([]);
+  });
+
   for (const locale of ['en', 'zh-CN']) {
     test(`every room at 240 seats: deliveries draw inside the seats, and a feed that refuses draws nothing (${locale})`, async ({
       page,

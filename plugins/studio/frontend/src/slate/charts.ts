@@ -87,7 +87,8 @@ export function solveLine(board: BoardFeed): SolveLine | null {
 }
 
 /** A round top for an axis from 0 to at least `value`, and its step, in
-    about `parts` steps. */
+    about `parts` steps, never less than one apart: every axis here counts
+    teams, problems or points. */
 export function niceScale(
   value: number,
   parts = 4,
@@ -96,7 +97,10 @@ export function niceScale(
   const raw = value / parts;
   const power = 10 ** Math.floor(Math.log10(raw));
   const step =
-    [1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? 10 * power;
+    raw <= 1
+      ? 1
+      : ([1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ??
+        10 * power);
   return { top: Math.ceil(value / step) * step, step };
 }
 
@@ -207,14 +211,23 @@ export function leaderLines(
 
 /**
  * Where each end label sits: at its wanted place, moved apart just enough
- * that no two sit closer than `gap`, keeping their order. `wanted` is in
- * any order; the result follows it.
+ * that no two sit closer than `gap`, keeping their order, and none below
+ * `lowest`, the axis. `wanted` is in any order; the result follows it.
  */
-export function spreadLabels(wanted: number[], gap: number): number[] {
+export function spreadLabels(
+  wanted: number[],
+  gap: number,
+  lowest: number,
+): number[] {
   const order = wanted.map((at, i) => ({ at, i })).sort((a, b) => a.at - b.at);
   for (let k = 1; k < order.length; k++) {
     const floor = order[k - 1]!.at + gap;
     if (order[k]!.at < floor) order[k]!.at = floor;
+  }
+  let ceiling = lowest;
+  for (let k = order.length - 1; k >= 0; k--) {
+    if (order[k]!.at > ceiling) order[k]!.at = ceiling;
+    ceiling = order[k]!.at - gap;
   }
   const placed = Array.from({ length: wanted.length }, () => 0);
   for (const { at, i } of order) placed[i] = at;

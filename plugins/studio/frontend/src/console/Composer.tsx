@@ -13,7 +13,7 @@ import type { SlateData } from '../slate/SlateCanvas.tsx';
 import type { SlateSource } from '../slate/SlateScene.tsx';
 import { SlateThumb } from '../slate/SlateThumb.tsx';
 import { aroundTeams, readTeams, SPLIT_MAX, topTeams } from '../split.ts';
-import type { Presets } from './api.ts';
+import type { Presets, PresetsEdit } from './api.ts';
 
 /** The scenes in the order the console offers them; the digit keys follow it. */
 export const CONSOLE_SCENES: readonly Scene[] = [
@@ -52,9 +52,9 @@ interface Props {
   onChange: (draft: Shot) => void;
   /** The public board: what a broadcast key reads. */
   board: BoardFeed | null;
-  /** The desk's presets, once read, and how to save a changed list. */
+  /** The desk's presets, once read, and how to save a change to it. */
   presets: Presets | null;
-  onSavePresets: (next: Presets) => void;
+  onSavePresets: (edit: PresetsEdit) => void;
   /** Team feeds play: a relay is set. */
   hasFeeds?: boolean;
   /** Opens the slate cards, which live beside the composer. */
@@ -820,7 +820,7 @@ function NoticeField({
   set: Set;
   board: BoardFeed | null;
   presets: Presets | null;
-  onSave: (next: Presets) => void;
+  onSave: (edit: PresetsEdit) => void;
 }) {
   const { t } = useTranslation();
   const problem = typeof params.problem === 'string' ? params.problem : null;
@@ -851,7 +851,7 @@ function NoticeField({
           type="button"
           variant="outline"
           onClick={() =>
-            onSave({ ...presets, notices: [...presets.notices, typed] })
+            onSave((now) => ({ ...now, notices: [...now.notices, typed] }))
           }
         >
           {t('studio.console.presets.save')}
@@ -880,10 +880,10 @@ function NoticeField({
           removeLabel={t('studio.console.presets.remove', { what: text })}
           onPick={() => set({ notice: text })}
           onRemove={() =>
-            onSave({
-              ...presets,
-              notices: presets.notices.filter((n) => n !== text),
-            })
+            onSave((now) => ({
+              ...now,
+              notices: now.notices.filter((n) => n !== text),
+            }))
           }
         />
       ))}
@@ -954,7 +954,7 @@ function LowerThirdPresets({
   params: Record<string, unknown>;
   set: Set;
   presets: Presets | null;
-  onSave: (next: Presets) => void;
+  onSave: (edit: PresetsEdit) => void;
 }) {
   const { t } = useTranslation();
   if (!presets) return null;
@@ -974,10 +974,13 @@ function LowerThirdPresets({
             removeLabel={t('studio.console.presets.remove', { what: label })}
             onPick={() => set({ name: third.name, role: third.role })}
             onRemove={() =>
-              onSave({
-                ...presets,
-                lower_thirds: presets.lower_thirds.filter((t3) => t3 !== third),
-              })
+              onSave((now) => ({
+                ...now,
+                lower_thirds: now.lower_thirds.filter(
+                  (each) =>
+                    each.name !== third.name || each.role !== third.role,
+                ),
+              }))
             }
           />
         );
@@ -989,10 +992,10 @@ function LowerThirdPresets({
           size="sm"
           className="h-8"
           onClick={() =>
-            onSave({
-              ...presets,
-              lower_thirds: [...presets.lower_thirds, { name, role }],
-            })
+            onSave((now) => ({
+              ...now,
+              lower_thirds: [...now.lower_thirds, { name, role }],
+            }))
           }
         >
           {t('studio.console.presets.save')}

@@ -94,6 +94,11 @@ interface Props {
     `danmaku::ON_AIR_MS`. */
 export const CHAT_ON_AIR_MS = 12_000;
 
+/** Whether a danmaku taken at `since` is still up at `now`; one with no
+    time stays up. */
+export const chatUp = (since: number | null | undefined, now: number) =>
+  since == null || now - since < CHAT_ON_AIR_MS;
+
 /** The big slot of the team focus scene, and its name bar. */
 const FOCUS = { x: 64, y: 48, w: 1280, h: 720 };
 
@@ -391,9 +396,7 @@ export function ShotFrame({
       scene = shot.scene satisfies never;
   }
   const chat =
-    shot.chat &&
-    chatSince !== false &&
-    (chatSince == null || now - chatSince < CHAT_ON_AIR_MS)
+    shot.chat && chatSince !== false && chatUp(chatSince, now)
       ? shot.chat
       : null;
   // The bar stays on air across cuts between shots that both have it, so

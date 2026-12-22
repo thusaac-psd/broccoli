@@ -103,6 +103,11 @@ test('an axis tops out at a round count', () => {
   assert.deepEqual(niceScale(0), { top: 4, step: 1 });
   assert.deepEqual(niceScale(7), { top: 8, step: 2 });
   assert.deepEqual(niceScale(187), { top: 200, step: 50 });
+  // Teams and problems are counted whole: the first solves of a contest
+  // never label an axis with half a problem.
+  assert.deepEqual(niceScale(1), { top: 1, step: 1 });
+  assert.deepEqual(niceScale(2), { top: 2, step: 1 });
+  assert.deepEqual(niceScale(3, 10), { top: 3, step: 1 });
 });
 
 test('a scored board spreads its teams over the scores a team can reach', () => {
@@ -225,8 +230,14 @@ test('a scored contest’s leaders carry their score and no steps', () => {
 
 test('end labels move apart just enough, keeping their order', () => {
   assert.deepEqual(
-    spreadLabels([100, 100, 300, 110], 30),
+    spreadLabels([100, 100, 300, 110], 30, 400),
     [100, 130, 300, 160],
   );
-  assert.deepEqual(spreadLabels([0, 50], 30), [0, 50]);
+  assert.deepEqual(spreadLabels([0, 50], 30, 400), [0, 50]);
+  // Three teams still on nothing: their labels stack up from the axis, not
+  // down past it.
+  assert.deepEqual(
+    spreadLabels([50, 400, 400, 400], 30, 400),
+    [50, 340, 370, 400],
+  );
 });

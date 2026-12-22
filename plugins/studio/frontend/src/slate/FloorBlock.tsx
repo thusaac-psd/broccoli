@@ -204,12 +204,13 @@ export function FloorBlock({
 
   // A balloon sent out since the last read travels from its room's desk
   // once. The first read sends none, since its balloons left before the
-  // map was on air.
+  // map was on air; until the board is read too, no delivery is shown, so
+  // that is no first read.
   const [flights, setFlights] = useState<Flight[]>([]);
   const sent = useRef<Set<string> | null>(null);
   const landings = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => {
-    if (!listed) {
+    if (!listed || !board) {
       sent.current = null;
       return;
     }
@@ -245,7 +246,7 @@ export function FloorBlock({
         FLIGHT_MS,
       ),
     );
-  }, [listed, shown, laid, marks, cell, dot]);
+  }, [listed, board, shown, laid, marks, cell, dot]);
   // A flight lands on its own timer, whatever redraws meanwhile.
   useEffect(() => {
     const timers = landings.current;

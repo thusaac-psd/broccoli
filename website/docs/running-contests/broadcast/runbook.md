@@ -113,6 +113,8 @@ every feed at full rate.
    The relay starts at boot, restarts by itself and runs the suggestions.
    Install it from the same release as the server, and update the two
    together: a server older than its relay refuses the relay's suggestions.
+   Running the install again restarts the relay: every feed blinks and shows
+   its team's photo for a few seconds. Do it before the show or in a break.
 2. Under **Team feeds**, set the **Media relay address**, or choose the address
    the relay reports.
 3. Under **Recording**, choose what the relay keeps, from half an hour before
@@ -222,7 +224,7 @@ Run it with the teams at their machines, before the contest starts.
 | A venue screen shows **Server unreachable**         | It holds its last frame and reconnects by itself. Check that screen's network.                                                                                                                                              |
 | A venue screen shows **Lost its key**               | Forget it under **Venue screens** and pair it again.                                                                                                                                                                        |
 | The danmaku tab says the agent is silent            | Check the danmaku service on the streaming machine. The broadcast runs on without danmaku.                                                                                                                                  |
-| Bilibili refuses the 身份码                         | Ask the streamer for the current 身份码 and run `danmaku init` again.                                                                                                                                                       |
+| Bilibili refuses the 身份码                         | Ask the streamer for the current 身份码, then run `danmaku init` and `danmaku install` again. The agent reads it only when it starts, and the install restarts it.                                                                                                                                                       |
 | A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays go blank within seconds.                                                                                                                                      |
 
 ## After the contest
