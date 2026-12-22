@@ -22,7 +22,8 @@ fn studio(contest: i32, name: &str) -> String {
 }
 
 /// A webcam that films a clock: white in even seconds of this machine's
-/// time and black in odd ones.
+/// time and black in odd ones. Each frame carries the time it was filmed, as
+/// a webcam's do, so a busy machine films late but never stamps a frame wrong.
 struct Clock;
 
 impl Devices for Clock {
@@ -32,14 +33,13 @@ impl Devices for Clock {
 
     fn cameras(&self, encode: &Encode) -> Vec<Camera> {
         let film = format!(
-            "color=c=gray:size=1280x720:rate={},\
+            "color=c=gray:size=1280x720:rate={},realtime,\
+             setpts='(RTCTIME-RTCSTART)/(TB*1000000)',\
              eq=eval=frame:brightness='if(lt(mod(time(0),2),1),1,-1)'",
             encode.fps
         );
         let input = Input {
-            args: ["-re", "-f", "lavfi", "-i", &film]
-                .map(String::from)
-                .to_vec(),
+            args: ["-f", "lavfi", "-i", &film].map(String::from).to_vec(),
             env: Vec::new(),
         };
         vec![Camera {
@@ -240,9 +240,9 @@ async fn a_replays_clip_is_the_seconds_around_the_verdict_by_the_servers_clock()
     std::fs::write(&file, &bytes).unwrap();
 
     // Each change of the clock's second, by the clip's own time from 3 s
-    // before the verdict, falls on a whole second of the server's. A busy
-    // machine takes longer to encode a frame, so what is fixed is which
-    // second the clip shows, not how many milliseconds the machine took.
+    // before the verdict, falls on a whole second of the server's. The
+    // agent takes a frame to be filmed 80 ms before its packets arrive, so a
+    // turn is at most that early; encoding on a busy machine makes it later.
     let film = film_of(&ffmpeg, &file).await;
     let (first, last) = (film[0].0, film[film.len() - 1].0);
     assert!(
@@ -260,7 +260,10 @@ async fn a_replays_clip_is_the_seconds_around_the_verdict_by_the_servers_clock()
         let second = (server / 1000.0).round();
         let off = server - second * 1000.0;
         println!("a second turned {off:.0} ms off");
-        assert!(off.abs() < 400.0, "a second turned {off} ms off");
+        assert!(
+            (-100.0..400.0).contains(&off),
+            "a second turned {off} ms off"
+        );
         assert_eq!((second as i64) % 2 == 0, white, "the wrong second");
     }
 
