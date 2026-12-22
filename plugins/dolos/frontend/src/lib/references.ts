@@ -1,8 +1,5 @@
 import type { ImportOptions, NewReference } from '../types.ts';
 
-/** At most this many references go in one request, as the server takes. */
-export const ADD_BATCH = 500;
-
 /** Why a references file can't be read. */
 export type ParseFailure =
   | { kind: 'json' }

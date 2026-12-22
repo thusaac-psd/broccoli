@@ -26,6 +26,7 @@ pub const MAX_LANGUAGE_LEN: usize = 64;
 
 /// One reference as staff add it.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NewReference {
     pub problem_id: i32,
     /// The submission language it is written in, as contestants submit it
@@ -210,6 +211,7 @@ pub fn edit(host: &Host, contest: i32, id: i64, item: NewReference) -> Result<()
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReferenceRow {
     pub id: i64,
     pub problem_id: i32,
@@ -243,6 +245,7 @@ pub fn list(
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReferenceSource {
     pub id: i64,
     pub problem_id: i32,
@@ -309,6 +312,7 @@ pub fn delete(
 
 /// One problem as a reference generator needs it.
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemBrief {
     pub problem_id: i32,
     pub label: String,
@@ -369,6 +373,7 @@ pub struct MatchQuery {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MatchRow {
     pub id: i64,
     pub problem_id: i32,
@@ -389,12 +394,13 @@ pub struct MatchRow {
     pub reviewed_reference_id: Option<i64>,
     pub reviewed_revision: Option<i32>,
     pub versions_changed: bool,
+    /// 0..=1.
     pub similarity: f64,
     pub submission_share: f64,
     pub reference_share: f64,
     pub longest: i32,
     pub overlap: i32,
-    pub review: String,
+    pub review: Review,
     pub note: String,
 }
 
@@ -498,13 +504,13 @@ pub fn matches_of_submissions(
     host.db.query_with_args(&sql, &p.into_args())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct MatchDetailRow {
     #[serde(flatten)]
     pub r#match: MatchRow,
     pub submission_total: i32,
     pub reference_total: i32,
-    pub fragments: serde_json::Value,
+    pub fragments: Vec<crate::store::StoredFragment>,
     pub reference_source: String,
     pub submission_language: String,
     pub submission_files: serde_json::Value,

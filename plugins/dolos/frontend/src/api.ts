@@ -1,163 +1,162 @@
-import { usePluginApi } from '@broccoli/web-sdk/api';
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
-import type { ExportKind, ExportRow } from './lib/csv';
+import type { Routes } from './contract.gen';
 import {
-  matchQueryString,
+  type ListQuery,
+  matchQuery,
   type PageParams,
-  pairQueryString,
+  pairQuery,
 } from './lib/query';
 import type {
-  AnalysisRows,
-  Cluster,
+  ExportKind,
   HabitFilters,
-  HabitPage,
-  Likeness,
   MatchFilters,
   NewReference,
-  Overview,
-  Paged,
-  Pair,
-  PairDetail,
   PairFilters,
-  Reference,
-  ReferenceBrief,
-  ReferenceMatch,
-  ReferenceMatchDetail,
-  ReferenceSource,
   Review,
-  SharedUser,
-  SubmissionLinks,
 } from './types';
 
 export const PLUGIN_ID = 'dolos';
 
+const CONTEST = '/api/plugins/dolos/contests/{contest_id}';
+
 export function useSimilarityApi(contestId: number) {
-  const api = usePluginApi(PLUGIN_ID);
+  const routes = usePluginRoutes<Routes>(PLUGIN_ID);
   return useMemo(() => {
-    const base = `/api/plugins/${PLUGIN_ID}/contests/${contestId}`;
+    const contest = { contest_id: contestId };
+    const path = contest;
+    const data = <T>(answer: Promise<{ data: T }>) =>
+      answer.then((body) => body.data);
     return {
-      list: <K extends keyof AnalysisRows>(
-        view: K,
-        filters: PairFilters,
-        page: PageParams,
-      ) =>
-        api.get<Paged<AnalysisRows[K]>>(
-          `${base}/${view}?${pairQueryString(filters, page)}`,
-        ),
+      history: (filters: PairFilters, page: PageParams) =>
+        routes.get(`${CONTEST}/history`, {
+          path,
+          query: pairQuery(filters, page),
+        }),
+      common: (filters: PairFilters, page: PageParams) =>
+        routes.get(`${CONTEST}/common`, {
+          path,
+          query: pairQuery(filters, page),
+        }),
       commonLines: (id: number) =>
-        api.get<{ data: string[] }>(`${base}/common/${id}`).then((r) => r.data),
+        data(
+          routes.get(`${CONTEST}/common/{sample_id}`, {
+            path: { ...contest, sample_id: id },
+          }),
+        ),
       sharedBy: (id: number, page: number) =>
-        api.get<Paged<SharedUser>>(
-          `${base}/common/${id}/users?page=${page}&per_page=12`,
-        ),
+        routes.get(`${CONTEST}/common/{sample_id}/users`, {
+          path: { ...contest, sample_id: id },
+          query: { page, per_page: 12 },
+        }),
       addArchive: (zip: string) =>
-        api.post<{ data: { added: number; skipped: number } }>(
-          `${base}/references`,
-          { zip },
-        ),
+        routes.post(`${CONTEST}/references`, { path, body: { zip } }),
       editReference: (id: number, input: NewReference) =>
-        api.post(`${base}/references/${id}/edit`, input),
-      overview: () =>
-        api.get<{ data: Overview }>(`${base}/overview`).then((r) => r.data),
+        routes.post(`${CONTEST}/references/{reference_id}/edit`, {
+          path: { ...contest, reference_id: id },
+          body: input,
+        }),
+      overview: () => data(routes.get(`${CONTEST}/overview`, { path })),
       startRuns: (problemIds?: number[]) =>
-        api.post<{ data: { queued: number } }>(
-          `${base}/runs`,
-          problemIds ? { problem_ids: problemIds } : {},
-        ),
-      createExport: (kind: ExportKind, query: string, ids?: number[]) =>
-        api.post<{ data: { id: string; pages: number; threshold: number } }>(
-          `${base}/exports${query ? '?' + query : ''}`,
-          { kind, ids },
-        ),
+        routes.post(`${CONTEST}/runs`, {
+          path,
+          body: { problem_ids: problemIds },
+        }),
+      createExport: (kind: ExportKind, query: ListQuery, ids?: number[]) =>
+        routes.post(`${CONTEST}/exports`, { path, query, body: { kind, ids } }),
       exportPage: (id: string, page: number) =>
-        api
-          .get<{ data: ExportRow[] }>(`${base}/exports/${id}/${page}`)
-          .then((r) => r.data),
+        data(
+          routes.get(`${CONTEST}/exports/{export_id}/{page}`, {
+            path: { ...contest, export_id: id, page },
+          }),
+        ),
       pairs: (filters: PairFilters, page: PageParams) =>
-        api.get<Paged<Pair>>(`${base}/pairs?${pairQueryString(filters, page)}`),
+        routes.get(`${CONTEST}/pairs`, {
+          path,
+          query: pairQuery(filters, page),
+        }),
       pair: (pairId: number) =>
-        api
-          .get<{ data: PairDetail }>(`${base}/pairs/${pairId}`)
-          .then((r) => r.data),
+        data(
+          routes.get(`${CONTEST}/pairs/{pair_id}`, {
+            path: { ...contest, pair_id: pairId },
+          }),
+        ),
       submissionLinks: (ids: readonly number[]) =>
-        api
-          .get<{
-            data: SubmissionLinks;
-          }>(`${base}/submission-links?ids=${ids.join(',')}`)
-          .then((r) => r.data),
-      clusters: (problemId?: number, minSimilarity?: number) => {
-        const q = new URLSearchParams();
-        if (problemId != null) q.set('problem_id', String(problemId));
-        if (minSimilarity != null)
-          q.set('min_similarity', String(minSimilarity));
-        return api
-          .get<{ data: Cluster[] }>(`${base}/clusters?${q.toString()}`)
-          .then((r) => r.data);
-      },
+        data(
+          routes.get(`${CONTEST}/submission-links`, {
+            path,
+            query: { ids: ids.join(',') },
+          }),
+        ),
+      clusters: (problemId?: number, minSimilarity?: number) =>
+        data(
+          routes.get(`${CONTEST}/clusters`, {
+            path,
+            query: { problem_id: problemId, min_similarity: minSimilarity },
+          }),
+        ),
       review: (pairIds: number[], status: Review, note?: string) =>
-        api.post<{ data: { updated: number } }>(`${base}/reviews`, {
-          pair_ids: pairIds,
-          status,
-          ...(note === undefined ? {} : { note }),
+        routes.post(`${CONTEST}/reviews`, {
+          path,
+          body: { pair_ids: pairIds, status, note },
         }),
       matches: (filters: MatchFilters, page: PageParams) =>
-        api.get<Paged<ReferenceMatch>>(
-          `${base}/reference-matches?${matchQueryString(filters, page)}`,
-        ),
+        routes.get(`${CONTEST}/reference-matches`, {
+          path,
+          query: matchQuery(filters, page),
+        }),
       habits: (filters: HabitFilters, page: PageParams) =>
-        api.get<HabitPage>(`${base}/habits?${matchQueryString(filters, page)}`),
+        routes.get(`${CONTEST}/habits`, {
+          path,
+          query: matchQuery(filters, page),
+        }),
       match: (matchId: number) =>
-        api
-          .get<{
-            data: ReferenceMatchDetail;
-          }>(`${base}/reference-matches/${matchId}`)
-          .then((r) => r.data),
+        data(
+          routes.get(`${CONTEST}/reference-matches/{match_id}`, {
+            path: { ...contest, match_id: matchId },
+          }),
+        ),
       reviewHabits: (rows: [number, number][], status: Review) =>
-        api.post<{ data: { updated: number } }>(`${base}/habits/reviews`, {
-          rows,
-          status,
+        routes.post(`${CONTEST}/habits/reviews`, {
+          path,
+          body: { rows, status },
         }),
       likeness: (submissionId: number) =>
-        api
-          .get<{
-            data: Likeness;
-          }>(`${base}/habits/structure/${submissionId}`)
-          .then((r) => r.data),
+        data(
+          routes.get(`${CONTEST}/habits/structure/{submission_id}`, {
+            path: { ...contest, submission_id: submissionId },
+          }),
+        ),
       reviewMatches: (matchIds: number[], status: Review, note?: string) =>
-        api.post<{ data: { updated: number } }>(`${base}/reference-reviews`, {
-          match_ids: matchIds,
-          status,
-          ...(note === undefined ? {} : { note }),
+        routes.post(`${CONTEST}/reference-reviews`, {
+          path,
+          body: { match_ids: matchIds, status, note },
         }),
       references: (problemId: number) =>
-        api
-          .get<{
-            data: Reference[];
-          }>(`${base}/references?problem_id=${problemId}`)
-          .then((r) => r.data),
-      reference: (referenceId: number) =>
-        api
-          .get<{ data: ReferenceSource }>(`${base}/references/${referenceId}`)
-          .then((r) => r.data),
-      referenceBrief: () =>
-        api
-          .get<{ data: ReferenceBrief }>(`${base}/reference-brief`)
-          .then((r) => r.data),
-      addReferences: (references: NewReference[]) =>
-        api.post<{ data: { added: number; skipped: number } }>(
-          `${base}/references`,
-          {
-            references,
-          },
+        data(
+          routes.get(`${CONTEST}/references`, {
+            path,
+            query: { problem_id: problemId },
+          }),
         ),
+      reference: (referenceId: number) =>
+        data(
+          routes.get(`${CONTEST}/references/{reference_id}`, {
+            path: { ...contest, reference_id: referenceId },
+          }),
+        ),
+      referenceBrief: () =>
+        data(routes.get(`${CONTEST}/reference-brief`, { path })),
+      addReferences: (references: NewReference[]) =>
+        routes.post(`${CONTEST}/references`, { path, body: { references } }),
       deleteReferences: (target: { ids?: number[]; problemId?: number }) =>
-        api.post<{ data: { deleted: number } }>(`${base}/references/delete`, {
-          ...(target.ids ? { ids: target.ids } : {}),
-          ...(target.problemId == null ? {} : { problem_id: target.problemId }),
+        routes.post(`${CONTEST}/references/delete`, {
+          path,
+          body: { ids: target.ids, problem_id: target.problemId },
         }),
     };
-  }, [api, contestId]);
+  }, [routes, contestId]);
 }
 
 export type SimilarityApi = ReturnType<typeof useSimilarityApi>;

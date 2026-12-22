@@ -18,6 +18,7 @@ pub const LATEST_RUNS: &str = "SELECT DISTINCT ON (problem_id) id FROM dolos_run
 
 /// A reviewer's decision on a pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Review {
     Unreviewed,
@@ -46,14 +47,26 @@ impl Review {
     }
 }
 
+/// Where a check or a comparison with the references is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Queued,
+    Running,
+    Done,
+    Failed,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemStatus {
     pub problem_id: i32,
     pub label: String,
     pub title: String,
     pub run_id: Option<i64>,
-    pub run_status: Option<String>,
-    pub run_trigger: Option<String>,
+    pub run_status: Option<RunStatus>,
+    pub run_trigger: Option<crate::jobs::Trigger>,
     pub run_error: Option<String>,
     pub run_created_at: Option<String>,
     pub run_finished_at: Option<String>,
@@ -75,7 +88,7 @@ pub struct ProblemStatus {
     /// Reference solutions the problem holds now.
     pub reference_count: i64,
     /// The newest comparison can still be working while an older one is shown.
-    pub reference_status: Option<String>,
+    pub reference_status: Option<RunStatus>,
     pub reference_error: Option<String>,
     pub reference_pass_id: Option<i64>,
     /// Contestants whose strongest match in the published pass is flagged.
@@ -208,6 +221,7 @@ pub struct PairQuery {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PairRow {
     pub id: i64,
     pub problem_id: i32,
@@ -222,19 +236,22 @@ pub struct PairRow {
     pub left_display_name: Option<String>,
     pub right_username: String,
     pub right_display_name: Option<String>,
+    /// 0..=1.
     pub similarity: f64,
     pub longest: i32,
     pub overlap: i32,
     pub reviewed_left: Option<i32>,
     pub reviewed_right: Option<i32>,
     pub versions_changed: bool,
-    pub review: String,
+    pub review: Review,
     pub note: String,
     /// When each side was submitted, read only where a view places the pair
     /// in time: the pair list and the timeline lookup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub left_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub right_at: Option<String>,
 }
 
@@ -408,13 +425,45 @@ pub fn pairs_of_submissions(
     host.db.query_with_args(&sql, &p.into_args())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+/// A matched run of code as a stored result holds it: an
+/// [`engine::Fragment`], or its lines alone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "Fragment"))]
+pub struct StoredFragment {
+    /// First and last line, one-based and inclusive.
+    pub left: [u32; 2],
+    pub right: [u32; 2],
+    /// `[start row, start column, end row, end column]` of the exact code:
+    /// zero-based, columns in UTF-8 bytes, the end inclusive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub left_span: Option<[u32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub right_span: Option<[u32; 4]>,
+    pub length: u32,
+}
+
+impl From<engine::Fragment> for StoredFragment {
+    fn from(f: engine::Fragment) -> Self {
+        Self {
+            left: f.left,
+            right: f.right,
+            left_span: Some(f.left_span),
+            right_span: Some(f.right_span),
+            length: f.length,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct PairDetailRow {
     #[serde(flatten)]
     pub pair: PairRow,
     pub left_total: i32,
     pub right_total: i32,
-    pub fragments: serde_json::Value,
+    pub fragments: Vec<StoredFragment>,
     pub left_language: String,
     pub right_language: String,
     pub left_files: serde_json::Value,
@@ -443,6 +492,7 @@ pub fn get_pair(
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ClusterMember {
     pub user_id: i32,
     pub username: String,
@@ -451,6 +501,7 @@ pub struct ClusterMember {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Cluster {
     pub problem_id: i32,
     pub label: Option<String>,
@@ -651,6 +702,13 @@ pub(crate) fn apply_reviews(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_result_stored_with_lines_alone_is_read() {
+        let stored = serde_json::json!({ "left": [1, 4], "right": [2, 5], "length": 9 });
+        let fragment: StoredFragment = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(serde_json::to_value(fragment).unwrap(), stored);
+    }
+
     fn row(id: i64, problem: i32, l: i32, r: i32, s: f64) -> PairRow {
         PairRow {
             id,
@@ -669,7 +727,7 @@ mod tests {
             similarity: s,
             longest: 1,
             overlap: 1,
-            review: "unreviewed".into(),
+            review: Review::Unreviewed,
             reviewed_left: None,
             reviewed_right: None,
             versions_changed: false,

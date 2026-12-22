@@ -1,6 +1,30 @@
 // The dolos plugin's API as the browser checks see it: `mockApi` answers
 // with these whenever it serves the plugin.
 import { type MockRoute, NOW } from '../../../../packages/web/e2e/api';
+import type {
+  Added,
+  Attempt,
+  Cluster,
+  Data,
+  Flagged,
+  Fragment,
+  HabitPage,
+  Likeness,
+  MatchDetail,
+  MatchRow,
+  Overview,
+  Page,
+  PairDetail,
+  PairRow,
+  Passage,
+  Queued,
+  ReferenceBrief,
+  ReferenceRow,
+  ReferenceSource,
+  Review,
+  SharedUser,
+  Updated,
+} from '../src/contract.gen';
 
 const HOUR_AGO = new Date(NOW - 3_600_000).toISOString();
 
@@ -74,7 +98,7 @@ function span(
   return [...at(start), ...at(end)];
 }
 
-const PACKED_FRAGMENTS = [
+const PACKED_FRAGMENTS: Fragment[] = [
   {
     left: [4, 4],
     right: [2, 2],
@@ -101,9 +125,9 @@ const pair = (
   left: [number, string, string],
   right: [number, string, string],
   similarity: number,
-  review: string,
+  review: Review,
   label = 'A',
-) => ({
+): PairRow => ({
   id,
   problem_id: label === 'A' ? 1 : 2,
   label,
@@ -153,7 +177,7 @@ const group = (
   title: string,
   firstUser: number,
   size: number,
-) => ({
+): Cluster => ({
   problem_id: problemId,
   label,
   title,
@@ -192,9 +216,9 @@ const match = (
   user: [number, string, string],
   reference: string,
   similarity: number,
-  review: string,
+  review: Review,
   label = 'A',
-) => ({
+): MatchRow => ({
   id,
   problem_id: label === 'A' ? 1 : 2,
   label,
@@ -224,7 +248,7 @@ const match = (
 });
 
 /** Submissions flagged by their coding habits. */
-export const HABITS = [
+export const HABITS: Flagged[] = [
   {
     problem_id: 1,
     label: 'A',
@@ -362,14 +386,16 @@ export const MATCHES = [
   ),
 ];
 
-const REFERENCES = [
-  ['claude-opus-5-5 · direct #1', 'cpp', 19],
-  ['claude-opus-5-5 · student #2', 'cpp', 24],
-  ['claude-opus-5-5 · explained #3', 'python3', 12],
-  ['deepseek-chat · direct #1', 'cpp', 21],
-  ['deepseek-chat · student #2', 'cpp', 27],
-  ['deepseek-chat · explained #3', 'python3', 14],
-].map(([label, language, lines], i) => ({
+const REFERENCES: ReferenceRow[] = (
+  [
+    ['claude-opus-5-5 · direct #1', 'cpp', 19],
+    ['claude-opus-5-5 · student #2', 'cpp', 24],
+    ['claude-opus-5-5 · explained #3', 'python3', 12],
+    ['deepseek-chat · direct #1', 'cpp', 21],
+    ['deepseek-chat · student #2', 'cpp', 27],
+    ['deepseek-chat · explained #3', 'python3', 14],
+  ] satisfies [string, string, number][]
+).map(([label, language, lines], i) => ({
   id: 101 + i,
   problem_id: 1,
   label,
@@ -378,7 +404,7 @@ const REFERENCES = [
   added_at: HOUR_AGO,
 }));
 
-export const OVERVIEW = {
+export const OVERVIEW: Overview = {
   problems: [
     {
       problem_id: 1,
@@ -478,7 +504,7 @@ export const OVERVIEW = {
   auto_queued: true,
 };
 
-const ATTEMPT = {
+const ATTEMPT: Attempt = {
   elapsed_ms: 32000,
   id: 10,
   problem_id: 1,
@@ -495,18 +521,21 @@ const ATTEMPT = {
   verdict: 'WrongAnswer',
   attempt: 1,
   previous_id: null,
+  match_id: null,
+  match_similarity: null,
   ai_flags: [],
 };
-const list = (data: unknown[]) => ({
-  data,
-  pagination: { page: 1, per_page: 25, total: data.length, total_pages: 1 },
+const list = <T>(rows: T[]): Page<T> => ({
+  data: rows,
+  pagination: { page: 1, per_page: 25, total: rows.length, total_pages: 1 },
 });
+const data = <T>(value: T): Data<T> => ({ data: value });
 export const ROUTES: MockRoute[] = [
   [
     'GET',
     new RegExp(`^${BASE}/history$`),
     () =>
-      list([
+      list<Attempt>([
         ATTEMPT,
         {
           ...ATTEMPT,
@@ -525,16 +554,19 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     new RegExp(`^${BASE}/common/10$`),
-    () => ({ data: SOURCE_B.split('\n').slice(1, 6) }),
+    () => data(SOURCE_B.split('\n').slice(1, 6)),
   ],
   [
     'GET',
     new RegExp(`^${BASE}/common$`),
     () =>
-      list([
+      list<Passage>([
         {
-          ...ATTEMPT,
-          attempt: undefined,
+          id: 10,
+          problem_id: 1,
+          label: 'A',
+          title: 'Maximum subarray',
+          language: 'cpp',
           submission_id: 11,
           first_line: 2,
           last_line: 6,
@@ -548,7 +580,7 @@ export const ROUTES: MockRoute[] = [
     'GET',
     new RegExp('^' + BASE + '/common/10/users$'),
     () =>
-      list([
+      list<SharedUser>([
         { user_id: 2, username: 'alice', display_name: 'Alice Wang' },
         { user_id: 3, username: 'bob', display_name: 'Bob Li' },
       ]),
@@ -556,72 +588,54 @@ export const ROUTES: MockRoute[] = [
   [
     'POST',
     new RegExp('^' + BASE + '/references/[0-9]+/edit$'),
-    () => ({ data: { updated: 1 } }),
+    () => data<Updated>({ updated: 1 }),
   ],
-  ['GET', new RegExp(`^${BASE}/overview$`), () => ({ data: OVERVIEW })],
-  [
-    'GET',
-    new RegExp(`^${BASE}/pairs$`),
-    () => ({
-      data: PAIRS,
-      pagination: {
-        page: 1,
-        per_page: 25,
-        total: PAIRS.length,
-        total_pages: 1,
-      },
-    }),
-  ],
+  ['GET', new RegExp(`^${BASE}/overview$`), () => data(OVERVIEW)],
+  ['GET', new RegExp(`^${BASE}/pairs$`), () => list(PAIRS)],
   [
     'GET',
     new RegExp(`^${BASE}/pairs/\\d+$`),
     (url) =>
       url.pathname.endsWith('/pairs/3')
-        ? {
-            data: {
-              pair: PAIRS[2],
-              left_total: 40,
-              right_total: 40,
-              fragments: PACKED_FRAGMENTS,
-              left: { language: 'cpp', source: SOURCE_PACKED },
-              right: { language: 'cpp', source: SOURCE_ONE_LINE },
-            },
-          }
+        ? data<PairDetail>({
+            pair: PAIRS[2],
+            left_total: 40,
+            right_total: 40,
+            fragments: PACKED_FRAGMENTS,
+            left: { language: 'cpp', source: SOURCE_PACKED },
+            right: { language: 'cpp', source: SOURCE_ONE_LINE },
+          })
         : url.pathname.endsWith('/pairs/2')
-          ? {
-              data: {
-                pair: PAIRS[1],
-                left_total: 70,
-                right_total: 70,
-                // Every line is matched, so nothing folds, and the longest
-                // match starts well below the top of each pane.
-                fragments: [
-                  { left: [1, 49], right: [1, 49], length: 8 },
-                  { left: [50, 70], right: [50, 70], length: 25 },
-                ],
-                left: { language: 'cpp', source: SOURCE_LONG },
-                right: { language: 'cpp', source: SOURCE_LONG },
-              },
-            }
-          : {
-              data: {
-                pair: PAIRS[0],
-                left_total: 52,
-                right_total: 53,
-                fragments: [
-                  { left: [3, 6], right: [4, 9], length: 18 },
-                  { left: [7, 13], right: [10, 17], length: 21 },
-                ],
-                left: { language: 'cpp', source: SOURCE_A },
-                right: { language: 'cpp', source: SOURCE_B },
-              },
-            },
+          ? data<PairDetail>({
+              pair: PAIRS[1],
+              left_total: 70,
+              right_total: 70,
+              // Every line is matched, so nothing folds, and the longest
+              // match starts well below the top of each pane.
+              fragments: [
+                { left: [1, 49], right: [1, 49], length: 8 },
+                { left: [50, 70], right: [50, 70], length: 25 },
+              ],
+              left: { language: 'cpp', source: SOURCE_LONG },
+              right: { language: 'cpp', source: SOURCE_LONG },
+            })
+          : data<PairDetail>({
+              pair: PAIRS[0],
+              left_total: 52,
+              right_total: 53,
+              fragments: [
+                { left: [3, 6], right: [4, 9], length: 18 },
+                { left: [7, 13], right: [10, 17], length: 21 },
+              ],
+              left: { language: 'cpp', source: SOURCE_A },
+              right: { language: 'cpp', source: SOURCE_B },
+            }),
   ],
   [
     'GET',
     new RegExp(`^${BASE}/clusters$`),
-    () => ({
-      data: [
+    () =>
+      data<Cluster[]>([
         {
           problem_id: 1,
           label: 'A',
@@ -655,13 +669,12 @@ export const ROUTES: MockRoute[] = [
         ...Array.from({ length: 14 }, (_, i) =>
           group(2, 'B', 'Shortest path', 200 + i * 2, 2),
         ),
-      ],
-    }),
+      ]),
   ],
   [
     'GET',
     new RegExp(`^${BASE}/habits$`),
-    () => ({
+    (): HabitPage => ({
       data: HABITS,
       profile: {
         fitted: true,
@@ -681,24 +694,12 @@ export const ROUTES: MockRoute[] = [
       },
     }),
   ],
-  [
-    'GET',
-    new RegExp(`^${BASE}/reference-matches$`),
-    () => ({
-      data: MATCHES,
-      pagination: {
-        page: 1,
-        per_page: 25,
-        total: MATCHES.length,
-        total_pages: 1,
-      },
-    }),
-  ],
+  ['GET', new RegExp(`^${BASE}/reference-matches$`), () => list(MATCHES)],
   [
     'GET',
     new RegExp(`^${BASE}/reference-matches/\\d+$`),
-    (url) => ({
-      data: {
+    (url) =>
+      data<MatchDetail>({
         match: url.pathname.endsWith('/42')
           ? { ...MATCHES[0], id: 42, submission_id: 11, best: false }
           : MATCHES[0],
@@ -707,19 +708,18 @@ export const ROUTES: MockRoute[] = [
         fragments: [{ left: [6, 13], right: [7, 13], length: 14 }],
         left: { language: 'cpp', source: SOURCE_A },
         right: { language: 'cpp', source: SOURCE_AI },
-      },
-    }),
+      }),
   ],
   [
     'POST',
     new RegExp(`^${BASE}/habits/reviews$`),
-    () => ({ data: { updated: 1 } }),
+    () => data<Updated>({ updated: 1 }),
   ],
   [
     'GET',
     new RegExp(`^${BASE}/habits/structure/\\d+$`),
-    () => ({
-      data: {
+    () =>
+      data<Likeness>({
         problem_id: 2,
         label: 'B',
         title: 'A Problem With A Rather Long Title That Does Not Fit',
@@ -734,30 +734,28 @@ export const ROUTES: MockRoute[] = [
         fragments: [{ left: [6, 13], right: [7, 13], length: 14 }],
         left: { language: 'cpp', source: SOURCE_A },
         right: { language: 'cpp', source: SOURCE_AI },
-      },
-    }),
+      }),
   ],
   [
     'GET',
     new RegExp(`^${BASE}/references$`),
-    (url) => ({
-      data: REFERENCES.filter(
-        (r) => String(r.problem_id) === url.searchParams.get('problem_id'),
+    (url) =>
+      data<ReferenceRow[]>(
+        REFERENCES.filter(
+          (r) => String(r.problem_id) === url.searchParams.get('problem_id'),
+        ),
       ),
-    }),
   ],
   [
     'GET',
     new RegExp(`^${BASE}/references/\\d+$`),
-    () => ({
-      data: { ...REFERENCES[0], source: SOURCE_AI },
-    }),
+    () => data<ReferenceSource>({ ...REFERENCES[0], source: SOURCE_AI }),
   ],
   [
     'GET',
     new RegExp(`^${BASE}/reference-brief$`),
-    () => ({
-      data: {
+    () =>
+      data<ReferenceBrief>({
         contest_id: 1,
         problems: OVERVIEW.problems.map((p) => ({
           problem_id: p.problem_id,
@@ -768,21 +766,22 @@ export const ROUTES: MockRoute[] = [
           memory_limit: 262144,
         })),
         languages: ['cpp', 'python3'],
-      },
-    }),
+      }),
   ],
   [
     'POST',
     new RegExp(`^${BASE}/references$`),
-    () => ({
-      data: { added: 2, skipped: 1 },
-    }),
+    () => data<Added>({ added: 2, skipped: 1 }),
   ],
   [
     'POST',
     new RegExp(`^${BASE}/reference-reviews$`),
-    () => ({ data: { updated: 1 } }),
+    () => data<Updated>({ updated: 1 }),
   ],
-  ['POST', new RegExp(`^${BASE}/runs$`), () => ({ data: { queued: 3 } })],
-  ['POST', new RegExp(`^${BASE}/reviews$`), () => ({ data: { updated: 2 } })],
+  ['POST', new RegExp(`^${BASE}/runs$`), () => data<Queued>({ queued: 3 })],
+  [
+    'POST',
+    new RegExp(`^${BASE}/reviews$`),
+    () => data<Updated>({ updated: 2 }),
+  ],
 ];

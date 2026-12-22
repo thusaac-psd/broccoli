@@ -21,13 +21,13 @@ import { Link } from 'react-router';
 import { keys, useSimilarityApi } from '../api';
 import { elapsedTime, percent, personName } from '../lib/format';
 import { submissionPath } from '../lib/links';
-import type { AnalysisRows, Attempt, Overview, Paged, Passage } from '../types';
+import type { Attempt, Overview, Paged, Passage } from '../types';
 import { AiFlagsChip } from './AiFlagsChip';
 import { AnalysisDialog } from './AnalysisDialog';
 import { ReferenceCompareDialog } from './ReferenceMatches';
 
-type View = keyof AnalysisRows;
-type Row = AnalysisRows[View];
+type View = 'history' | 'common';
+type Row = Attempt | Passage;
 
 export function AnalysisPanel({
   contestId,
@@ -68,8 +68,7 @@ export function AnalysisPanel({
       page,
     ],
     queryFn: () =>
-      api.list(
-        view,
+      (view === 'history' ? api.history : api.common)(
         { problemId, userId },
         { page, per_page: 25, search: needle },
       ),

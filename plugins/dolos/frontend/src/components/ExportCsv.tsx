@@ -13,8 +13,10 @@ import { Download } from 'lucide-react';
 import { useState } from 'react';
 
 import { useSimilarityApi } from '../api';
-import { csvHeader, csvRow, type ExportKind } from '../lib/csv';
+import { csvHeader, csvRow } from '../lib/csv';
+import type { ListQuery } from '../lib/query';
 import { settled } from '../lib/settle';
+import type { ExportKind } from '../types';
 
 export function ExportCsv({
   contestId,
@@ -24,7 +26,7 @@ export function ExportCsv({
 }: {
   contestId: number;
   kind: ExportKind;
-  query: string;
+  query: ListQuery;
   selected: ReadonlySet<number>;
 }) {
   const { t } = useTranslation();
@@ -38,7 +40,7 @@ export function ExportCsv({
       const result = await settled(
         api.createExport(
           kind,
-          scope === 'filtered' ? query : '',
+          scope === 'filtered' ? query : {},
           scope === 'selected' ? [...selected] : undefined,
         ),
         t,

@@ -35,6 +35,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { keys, useSimilarityApi } from '../api';
+import { LIMITS } from '../contract.gen';
 import {
   foldLines,
   fragmentColor,
@@ -407,7 +408,7 @@ export function ReviewControls({
         placeholder={t('dolos.review.notePlaceholder')}
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        maxLength={2000}
+        maxLength={LIMITS.MAX_NOTE_LEN}
         rows={1}
         className="min-h-8 min-w-48 grow basis-64 resize-y py-1.5 text-sm"
       />

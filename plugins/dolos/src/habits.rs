@@ -115,6 +115,7 @@ struct ProfileRow {
 
 /// What the habits view says about the contest's profile.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProfileStatus {
     pub fitted: bool,
     /// References long enough to count habits in, and how many a profile
@@ -225,7 +226,7 @@ struct FlaggedRow {
     nearest_alike: Option<f64>,
     match_id: Option<i64>,
     reference_similarity: Option<f64>,
-    review: String,
+    review: Review,
     review_note: String,
     review_changed: bool,
 }
@@ -233,6 +234,7 @@ struct FlaggedRow {
 /// One habit behind a flag: shown by the program, or one people show that
 /// it lacks.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Reason {
     pub habit: &'static str,
     pub shown: bool,
@@ -240,6 +242,7 @@ pub struct Reason {
 
 /// A submission's structure score and the reference it is most like.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Structure {
     /// The contestant's version on the problem that scores highest.
     pub submission_id: i32,
@@ -251,6 +254,7 @@ pub struct Structure {
 
 /// A contestant's highest-scoring flagged submission on a problem.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Flagged {
     pub problem_id: i32,
     pub label: Option<String>,
@@ -281,7 +285,7 @@ pub struct Flagged {
     pub reference_similarity: Option<f64>,
     /// The decision on this contestant and problem, shared with their
     /// reference match, and whether it was made on another version.
-    pub review: String,
+    pub review: Review,
     pub review_note: String,
     pub review_changed: bool,
     pub reasons: Vec<Reason>,
@@ -496,15 +500,29 @@ struct FlagRow {
     structure: bool,
 }
 
+/// A reason a submission is on the AI signals list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum FlagKind {
+    /// It repeats a word hidden in the statement.
+    Marker,
+    /// It holds a comment an assistant wrote to the person it answered.
+    Comment,
+    /// It is an earlier submission stripped of its comments.
+    Stripped,
+    Habits,
+    Structure,
+}
+
 /// What one submission is listed for.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Flags {
     pub submission_id: i32,
     pub problem_id: i32,
     pub user_id: i32,
-    /// `marker`, `comment`, `stripped`, `habits` and `structure`, each when
-    /// it holds.
-    pub kinds: Vec<&'static str>,
+    pub kinds: Vec<FlagKind>,
 }
 
 /// Which of `submissions` the list flags, and for what: each submission's
@@ -542,11 +560,11 @@ pub fn flags_of(
             problem_id: row.problem_id,
             user_id: row.user_id,
             kinds: [
-                ("marker", row.marker),
-                ("comment", row.comment),
-                ("stripped", row.stripped),
-                ("habits", row.habits),
-                ("structure", row.structure),
+                (FlagKind::Marker, row.marker),
+                (FlagKind::Comment, row.comment),
+                (FlagKind::Stripped, row.stripped),
+                (FlagKind::Habits, row.habits),
+                (FlagKind::Structure, row.structure),
             ]
             .into_iter()
             .filter_map(|(kind, holds)| holds.then_some(kind))
