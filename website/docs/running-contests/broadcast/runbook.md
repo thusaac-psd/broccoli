@@ -92,9 +92,16 @@ every feed at full rate.
 - Switching it restarts every machine's capture and every feed on the relay,
   so every feed blinks once, the one on air too. Set it before the show. Once
   the contest has started the page asks before it switches.
-- Team machines take their orders from the relay on TCP port 8890. Open that
-  port on the relay machine to the lab network, besides the port the machines
-  send their feeds to.
+- Team machines take their orders from the relay on TCP port 8890, and the
+  program overlay plays some replays from it. Open that port on the relay
+  machine to the lab network and the OBS machines, besides the port the
+  machines send their feeds to.
+- With **Replays only** recording, each team machine keeps the last three
+  minutes of its webcam in memory, about 25 MB, and sends the relay ten seconds
+  of it when a replay is offered. Nothing is written to its disk. A machine
+  sends its webcam at full rate for its first two minutes, until it has kept
+  enough, and again after its capture restarts. Operations counts those
+  machines.
 - Size the relay's network for every feed at full rate all the same. A machine
   that hears nothing from the relay for a few seconds sends everything, and
   after a relay restart the machines go back to sending only what may be shown
@@ -230,4 +237,5 @@ Run it with the teams at their machines, before the contest starts.
 - Revoke the broadcast keys you no longer need.
 - Turn danmaku off, which deletes the danmaku kept.
 - Full recordings are deleted on the date shown under **Recording**. Replays
-  keep only their last 10 minutes.
+  keep only their last 10 minutes on the relay, and what team machines keep in
+  memory goes when capture stops.

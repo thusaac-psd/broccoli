@@ -30,8 +30,9 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::capture::{HEALTHY_AFTER, RESTART_WAITS, redact, wait_after};
-use crate::hub::Orders;
+use crate::capture::{HEALTHY_AFTER, redact, wait_after};
+use crate::hub::{ClipOrder, Orders};
+use crate::replay::Replays;
 
 /// How long the hub may go unheard before the agent sends everything,
 /// before the spread.
@@ -60,7 +61,7 @@ pub fn fallback_why(hub: &str, error: Option<&str>) -> String {
 }
 
 /// One MPEG-TS packet's size.
-const PACKET: usize = 188;
+pub(crate) const PACKET: usize = 188;
 
 /// The most kept of one group of pictures: past it the group is dropped
 /// and the next keyframe starts a new one.
@@ -97,13 +98,13 @@ fn pid(packet: &[u8]) -> u16 {
 }
 
 /// Whether the packet starts a payload unit.
-fn unit_start(packet: &[u8]) -> bool {
+pub(crate) fn unit_start(packet: &[u8]) -> bool {
     packet[1] & 0x40 != 0
 }
 
 /// Whether the packet's adaptation field marks a random access point: the
 /// first packet of a keyframe, as ffmpeg's muxer writes it.
-fn random_access(packet: &[u8]) -> bool {
+pub(crate) fn random_access(packet: &[u8]) -> bool {
     let has_field = packet[3] & 0x20 != 0;
     has_field && packet[4] > 0 && packet[5] & 0x40 != 0
 }
@@ -125,13 +126,44 @@ fn pmt_pid(packet: &[u8]) -> Option<u16> {
     (number != 0).then(|| (u16::from(entry[2] & 0x1f) << 8) | u16::from(entry[3]))
 }
 
+/// The tables a reader needs before a feed's pictures.
+#[derive(Default)]
+pub(crate) struct Tables {
+    pat: Option<Vec<u8>>,
+    pmt_pid: Option<u16>,
+    pmt: Option<Vec<u8>>,
+}
+
+impl Tables {
+    /// Keeps `packet` if it is a table, and says whether it was.
+    pub(crate) fn take(&mut self, packet: &[u8]) -> bool {
+        match pid(packet) {
+            0 => {
+                if let Some(pmt) = pmt_pid(packet) {
+                    self.pmt_pid = Some(pmt);
+                }
+                self.pat = Some(packet.to_vec());
+                true
+            }
+            p if Some(p) == self.pmt_pid => {
+                self.pmt = Some(packet.to_vec());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Both tables, once both came.
+    pub(crate) fn packets(&self) -> Option<Vec<u8>> {
+        Some([self.pat.as_deref()?, self.pmt.as_deref()?].concat())
+    }
+}
+
 /// The latest group of pictures of one feed, with the tables a reader needs
 /// to start from it.
 #[derive(Default)]
 pub struct Kept {
-    pat: Option<Vec<u8>>,
-    pmt_pid: Option<u16>,
-    pmt: Option<Vec<u8>>,
+    tables: Tables,
     group: Vec<u8>,
     /// A keyframe has been seen, so `group` starts with one.
     keyed: bool,
@@ -141,19 +173,8 @@ impl Kept {
     /// Takes one packet: tables are kept apart; a keyframe starts a new
     /// group; anything else joins the group.
     pub fn push(&mut self, packet: &[u8]) {
-        match pid(packet) {
-            0 => {
-                if let Some(pmt) = pmt_pid(packet) {
-                    self.pmt_pid = Some(pmt);
-                }
-                self.pat = Some(packet.to_vec());
-                return;
-            }
-            p if Some(p) == self.pmt_pid => {
-                self.pmt = Some(packet.to_vec());
-                return;
-            }
-            _ => {}
+        if self.tables.take(packet) {
+            return;
         }
         if random_access(packet) {
             self.group.clear();
@@ -173,12 +194,7 @@ impl Kept {
     /// What a new publisher starts with: the tables, then the group from its
     /// keyframe. None until a keyframe and both tables came.
     pub fn start(&self) -> Option<Vec<u8>> {
-        if !self.keyed {
-            return None;
-        }
-        let mut out = Vec::with_capacity(self.group.len() + 2 * PACKET);
-        out.extend_from_slice(self.pat.as_deref()?);
-        out.extend_from_slice(self.pmt.as_deref()?);
+        let mut out = self.tables.packets().filter(|_| self.keyed)?;
         out.extend_from_slice(&self.group);
         Some(out)
     }
@@ -252,6 +268,8 @@ pub struct Heard {
     pub held: bool,
     /// The agent sends everything: the hub is unheard.
     pub fallback: bool,
+    /// The replay clip the relay waits for ([`crate::replay`]).
+    pub clip: Option<ClipOrder>,
 }
 
 /// Polls the hub at `hub` with the machine's `secret` until `stop`, and
@@ -341,12 +359,14 @@ pub async fn follow_hub(
                 screen: orders.screen,
                 held: failures == 0,
                 fallback: false,
+                clip: orders.clip,
             },
             None => Heard {
                 cam: true,
                 screen: true,
                 held: failures == 0,
                 fallback: everything,
+                clip: None,
             },
         };
         out.send_if_modified(|was| {
@@ -374,31 +394,11 @@ pub struct Gate {
 }
 
 impl Gate {
-    /// Opens the gate's socket and runs it until dropped: `full` says when
-    /// to publish, `target` where (the relay address with the latest
-    /// publish token).
-    pub async fn open(
-        ffmpeg: PathBuf,
-        name: &'static str,
-        full: watch::Receiver<Heard>,
-        pick: fn(&Heard) -> bool,
-        target: watch::Receiver<Option<String>>,
-        error: Arc<std::sync::Mutex<Option<String>>>,
-        restarts: Arc<AtomicU32>,
-    ) -> anyhow::Result<Self> {
+    /// Opens the gate's socket and runs `lane` on it until dropped.
+    pub async fn open(lane: Lane) -> anyhow::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = listener.local_addr()?.port();
         let stop = CancellationToken::new();
-        let lane = Lane {
-            ffmpeg,
-            name,
-            full,
-            pick,
-            target,
-            error,
-            restarts,
-            waits: &RESTART_WAITS,
-        };
         tokio::spawn(run(listener, lane, stop.clone()));
         Ok(Self { port, stop })
     }
@@ -553,17 +553,21 @@ impl Publisher {
 }
 
 /// What a gate passes on, and where its word comes from.
-struct Lane {
-    ffmpeg: PathBuf,
-    name: &'static str,
-    full: watch::Receiver<Heard>,
-    pick: fn(&Heard) -> bool,
-    target: watch::Receiver<Option<String>>,
-    error: Arc<std::sync::Mutex<Option<String>>>,
+pub struct Lane {
+    pub ffmpeg: PathBuf,
+    pub name: &'static str,
+    /// When to publish, by `pick`.
+    pub full: watch::Receiver<Heard>,
+    pub pick: fn(&Heard) -> bool,
+    /// Where: the relay's address with the latest publish token.
+    pub target: watch::Receiver<Option<String>>,
+    pub error: Arc<std::sync::Mutex<Option<String>>>,
     /// The agent's restart count, for the beat.
-    restarts: Arc<AtomicU32>,
+    pub restarts: Arc<AtomicU32>,
+    /// Keeps the feed's last minutes, for the webcam.
+    pub replays: Option<Arc<Replays>>,
     /// The waits before starting a publisher that stopped again.
-    waits: &'static [Duration],
+    pub waits: &'static [Duration],
 }
 
 async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
@@ -575,6 +579,7 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
         target,
         error,
         restarts,
+        replays,
         waits,
     } = lane;
     let mut retries = Retries::default();
@@ -586,6 +591,9 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
         let Ok((mut socket, _)) = accepted else {
             continue;
         };
+        if let Some(replays) = &replays {
+            replays.broken();
+        }
         let mut kept = Kept::default();
         let mut publisher: Option<Publisher> = None;
         let mut republish_at = Instant::now();
@@ -622,6 +630,9 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
                     continue;
                 }
                 kept.push(packet);
+            }
+            if let Some(replays) = &replays {
+                replays.push(packets);
             }
             // A publisher that stopped on its own (the relay dropped it, a
             // token it no longer takes) is started again after the feed's
@@ -683,6 +694,7 @@ async fn run(listener: TcpListener, lane: Lane, stop: CancellationToken) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture::RESTART_WAITS;
 
     /// A TS packet on `pid`, starting a unit, with a random access mark
     /// when `key`.
@@ -888,6 +900,7 @@ mod tests {
             screen: false,
             held: true,
             fallback: false,
+            clip: None,
         });
         let (_target_tx, target) =
             watch::channel(Some("rtsp://agent:sekrit@relay:8554/cam".to_owned()));
@@ -902,6 +915,7 @@ mod tests {
             target,
             error: error.clone(),
             restarts: restarts.clone(),
+            replays: None,
             waits: &WAITS,
         };
         tokio::spawn(run(listener, lane, stop.clone()));

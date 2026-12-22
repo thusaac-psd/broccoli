@@ -62,7 +62,8 @@ export type Unoffered =
   | 'results-held'
   | 'results-unknown'
   | 'not-recorded'
-  | 'feed-dropped';
+  | 'feed-dropped'
+  | 'clip-missing';
 
 /** A high story that went on air. */
 export interface Aired {

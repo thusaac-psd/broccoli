@@ -305,7 +305,7 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     assert_eq!(full(&set, b), (true, true));
 
     // Replays record every webcam, so every webcam stays full, even a
-    // team whose linger ran out.
+    // team whose linger ran out, until its machine keeps enough of its own.
     let res = app
         .put_with_token(
             &studio(contest, "recording"),
@@ -325,6 +325,105 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     let set = read().await;
     assert!(!warm(&set).iter().any(|(team, _)| *team == b), "{set}");
     assert_eq!(full(&set, b), (true, false), "{set}");
+    assert_eq!(set["unkept"], 3, "{set}");
+    let orders = beat(
+        secrets[1].clone(),
+        json!({ "hub": true, "replay_secs": 60.0 }),
+    )
+    .await;
+    assert_eq!(orders["replays"], true, "{orders}");
+    let apart = orders["now_ms"].as_i64().unwrap() - chrono::Utc::now().timestamp_millis();
+    assert!(apart.abs() < 5_000, "{orders}");
+    assert_eq!(
+        full(&read().await, b),
+        (true, false),
+        "a minute is too little"
+    );
+    beat(
+        secrets[1].clone(),
+        json!({ "hub": true, "replay_secs": 130.0 }),
+    )
+    .await;
+    let set = read().await;
+    assert_eq!(full(&set, b), (false, false), "{set}");
+    assert_eq!(set["unkept"], 2, "{set}");
+    assert_eq!(set["clips"], json!([]), "{set}");
+
+    // That team's story goes on air: its machine is asked for the clip, and
+    // the console offers the replay.
+    let relay_reports = |clips: Value| {
+        let (app, route) = (&app, report_path.clone());
+        async move {
+            let body = json!({ "feeds": [], "addresses": [], "clips": clips });
+            let res = app.post_without_token(&route, &body).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    relay_reports(json!([])).await;
+    let verdict = chrono::Utc::now().timestamp_millis() - 20_000;
+    let aired = json!({
+        "team": b, "verdict_at_ms": verdict, "at_ms": verdict + 1_000,
+        "why": { "key": "first-solve", "team": b, "problem": "C" },
+    });
+    as_owner(
+        &app,
+        &format!(
+            "UPDATE plugin_studio.studio_show SET aired = '{aired}' WHERE contest_id = {contest};"
+        ),
+    )
+    .await;
+    let clip = json!([{
+        "user_id": b, "verdict_at_ms": verdict,
+        "from_ms": verdict - 3_000, "to_ms": verdict + 7_000,
+    }]);
+    let named = read().await;
+    assert_eq!(named["clips"], clip, "{named}");
+    assert!(
+        named["version"].as_i64() > set["version"].as_i64(),
+        "{named}"
+    );
+    let show_route = studio(contest, "show");
+    let show = || app.get_with_token(&show_route, &admin);
+    let res = show().await;
+    assert_eq!(res.body["replay_offer"]["team"], b, "{}", res.text);
+    // The machine did not hold it after all: the console says so.
+    let came = |ready: bool| json!([{ "user_id": b, "verdict_at_ms": verdict, "ready": ready }]);
+    relay_reports(came(false)).await;
+    let res = show().await;
+    assert_eq!(res.body["replay_unoffered"], "clip-missing", "{}", res.text);
+    // It came: the replay plays it from the relay's hub.
+    relay_reports(came(true)).await;
+    let res = show().await;
+    assert_eq!(res.body["replay_offer"]["team"], b, "{}", res.text);
+    let replay = json!({
+        "version": res.body["version"],
+        "shot": { "scene": "replay", "params": { "team": b, "verdict_at_ms": verdict } },
+    });
+    let res = app
+        .post_with_token(&studio(contest, "preview"), &replay, &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .get_with_token(&studio(contest, "replay/token"), &admin)
+        .await;
+    assert_eq!(
+        res.body["clip"],
+        format!("http://10.0.0.5:8890/clip?user={b}&verdict={verdict}"),
+        "{}",
+        res.text
+    );
+    // Heard at full rate through the clip, the relay's recording plays it.
+    let cam = json!({ "path": format!("c{contest}/u{b}/cam"), "ready": true,
+                      "readers": 0, "bytes_received": 1000, "ready_secs": 60.0 });
+    let body = json!({ "feeds": [cam], "addresses": [], "clips": came(true) });
+    let res = app.post_without_token(&report_path, &body).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .get_with_token(&studio(contest, "replay/token"), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["clip"], Value::Null, "{}", res.text);
 
     // The relay's report carries the same set.
     let res = app

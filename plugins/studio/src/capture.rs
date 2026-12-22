@@ -14,6 +14,7 @@ use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::recording;
 use crate::relay::{FeedPath, StoredFeed, feed_path, hash_of, hub_base, new_secret, rtsp_base};
 
 /// How long an enrolment code lasts.
@@ -186,6 +187,9 @@ pub struct AgentReport {
     pub rates: Vec<FeedRate>,
     /// The share of the machine's cores busy since its last beat, 0 to 1.
     pub cpu_busy: Option<f64>,
+    /// How many seconds back the webcam it keeps in memory for replays
+    /// reaches without a break; none while it keeps none.
+    pub replay_secs: Option<f64>,
 }
 
 /// One feed's measured rate, as an agent reports it.
@@ -206,6 +210,8 @@ const ERROR_MAX: usize = 300;
 const VERSION_MAX: usize = 32;
 /// The highest frame rate a report keeps.
 const FPS_MAX: u32 = 240;
+/// The longest webcam a report says it keeps, in seconds.
+const REPLAY_SECS_MAX: f64 = 3_600.0;
 /// The highest activity value: the agent's clamp.
 pub const ACTIVITY_MAX: f64 = 10.0;
 
@@ -269,6 +275,10 @@ impl AgentReport {
                 .cpu_busy
                 .filter(|value| value.is_finite())
                 .map(|value| value.clamp(0.0, 1.0)),
+            replay_secs: self
+                .replay_secs
+                .filter(|value| value.is_finite())
+                .map(|value| value.clamp(0.0, REPLAY_SECS_MAX)),
         }
     }
 }
@@ -333,6 +343,12 @@ pub struct AgentOrders {
     /// a feed at full rate only when told; one that cannot hear it sends
     /// everything. None while on-demand is off or the agent is idle.
     pub hub: Option<String>,
+    /// Keep the webcam's last minutes in memory, for the clips the hub
+    /// orders: with on-demand feeds on and replays recorded, since the relay
+    /// then hears the webcam at full rate only now and then.
+    pub replays: bool,
+    /// The server's clock, epoch milliseconds: clips are named by it.
+    pub now_ms: i64,
     /// Seconds to the next beat.
     pub beat_secs: u32,
 }
@@ -354,6 +370,8 @@ struct AgentRow {
     relay_feeds: Option<Value>,
     program: Option<Value>,
     preview: Option<Value>,
+    recording_mode: Option<String>,
+    now_ms: i64,
 }
 
 /// Whether the agent `a` enrolled again and staff have not confirmed it
@@ -455,6 +473,11 @@ fn orders(row: AgentRow, feeds: &[StoredFeed]) -> AgentOrders {
         }
         _ => Vec::new(),
     };
+    let hub = row
+        .relay_url
+        .as_deref()
+        .filter(|_| idle.is_none() && thumbs && row.on_demand.unwrap_or(false))
+        .and_then(hub_base);
     AgentOrders {
         contest_id: row.contest_id,
         hostname: row.hostname,
@@ -462,11 +485,9 @@ fn orders(row: AgentRow, feeds: &[StoredFeed]) -> AgentOrders {
         screen_path: path("screen"),
         cam_thumb_path: thumb_path("cam-thumb"),
         screen_thumb_path: thumb_path("screen-thumb"),
-        hub: row
-            .relay_url
-            .as_deref()
-            .filter(|_| idle.is_none() && thumbs && row.on_demand.unwrap_or(false))
-            .and_then(hub_base),
+        replays: false,
+        now_ms: row.now_ms,
+        hub,
         publish_base: row
             .relay_url
             .filter(|_| idle.is_none())
@@ -598,13 +619,16 @@ pub fn beat(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
                     a.stopped, {} AS unconfirmed, c.paused, c.thumbs, c.activity, c.on_demand, f.relay_url, \
-                    f.relay_feeds, s.program, s.preview \
+                    f.relay_feeds, s.program, s.preview, \
+                    CASE WHEN r.changed_by <> '' THEN r.mode END AS recording_mode, \
+                    (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms \
              FROM studio_capture_agent a \
              LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
              LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              LEFT JOIN studio_feed f ON f.contest_id = a.contest_id \
              LEFT JOIN studio_show s ON s.contest_id = a.contest_id \
+             LEFT JOIN studio_recording r ON r.contest_id = a.contest_id \
              WHERE a.secret_hash = {}",
             held_sql(),
             hash_of(1)
@@ -619,7 +643,9 @@ pub fn beat(
             .map_err(|e| SdkError::Other(format!("the stored relay report: {e}")))?,
         None => Vec::new(),
     };
+    let mode = recording::mode_in(row.recording_mode.as_deref(), row.relay_url.is_some())?;
     let mut orders = orders(row, &feeds);
+    orders.replays = orders.hub.is_some() && mode == recording::Mode::Replays;
     // A capturing agent gets a new publish token; an idle one has none.
     let token = if orders.publish_base.is_some() {
         new_secret(host)?
@@ -1226,6 +1252,8 @@ mod tests {
             relay_feeds: None,
             program: None,
             preview: None,
+            recording_mode: None,
+            now_ms: 0,
         }
     }
 

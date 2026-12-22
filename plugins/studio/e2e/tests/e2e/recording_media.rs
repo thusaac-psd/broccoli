@@ -518,7 +518,9 @@ async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothin
     // A replay in preview (readied as the console readies an offered one,
     // which `replay` tests): the overlay key gets a token for that team's
     // webcam; the desk's key gets none.
-    let replay = json!({ "scene": "replay", "params": { "team": user } });
+    let replay = json!({ "scene": "replay", "params": {
+        "team": user, "verdict_at_ms": chrono::Utc::now().timestamp_millis(),
+    } });
     crate::suggestions::as_owner(
         &app,
         &format!(

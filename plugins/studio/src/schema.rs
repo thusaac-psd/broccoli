@@ -93,6 +93,8 @@ const STATEMENTS: &[&str] = &[
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS screens_while_held BOOLEAN NOT NULL DEFAULT false",
     // The feeds the relay last reported (`relay::FeedReport`).
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_feeds JSONB",
+    // The replay clips the relay last reported (`relay::ClipReport`).
+    "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_clips JSONB",
     // The WHEP addresses the relay last reported for itself.
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_addresses JSONB",
     // The running relay's instance id (`relay::instance_of`), which lets it

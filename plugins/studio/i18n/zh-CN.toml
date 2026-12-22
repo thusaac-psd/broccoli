@@ -764,6 +764,7 @@
 'studio.console.replay.none.results-unknown' = '无法确认是否封榜，暂不能回放'
 'studio.console.replay.none.not-recorded' = '摄像头没有录制'
 'studio.console.replay.none.feed-dropped' = '判题前后该队摄像头掉线'
+'studio.console.replay.none.clip-missing' = '该队机器上没有这段画面'
 'studio.console.sources.behindBy' = '延迟 {seconds} 秒'
 'studio.console.overridden' = '另一个导播台改了预监，已保留你的修改'
 'studio.console.onProgram' = '与主监相同'

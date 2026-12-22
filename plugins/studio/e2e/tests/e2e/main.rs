@@ -27,6 +27,7 @@ mod recording_media;
 mod relay;
 mod relay_media;
 mod replay;
+mod replay_media;
 mod show;
 mod slates;
 mod suggestions;

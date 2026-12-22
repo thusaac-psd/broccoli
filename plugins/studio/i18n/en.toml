@@ -764,6 +764,7 @@
 'studio.console.replay.none.results-unknown' = 'Cannot tell whether results are hidden'
 'studio.console.replay.none.not-recorded' = 'Webcams are not being recorded'
 'studio.console.replay.none.feed-dropped' = 'Team webcam dropped around the verdict'
+'studio.console.replay.none.clip-missing' = 'That machine did not have the clip'
 'studio.console.sources.behindBy' = 'Behind {seconds}s'
 'studio.console.overridden' = 'Changed on another console: yours is kept'
 'studio.console.onProgram' = 'Same as Program'

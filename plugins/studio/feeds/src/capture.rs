@@ -25,10 +25,11 @@ use tracing::{info, warn};
 
 use crate::activity::{self, Blame, Meter};
 use crate::devices::{Devices, Input};
-use crate::gate::{self, Gate, Heard};
+use crate::gate::{self, Gate, Heard, Lane};
 use crate::notice::{self, Telling, Told};
 use crate::pace::{self, CpuTimes, Rate, Sent};
 use crate::relay::{Refusal, Refused};
+use crate::replay::{self, Replays};
 
 /// The file in the state directory that holds the enrolment.
 pub const STATE_FILE: &str = "agent.json";
@@ -150,6 +151,11 @@ pub struct Orders {
     /// only while it says so ([`crate::gate`]).
     #[serde(default)]
     pub hub: Option<String>,
+    /// Whether to keep the webcam's last minutes in memory, for the clips
+    /// the hub orders ([`crate::replay`]).
+    pub replays: bool,
+    /// The server's clock, epoch milliseconds: clips are named by it.
+    pub now_ms: i64,
     pub beat_secs: u32,
 }
 
@@ -190,6 +196,9 @@ pub struct Report {
     /// The share of all its cores busy since the last beat, from 0 to 1;
     /// none where it cannot tell.
     pub cpu_busy: Option<f64>,
+    /// How many seconds back the webcam kept for replays reaches without a
+    /// break; none while it keeps none.
+    pub replay_secs: Option<f64>,
 }
 
 /// Whether this platform follows on-demand feeds: the gate is checked on
@@ -473,14 +482,14 @@ pub fn output_args(
             format!(
                 "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{},split=2[small][m];[m]{}",
                 filter(encode),
-                filter(small),
+                small_filter(small),
                 activity::METER_FILTER
             )
         } else {
             format!(
                 "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{}[small]",
                 filter(encode),
-                filter(small)
+                small_filter(small)
             )
         },
         "-map".to_string(),
@@ -491,6 +500,7 @@ pub fn output_args(
     args.extend(common);
     args.extend(rate_args(encode, Some(0)));
     args.extend(rate_args(small, Some(1)));
+    args.extend(["-r:v:1".to_string(), small.fps.to_string()]);
     // The full feed goes to the relay, or with on-demand feeds to the
     // agent's own loopback socket ([`crate::gate`]) as MPEG-TS.
     let main = if url.starts_with("tcp://") {
@@ -509,15 +519,30 @@ pub fn output_args(
     args
 }
 
-/// The filter that fits a capture to `encode`'s size and rate. Frames are
-/// dropped to the rate before scaling, so a small copy at 2 frames a second
-/// of a 30 frame webcam scales only the frames it sends.
+/// The filter that fits a capture to `encode`'s size and rate.
 fn filter(encode: &Encode) -> String {
-    let Encode {
-        width, height, fps, ..
-    } = *encode;
+    format!("fps={},{}", encode.fps, fit(encode))
+}
+
+/// The filter of a small copy: the first frame of each of its intervals,
+/// dropped to the rate before scaling, so it scales only the frames it
+/// sends. The `fps` filter would hold each frame until the next one, half a
+/// second at 2 a second, and ffmpeg holds the feed beside it for as long:
+/// the live feed would lag by a quarter of a second.
+fn small_filter(small: &Encode) -> String {
+    let fps = small.fps;
     format!(
-        "fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease,\
+        "select='isnan(prev_selected_t)+gt(floor(t*{fps}),floor(prev_selected_t*{fps}))',{}",
+        fit(small)
+    )
+}
+
+/// The filter that fits a frame to `encode`'s size, with bars where the
+/// shapes differ.
+fn fit(encode: &Encode) -> String {
+    let Encode { width, height, .. } = *encode;
+    format!(
+        "scale={width}:{height}:force_original_aspect_ratio=decrease,\
          pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p"
     )
 }
@@ -867,7 +892,9 @@ pub async fn run(
         screen: true,
         held: false,
         fallback: false,
+        clip: None,
     };
+    let replays = Arc::new(Replays::default());
     let (heard_tx, heard) = watch::channel(all_full);
     let mut hub: Option<(String, CancellationToken)> = None;
     let mut unsupported = false;
@@ -1024,10 +1051,15 @@ pub async fn run(
                 },
                 rates: feeds.iter().filter_map(|feed| feed.rate(now)).collect(),
                 cpu_busy,
+                replay_secs: replays.kept_secs(),
             };
             next_beat = now + beat_every;
-            match beat(&client, &beat_url, &report).await {
+            let sent = Instant::now();
+            let answer = beat(&client, &beat_url, &report).await;
+            let answered = Instant::now();
+            match answer {
                 Beat::Orders(orders) => {
+                    replays.hear_clock(sent, answered, orders.now_ms);
                     beat_every = Duration::from_secs(u64::from(orders.beat_secs.max(1)));
                     next_beat = now + beat_every;
                     token = orders.publish_token.clone();
@@ -1058,6 +1090,14 @@ pub async fn run(
                                 spread,
                                 heard_tx.clone(),
                                 hub_error.clone(),
+                                poll.clone(),
+                            ));
+                            tokio::spawn(replay::send_clips(
+                                replays.clone(),
+                                url.clone(),
+                                enrolment.secret.clone(),
+                                options.ffmpeg.clone(),
+                                heard.clone(),
                                 poll.clone(),
                             ));
                             hub = Some((url, poll));
@@ -1092,6 +1132,7 @@ pub async fn run(
                             meter: false,
                             gated,
                         });
+                    replays.set_on(orders.replays && gated && cam_want.is_some());
                     let screen_want = publish
                         .as_ref()
                         .zip(orders.screen_path.clone())
@@ -1210,17 +1251,18 @@ pub async fn run(
                     Kind::Cam => |heard| heard.cam,
                     Kind::Screen => |heard| heard.screen,
                 };
-                match Gate::open(
-                    options.ffmpeg.clone(),
-                    feed.kind.name(),
-                    heard.clone(),
+                let lane = Lane {
+                    ffmpeg: options.ffmpeg.clone(),
+                    name: feed.kind.name(),
+                    full: heard.clone(),
                     pick,
-                    feed.target.subscribe(),
-                    feed.error.clone(),
-                    restarts.clone(),
-                )
-                .await
-                {
+                    target: feed.target.subscribe(),
+                    error: feed.error.clone(),
+                    restarts: restarts.clone(),
+                    replays: (feed.kind == Kind::Cam).then(|| replays.clone()),
+                    waits: &RESTART_WAITS,
+                };
+                match Gate::open(lane).await {
                     Ok(gate) => feed.gate = Some(gate),
                     Err(e) => {
                         feed.set_error(Some(format!("opening the on-demand gate: {e}")));
@@ -1380,7 +1422,7 @@ mod tests {
         let joined = args.join(" ");
         for part in [
             "[0:v]split=2[feed][thumb];[feed]fps=30,scale=1280:720",
-            "[thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180",
+            "[thumb]select='isnan(prev_selected_t)+gt(floor(t*2),floor(prev_selected_t*2))',scale=320:180:force_original_aspect_ratio=decrease,pad=320:180",
             "format=yuv420p[small]",
             "-map [main] -map [small]",
             "-g:v:0 60 -keyint_min:v:0 60 -b:v:0 1000k -maxrate:v:0 1000k -bufsize:v:0 1000k",
@@ -1420,7 +1462,7 @@ mod tests {
             "[0:v]split=2[feed][thumb];\
              [feed]fps=30,scale=1280:720:force_original_aspect_ratio=decrease,\
              pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p[main];\
-             [thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,\
+             [thumb]select='isnan(prev_selected_t)+gt(floor(t*2),floor(prev_selected_t*2))',scale=320:180:force_original_aspect_ratio=decrease,\
              pad=320:180:(ow-iw)/2:(oh-ih)/2,format=yuv420p[small]",
             "off, the graph is the one shipped without a meter"
         );
@@ -1430,7 +1472,7 @@ mod tests {
             "[0:v]split=2[feed][thumb];\
              [feed]fps=30,scale=1280:720:force_original_aspect_ratio=decrease,\
              pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p[main];\
-             [thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,\
+             [thumb]select='isnan(prev_selected_t)+gt(floor(t*2),floor(prev_selected_t*2))',scale=320:180:force_original_aspect_ratio=decrease,\
              pad=320:180:(ow-iw)/2:(oh-ih)/2,format=yuv420p,split=2[small][m];\
              [m]extractplanes=y,tblend=all_mode=difference,signalstats,\
              metadata=print:key=lavfi.signalstats.YAVG:file=pipe\\\\:1:direct=1,nullsink"
@@ -1520,6 +1562,8 @@ mod tests {
             "screen_path": "c7/u3/screen",
             "webcam": { "width": 1280, "height": 720, "fps": 30, "kbps": 1000, "keyframe_secs": 2 },
             "screen": { "width": 1920, "height": 1080, "fps": 5, "kbps": 1500, "keyframe_secs": 2 },
+            "replays": true,
+            "now_ms": 1_700_000_000_000_i64,
             "beat_secs": 10
         }))
         .unwrap();

@@ -93,15 +93,23 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
     Ok(value)
 }
 
-/// What a replay of `team` needs that the show does not hold: when the
-/// results were last held, whether the relay records webcams now and said
-/// so lately, and since when the team's webcam has been up.
-fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayNeeds, ApiError> {
+/// What a replay of `team`'s verdict at `verdict_at_ms` needs that the show
+/// does not hold: when the results were last held, whether the relay records
+/// webcams now and said so lately, since when the team's webcam has been up
+/// at full rate, and what the team's machine keeps and sent of it.
+fn replay_needs(
+    host: &Host,
+    contest_id: i32,
+    team: i64,
+    verdict_at_ms: i64,
+) -> Result<show::ReplayNeeds, ApiError> {
     #[derive(Deserialize)]
     struct Row {
         results_held_at_ms: Option<i64>,
         results_unknown: Option<bool>,
         cam_up_since_ms: Option<i64>,
+        kept_since_ms: Option<i64>,
+        clip: Option<bool>,
     }
     let row: Option<Row> = host.db.query_one_with_args(
         "SELECT (SELECT (extract(epoch FROM s.results_held_at) * 1000)::bigint \
@@ -111,10 +119,25 @@ fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayN
                 (SELECT (e.v->>'up_since_ms')::bigint \
                  FROM studio_feed f, jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) e(v) \
                  WHERE f.contest_id = $1 AND e.v->>'path' = $2 \
-                   AND (e.v->>'ready')::boolean LIMIT 1) AS cam_up_since_ms",
+                   AND (e.v->>'ready')::boolean LIMIT 1) AS cam_up_since_ms, \
+                (SELECT (extract(epoch FROM a.seen_at) * 1000 \
+                         - (a.report->>'replay_secs')::float8 * 1000)::bigint \
+                 FROM studio_capture_agent a \
+                 WHERE a.contest_id = $1 AND a.user_id = $3 \
+                   AND a.report->>'replay_secs' IS NOT NULL \
+                   AND (a.report->>'hub')::boolean \
+                   AND a.seen_at > now() - make_interval(secs => $4::float8) \
+                 ORDER BY 1 LIMIT 1) AS kept_since_ms, \
+                (SELECT (e.v->>'ready')::boolean \
+                 FROM studio_feed f, jsonb_array_elements(COALESCE(f.relay_clips, '[]'::jsonb)) e(v) \
+                 WHERE f.contest_id = $1 AND (e.v->>'user_id')::bigint = $3 \
+                   AND (e.v->>'verdict_at_ms')::bigint = $5 LIMIT 1) AS clip",
         &[
             serde_json::Value::from(contest_id),
             serde_json::Value::from(format!("c{contest_id}/u{team}/cam")),
+            serde_json::Value::from(team),
+            serde_json::Value::from(capture::SILENT_SECS),
+            serde_json::Value::from(verdict_at_ms),
         ],
     )?;
     let recording = recording::read(host, contest_id)?;
@@ -128,7 +151,9 @@ fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayN
             .and_then(|row| row.results_unknown)
             .unwrap_or(false),
         webcams_recorded: recording.recording_webcams && heard,
-        cam_up_since_ms: row.and_then(|row| row.cam_up_since_ms),
+        cam_up_since_ms: row.as_ref().and_then(|row| row.cam_up_since_ms),
+        kept_since_ms: row.as_ref().and_then(|row| row.kept_since_ms),
+        clip: row.and_then(|row| row.clip),
     })
 }
 
@@ -145,7 +170,7 @@ fn replay_offer(
     if stored.now_ms - aired.verdict_at_ms > show::REPLAY_OFFER_MS {
         return Ok(Err(show::Unoffered::Expired));
     }
-    let needs = replay_needs(host, contest_id, aired.team)?;
+    let needs = replay_needs(host, contest_id, aired.team, aired.verdict_at_ms)?;
     Ok(show::replay_offer(&stored.show, stored.now_ms, &needs))
 }
 
@@ -804,6 +829,10 @@ pub fn handle_relay_report(
         .into());
     }
     if let Some(contest_id) = relay::record_report(host, relay_secret(req), &report)? {
+        // A clip that came, or cannot, changes the replay the console offers.
+        if relay::record_clips(host, contest_id, &report.clips)? {
+            announce(host, contest_id, ON_AIR_TOPIC);
+        }
         let mut answer = relay::read_relay_status(host, contest_id)?.answer();
         answer.drop = relay::to_drop(
             &report.feeds,
@@ -1263,7 +1292,8 @@ pub fn handle_playback(
 }
 
 /// A replay token for the team of the replay on air, or else in preview,
-/// for an overlay key or the contest's staff, and where to play it from.
+/// for an overlay key or the contest's staff, and where to play it from: the
+/// team's own clip on the relay (`clip`), or else the relay's recording.
 /// Logged among who opened which team's recordings.
 pub fn handle_replay_token(
     host: &Host,
@@ -1275,18 +1305,15 @@ pub fn handle_replay_token(
     }
     let (stored, _) = store::read(host, info.id)?;
     let show = &stored.show;
-    let team = [&show.program, &show.preview]
+    let (team, verdict_at_ms) = [&show.program, &show.preview]
         .into_iter()
-        .find(|shot| shot.scene == show::REPLAY)
-        .and_then(|shot| shot.params.get("team"))
-        .and_then(serde_json::Value::as_i64)
-        .and_then(|team| i32::try_from(team).ok())
+        .find_map(show::replayed)
         .ok_or_else(|| no_replay("No replay is on air or in preview"))?;
-    let Some(base) = feeds::read(host, info.id)?
-        .relay_url
+    let relay_url = feeds::read(host, info.id)?.relay_url;
+    let bases = relay_url
         .as_deref()
-        .and_then(relay::playback_base)
-    else {
+        .and_then(|url| relay::playback_base(url).zip(relay::hub_base(url)));
+    let Some((base, hub)) = bases else {
         return Err(PluginHttpResponse::refuse(
             409,
             Refusal::NoRelay,
@@ -1294,8 +1321,12 @@ pub fn handle_replay_token(
         )
         .into());
     };
+    let needs = replay_needs(host, info.id, i64::from(team), verdict_at_ms)?;
+    let clip = (needs.footage(verdict_at_ms) == Ok(show::Footage::Clip))
+        .then(|| format!("{hub}/clip?user={team}&verdict={verdict_at_ms}"));
     let token = relay::issue_replay_token(host, info.id, team)?;
     ok(serde_json::json!({
+        "clip": clip,
         "token": token,
         "expires_in_secs": relay::REPLAY_TOKEN_SECS,
         "base": base,

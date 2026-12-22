@@ -4695,7 +4695,10 @@ test.describe('program overlay replay', () => {
     return asked;
   }
 
-  const routes = (verdictAtMs: number): MockRoute[] => [
+  const routes = (
+    verdictAtMs: number,
+    clip: string | null = null,
+  ): MockRoute[] => [
     ['GET', at(SHOW), () => replayShow(verdictAtMs)],
     ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
     [
@@ -4703,6 +4706,7 @@ test.describe('program overlay replay', () => {
       at(TOKEN),
       () => ({
         token: REPLAY_TOKEN,
+        clip,
         expires_in_secs: 60,
         base: PLAYBACK,
         path,
@@ -4758,6 +4762,41 @@ test.describe('program overlay replay', () => {
     );
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
+  });
+
+  test('plays the clip the team’s machine sent when the relay did not record it', async ({
+    page,
+  }) => {
+    await page.goto('about:blank');
+    const clip = Buffer.from(await recordClip(page));
+    const address = `http://relay.test:8890/clip?user=${team.user_id}&verdict=${NOW - 10_000}`;
+    const bearers: (string | null)[] = [];
+    await page.route('http://relay.test:8890/**', (route, request) => {
+      const cors = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Authorization',
+      };
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      expect(request.url()).toBe(address);
+      bearers.push(request.headers()['authorization'] ?? null);
+      return route.fulfill({
+        headers: { ...cors, 'Content-Type': 'video/mp4' },
+        body: clip,
+      });
+    });
+    const asked = await servePlayback(page, [], null);
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    await open(page, routes(NOW - 10_000, address));
+    expect((await ended).postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: false,
+    });
+    expect(bearers).toEqual([`Bearer ${REPLAY_TOKEN}`]);
+    expect(asked).toEqual([]);
   });
 
   for (const [locale, mark, story] of [

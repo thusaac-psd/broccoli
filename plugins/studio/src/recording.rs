@@ -226,6 +226,16 @@ fn mode_of(host: &Host, contest_id: i32, row: &Row) -> Result<Mode, SdkError> {
     ))
 }
 
+/// The mode a contest records in, from its stored `mode` once staff chose
+/// one, and whether a relay is set until then: what `mode_of` reads, for a
+/// query that has both.
+pub fn mode_in(chosen: Option<&str>, relay_set: bool) -> Result<Mode, SdkError> {
+    match chosen {
+        Some(mode) => Mode::parse(mode),
+        None => Ok(default_mode(relay_set)),
+    }
+}
+
 /// The mode before staff choose: replays with a relay, else off.
 pub fn default_mode(relay_set: bool) -> Mode {
     if relay_set { Mode::Replays } else { Mode::Off }
@@ -405,7 +415,11 @@ pub fn recorded_now(host: &Host, contest_id: i32) -> Result<crate::warm::Recorde
             disk_of(&row)?.as_ref(),
         )
     };
-    Ok(crate::warm::Recorded { webcams, screens })
+    Ok(crate::warm::Recorded {
+        webcams,
+        screens,
+        replays_only: mode == Mode::Replays,
+    })
 }
 
 /// Recording as the setup page shows it.

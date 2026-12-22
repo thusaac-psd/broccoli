@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::recording;
-use crate::show::Shot;
+use crate::show::{self, Shot, Show};
 use crate::suggestions::{self, Suggestion};
 use crate::venue::Item;
 
@@ -147,14 +147,23 @@ pub struct Full {
 pub struct Recorded {
     pub webcams: bool,
     pub screens: bool,
+    /// Webcams are recorded for replays alone, which a machine that keeps
+    /// its own webcam can also serve.
+    pub replays_only: bool,
 }
+
+/// How far back, in seconds, a machine's own webcam must reach before the
+/// relay stops recording it for replays: to before the oldest verdict still
+/// offered, so no verdict falls between the two.
+pub const KEPT_ENOUGH_SECS: f64 = (show::REPLAY_OFFER_MS + show::REPLAY_BEFORE_MS) as f64 / 1000.0;
 
 /// The feeds a machine sends at full rate: a warm team's webcam, and its
 /// screen while screens may go on air; and whatever the relay records now,
-/// in every mode, Replays included.
-pub fn full_feeds(warm: bool, screens_on: bool, recorded: Recorded) -> Full {
+/// except a webcam recorded for replays alone that the machine keeps itself
+/// (`kept`, [`KEPT_ENOUGH_SECS`]).
+pub fn full_feeds(warm: bool, screens_on: bool, recorded: Recorded, kept: bool) -> Full {
     Full {
-        cam: warm || recorded.webcams,
+        cam: warm || (recorded.webcams && !(recorded.replays_only && kept)),
         screen: (warm && screens_on) || recorded.screens,
     }
 }
@@ -227,13 +236,62 @@ pub struct Machine {
 /// The warm set as the relay reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WarmSet {
-    /// Grows by one whenever `teams` or `machines` change.
+    /// Grows by one whenever `teams`, `machines` or `clips` change.
     pub version: i64,
     /// On-demand is on for the contest: off, every machine sends everything.
     pub on: bool,
     pub teams: Vec<WarmTeam>,
     /// Every assigned machine that may publish, with what it sends full.
     pub machines: Vec<Machine>,
+    /// The replay clips the relay asks the machines for ([`clips`]).
+    pub clips: Vec<Clip>,
+    /// How many machines send their webcam full because they keep too
+    /// little of it for replays; none while they are not asked to keep it.
+    pub unkept: Option<usize>,
+}
+
+/// A clip of team `user_id`'s webcam around a verdict, in server time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Clip {
+    pub user_id: i32,
+    /// The verdict it shows, epoch milliseconds: its name.
+    pub verdict_at_ms: i64,
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+/// The clips the show may replay as of `now_ms`: of the last high story on
+/// air while its replay is offered, and of a replay on air or in preview,
+/// which may be older. Each is wanted for as long as it is named, and the
+/// relay drops it after.
+pub fn clips(show: &Show, now_ms: i64) -> Vec<Clip> {
+    let offered = show
+        .aired
+        .as_ref()
+        .filter(|aired| now_ms - aired.verdict_at_ms <= show::REPLAY_OFFER_MS)
+        .and_then(|aired| show::replayed(&aired.replay()));
+    let mut out: Vec<Clip> = Vec::new();
+    for (user_id, verdict_at_ms) in [
+        show::replayed(&show.program),
+        show::replayed(&show.preview),
+        offered,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !out
+            .iter()
+            .any(|c| c.user_id == user_id && c.verdict_at_ms == verdict_at_ms)
+        {
+            out.push(Clip {
+                user_id,
+                verdict_at_ms,
+                from_ms: verdict_at_ms - show::REPLAY_BEFORE_MS,
+                to_ms: verdict_at_ms + show::REPLAY_AFTER_MS,
+            });
+        }
+    }
+    out
 }
 
 impl WarmSet {
@@ -263,6 +321,7 @@ struct Last {
 struct MachineRow {
     secret_hash: String,
     user_id: i32,
+    replay_secs: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -336,6 +395,8 @@ pub fn everything() -> WarmSet {
         on: false,
         teams: Vec::new(),
         machines: Vec::new(),
+        clips: Vec::new(),
+        unkept: None,
     }
 }
 
@@ -377,7 +438,7 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
     let teams: HashSet<i32> = roster.teams.iter().copied().collect();
     let machines: Vec<MachineRow> = host.db.query_with_args(
         &format!(
-            "SELECT a.secret_hash, a.user_id \
+            "SELECT a.secret_hash, a.user_id, (a.report->>'replay_secs')::float8 AS replay_secs \
              FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
@@ -387,7 +448,9 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
         ),
         &[Value::from(contest_id)],
     )?;
-    let (reasons, screens_on, now_ms) = reasons(host, contest_id, &teams)?;
+    let (stored, _) = crate::store::read(host, contest_id)?;
+    let now_ms = stored.now_ms;
+    let (reasons, screens_on) = reasons(host, contest_id, &teams, &stored.show)?;
     // Every team with a reason now is marked, so it lingers once the
     // reason ends; marks past the linger are dropped.
     let marked: Vec<i32> = reasons
@@ -423,21 +486,44 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
     let warm = warm_teams(&reasons, &last, now_ms);
     let recorded = recording::recorded_now(host, contest_id)?;
     let warm_ids: HashSet<i32> = warm.iter().map(|team| team.user_id).collect();
+    // A clip is asked only of a machine that keeps its webcam.
+    let from_machines = recorded.webcams && recorded.replays_only;
+    let kept = |row: &MachineRow| row.replay_secs.is_some_and(|secs| secs >= KEPT_ENOUGH_SECS);
+    let clips: Vec<Clip> = if from_machines {
+        clips(&stored.show, now_ms)
+            .into_iter()
+            .filter(|clip| {
+                machines
+                    .iter()
+                    .any(|row| row.user_id == clip.user_id && row.replay_secs.is_some())
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let unkept = from_machines.then(|| machines.iter().filter(|row| !kept(row)).count());
     let machines: Vec<Machine> = machines
         .into_iter()
         .map(|row| Machine {
-            full: full_feeds(warm_ids.contains(&row.user_id), screens_on, recorded),
+            full: full_feeds(
+                warm_ids.contains(&row.user_id),
+                screens_on,
+                recorded,
+                kept(&row),
+            ),
             secret_hash: row.secret_hash,
             user_id: row.user_id,
         })
         .collect();
     note_ordered(host, contest_id, &machines)?;
-    let version = keep_version(host, contest_id, &warm, &machines)?;
+    let version = keep_version(host, contest_id, &warm, &machines, &clips)?;
     Ok(WarmSet {
         version,
         on: true,
         teams: warm,
         machines,
+        clips,
+        unkept,
     })
 }
 
@@ -540,8 +626,9 @@ fn keep_version(
     contest_id: i32,
     warm: &[WarmTeam],
     machines: &[Machine],
+    clips: &[Clip],
 ) -> Result<i64, SdkError> {
-    let digest = digest(&json_text(&(warm, machines))?);
+    let digest = digest(&json_text(&(warm, machines, clips))?);
     let teams = json_text(&warm)?;
     let changed = host.db.execute_with_args(
         "INSERT INTO studio_warm_state (contest_id, version, digest, teams) \
@@ -596,18 +683,17 @@ fn digest(text: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// The reasons that hold now, whether screens may go on air by the
-/// director's last word (or staff's), and the server's clock.
+/// The reasons that hold now with `show` on air, and whether screens may go
+/// on air by the director's last word (or staff's).
 fn reasons(
     host: &Host,
     contest_id: i32,
     teams: &HashSet<i32>,
-) -> Result<(Reasons, bool, i64), SdkError> {
-    let (stored, _) = crate::store::read(host, contest_id)?;
-    let now_ms = stored.now_ms;
+    show: &Show,
+) -> Result<(Reasons, bool), SdkError> {
     let mut reasons = Reasons {
-        program: shot_teams(&stored.show.program, teams),
-        preview: shot_teams(&stored.show.preview, teams),
+        program: shot_teams(&show.program, teams),
+        preview: shot_teams(&show.preview, teams),
         ..Reasons::default()
     };
     let plan = crate::venues::read(host, contest_id)?.plan;
@@ -674,7 +760,7 @@ fn reasons(
             reasons.hovered.push(team);
         }
     }
-    Ok((reasons, screens_on, now_ms))
+    Ok((reasons, screens_on))
 }
 
 #[cfg(test)]
@@ -779,41 +865,91 @@ mod tests {
     }
 
     fn rec(webcams: bool, screens: bool) -> Recorded {
-        Recorded { webcams, screens }
+        Recorded {
+            webcams,
+            screens,
+            replays_only: false,
+        }
     }
 
     #[test]
     fn a_cold_team_sends_only_what_is_recorded() {
-        assert_eq!(full_feeds(false, true, rec(false, false)), Full::default());
         assert_eq!(
-            full_feeds(false, false, rec(true, true)),
+            full_feeds(false, true, rec(false, false), false),
+            Full::default()
+        );
+        assert_eq!(
+            full_feeds(false, false, rec(true, true), false),
             Full {
                 cam: true,
                 screen: true
             }
         );
-        // Replays record webcams: every webcam stays full while they do.
-        assert_eq!(
-            full_feeds(false, true, rec(true, false)),
-            Full {
-                cam: true,
-                screen: false
-            }
-        );
+        // Webcams recorded for replays alone cool where the machine keeps
+        // its own; those kept for staff to watch never do.
+        for (replays_only, kept, cam) in [
+            (true, false, true),
+            (true, true, false),
+            (false, true, true),
+        ] {
+            let recorded = Recorded {
+                replays_only,
+                ..rec(true, false)
+            };
+            let full = full_feeds(false, true, recorded, kept);
+            assert_eq!(full, Full { cam, screen: false }, "{recorded:?} {kept}");
+        }
+    }
+
+    #[test]
+    fn a_clip_is_wanted_while_its_replay_is_offered_readied_or_on_air() {
+        let replay = |team: i64, at: i64| {
+            let mut shot = Shot {
+                scene: show::REPLAY.into(),
+                params: Default::default(),
+            };
+            shot.params.insert("team".into(), json!(team));
+            shot.params.insert("verdict_at_ms".into(), json!(at));
+            shot
+        };
+        let mut show = Show::default();
+        assert!(clips(&show, 0).is_empty());
+        show.aired = Some(show::Aired {
+            team: 7,
+            verdict_at_ms: 10_000,
+            why: serde_json::from_value(json!({ "key": "first-solve", "team": 7, "problem": "C" }))
+                .unwrap(),
+            at_ms: 12_000,
+        });
+        let wanted = Clip {
+            user_id: 7,
+            verdict_at_ms: 10_000,
+            from_ms: 7_000,
+            to_ms: 17_000,
+        };
+        assert_eq!(clips(&show, 12_000), vec![wanted]);
+        assert!(clips(&show, 10_001 + show::REPLAY_OFFER_MS).is_empty());
+        // Readied, it is wanted for as long as it stays in preview.
+        show.preview = replay(7, 10_000);
+        assert_eq!(clips(&show, 12_000), vec![wanted], "once");
+        assert_eq!(clips(&show, 10_000_000), vec![wanted]);
+        show.program = replay(8, 5_000);
+        let ids: Vec<i32> = clips(&show, 12_000).iter().map(|c| c.user_id).collect();
+        assert_eq!(ids, vec![8, 7]);
     }
 
     #[test]
     fn a_warm_team_sends_its_screen_only_while_screens_may_go_on_air() {
         let off = rec(false, false);
         assert_eq!(
-            full_feeds(true, true, off),
+            full_feeds(true, true, off, false),
             Full {
                 cam: true,
                 screen: true
             }
         );
         assert_eq!(
-            full_feeds(true, false, off),
+            full_feeds(true, false, off, false),
             Full {
                 cam: true,
                 screen: false
