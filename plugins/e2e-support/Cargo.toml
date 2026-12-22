@@ -9,7 +9,10 @@ workspace = "../.."
 
 [dependencies]
 test-support = { path = "../../packages/test-support" }
-
-[dev-dependencies]
+# This crate's own tests use these two, and every plugin's end-to-end crate
+# depends on it. They are not dev-dependencies so that all of those crates
+# build with one set of dependency features: cargo picks features per command,
+# and CI's jobs, each testing a few crates, share one cache of compiled
+# dependencies. `test-util` is what the server's own tests turn on.
 stress-test = { path = "../../packages/stress-test" }
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -51,10 +51,10 @@ jobs:
         run: rustup toolchain install
 
       # The cache CI's plugin e2e shards save on master: this crate is one of
-      # theirs. The key names their job, as rust-cache adds a job's id to it.
+      # theirs.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: plugin-e2e-plugin-e2e
+          shared-key: plugin-e2e
           save-if: false
 
       # One at a time: each measures how long the server takes to answer.
