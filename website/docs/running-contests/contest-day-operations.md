@@ -103,6 +103,22 @@ organizers how many contestants tried and solved each problem so far. A solved
 count of 0 turns amber once five have tried, because the problem's tests or
 statement may be wrong. The **Contest report** has the full breakdown.
 
+## Jump to a team, seat or page
+
+**Ctrl+K** (**⌘K** on a Mac), or **Search** at the top of the sidebar, finds
+things by name from any page. Press Enter to open the first match.
+
+| Type | It finds |
+| --- | --- |
+| `A7` or `Lab 1 A7` | Who sits there; Enter opens their submissions |
+| A team, a member or a school | The contestants, each with their seat |
+| `B`, or part of a title | The contest's problem |
+| Part of a page's name | Any page your sidebar lists, those of plugins too |
+
+Contestants and problems come from the contest you are in. Other contests, the
+problem library and users are listed below them, as far as your permissions
+reach. Searching contestants takes the right to manage contests.
+
 ## What contestants feel
 
 Six tiles give the figures contestants feel. They show how long verdicts take, how many
