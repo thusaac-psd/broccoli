@@ -38,9 +38,8 @@ export function ContestAdminActions() {
     staleTime: 60_000,
   });
 
-  // `?manage=settings`, `?manage=participants` or `?manage=seats` opens that
-  // dialog, so the sidebar or a page elsewhere (a plugin's setup, say) links
-  // straight to it.
+  // `?manage=` opens a dialog (see `ContestManageTarget`), so the sidebar or a
+  // page elsewhere (a plugin's setup, say) links straight to it.
   const [searchParams, setSearchParams] = useSearchParams();
   const linked = parseManageTarget(searchParams.get('manage'));
   const actions = useContestActions({
@@ -58,17 +57,23 @@ export function ContestAdminActions() {
     }
     if (!contest || handled.current === linked) return;
     handled.current = linked;
-    if (linked === 'settings') open('settings', contest);
-    else
-      open('participants', contest, linked === 'seats' ? 'seats' : 'enrolled');
+    if (linked === 'seats') open('participants', contest, { tab: 'seats' });
+    else {
+      const plugin = searchParams.get('plugin');
+      const namespace = searchParams.get('namespace');
+      open(linked, contest, {
+        settings:
+          plugin && namespace ? { pluginId: plugin, namespace } : undefined,
+      });
+    }
     setSearchParams(
       (params) => {
-        params.delete('manage');
+        for (const key of ['manage', 'plugin', 'namespace']) params.delete(key);
         return params;
       },
       { replace: true },
     );
-  }, [linked, contest, open, setSearchParams]);
+  }, [linked, contest, open, searchParams, setSearchParams]);
 
   if (!user?.permissions?.includes(CONTEST_MANAGE) || !contest) return null;
 

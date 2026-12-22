@@ -266,6 +266,23 @@ export const submission = (id: number, userId: number, verdict: string) => ({
   created_at: at(-id),
 });
 
+/** Contestants with seats, as the staff search names them. */
+const SEATED = [
+  ['team21', 'Binary Beans', 'A7', 'Example University', ['Alice Doe']],
+  ['team35', 'Segment Trees', 'A71', 'Example University', ['Bob Roe']],
+  ['team40', '清华大学一队', 'B2', '清华大学', ['王小明', '李雷']],
+].map(([username, display_name, seat, organization, members], i) => ({
+  id: 21 + i,
+  username,
+  display_name,
+  room: 'Lab 1',
+  seat,
+  machine: `pc-${101 + i}`,
+  organization,
+  short_name: null,
+  members,
+}));
+
 /** A submission of the disabled contest: its outcome is withheld. */
 const WITHHELD_SUBMISSION = {
   ...submission(4, 2, 'Accepted'),
@@ -931,6 +948,7 @@ const ROUTES: [string, RegExp, Handler][] = [
       registered_at: at(-24 * 60),
     }),
   ],
+  ['GET', /^\/contests\/\d+\/config$/, () => []],
   ['GET', /^\/contests\/1\/problems$/, () => contestProblems],
   [
     'GET',
@@ -1133,6 +1151,30 @@ const ROUTES: [string, RegExp, Handler][] = [
         }));
       return numberedPage(rows);
     },
+  ],
+  [
+    'GET',
+    /^\/search\/index$/,
+    (url) => ({
+      contests: [
+        { id: 1, title: RUNNING.title },
+        { id: 2, title: UPCOMING.title },
+      ],
+      problems: contestProblems.map((p) => ({
+        id: p.problem_id,
+        title: p.problem_title,
+      })),
+      contest_problems: [
+        { contest_id: 2, problem_id: 3, label: 'B', title: 'Matrix' },
+      ],
+      users: Object.values(USERS).map(({ id, username, display_name }) => ({
+        id,
+        username,
+        display_name,
+      })),
+      contestants: url.searchParams.has('contest_id') ? SEATED : [],
+      truncated: false,
+    }),
   ],
   [
     'GET',

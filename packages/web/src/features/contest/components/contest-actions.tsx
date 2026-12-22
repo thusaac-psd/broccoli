@@ -38,7 +38,7 @@ export interface ContestAction {
   run: () => void;
 }
 
-const ACTIONS: {
+export const CONTEST_ACTIONS: {
   id: ContestActionId;
   label: MessageKey;
   icon: ContestAction['icon'];
@@ -51,9 +51,18 @@ const ACTIONS: {
   { id: 'delete', label: 'admin.delete', icon: Trash2 },
 ];
 
+/** Where in its dialog an action opens. */
+export interface ContestActionAt {
+  /** The participants dialog's tab. */
+  tab?: ParticipantsTab;
+  /** The plugin namespace the settings show first. */
+  settings?: { pluginId: string; namespace: string };
+}
+
 type Open = {
   id: Exclude<ContestActionId, 'delete'>;
   contest: ContestSummary;
+  at: ContestActionAt;
 } | null;
 
 /**
@@ -68,11 +77,10 @@ export function useContestActions({
   onDeleted?: () => void;
 } = {}): {
   actionsFor: (contest: ContestSummary) => ContestAction[];
-  /** Opens an action; `tab` picks the participants dialog's tab. */
   open: (
     id: ContestActionId,
     contest: ContestSummary,
-    tab?: ParticipantsTab,
+    at?: ContestActionAt,
   ) => void;
   close: () => void;
   dialogs: ReactNode;
@@ -87,22 +95,19 @@ export function useContestActions({
   const [last, setLast] = useState<Open>(null);
   // Each copy starts from a fresh form.
   const [copies, setCopies] = useState(0);
-  const [participantsTab, setParticipantsTab] =
-    useState<ParticipantsTab>('enrolled');
 
   const open = (
     id: ContestActionId,
     contest: ContestSummary,
-    tab: ParticipantsTab = 'enrolled',
+    at: ContestActionAt = {},
   ) => {
-    setParticipantsTab(tab);
     if (id === 'delete') {
       confirmDelete(contest, onDeleted);
       return;
     }
     if (id === 'copy') setCopies((n) => n + 1);
-    setOpened({ id, contest });
-    setLast({ id, contest });
+    setOpened({ id, contest, at });
+    setLast({ id, contest, at });
   };
   const close = () => setOpened(null);
   const isOpen = (id: ContestActionId) => opened?.id === id;
@@ -115,7 +120,7 @@ export function useContestActions({
 
   return {
     actionsFor: (c) =>
-      ACTIONS.filter((a) => a.id !== 'copy' || canCreate).map((a) => ({
+      CONTEST_ACTIONS.filter((a) => a.id !== 'copy' || canCreate).map((a) => ({
         id: a.id,
         label: t(a.label),
         icon: a.icon,
@@ -138,7 +143,7 @@ export function useContestActions({
             contest={contest}
             open={isOpen('participants')}
             onOpenChange={onOpenChange}
-            initialTab={participantsTab}
+            initialTab={shown.at.tab ?? 'enrolled'}
           />
         )}
         {contest && shown.id === 'warm' && (
@@ -161,6 +166,7 @@ export function useContestActions({
             scope={{ scope: 'contest', contestId: contest.id }}
             resourceLabel={contest.title}
             title={t('sidebar.contestSettings')}
+            focus={shown.at.settings}
             leading={{
               label: t('admin.contestDetails'),
               content: <ContestDetailsPanel contest={contest} />,

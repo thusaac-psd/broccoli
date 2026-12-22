@@ -13,9 +13,9 @@ import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { SidebarPages } from '@/components/Sidebar';
+import type { SearchRecord } from '@/features/search/hooks/use-search-records';
 import {
   type SearchGroup,
-  type SearchResult,
   useStaffSearch,
 } from '@/features/search/hooks/use-staff-search';
 import { opensSearch } from '@/features/search/shortcut';
@@ -27,11 +27,17 @@ const GROUP_LABEL: Record<SearchGroup['id'], MessageKey> = {
   problems: 'search.group.problems',
   contestants: 'search.group.contestants',
   contests: 'search.group.contests',
+  otherProblems: 'search.group.otherProblems',
   library: 'search.group.library',
   users: 'search.group.users',
+  questions: 'search.group.questions',
+  actions: 'search.group.actions',
+  settings: 'search.group.settings',
+  plugins: 'search.group.plugins',
+  submissions: 'search.group.submissions',
 };
 
-/** Jumps to a page, contestant, seat, problem, contest or user by name. */
+/** Jumps to anything the staff member may open, by name. */
 export function StaffSearch({
   open,
   onOpenChange,
@@ -69,13 +75,16 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
   const listId = useId();
   const { pages, collect } = useNavPages();
   const [text, setText] = useState('');
-  const { groups, seeRoster, pending, failed } = useStaffSearch(text, pages);
+  const { groups, seesSeats, pending, failed, truncated } = useStaffSearch(
+    text,
+    pages,
+  );
   // The picked result, by key: results that arrive later never move it.
   const [picked, setPicked] = useState<string | null>(null);
-  // Enter was pressed before the server answered what is typed.
+  // Enter was pressed before what is typed was searched.
   const [opening, setOpening] = useState(false);
 
-  const prompt = seeRoster
+  const prompt = seesSeats
     ? t('search.placeholder')
     : t('search.placeholderSite');
   const results = groups.flatMap((g) => g.results);
@@ -84,7 +93,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
   const current = results.at(active);
   const optionId = (key: string) => `${listId}-${key}`;
 
-  const go = (result: SearchResult) => {
+  const go = (result: SearchRecord) => {
     onClose();
     navigate(result.to);
   };
@@ -179,6 +188,11 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         ))}
+        {truncated && text.trim() !== '' && (
+          <p className="px-2 py-3 text-xs text-muted-foreground">
+            {t('search.truncated')}
+          </p>
+        )}
         {pending ? (
           <p
             role="status"
@@ -214,7 +228,7 @@ function Option({
   onPick,
 }: {
   id: string;
-  result: SearchResult;
+  result: SearchRecord;
   active: boolean;
   onHover: () => void;
   onPick: () => void;
