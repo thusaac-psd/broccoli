@@ -31,6 +31,7 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
         .nest("/archives", archive_routes())
         .nest("/import-jobs", import_job_routes())
         .nest("/telemetry", telemetry_routes())
+        .nest("/search", search_routes())
 }
 
 fn archive_routes() -> OpenApiRouter<AppState> {
@@ -46,6 +47,10 @@ fn archive_routes() -> OpenApiRouter<AppState> {
 
 fn import_job_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(handlers::import_job::get_import_job))
+}
+
+fn search_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(handlers::search::get_search_index))
 }
 
 fn telemetry_routes() -> OpenApiRouter<AppState> {

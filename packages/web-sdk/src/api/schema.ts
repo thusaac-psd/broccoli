@@ -3752,6 +3752,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/search/index': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the names the staff search matches
+     * @description Returns the names of the records the caller may look up, for a client that matches them itself: every contest and each contest's labelled problems with `contest:manage`, the problem library with `problem:create` or `problem:edit`, the users with `user:manage` or `submission:view_all`, and, with `contest:manage`, the contestants of `contest_id` with their seats. A list the caller may not read is empty; one of them is required. Each list holds at most its 20,000 newest records.
+     */
+    get: operations['getSearchIndex'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/submissions': {
     parameters: {
       query?: never;
@@ -7459,6 +7479,23 @@ export interface components {
     KeptSecret: {
       $secret: string;
     };
+    /** @description A problem as one contest labels it. */
+    LabelledProblem: {
+      /**
+       * Format: int32
+       * @example 1
+       */
+      contest_id: number;
+      /** @example A */
+      label: string;
+      /**
+       * Format: int32
+       * @example 3
+       */
+      problem_id: number;
+      /** @example Two Sum */
+      title: string;
+    };
     /** @description An enabled language pack and the locale it provides. */
     LanguagePackHolder: {
       /** @example en */
@@ -7662,6 +7699,54 @@ export interface components {
        * @example 1
        */
       stuck_submission_judgement: number;
+    };
+    NamedContestant: {
+      /** @example Binary Beans */
+      display_name: string;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      id: number;
+      /** @example pc-107 */
+      machine?: string | null;
+      /**
+       * @example [
+       *       "Alice",
+       *       "Bob"
+       *     ]
+       */
+      members: string[];
+      /** @example Example University */
+      organization?: string | null;
+      /** @example Lab 1 */
+      room?: string | null;
+      /** @example A7 */
+      seat?: string | null;
+      /** @example EU-1 */
+      short_name?: string | null;
+      /** @example team21 */
+      username: string;
+    };
+    NamedRecord: {
+      /**
+       * Format: int32
+       * @example 1
+       */
+      id: number;
+      /** @example Weekly Contest #42 */
+      title: string;
+    };
+    NamedUser: {
+      /** @example Binary Beans */
+      display_name: string;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      id: number;
+      /** @example team21 */
+      username: string;
     };
     NodeLogsResponse: {
       /**
@@ -9082,6 +9167,23 @@ export interface components {
       input_size: number;
       /** @example 4 */
       output_size: number;
+    };
+    /**
+     * @description Every name the caller may look up, for a client that matches them itself
+     *     as they type. A list is empty when the caller may not read its records.
+     */
+    SearchIndex: {
+      contest_problems: components['schemas']['LabelledProblem'][];
+      /** @description The people in the contest the request names. */
+      contestants: components['schemas']['NamedContestant'][];
+      contests: components['schemas']['NamedRecord'][];
+      problems: components['schemas']['NamedRecord'][];
+      /**
+       * @description Some list held more than the server sends and has only its newest.
+       * @example false
+       */
+      truncated: boolean;
+      users: components['schemas']['NamedUser'][];
     };
     /**
      * @description One row of a seat plan: an enrolled contestant, by username, where they
@@ -24410,6 +24512,50 @@ export interface operations {
       };
       /** @description Would leave no active `system:admin` holder (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getSearchIndex: {
+    parameters: {
+      query?: {
+        /**
+         * @description The contest whose contestants to list; none when unset.
+         * @example 1
+         */
+        contest_id?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The names */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SearchIndex'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };

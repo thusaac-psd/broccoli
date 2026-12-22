@@ -23,6 +23,7 @@ pub mod problem_package;
 pub mod proxy;
 pub mod readiness;
 pub mod role;
+pub mod search;
 pub mod settings;
 pub mod submission;
 pub mod system;
