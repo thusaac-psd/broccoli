@@ -24,6 +24,9 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
   const { awaitingStart } = problemsQuery;
   const progress = useContestProgress(contestId);
   const showProgress = !!progress?.size;
+  // On a narrow screen the mark takes the arrow's place, so a long title
+  // keeps its width.
+  const arrowCell = showProgress && 'max-xl:hidden';
 
   return (
     <div>
@@ -64,13 +67,13 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
                       {t('problems.titleColumn')}
                     </th>
                     {showProgress && (
-                      <th className={cn(TABLE_HEAD_CELL, 'w-px')}>
+                      <th className={cn(TABLE_HEAD_CELL, 'w-px max-xl:pl-0')}>
                         <span className="max-xl:sr-only">
                           {t('contests.progress.title')}
                         </span>
                       </th>
                     )}
-                    <th className="w-10" />
+                    <th className={cn('w-10', arrowCell)} />
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -97,11 +100,11 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
                           </Link>
                         </td>
                         {showProgress && (
-                          <td className="whitespace-nowrap px-3 py-2">
+                          <td className="whitespace-nowrap py-2 pr-3 xl:pl-3">
                             {mark && <ProblemProgressMark progress={mark} />}
                           </td>
                         )}
-                        <td className="px-2 py-2">
+                        <td className={cn('px-2 py-2', arrowCell)}>
                           <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
                         </td>
                       </tr>
