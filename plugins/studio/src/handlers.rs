@@ -1889,15 +1889,21 @@ fn take_danmaku_off(host: &Host, req: &PluginHttpRequest, contest_id: i32) -> Re
         user_id: req.user_id(),
         name,
     };
-    let made = store::make_move(host, contest_id, &Move::ChatOff, mover, |current, now_ms| {
-        let shows_chat = [&current.program, &current.preview]
-            .iter()
-            .any(|shot| shot.params.contains_key(danmaku::CHAT));
-        if !shows_chat {
-            return Err(None);
-        }
-        show::apply(current, current.version, Move::ChatOff, now_ms, name).map_err(Some)
-    })?;
+    let made = store::make_move(
+        host,
+        contest_id,
+        &Move::ChatOff,
+        mover,
+        |current, now_ms| {
+            let shows_chat = [&current.program, &current.preview]
+                .iter()
+                .any(|shot| shot.params.contains_key(danmaku::CHAT));
+            if !shows_chat {
+                return Err(None);
+            }
+            show::apply(current, current.version, Move::ChatOff, now_ms, name).map_err(Some)
+        },
+    )?;
     match made {
         Ok(_) => announce(host, contest_id, ON_AIR_TOPIC),
         Err(None) => {}
