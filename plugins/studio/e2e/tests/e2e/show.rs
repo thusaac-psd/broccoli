@@ -260,15 +260,15 @@ async fn a_start_over_an_earlier_show_table_adds_the_pin() {
     assert_eq!(on_air(&s).await["pinned_run"], 77);
 }
 
-/// Runs `sql` on the plugin's tables, as their owner.
-async fn as_owner(s: &Setup, sql: &str) {
-    use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
+/// The role that owns the plugin's tables: only it changes them.
+async fn owner(s: &Setup) -> String {
+    use sea_orm::{DbBackend, FromQueryResult, Statement};
 
     #[derive(Debug, FromQueryResult)]
     struct Owner {
         tableowner: String,
     }
-    let owner = Owner::find_by_statement(Statement::from_string(
+    Owner::find_by_statement(Statement::from_string(
         DbBackend::Postgres,
         "SELECT tableowner FROM pg_tables WHERE schemaname = 'plugin_studio' \
          AND tablename = 'studio_show'",
@@ -277,7 +277,14 @@ async fn as_owner(s: &Setup, sql: &str) {
     .await
     .unwrap()
     .expect("the plugin created its tables")
-    .tableowner;
+    .tableowner
+}
+
+/// Runs `sql` on the plugin's tables, as their owner.
+async fn as_owner(s: &Setup, sql: &str) {
+    use sea_orm::ConnectionTrait;
+
+    let owner = owner(s).await;
     s.app
         .db
         .execute_unprepared(&format!(
@@ -394,4 +401,89 @@ async fn auto_is_switched_from_any_console_cuts_only_on_the_server_and_goes_off_
         "{}",
         res.text
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_danmaku_off_takes_it_off_air_when_another_move_lands_first() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
+
+    let s = setup().await;
+    let switch = |on: bool| {
+        let s = &s;
+        async move {
+            s.app
+                .put_with_token(
+                    &route(s.contest, "danmaku"),
+                    &json!({ "enabled": on }),
+                    &s.admin,
+                )
+                .await
+        }
+    };
+    let res = switch(true).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    as_owner(
+        &s,
+        &format!(
+            "INSERT INTO studio_danmaku_message \
+               (contest_id, msg_id, open_id, uname, text, sent_at, received_at) \
+             VALUES ({}, 'm1', '', 'Ada', 'AC!', 0, now());",
+            s.contest
+        ),
+    )
+    .await;
+    let res = director(
+        &s,
+        "danmaku/preview",
+        json!({ "version": 0, "msg_id": "m1" }),
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = director(&s, "take", json!({ "version": 1 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(on_air(&s).await["program"]["params"]["chat"]["text"], "AC!");
+
+    // Another console's move in flight: it holds the show's row and has
+    // moved its version, uncommitted.
+    let other = s.app.db.begin().await.expect("begin");
+    other
+        .execute_unprepared(&format!(
+            "SET LOCAL ROLE \"{}\";
+             UPDATE plugin_studio.studio_show SET version = version + 1 \
+             WHERE contest_id = {};",
+            owner(&s).await,
+            s.contest
+        ))
+        .await
+        .expect("move the show");
+    let off = switch(false);
+    tokio::pin!(off);
+    let waits_on_a_lock = || async {
+        s.app
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*) AS n FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            ))
+            .await
+            .expect("pg_stat_activity")
+            .expect("a row")
+            .try_get::<i64>("", "n")
+            .expect("n")
+            > 0
+    };
+    loop {
+        tokio::select! {
+            res = &mut off => panic!("danmaku went off past a move in flight: {}", res.text),
+            waiting = waits_on_a_lock() => if waiting { break },
+        }
+    }
+    other.commit().await.expect("commit the move");
+
+    let res = off.await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["enabled"], false);
+    let show = on_air(&s).await;
+    assert!(show["program"]["params"].get("chat").is_none(), "{show}");
 }

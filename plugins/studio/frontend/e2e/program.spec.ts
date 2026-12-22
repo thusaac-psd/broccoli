@@ -93,6 +93,9 @@ async function open(
       artwork.push(keyed);
       if (!keyed) return route.fulfill({ status: 404, json: {} });
       const hash = route.request().url().split('/').pop()!;
+      if (failPictures.has(hash)) {
+        return route.fulfill({ status: 503, json: {} });
+      }
       return route.fulfill({
         body: art[hash] ?? LOGO,
         contentType: 'image/png',
@@ -893,6 +896,57 @@ test.describe('program overlay', () => {
       .poll(() => offers.filter((o) => o.path.endsWith('/cam/whep')).length)
       .toBeGreaterThanOrEqual(4);
     await expect(page.locator('.bc-screen .split .feed')).toHaveCount(4);
+  });
+
+  test('a relay that takes an offer and never answers is asked again, and a session it answers late is ended', async ({
+    page,
+  }) => {
+    const team = board(false).rows[0]!;
+    const asked: string[] = [];
+    const ended: string[] = [];
+    const late: (() => Promise<void>)[] = [];
+    const cors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'POST, DELETE',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Expose-Headers': 'Location',
+    };
+    await page.route(`${RELAY}/**`, (route, request) => {
+      const { pathname } = new URL(request.url());
+      if (request.method() === 'POST' && pathname.endsWith('/screen/whep')) {
+        asked.push(pathname);
+        const session = `/session/${asked.length}`;
+        late.push(() =>
+          route.fulfill({
+            status: 201,
+            headers: { ...cors, Location: session },
+            body: 'v=0',
+          }),
+        );
+        return;
+      }
+      if (request.method() === 'DELETE') ended.push(pathname);
+      return route.fulfill({
+        status: request.method() === 'POST' ? 503 : 204,
+        headers: cors,
+      });
+    });
+    let scene = show('team', { team: team.user_id });
+    await open(page, [
+      ['GET', at(SHOW), () => scene],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    ]);
+    await expect.poll(() => asked.length).toBe(1);
+    // Given up on, then asked again.
+    await page.clock.runFor(15_000);
+    await expect.poll(() => asked.length).toBe(2);
+    // The feed leaves the air before the relay answers: nobody plays that
+    // session, so it is ended rather than left on the relay.
+    scene = show('board', {}, 2);
+    await page.clock.runFor(5_000);
+    await expect(page.locator('.bc-screen .focusbar')).toHaveCount(0);
+    await late[1]!();
+    await expect.poll(() => ended).toEqual(['/session/2']);
   });
 
   test('a hidden page asks the relay for nothing until it shows again', async ({
@@ -2495,7 +2549,9 @@ test.describe('program overlay', () => {
       await expect(ring).toHaveCount(0);
       const under = locale === 'en' ? 'The contest is under way' : '比赛进行中';
       await expect(
-        page.locator('.bc-screen .scene.in').getByText(under, { exact: true }),
+        page
+          .locator('.bc-screen .scene.in > .bc-slate')
+          .getByText(under, { exact: true }),
       ).toBeVisible();
       await expect(page.getByText(label, { exact: true })).toHaveCount(0);
       await expect(page.getByText('00:00')).toHaveCount(0);
@@ -2512,7 +2568,9 @@ test.describe('program overlay', () => {
       await page.clock.runFor(1_500);
       const over = locale === 'en' ? 'The contest is over' : '比赛已结束';
       await expect(
-        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+        page
+          .locator('.bc-screen .scene.in > .bc-slate')
+          .getByText(over, { exact: true }),
       ).toBeVisible();
       // So does a count to the start, once the contest is over too.
       style = { mode: 'to_start', style: 'digits' };
@@ -2520,7 +2578,9 @@ test.describe('program overlay', () => {
       await page.clock.runFor(1_500);
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);
       await expect(
-        page.locator('.bc-screen .scene.in').getByText(over, { exact: true }),
+        page
+          .locator('.bc-screen .scene.in > .bc-slate')
+          .getByText(over, { exact: true }),
       ).toBeVisible();
       style = {
         mode: 'to_end',
@@ -2531,7 +2591,7 @@ test.describe('program overlay', () => {
       await page.clock.runFor(1_500);
       await expect(
         page
-          .locator('.bc-screen .scene.in')
+          .locator('.bc-screen .scene.in > .bc-slate')
           .getByText('See you at the awards', { exact: true }),
       ).toBeVisible();
       await expect(page.locator('.bc-slate-units')).toHaveCount(0);
@@ -2858,6 +2918,221 @@ test.describe('program overlay', () => {
     ]);
     await expect(page.locator('.bc-screen .hold')).toBeVisible();
     await expect(page.locator('.bc-screen .bc-slate')).toHaveCount(0);
+  });
+
+  /** A slate of one line of text and one picture. */
+  const pictured = () => ({
+    id: 7,
+    name: 'Break',
+    version: 2,
+    slate: {
+      theme: 'default',
+      background: { source: 'theme', fit: 'cover' },
+      blocks: [
+        {
+          id: 'words',
+          kind: 'text',
+          x: 96,
+          y: 96,
+          w: 900,
+          h: 216,
+          props: {
+            text: 'Back in ten minutes',
+            role: 'title',
+            align: 'start',
+            weight: 'bold',
+            colour: 'paper',
+          },
+        },
+        {
+          id: 'logo',
+          kind: 'image',
+          x: 1400,
+          y: 400,
+          w: 400,
+          h: 400,
+          props: { asset: 'a'.repeat(64), fit: 'contain' },
+        },
+      ],
+    },
+  });
+
+  test('one failed read of a slate is asked again before anything stands in for it', async ({
+    page,
+  }) => {
+    let reads = 0;
+    await page.addInitScript(() => {
+      const w = window as { holds?: number };
+      w.holds = 0;
+      new MutationObserver(() => {
+        w.holds! += document.querySelectorAll('.bc-screen .hold').length;
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => {
+          reads += 1;
+          return reads === 1
+            ? new ErrorReply(503, { code: 'UNAVAILABLE', message: '' })
+            : pictured();
+        },
+      ],
+    ]);
+    await page.clock.runFor(400);
+    await expect(page.locator('.bc-screen .bc-slate')).toContainText(
+      'Back in ten minutes',
+    );
+    expect(reads).toBe(2);
+    expect(
+      await page.evaluate(() => (window as { holds?: number }).holds),
+    ).toBe(0);
+  });
+
+  test('a slate that could not be read is asked for until it is, and dissolves in over the text hold', async ({
+    page,
+  }) => {
+    let up = false;
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () =>
+          up
+            ? pictured()
+            : new ErrorReply(503, { code: 'UNAVAILABLE', message: '' }),
+      ],
+    ]);
+    await page.clock.runFor(500);
+    await expect(page.locator('.bc-screen .hold')).toBeVisible();
+    up = true;
+    // Stopped at their start, the two faces of the dissolve stay.
+    await page.addStyleTag({
+      content: '.bc-screen * { animation-play-state: paused !important; }',
+    });
+    await page.clock.runFor(3_000);
+    await expect(page.locator('.bc-screen .in .bc-slate')).toContainText(
+      'Back in ten minutes',
+    );
+    await expect(page.locator('.bc-screen .out .hold')).toHaveCount(1);
+  });
+
+  test('a slate the server is slow to answer holds the frame with the text hold until it comes', async ({
+    page,
+  }) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let scene = 'board';
+    await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () =>
+          scene === 'board'
+            ? show('board')
+            : show('slate', { slate: 7, version: 2 }, 2),
+      ],
+      ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+    ]);
+    await page.route(/\/slates\/7\?version=2$/, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    const asked = page.waitForRequest((r) => r.url().includes('version=2'));
+    scene = 'slate';
+    await page.clock.runFor(4_000);
+    await asked;
+    await page.clock.runFor(1_500);
+    await expect(page.locator('.bc-screen .hold')).toBeVisible();
+    answer();
+    await expect(page.locator('.bc-screen .bc-slate')).toContainText(
+      'Back in ten minutes',
+    );
+  });
+
+  test('a slate updated on air stays up until its new version is read', async ({
+    page,
+  }) => {
+    let version = 2;
+    let take = () => {};
+    const held = new Promise<void>((resolve) => (take = resolve));
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version }, version)],
+      ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+    ]);
+    await page.route(/\/slates\/7\?version=3$/, async (route) => {
+      await held;
+      const next = pictured();
+      Object.assign(next.slate.blocks[0]!.props, {
+        text: 'Back in five minutes',
+      });
+      await route.fulfill({ json: { ...next, version: 3 } });
+    });
+    const slate = page.locator('.bc-screen .bc-slate');
+    await expect(slate).toContainText('Back in ten minutes');
+    const asked = page.waitForRequest((r) => r.url().includes('version=3'));
+    version = 3;
+    await page.clock.runFor(4_000);
+    await asked;
+    await settled(page);
+    await expect(slate).toContainText('Back in ten minutes');
+    take();
+    await expect(page.locator('.bc-screen .in .bc-slate').last()).toContainText(
+      'Back in five minutes',
+    );
+  });
+
+  test('a slate on air is read once and stays while the server is down', async ({
+    page,
+  }) => {
+    let reads = 0;
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => {
+          reads += 1;
+          return reads === 1
+            ? pictured()
+            : new ErrorReply(503, { code: 'UNAVAILABLE', message: '' });
+        },
+      ],
+    ]);
+    // Its picture arriving redraws the slate without reading it again.
+    const slate = page.locator('.bc-screen .bc-slate');
+    await page.clock.runFor(1_000);
+    await expect(slate.locator('[data-block="logo"] img')).toBeVisible();
+    await page.clock.runFor(5_000);
+    await expect(slate).toContainText('Back in ten minutes');
+    await expect(page.locator('.bc-screen .hold')).toHaveCount(0);
+    expect(reads).toBe(1);
+  });
+
+  test("a slate's picture that failed to load is asked for again", async ({
+    page,
+  }) => {
+    const failing = new Set(['a'.repeat(64)]);
+    const { artwork } = await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+      ],
+      PAGE,
+      failing,
+    );
+    await expect(page.locator('.bc-screen .bc-slate')).toBeVisible();
+    await expect.poll(() => artwork.length).toBe(1);
+    failing.clear();
+    await page.clock.runFor(9_000);
+    await expect(
+      page.locator('.bc-screen .bc-slate [data-block="logo"] img'),
+    ).toBeVisible();
   });
 
   test('a scene this screen does not know keeps the one on air', async ({

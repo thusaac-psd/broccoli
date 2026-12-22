@@ -148,6 +148,19 @@ test('a pinned run stays past its time and is never pushed off', () => {
   assert.ok(!ids(feed(all), now).includes(pin.id));
 });
 
+test('a pinned run keeps its row when every other row is a first solve newer than it', () => {
+  const pin = run(0);
+  const all = [pin];
+  for (let i = 0; i < QUEUE.rows; i++) {
+    all.push(accepted((100 + i) * S, { first_solve: true }));
+  }
+  const shown = ids(feed(all), 110 * S, pin.id);
+  assert.equal(shown.length, QUEUE.rows);
+  assert.ok(shown.includes(pin.id));
+  // The oldest of the others gives up its row.
+  assert.ok(!shown.includes(all[1]!.id));
+});
+
 test('a pinned run already gone from the ticker comes back while in the feed', () => {
   const old = run(0);
   assert.deepEqual(ids(feed([old]), 2 * S + QUEUE.judgedMs), []);

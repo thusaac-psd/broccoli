@@ -1875,16 +1875,41 @@ pub fn handle_save_danmaku(
     let switch: DanmakuSwitch = parse_body(req)?;
     danmaku::set_enabled(host, contest_id, switch.enabled, by(req))?;
     if !switch.enabled {
-        let (stored, _) = store::read(host, contest_id)?;
-        let shows_chat = [&stored.show.program, &stored.show.preview]
-            .iter()
-            .any(|shot| shot.params.contains_key(danmaku::CHAT));
-        if shows_chat {
-            moved(host, req, stored.show.version, Move::ChatOff)?;
-        }
+        take_danmaku_off(host, req, contest_id)?;
     }
     announce_to_staff(host, contest_id, DANMAKU_TOPIC);
     json(&danmaku::status(host, contest_id)?)
+}
+
+/// Takes a danmaku off air and out of preview, whatever moves came since
+/// the show was last read: danmaku is off, so none may stay.
+fn take_danmaku_off(host: &Host, req: &PluginHttpRequest, contest_id: i32) -> Result<(), ApiError> {
+    let name = by(req);
+    let mover = Mover {
+        user_id: req.user_id(),
+        name,
+    };
+    let made = store::make_move(
+        host,
+        contest_id,
+        &Move::ChatOff,
+        mover,
+        |current, now_ms| {
+            let shows_chat = [&current.program, &current.preview]
+                .iter()
+                .any(|shot| shot.params.contains_key(danmaku::CHAT));
+            if !shows_chat {
+                return Err(None);
+            }
+            show::apply(current, current.version, Move::ChatOff, now_ms, name).map_err(Some)
+        },
+    )?;
+    match made {
+        Ok(_) => announce(host, contest_id, ON_AIR_TOPIC),
+        Err(None) => {}
+        Err(Some((_, message))) => return Err(ApiError::internal(message)),
+    }
+    Ok(())
 }
 
 /// A new inbox token, shown once; the one before stops posting at once.
@@ -1901,8 +1926,8 @@ pub fn handle_danmaku_token(
     ok(serde_json::json!({ "token": token }))
 }
 
-/// Readies a stored danmaku in preview, over the shot on air: the director
-/// sees it there, then takes it.
+/// Readies a stored danmaku in preview, over the shot on air
+/// ([`show::with_chat`]): the director sees it there, then takes it.
 pub fn handle_danmaku_preview(
     host: &Host,
     req: &PluginHttpRequest,
@@ -1918,8 +1943,7 @@ pub fn handle_danmaku_preview(
         .into());
     };
     let (stored, _) = store::read(host, contest_id)?;
-    let mut shot = show::without_chat(&stored.show.program);
-    shot.params.insert(danmaku::CHAT.into(), message.on_air());
+    let shot = show::with_chat(&stored.show, message.on_air());
     moved(host, req, pick.version, Move::Preview(shot))
 }
 

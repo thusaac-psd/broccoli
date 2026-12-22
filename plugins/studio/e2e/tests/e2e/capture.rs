@@ -311,6 +311,10 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     let res = assign(lab2, json!(999_999), false).await;
     assert_eq!(res.status, 400, "{}", res.text);
     assert_eq!(res.body["code"], "studio.NO_SUCH_TEAM");
+    // A machine forgotten meanwhile takes no team: alpha keeps the one it has.
+    let res = assign(999_999, json!(alpha), false).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
 
     // Pausing capture stops every machine; resuming lets them on again.
     let res = app

@@ -1,3 +1,4 @@
+import { Faces } from '@broccoli/web-sdk/motion';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import type { DeliveryReader } from '../feed/deliveries.ts';
@@ -10,8 +11,10 @@ import { SlateCanvas, type SlateData } from './SlateCanvas.tsx';
 /** Where a screen reads slates and the pictures they draw. */
 export interface SlateSource {
   /** Slate `id` at `version`: one version's slate never changes, so a
-      source may answer from what it read before. Rejects when the slate
-      or the version is gone. */
+      source may answer from what it read before. Null when the slate or
+      the version is gone; rejects when it could not be read, so asking
+      again may answer. The same function while the source reads the same
+      contest. */
   read: (id: number, version: number) => Promise<unknown>;
   /** The broadcast pictures loaded so far, by hash. */
   artwork: Pictures;
@@ -26,6 +29,15 @@ export interface SlateSource {
   deliveries?: DeliveryReader | null;
 }
 
+/** How long a slate that could not be read waits before it is asked for
+    again: at once after its first failure, before anything stands in for
+    it, then at a slow pace. */
+const FIRST_RETRY_MS = 250;
+const RETRY_MS = 2_000;
+/** How long a slate is awaited with nothing on screen before the fallback
+    stands in for it. */
+const STAND_IN_MS = 1_000;
+
 type Loaded =
   | { at: string; slate: Slate }
   | { at: string; failed: true }
@@ -33,8 +45,10 @@ type Loaded =
 
 /**
  * The `slate` scene: the version of the slate the show names, drawn whole.
- * Until it loads, the frame stays as it was; a slate that is gone or does
- * not read draws `fallback`, the text hold.
+ * Until it is read the one before it stays up, then dissolves into it. A
+ * slate that is gone, or that two reads in a row could not get, draws
+ * `fallback`, the text hold, as does one awaited for `STAND_IN_MS` with
+ * nothing on screen. One that could not be read is asked for until it is.
  */
 export function SlateScene({
   id,
@@ -51,52 +65,74 @@ export function SlateScene({
 }) {
   const at = id !== null && version !== null ? `${id}@${version}` : null;
   const [loaded, setLoaded] = useState<Loaded>(null);
+  const read = source?.read;
+  const want = source?.want;
   useEffect(() => {
-    if (!source || id === null || version === null || at === null) return;
+    if (!read || id === null || version === null || at === null) return;
     let live = true;
-    source.read(id, version).then(
-      (value) => {
-        if (!live) return;
-        const slate = readSlate((value as { slate?: unknown })?.slate);
-        if (slate) {
-          source.want(slatePictures(slate));
-          setLoaded({ at, slate });
-        } else {
-          setLoaded({ at, failed: true });
-        }
-      },
-      () => {
-        if (live) setLoaded({ at, failed: true });
-      },
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    const load = () =>
+      read(id, version).then(
+        (value) => {
+          if (!live) return;
+          const slate = readSlate((value as { slate?: unknown } | null)?.slate);
+          setLoaded(slate ? { at, slate } : { at, failed: true });
+        },
+        () => {
+          if (!live) return;
+          failures += 1;
+          // A version drawn already stays: what it says cannot have changed.
+          if (failures > 1) {
+            setLoaded((was) =>
+              was?.at === at && 'slate' in was ? was : { at, failed: true },
+            );
+          }
+          timer = setTimeout(
+            () => void load(),
+            failures === 1 ? FIRST_RETRY_MS : RETRY_MS,
+          );
+        },
+      );
+    void load();
+    const standIn = setTimeout(
+      () => setLoaded((was) => was ?? { at, failed: true }),
+      STAND_IN_MS,
     );
     return () => {
       live = false;
+      clearTimeout(standIn);
+      clearTimeout(timer);
     };
-  }, [source, id, version, at]);
+  }, [read, id, version, at]);
+  const drawn = loaded && 'slate' in loaded ? loaded.slate : null;
+  useEffect(() => {
+    if (drawn) want?.(slatePictures(drawn));
+  }, [drawn, want]);
 
-  if (at === null || !source) return <>{fallback}</>;
-  if (!loaded || loaded.at !== at) {
-    // The previous slate stays up until the next one loads.
-    return loaded && 'slate' in loaded ? (
-      <SlateCanvas
-        slate={loaded.slate}
-        artwork={source.artwork}
-        {...data}
-        kit={source.kit}
-        floor={source.floor}
-        deliveries={source.deliveries}
-      />
-    ) : null;
-  }
-  if ('failed' in loaded) return <>{fallback}</>;
+  const face =
+    at === null || !source
+      ? { id: 'hold', node: fallback }
+      : loaded === null
+        ? { id: null, node: null }
+        : 'failed' in loaded
+          ? { id: 'hold', node: fallback }
+          : {
+              id: loaded.at,
+              node: (
+                <SlateCanvas
+                  slate={loaded.slate}
+                  artwork={source.artwork}
+                  {...data}
+                  kit={source.kit}
+                  floor={source.floor}
+                  deliveries={source.deliveries}
+                />
+              ),
+            };
   return (
-    <SlateCanvas
-      slate={loaded.slate}
-      artwork={source.artwork}
-      {...data}
-      kit={source.kit}
-      floor={source.floor}
-      deliveries={source.deliveries}
-    />
+    <Faces id={face.id} className="scene">
+      {face.node}
+    </Faces>
   );
 }

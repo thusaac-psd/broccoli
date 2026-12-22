@@ -7,13 +7,15 @@ export interface IssuedToken {
   expires_in_secs: number;
 }
 
-/** A token is asked for again this long before it expires. */
+/** The next token is asked for this long before the current one expires. */
 export const RENEW_BEFORE_MS = 120_000;
 
 /**
- * Hands out the current feed token, asking `issue` for a new one only when
- * there is none or it is within `RENEW_BEFORE_MS` of its end; asks made
- * together share one request. `now` is a monotonic clock in milliseconds.
+ * Hands out the current feed token. Within `RENEW_BEFORE_MS` of its end it
+ * still serves while `issue` is asked for the next one, so a server that is
+ * slow or away for a moment costs no feed; past its end, or before the
+ * first, an ask waits for `issue`. Asks made together share one request.
+ * `now` is a monotonic clock in milliseconds.
  */
 export class FeedTokens {
   private token: string | null = null;
@@ -29,9 +31,14 @@ export class FeedTokens {
 
   /** The token to send, or null when none could be had. */
   get(): Promise<string | null> {
-    if (this.token && this.now() < this.until - RENEW_BEFORE_MS) {
-      return Promise.resolve(this.token);
-    }
+    const left = this.until - this.now();
+    if (this.token === null || left <= 0) return this.renew();
+    if (left <= RENEW_BEFORE_MS) void this.renew();
+    return Promise.resolve(this.token);
+  }
+
+  /** Asks for the next token: it, or null when it could not be had. */
+  private renew(): Promise<string | null> {
     this.asking ??= (async () => {
       const asked = this.now();
       try {
@@ -40,7 +47,6 @@ export class FeedTokens {
         this.until = asked + issued.expires_in_secs * 1000;
         return this.token;
       } catch {
-        this.token = null;
         return null;
       } finally {
         this.asking = null;

@@ -42,14 +42,7 @@ import { contestClock } from '../clock.ts';
 import { chatOf, DanmakuPanel } from '../danmaku/DanmakuPanel.tsx';
 import { useDanmaku } from '../danmaku/use-danmaku.ts';
 import { notUpdatingFor } from '../feed/stale.ts';
-import type {
-  BoardFeed,
-  BoardRow,
-  CeremonyFeed,
-  RunFeed,
-  Shot,
-  Show,
-} from '../feed/types.ts';
+import type { BoardRow, Shot, Show } from '../feed/types.ts';
 import {
   ceremonyOffered,
   POLL_MS,
@@ -57,8 +50,14 @@ import {
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
 import { useWorkingMarks } from '../feed/working.ts';
+import { useHeldData } from '../held.ts';
 import { readyInMs } from '../replay/clip.ts';
-import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
+import {
+  resolveShot,
+  type Scene,
+  type SceneShot,
+  withoutChat,
+} from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import type { SlateSummary } from '../slate/model.ts';
 import { toggleTeam } from '../split.ts';
@@ -70,6 +69,8 @@ import { type Suggestion, suggestionTeam } from '../suggestions/suggestions.ts';
 import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import {
   type Move,
+  type MoveFailure,
+  moveFailure,
   type Presets,
   useBroadcastApi,
   useMoveQueue,
@@ -113,6 +114,9 @@ const complete = (shot: Shot): boolean =>
 const SLATES_POLL_MS = 5_000;
 /** How long typing waits before the shot goes to preview. */
 const PREVIEW_DEBOUNCE_MS = 250;
+/** How long a preview the server did not answer, or was too busy for, waits
+    before it is sent again. */
+const PREVIEW_RETRY_MS = 2_000;
 /** A monitor's share of the row, never taller than a third of the window,
     so the picker below keeps its height. */
 const MONITOR = 'flex-1 sm:max-w-[calc(36svh*16/9)]';
@@ -185,26 +189,6 @@ function useFocusedDesk() {
     setSidebarState('collapsed');
     return () => setSidebarState(was);
   }, [setSidebarState]);
-}
-
-/** A frame's data, kept as it was when the show was held. */
-function usePinned(
-  held: boolean,
-  board: BoardFeed | null,
-  runs: RunFeed | null,
-  ceremony: CeremonyFeed | null,
-) {
-  const pinned = useRef<{
-    board: BoardFeed | null;
-    runs: RunFeed | null;
-    ceremony: CeremonyFeed | null;
-  }>({ board: null, runs: null, ceremony: null });
-  pinned.current = {
-    board: held ? (pinned.current.board ?? board) : board,
-    runs: held ? (pinned.current.runs ?? runs) : runs,
-    ceremony: held ? (pinned.current.ceremony ?? ceremony) : ceremony,
-  };
-  return pinned.current;
 }
 
 function Desk({
@@ -296,34 +280,43 @@ function Desk({
     ),
   );
   /**
-   * Makes `mv`, unless the move it `needs` failed; true when the server
-   * answered it.
+   * Makes `mv`, unless the move it `needs` failed (`dropped`, which the
+   * caller tells of), and says when it did not go: a `repeat` of one that
+   * failed before says nothing again.
    */
-  const send = useCallback(
-    (mv: Move, needs?: Promise<boolean>): Promise<boolean> =>
+  const make = useCallback(
+    (
+      mv: Move,
+      needs?: Promise<boolean>,
+      repeat = false,
+    ): Promise<'made' | 'dropped' | MoveFailure> =>
       queue(mv, needs).then(
         (outcome) => {
-          if ('dropped' in outcome) {
-            // An Undo dropped with its Take needs no message of its own.
-            if (mv.kind === 'take') {
-              toast.error(t('studio.console.takeDropped'));
-            }
-            return false;
-          }
+          if ('dropped' in outcome) return 'dropped';
           if ('unknown' in outcome) {
-            toast.warning(t('studio.console.moveUnknown'));
+            if (!repeat) toast.warning(t('studio.console.moveUnknown'));
             reread();
-            return false;
+            return 'unanswered';
           }
-          return true;
+          return 'made';
         },
         (error: unknown) => {
-          toast.error(errorMessage(error, t('studio.console.moveFailed')));
+          const failure = moveFailure(error);
+          // A preview that another move came before goes again by itself.
+          if (!repeat && !(mv.kind === 'preview' && failure === 'changed')) {
+            toast.error(errorMessage(error, t('studio.console.moveFailed')));
+          }
           reread();
-          return false;
+          return failure;
         },
       ),
     [errorMessage, queue, reread, t],
+  );
+  /** `make`; true when the server made the move. */
+  const send = useCallback(
+    async (mv: Move, needs?: Promise<boolean>): Promise<boolean> =>
+      (await make(mv, needs)) === 'made',
+    [make],
   );
 
   const cleanDraft = useMemo(
@@ -366,18 +359,29 @@ function Desk({
   const [sending, setSending] = useState(0);
   /** The last edit sent to preview. */
   const sentUpTo = useRef(0);
+  /** The edit the server last failed to answer, and when it goes again. */
+  const failed = useRef({ edit: 0, againAt: 0 });
   const sendPreview = useCallback(
     (shot: Shot, upTo: number) => {
       sentUpTo.current = upTo;
       setSending((n) => n + 1);
-      return send({ kind: 'preview', shot })
-        .then((answered) => {
-          if (answered) ack(upTo);
-          return answered;
+      const repeat = failed.current.edit === upTo;
+      return make({ kind: 'preview', shot }, undefined, repeat)
+        .then((outcome) => {
+          // A refused shot never goes to preview: the draft lets go of it
+          // and shows what is ready.
+          if (outcome === 'made' || outcome === 'refused') ack(upTo);
+          if (outcome === 'unanswered') {
+            failed.current = {
+              edit: upTo,
+              againAt: performance.now() + PREVIEW_RETRY_MS,
+            };
+          }
+          return outcome;
         })
         .finally(() => setSending((n) => n - 1));
     },
-    [ack, send],
+    [ack, make],
   );
   useEffect(() => {
     if (!dirty || !cleanDraft || !serverPreview) return;
@@ -388,16 +392,23 @@ function Desk({
       return;
     }
     // On its way already: sent again it could land after a Take. An edit the
-    // server refused goes again once nothing is on its way.
+    // server did not take goes again once nothing is on its way.
     if (sending > 0 && edits.made <= sentUpTo.current) return;
     // A slate scene goes to preview once a slate is picked; until then the
     // draft stays the console's own.
     if (!complete(cleanDraft)) return;
     const upTo = edits.made;
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      void sendPreview(cleanDraft, upTo);
-    }, PREVIEW_DEBOUNCE_MS);
+    const wait =
+      failed.current.edit === upTo
+        ? failed.current.againAt - performance.now()
+        : 0;
+    timer.current = window.setTimeout(
+      () => {
+        timer.current = null;
+        void sendPreview(cleanDraft, upTo);
+      },
+      Math.max(PREVIEW_DEBOUNCE_MS, wait),
+    );
     return () => {
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
@@ -434,11 +445,27 @@ function Desk({
       sending > 0 || !sameShot(cleanDraft, show.preview)
         ? sendPreview(cleanDraft, edits.made)
         : undefined;
-    const taken = send({ kind: 'take' }, ready).finally(() => {
-      if (taking.current === taken) taking.current = null;
-    });
+    const taken = make(
+      { kind: 'take' },
+      ready?.then((outcome) => outcome === 'made'),
+    )
+      .then(async (outcome) => {
+        if (outcome === 'dropped') {
+          // A refused edit is let go: another Take airs the shot that was
+          // ready before it, so only an edit still kept is to take again.
+          toast.error(
+            (await ready) === 'refused'
+              ? t('studio.console.takeRefused')
+              : t('studio.console.takeDropped'),
+          );
+        }
+        return outcome === 'made';
+      })
+      .finally(() => {
+        if (taking.current === taken) taking.current = null;
+      });
     taking.current = taken;
-  }, [cleanDraft, edits.made, send, sendPreview, sending, show]);
+  }, [cleanDraft, edits.made, make, sendPreview, sending, show, t]);
   // An Undo pressed behind a Take takes that cut back: when the Take did not
   // go there is no cut, and the Undo would swap out the shot still on air.
   const undo = useCallback(
@@ -525,12 +552,11 @@ function Desk({
   lastPreview.current = preview;
 
   const held = show?.held ?? false;
-  const onAir = usePinned(
-    held,
-    feed.board.data,
-    feed.runs.data,
-    feed.ceremony.data,
-  );
+  const onAir = useHeldData(held, {
+    board: feed.board.data,
+    runs: feed.runs.data,
+    ceremony: feed.ceremony.data,
+  });
   const contest = feed.contest.data;
   // The slate cards redraw once a second, not with every tick of the clock.
   const second = Math.floor(now / 1000) * 1000;
@@ -1196,13 +1222,6 @@ function Desk({
       </div>
     </div>
   );
-}
-
-/** `shot` without a danmaku. */
-function withoutChat(shot: Shot): Shot {
-  if (!('chat' in shot.params)) return shot;
-  const { chat: _chat, ...params } = shot.params;
-  return { ...shot, params };
 }
 
 /** Which the console shows below the monitors: the standings, the feed

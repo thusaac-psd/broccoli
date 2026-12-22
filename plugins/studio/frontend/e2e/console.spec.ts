@@ -275,7 +275,7 @@ async function open(
       if (body.version !== state.version) {
         return route.fulfill({
           status: 409,
-          json: { code: 'SHOW_CHANGED', message: 'changed' },
+          json: { code: 'studio.SHOW_CHANGED', message: 'changed' },
         });
       }
       state.moves.push({ action, version: body.version });
@@ -336,7 +336,7 @@ async function open(
       if (body.version !== state.version) {
         return route.fulfill({
           status: 409,
-          json: { code: 'SHOW_CHANGED', message: 'changed' },
+          json: { code: 'studio.SHOW_CHANGED', message: 'changed' },
         });
       }
       state.version += 1;
@@ -543,9 +543,74 @@ test.describe('director console', () => {
     expect(state.program.scene).toBe('board');
   });
 
-  for (const [how, status, code] of [
-    ['is refused', 422, 'VALIDATION_ERROR'],
-    ['may or may not have gone', 409, 'IDEMPOTENCY_OUTCOME_UNKNOWN'],
+  test('a preview the server refuses is said once and dropped, and preview shows what is ready', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, (route) => {
+      asked += 1;
+      return route.fulfill({
+        status: 404,
+        json: { code: 'studio.NO_SUCH_SLATE', message: 'No such slate' },
+      });
+    });
+    await page.locator('[role="radio"][data-scene="stats"]').click();
+    await expect.poll(() => asked).toBe(1);
+    await expect(
+      pane(page, 'preview').locator('.scene.in .board'),
+    ).toBeVisible();
+    for (let i = 0; i < 6; i++) await page.clock.runFor(1_000);
+    expect(asked).toBe(1);
+    expect(state.preview.scene).toBe('board');
+  });
+
+  test('a preview the server is too busy for is kept and sent again at a slow pace, said once', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    let busy = true;
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, (route) => {
+      if (!busy) return route.fallback();
+      asked += 1;
+      return route.fulfill({
+        status: 503,
+        json: { code: 'PLUGIN_UNAVAILABLE', message: 'busy' },
+      });
+    });
+    await page.clock.pauseAt(NOW + 60_000);
+    await page.locator('[role="radio"][data-scene="stats"]').click();
+    await page.clock.runFor(300);
+    await expect.poll(() => asked).toBe(1);
+    // Under the wait between tries, nothing goes.
+    for (let i = 0; i < 5; i++) await page.clock.runFor(300);
+    expect(asked).toBe(1);
+    const goOn = async () => {
+      await page.clock.runFor(300);
+      return asked;
+    };
+    await expect.poll(goOn).toBe(2);
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(1);
+    busy = false;
+    await expect
+      .poll(async () => {
+        await goOn();
+        return state.preview.scene;
+      })
+      .toBe('stats');
+  });
+
+  // Refused, the edit is let go, so another Take would air the shot that was
+  // ready before it; with no answer it is kept, to take again.
+  for (const [how, status, code, says] of [
+    ['is refused', 422, 'VALIDATION_ERROR', /Preview is back to the shot/],
+    [
+      'may or may not have gone',
+      409,
+      'IDEMPOTENCY_OUTCOME_UNKNOWN',
+      /Take again\.$/,
+    ],
   ] as const) {
     test(`a Take whose preview ${how} airs nothing and says so, an Undo behind it takes nothing back, and a Hold still goes`, async ({
       page,
@@ -578,7 +643,9 @@ test.describe('director console', () => {
       expect(state.program.scene).toBe('blank');
       // A message shows on the page's timers.
       await page.clock.resume();
-      await expect(page.getByText(/^Take did not go:/)).toHaveCount(1);
+      const said = page.getByText(/^Take did not go:/);
+      await expect(said).toHaveCount(1);
+      await expect(said).toHaveText(says);
 
       // The Take is settled, so an Undo pressed now goes as normal.
       await page.getByRole('button', { name: /Undo/ }).click();
@@ -1132,7 +1199,7 @@ test.describe('director console', () => {
     );
     await cards.getByRole('radio', { name: 'Opening' }).click();
     await expect(
-      pane(page, 'preview').locator('.scene.in .bc-slate'),
+      pane(page, 'preview').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v3');
     await expect
       .poll(() => state.preview)
@@ -1146,7 +1213,7 @@ test.describe('director console', () => {
     );
     await page.getByTestId('take').click();
     await expect(
-      pane(page, 'program').locator('.scene.in .bc-slate'),
+      pane(page, 'program').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v3');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     // A save in the editor: the program keeps the version taken.
@@ -1155,16 +1222,16 @@ test.describe('director console', () => {
       timeout: 10_000,
     });
     await expect(
-      pane(page, 'program').locator('.scene.in .bc-slate'),
+      pane(page, 'program').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v3');
     // Preview draws the latest save, and says it is not on air.
     await expect(
-      pane(page, 'preview').locator('.scene.in .bc-slate'),
+      pane(page, 'preview').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v4');
     await expect(page.getByTestId('preview-latest-save')).toBeVisible();
     await page.getByTestId('slate-update-on-air').click();
     await expect(
-      pane(page, 'program').locator('.scene.in .bc-slate'),
+      pane(page, 'program').locator('.scene.in > .bc-slate'),
     ).toContainText('Opening v4');
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
     await expect(page.getByTestId('preview-latest-save')).toHaveCount(0);

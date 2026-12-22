@@ -296,19 +296,21 @@ function Workbench({
     async (over?: number) => {
       if (!open || saving) return;
       setSaving(true);
+      const sent = { name: open.name, slate: open.history.present };
       try {
         const saved = await api.save(
           open.base.id,
           over ?? open.base.version,
-          open.name,
-          open.history.present,
+          sent.name,
+          sent.slate,
         );
+        // What was changed while the save was under way stays unsaved.
         setOpen((current) =>
           current && current.base.id === saved.id
             ? {
                 ...current,
-                base: { ...saved, slate: current.history.present },
-                name: saved.name,
+                base: { ...saved, slate: sent.slate },
+                name: current.name === sent.name ? saved.name : current.name,
               }
             : current,
         );
@@ -367,8 +369,10 @@ function Workbench({
       destructive: true,
       onConfirm: async () => {
         await api.remove(open.base.id);
-        setOpen(null);
+        // The list first: with nothing open its first slate opens, which
+        // must not be the one just deleted.
         await refreshList();
+        setOpen(null);
       },
     });
   };
