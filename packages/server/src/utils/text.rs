@@ -16,14 +16,6 @@ pub fn nul_rejected(what: &str) -> AppError {
     AppError::Validation(format!("{what} must not contain NUL characters (U+0000)"))
 }
 
-/// Reject submitted text holding a NUL, see [`nul_rejected`].
-pub fn reject_nul(what: &str, text: &str) -> Result<(), AppError> {
-    if text.contains('\0') {
-        return Err(nul_rejected(what));
-    }
-    Ok(())
-}
-
 /// Orders labels the way a person numbers them: test `2` before `10`,
 /// seat `A2` before `A10`.
 /// Runs of digits compare by value (by length once leading zeros are

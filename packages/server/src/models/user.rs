@@ -135,12 +135,6 @@ pub struct PermissionGrantRequest {
     pub permission: String,
 }
 
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct RoleResponse {
-    pub name: String,
-    pub permissions: Vec<String>,
-}
-
 /// Omit password to generate a random password. Accounts receive the default roles.
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct CreateUserRequest {

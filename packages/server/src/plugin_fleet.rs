@@ -142,9 +142,6 @@ pub struct LiveLoaded {
     /// Each key with every plugin that registered it on one of them: the
     /// union of their reported `plugin_replica.provides`.
     pub provides: crate::providers::Loaded,
-    /// The plugins one of them serves ([`ReplicaPluginStatus::serves`]), as
-    /// their reported `plugin_replica.plugins` say.
-    pub serving: std::collections::BTreeSet<String>,
     /// Each of them, by server id, sorted.
     pub replicas: Vec<LiveReplicaLoaded>,
 }
@@ -155,20 +152,9 @@ pub struct LiveReplicaLoaded {
     pub server_id: String,
     /// Its own reported `plugin_replica.provides`.
     pub provides: crate::providers::Loaded,
-    /// The plugins it serves in some version ([`ReplicaPluginStatus::serves`]).
-    pub serving: std::collections::BTreeSet<String>,
     /// Its latest report, which the fleet decision reads
     /// (`crate::fleet_decision`).
     pub report: ReplicaReport,
-}
-
-/// The plugins a report says its replica serves.
-pub fn serving(report: &ReplicaReport) -> std::collections::BTreeSet<String> {
-    report
-        .iter()
-        .filter(|(_, p)| p.status.serves())
-        .map(|(id, _)| id.clone())
-        .collect()
 }
 
 /// What the live replicas have loaded ([`LiveLoaded`]).
@@ -202,11 +188,7 @@ pub async fn live_loaded(db: &DatabaseConnection) -> Result<LiveLoaded, DbErr> {
         }
         let plugins: serde_json::Value = row.try_get("", "plugins")?;
         match serde_json::from_value::<ReplicaReport>(plugins) {
-            Ok(report) => {
-                replica.serving = serving(&report);
-                live.serving.extend(replica.serving.iter().cloned());
-                replica.report = report;
-            }
+            Ok(report) => replica.report = report,
             Err(e) => unread(e),
         }
         live.replicas.push(replica);
