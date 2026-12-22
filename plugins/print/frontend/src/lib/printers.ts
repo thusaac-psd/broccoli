@@ -40,7 +40,7 @@ export function pageShares(printers: { pages_printed: number }[]): number[] {
 
 /** What stops the contest's prints until a person steps in, if anything. */
 export function heldUp(
-  stations: StationsResponse,
+  stations: Pick<StationsResponse, 'data' | 'pending_jobs'>,
 ):
   | { kind: 'stalled'; printers: string[] }
   | { kind: 'noStation'; jobs: number }
