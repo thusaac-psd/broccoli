@@ -10,7 +10,8 @@
 import { LIMITS } from '../contract.gen.ts';
 
 /** A clip runs this long, from before its verdict to after it. */
-export const REPLAY_LENGTH_MS = LIMITS.REPLAY_BEFORE_MS + LIMITS.REPLAY_AFTER_MS;
+export const REPLAY_LENGTH_MS =
+  LIMITS.REPLAY_BEFORE_MS + LIMITS.REPLAY_AFTER_MS;
 /** A replay plays once this long after its verdict is recorded: its end,
     and a second for the relay to write it. */
 export const { REPLAY_READY_MS } = LIMITS;
