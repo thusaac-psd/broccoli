@@ -590,9 +590,7 @@ export function Sidebar({ onSearch }: { onSearch?: () => void }) {
                 tooltip={`${t('search.open')} (${SEARCH_KEYS})`}
               >
                 <Search />
-                <span className="flex-1">
-                  {t('search.open')}
-                </span>
+                <span className="flex-1">{t('search.open')}</span>
                 <kbd className="font-sans text-xs text-muted-foreground max-md:hidden">
                   {SEARCH_KEYS}
                 </kbd>
