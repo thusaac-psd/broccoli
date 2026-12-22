@@ -62,10 +62,12 @@ async function serveScreens(page: Page) {
   return { unanswered, asked };
 }
 
-async function backgroundOf(page: Page, selector: 'html' | 'body') {
-  return page
-    .locator(selector)
-    .evaluate((el) => getComputedStyle(el).backgroundColor);
+/** Holds across a reload, which a crashed screen does by itself. */
+async function expectSeeThrough(page: Page, selector: 'html' | 'body') {
+  await expect(page.locator(selector)).toHaveCSS(
+    'background-color',
+    'rgba(0, 0, 0, 0)',
+  );
 }
 
 test('a screen page shows the plugin page alone, see-through, in the language its address asks', async ({
@@ -78,8 +80,8 @@ test('a screen page shows the plugin page alone, see-through, in the language it
   );
   await expect(page.locator('html')).toHaveClass(/\bscreen\b/);
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-  expect(await backgroundOf(page, 'html')).toBe('rgba(0, 0, 0, 0)');
-  expect(await backgroundOf(page, 'body')).toBe('rgba(0, 0, 0, 0)');
+  await expectSeeThrough(page, 'html');
+  await expectSeeThrough(page, 'body');
   // The page is all there is: no sidebar, no menu, no skip link.
   await expect(page.locator('body')).toHaveText(
     'Board for #key=bk_sample&lang=zh-CN',
@@ -111,7 +113,7 @@ test('a screen page that breaks shows nothing, never an error page, and reports 
   // A screen takes no theme from the browser it runs in.
   await expect(page.locator('html')).not.toHaveClass(/\b(light|dark)\b/);
   await expect(page.locator('body')).toHaveText('');
-  expect(await backgroundOf(page, 'body')).toBe('rgba(0, 0, 0, 0)');
+  await expectSeeThrough(page, 'body');
   // The crash is logged on the server, and nothing of the address's
   // fragment goes with it.
   await expect.poll(() => reports.length).toBeGreaterThan(0);
