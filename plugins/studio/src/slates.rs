@@ -236,7 +236,8 @@ pub fn save(
          WHERE v.slate_id = $2 AND v.version <= $3 - $4 \
            AND NOT EXISTS ( \
              SELECT 1 FROM studio_show s, \
-               LATERAL (VALUES (s.program), (s.preview), (s.previous)) AS shot(j) \
+               LATERAL (VALUES (s.program), (s.preview), (s.previous), \
+                 (s.replay->'back'), (s.replay->'back_previous')) AS shot(j) \
              WHERE s.contest_id = $1 AND shot.j->>'scene' = 'slate' \
                AND shot.j->'params'->'slate' = to_jsonb(v.slate_id) \
                AND shot.j->'params'->'version' = to_jsonb(v.version))",
