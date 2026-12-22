@@ -246,14 +246,14 @@ pub fn handle_status(
 #[test]
 fn the_frontend_contract_is_current() {
     broccoli_server_sdk::testing::Contract::new()
-        .get("api_status", handle_status)
-        .post("api_reset", handle_reset)
+        .route("api_status", handle_status)
+        .route_with_body("api_reset", handle_reset)
         .limit("MAX_REASON_CHARS", MAX_REASON_CHARS)
         .check();
 }
 ```
 
-`POST` 处理函数的第三个参数是解析后的请求体。前端不调用的路由用 `not_for_the_frontend` 列出；只用于查询参数的类型用 `query_value` 添加。缺少路由或文件过期时，测试会失败。设置 `WRITE_PLUGIN_CONTRACT=1` 运行该测试即可写入文件，然后提交它。
+`Created<T>` 则以 201 状态返回。读取请求体的处理函数，第三个参数是解析后的请求体。前端不调用的路由用 `not_for_the_frontend` 列出；只用于查询参数的类型用 `query_value` 添加。缺少路由或文件过期时，测试会失败。设置 `WRITE_PLUGIN_CONTRACT=1` 运行该测试即可写入文件，然后提交它。
 
 带有 `skip_serializing_if` 的字段还需要 `#[serde(default)]`，这样生成的字段才会标记为可能缺失。
 
