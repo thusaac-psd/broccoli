@@ -225,6 +225,7 @@ function Leaders({ w, h, data }: { w: number; h: number; data: SlateData }) {
   const ends = spreadLabels(
     reached.map((count) => y(count)),
     48,
+    y(0),
   );
   const hourStep = length <= 120 ? 30 : 60;
   const ticks: number[] = [];
