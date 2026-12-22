@@ -273,6 +273,8 @@ const status = await routes.get(
 );
 ```
 
+`routes.post` 会附带幂等键，因此响应丢失后重试不会重复执行。`routes.send('PUT', path, options)` 只发送一次请求，不带幂等键，并直接返回结果，适合重复执行也无害的请求，例如多数 PUT 和 DELETE 路由。
+
 ## 错误
 
 处理函数返回 `Result<PluginHttpResponse, ApiError>`，而 `ApiError` 只有两种：

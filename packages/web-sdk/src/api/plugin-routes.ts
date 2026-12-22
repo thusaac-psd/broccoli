@@ -4,7 +4,7 @@
 
 import type { IdempotentResult } from '@/hooks/idempotency';
 
-import type { PluginApi } from './plugin-api.ts';
+import type { PluginApi, PluginSendMethod } from './plugin-api.ts';
 
 /** The paths of `Routes` called with `Method`. */
 type PathOf<Routes, Method extends string> =
@@ -49,6 +49,12 @@ export interface PluginRoutes<Routes> {
     path: Path,
     ...given: Given<Address<Path> & Body<RouteOf<Routes, `POST ${Path}`>>>
   ): Promise<IdempotentResult<AnswerOf<RouteOf<Routes, `POST ${Path}`>>>>;
+  /** `PluginApi.send` to one of the plugin's routes. */
+  send<Method extends PluginSendMethod, Path extends PathOf<Routes, Method>>(
+    method: Method,
+    path: Path,
+    ...given: Given<Address<Path> & Body<RouteOf<Routes, `${Method} ${Path}`>>>
+  ): Promise<AnswerOf<RouteOf<Routes, `${Method} ${Path}`>>>;
 }
 
 interface AnyGiven {
@@ -83,6 +89,8 @@ export function createPluginRoutes<Routes>(
       api.get(addressed(path, given)),
     post: (path: string, given: AnyGiven = {}) =>
       api.post(addressed(path, given), given.body),
+    send: (method: PluginSendMethod, path: string, given: AnyGiven = {}) =>
+      api.send(method, addressed(path, given), given.body),
   };
   // The calls above take any path; the interface narrows them to `Routes`.
   return routes as unknown as PluginRoutes<Routes>;

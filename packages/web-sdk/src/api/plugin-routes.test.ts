@@ -11,6 +11,8 @@ interface Routes {
     answer: { pushed: boolean };
     body: { by: number };
   };
+  'PUT /things/{id}': { answer: { id: number }; body: { name: string } };
+  'DELETE /things/{id}': { answer: null };
   'GET /things': { answer: { id: number }[] };
   'POST /things/{id}/approve': { answer: { ok: boolean } };
 }
@@ -25,6 +27,10 @@ function client() {
     post: async (path, body) => {
       calls.push(['POST', path, body]);
       return { settled: true, data: undefined };
+    },
+    send: async (method, path, body) => {
+      calls.push([method, path, body]);
+      return undefined as never;
     },
     fetch: async () => new Response(),
   };
@@ -43,6 +49,19 @@ test('a route is called at its path, with its names filled in', async () => {
   assert.deepEqual(calls, [
     ['GET', '/rooms/A%2F1/things/7'],
     ['POST', '/contests/3/push', { by: 2 }],
+  ]);
+});
+
+test('a route is sent to once by its method', async () => {
+  const { calls, routes } = client();
+  const path = { id: 4 };
+  await routes.send('PUT', '/things/{id}', { path, body: { name: 'a' } });
+  await routes.send('DELETE', '/things/{id}', { path });
+  await routes.send('POST', '/things/{id}/approve', { path });
+  assert.deepEqual(calls, [
+    ['PUT', '/things/4', { name: 'a' }],
+    ['DELETE', '/things/4', undefined],
+    ['POST', '/things/4/approve', undefined],
   ]);
 });
 
@@ -89,6 +108,10 @@ test('the types refuse a route, a name or a body the plugin does not have', () =
       // @ts-expect-error the route reads no body
       body: { by: 2 },
     }),
+    // @ts-expect-error the plugin has no such route under PUT
+    routes.send('PUT', '/things/{id}/approve', { path: { id: 1 } }),
+    // @ts-expect-error the route reads a body
+    routes.send('PUT', '/things/{id}', { path: { id: 1 } }),
     // @ts-expect-error the path needs id
     routes.post('/things/{id}/approve'),
   ];
