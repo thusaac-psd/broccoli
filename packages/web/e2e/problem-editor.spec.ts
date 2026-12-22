@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, problem } from './api';
 
 // A problem is set up on one page: what it still lacks, its statement, test
 // data, judging files and the plugin settings judging reads, each value with
@@ -312,7 +312,7 @@ test('saving stays on the editor and the next save sends only what changed since
   await page.route('**/api/v1/problems/1', (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
     saves.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: problem(1) });
   });
   await page.goto('/problems/1?tab=edit');
 
@@ -516,6 +516,15 @@ test('many settings stay short and findable', async ({ page }) => {
     namespace: 'opts',
     schema: { type: 'object', title: `Options ${i + 1}`, properties: fields },
   }));
+  const defaults = {
+    ...VIEW,
+    config: {},
+    source: 'default',
+    is_enabled: true,
+    fields: Object.fromEntries(
+      Object.keys(fields).map((key) => [key, 'default']),
+    ),
+  };
   await page.route('**/api/v1/problems/1/config', (route) =>
     route.fulfill({
       json: namespaces.map((ns) => ({
@@ -524,7 +533,6 @@ test('many settings stay short and findable', async ({ page }) => {
         config: {},
         config_withheld: false,
         unavailable: null,
-        enabled: null,
         position: 0,
         updated_at: null,
         json_schema: ns.schema,
@@ -539,16 +547,8 @@ test('many settings stay short and findable', async ({ page }) => {
         unavailable: null,
         has_resource_hooks: false,
         unused_by_problem: false,
-        effective: {
-          ...VIEW,
-          config: {},
-          source: 'default',
-          is_enabled: true,
-          fields: Object.fromEntries(
-            Object.keys(fields).map((key) => [key, 'default']),
-          ),
-        },
-        inherited: null,
+        effective: defaults,
+        inherited: defaults,
       })),
     }),
   );

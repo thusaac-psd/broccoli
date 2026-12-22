@@ -9,9 +9,9 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import type { BroadcastScope } from '../src/console/api';
 import {
   board,
+  broadcastKey,
   CAPTURE,
   capture,
   CODE,
@@ -51,27 +51,13 @@ const CRIB_BODY = {
   limits: { idea: 200, note: 2000 },
 };
 
-const key = (
-  id: number,
-  label: string,
-  revoked = false,
-  scope: BroadcastScope = 'overlay',
-) => ({
-  id,
-  label,
-  hint: `${id}abc`,
-  scope,
-  created_by: 1,
-  created_at: '2026-06-01T09:00:00Z',
-  revoked_at: revoked ? '2026-06-01T09:30:00Z' : null,
-  last_used_at: null,
-});
-
 const source = (health: string, release = 'studio@0.1.0') => ({
   source: 'program@obs-main',
   kind: 'overlay',
   health,
   key_label: 'OBS',
+  key_hint: '3abc',
+  issues: [],
   showing: 'board',
   show_version: 1,
   data_age_ms: 200,
@@ -94,7 +80,7 @@ const DIRECTOR_LIVE = {
 async function open(
   page: Page,
   {
-    keys = [key(1, 'studio-console:admin')],
+    keys = [broadcastKey(1, 'studio-console:admin')],
     sources = [],
     onAir = 'board',
     routes = [],
@@ -170,7 +156,10 @@ test.describe('broadcast setup', () => {
     page,
   }) => {
     await open(page, {
-      keys: [key(1, 'studio-console:admin'), key(2, 'OBS main')],
+      keys: [
+        broadcastKey(1, 'studio-console:admin'),
+        broadcastKey(2, 'OBS main'),
+      ],
       sources: [source('live')],
     });
     await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
@@ -185,7 +174,7 @@ test.describe('broadcast setup', () => {
     page,
   }) => {
     await open(page, {
-      keys: [key(2, 'OBS main')],
+      keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live', 'studio@0.0.9')],
     });
     await expect(check(page, 'release')).toHaveAttribute('data-state', 'warn');
@@ -196,7 +185,7 @@ test.describe('broadcast setup', () => {
     page,
   }) => {
     await open(page, {
-      keys: [key(2, 'OBS main')],
+      keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
       routes: [
         [
@@ -232,7 +221,7 @@ test.describe('broadcast setup', () => {
         [
           'POST',
           /^\/contests\/1\/broadcast-keys$/,
-          () => ({ key: OBS_KEY, broadcast_key: key(3, 'OBS main') }),
+          () => ({ key: OBS_KEY, broadcast_key: broadcastKey(3, 'OBS main') }),
         ],
       ],
     });
@@ -606,7 +595,7 @@ test.describe('broadcast setup', () => {
           /^\/contests\/1\/broadcast-keys$/,
           () => ({
             key: 'bk_relay_e2e',
-            broadcast_key: key(6, 'Media relay', false, 'relay'),
+            broadcast_key: broadcastKey(6, 'Media relay', false, 'relay'),
           }),
         ],
         ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
@@ -671,7 +660,7 @@ test.describe('broadcast setup', () => {
             return made === 1
               ? {
                   key: 'bk_relay_e2e',
-                  broadcast_key: key(6, 'Media relay', false, 'relay'),
+                  broadcast_key: broadcastKey(6, 'Media relay', false, 'relay'),
                 }
               : new ErrorReply(500, { code: 'INTERNAL', message: 'down' });
           },
@@ -681,7 +670,7 @@ test.describe('broadcast setup', () => {
           /^\/contests\/1\/broadcast-keys\/6\/revoke$/,
           (url) => {
             revoked.push(url.pathname);
-            return {};
+            return broadcastKey(6, 'Media relay', true, 'relay');
           },
         ],
         ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
@@ -710,7 +699,7 @@ test.describe('broadcast setup', () => {
           /^\/contests\/1\/broadcast-keys$/,
           () => ({
             key: 'bk_director_e2e',
-            broadcast_key: key(7, 'Suggestions', false, 'director'),
+            broadcast_key: broadcastKey(7, 'Suggestions', false, 'director'),
           }),
         ],
         // A site with no relay makes the suggestions key on its own.
@@ -754,7 +743,7 @@ test.describe('broadcast setup', () => {
           /^\/contests\/1\/broadcast-keys$/,
           () => ({
             key: 'bk_desk_e2e',
-            broadcast_key: key(5, 'MC tablet', false, 'desk'),
+            broadcast_key: broadcastKey(5, 'MC tablet', false, 'desk'),
           }),
         ],
       ],
@@ -788,9 +777,9 @@ test.describe('broadcast setup', () => {
   }) => {
     await open(page, {
       keys: [
-        key(1, 'studio-console:admin'),
-        key(2, 'OBS main'),
-        key(3, 'MC tablet', false, 'desk'),
+        broadcastKey(1, 'studio-console:admin'),
+        broadcastKey(2, 'OBS main'),
+        broadcastKey(3, 'MC tablet', false, 'desk'),
       ],
     });
     await keysTab(page).click();
@@ -801,21 +790,21 @@ test.describe('broadcast setup', () => {
   });
 
   test('a key for the MC tablet is no key for OBS', async ({ page }) => {
-    await open(page, { keys: [key(3, 'MC tablet', false, 'desk')] });
+    await open(page, { keys: [broadcastKey(3, 'MC tablet', false, 'desk')] });
     await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
   });
 
   test('revokes a key only once confirmed', async ({ page }) => {
     const revoked: string[] = [];
     await open(page, {
-      keys: [key(2, 'OBS main'), key(4, 'Old laptop', true)],
+      keys: [broadcastKey(2, 'OBS main'), broadcastKey(4, 'Old laptop', true)],
       routes: [
         [
           'POST',
           /^\/contests\/1\/broadcast-keys\/2\/revoke$/,
           (url) => {
             revoked.push(url.pathname);
-            return {};
+            return broadcastKey(6, 'Media relay', true, 'relay');
           },
         ],
       ],
@@ -851,7 +840,10 @@ test.describe('broadcast setup', () => {
     }) => {
       // A console opened in another language made this key: it is still
       // no key for OBS, and is named in this page's language.
-      await open(page, { keys: [key(1, 'studio-console:lihua')], locale });
+      await open(page, {
+        keys: [broadcastKey(1, 'studio-console:lihua')],
+        locale,
+      });
       await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
       await keysTab(page).click();
       await expect(page.locator('[data-key-id="1"]')).toContainText(
@@ -864,13 +856,13 @@ test.describe('broadcast setup', () => {
     page,
   }) => {
     await open(page, {
-      keys: [key(2, 'OBS main')],
+      keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
       before: (p: Page) =>
         p.route(/\/contests\/1\/board$/, (route) =>
           route.fulfill({
             status: 503,
-            json: { code: 'DATABASE_UNAVAILABLE' },
+            json: { code: 'DATABASE_UNAVAILABLE', message: 'down' },
           }),
         ),
     });
@@ -902,7 +894,7 @@ test.describe('broadcast setup', () => {
         route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }),
       );
     await open(page, {
-      keys: [key(2, 'OBS main')],
+      keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
       routes: [['GET', at(FEEDS), () => feeds(false)]],
       before: hidden,
@@ -913,7 +905,7 @@ test.describe('broadcast setup', () => {
     );
 
     await open(page, {
-      keys: [key(2, 'OBS main')],
+      keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
       routes: [['GET', at(FEEDS), () => feeds(true)]],
       before: hidden,
@@ -924,7 +916,7 @@ test.describe('broadcast setup', () => {
 
   test('says when the director has never posted', async ({ page }) => {
     await open(page, {
-      keys: [key(2, 'OBS main')],
+      keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
       routes: [
         [
@@ -944,7 +936,7 @@ test.describe('broadcast setup', () => {
     page,
   }) => {
     await open(page, {
-      keys: [key(2, 'OBS main')],
+      keys: [broadcastKey(2, 'OBS main')],
       routes: [
         [
           'GET',
@@ -975,12 +967,13 @@ test.describe('broadcast setup', () => {
           return tries === 1
             ? route.fulfill({
                 status: 503,
-                json: { code: 'DATABASE_UNAVAILABLE' },
+                json: { code: 'DATABASE_UNAVAILABLE', message: 'down' },
               })
             : route.fulfill({
+                status: 201,
                 json: {
                   key: CONSOLE_KEY,
-                  broadcast_key: key(1, 'studio-console:admin'),
+                  broadcast_key: broadcastKey(1, 'studio-console:admin'),
                 },
               });
         }),
@@ -1000,7 +993,10 @@ test.describe('broadcast setup', () => {
           // The stored key is revoked: every read with it is refused.
           p.route(/\/api\/v1\/.*/, (route, request) =>
             request.headers()['x-broadcast-key'] === CONSOLE_KEY
-              ? route.fulfill({ status: 401, json: { code: 'UNAUTHORIZED' } })
+              ? route.fulfill({
+                  status: 401,
+                  json: { code: 'UNAUTHORIZED', message: 'revoked' },
+                })
               : route.fallback(),
           ),
           p.route(
@@ -1009,9 +1005,10 @@ test.describe('broadcast setup', () => {
               if (request.method() !== 'POST') return route.fallback();
               made.push((request.postDataJSON() as { label: string }).label);
               return route.fulfill({
+                status: 201,
                 json: {
                   key: FRESH,
-                  broadcast_key: key(7, 'studio-console:admin'),
+                  broadcast_key: broadcastKey(7, 'studio-console:admin'),
                 },
               });
             },

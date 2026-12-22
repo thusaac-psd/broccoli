@@ -1,7 +1,9 @@
 import {
   cursorPage,
   expect,
+  judgement,
   mockApi,
+  opened,
   type Page,
   problem,
   submission,
@@ -182,7 +184,6 @@ async function serveTokenAt(
     score: 1,
     time_used: 37,
     memory_used: 1024,
-    is_sample: false,
   };
   const IOI = '**/api/v1/p/ioi/api/plugins/ioi/contests/1';
   await page.route(/\/api\/v1\/contests\/1\/problems$/, (route) =>
@@ -206,10 +207,12 @@ async function serveTokenAt(
   );
   // Test case rows are redacted at subtask scores until a token unlocks them.
   const shown = cases ?? [row];
+  // The host's rows name a case by its id; the subtask config has its label.
+  const named = shown.map(({ label: _, ...r }) => r);
   const rows = () =>
     state.tokened
-      ? shown
-      : shown.map((r) => ({
+      ? named
+      : named.map((r) => ({
           ...r,
           verdict: null,
           score: null,
@@ -218,7 +221,7 @@ async function serveTokenAt(
   await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
     route.fulfill({
       json: {
-        ...judged,
+        ...opened(judged),
         files: [{ filename: 'main.cpp', content: 'int main() {}\n' }],
         result: {
           verdict: 'Accepted',
@@ -243,6 +246,7 @@ async function serveTokenAt(
   await page.route(/\/api\/v1\/submissions\/9\/judgements\/1(\?|$)/, (route) =>
     route.fulfill({
       json: {
+        ...judgement(1, 9),
         test_case_results: rows(),
         test_case_pagination: {
           page: 1,
@@ -445,7 +449,6 @@ test('a test case chip at full feedback names its verdict, never its raw points'
     score: 0,
     time_used: 37,
     memory_used: 1024,
-    is_sample: false,
   };
   // A partial checker gave this case half its credit: it reads apart from
   // a case that earned none.

@@ -19,3 +19,6 @@ pnpm-lock.yaml
 
 # Written from each plugin's Rust types (`just gen-plugin-contract`).
 /plugins/*/frontend/src/contract.gen.ts
+
+# Generated from the server's OpenAPI document (`just gen-api`).
+/packages/web/e2e/api-answers.gen.json

@@ -4,6 +4,7 @@
 import { crc32, deflateSync } from 'node:zlib';
 
 import { CONTEST_TYPE, NOW, type Page } from '../../../../packages/web/e2e/api';
+import type { BroadcastScope } from '../src/console/api';
 
 export const FEED = `/p/${CONTEST_TYPE}/api/plugins/${CONTEST_TYPE}/contests/1`;
 export const SHOW = '/p/studio/api/plugins/studio/contests/1/show';
@@ -644,3 +645,21 @@ export function climbed<
       : r,
   );
 }
+
+/** A broadcast key of contest 1 as the server lists it. */
+export const broadcastKey = (
+  id: number,
+  label: string,
+  revoked = false,
+  scope: BroadcastScope = 'overlay',
+) => ({
+  id,
+  contest_id: 1,
+  label,
+  hint: `${id}abc`,
+  scope,
+  created_by: 'admin',
+  created_at: '2026-06-01T09:00:00Z',
+  revoked_at: revoked ? '2026-06-01T09:30:00Z' : null,
+  last_used_at: null,
+});

@@ -6,7 +6,15 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, FEEDS, servePictures, SHOW, show } from './data';
+import {
+  board,
+  broadcastKey,
+  FEED,
+  FEEDS,
+  servePictures,
+  SHOW,
+  show,
+} from './data';
 import { serveRelay } from './relay';
 
 // Venue screens: a screen with no key shows a code, picks up its own key
@@ -399,14 +407,14 @@ async function openPage(
     [
       'POST',
       /^\/contests\/1\/broadcast-keys$/,
-      () => ({ key: KEY, broadcast_key: { id: 30, label: 'screen' } }),
+      () => ({ key: KEY, broadcast_key: broadcastKey(30, 'screen') }),
     ],
     [
       'POST',
       /^\/contests\/1\/broadcast-keys\/\d+\/revoke$/,
       (url) => {
         venue.revoked.push(Number(url.pathname.split('/').at(-2)));
-        return {};
+        return broadcastKey(30, 'screen', true);
       },
     ],
     ['GET', /^\/contests\/1\/broadcast-keys$/, () => ({ keys: [] })],

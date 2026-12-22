@@ -1,26 +1,21 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi, NOW, pageOf } from './api';
+import { mockApi, NOW, pageOf, participant } from './api';
 
-const participant = (i: number, room: string | null, seat: string | null) => ({
-  user_id: 100 + i,
-  username: `team_${i}`,
+const team = (i: number, room: string | null, seat: string | null) => ({
+  ...participant(100 + i, `team_${i}`),
   display_name: `Team ${i}`,
-  is_deleted: false,
-  registered_at: new Date(NOW).toISOString(),
-  start_offset_seconds: 0,
   room,
   seat,
-  members: [],
 });
 
 const people = [
-  participant(0, 'Hall A', 'A1'),
-  participant(1, 'Hall A', 'A2'),
-  participant(2, 'Hall A', 'a2'),
-  participant(3, 'hall a', 'B1'),
-  participant(4, 'Hall B', '7'),
-  participant(5, null, null),
+  team(0, 'Hall A', 'A1'),
+  team(1, 'Hall A', 'A2'),
+  team(2, 'Hall A', 'a2'),
+  team(3, 'hall a', 'B1'),
+  team(4, 'Hall B', '7'),
+  team(5, null, null),
 ];
 
 async function mockContest(page: Page, enrolled = people) {

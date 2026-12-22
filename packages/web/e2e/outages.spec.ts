@@ -4,6 +4,7 @@ import {
   contest,
   mockApi,
   NOW,
+  opened,
   problem,
   runClockUntil,
   submission,
@@ -42,7 +43,7 @@ test('a submission an outage withholds is asked for slowly, and shows its result
   await mockApi(page, 'contestant');
   let enabled = false;
   const base = {
-    ...submission(4, 2, 'Accepted'),
+    ...opened(submission(4, 2, 'Accepted')),
     contest_id: 3,
     files: [{ filename: 'main.cpp', content: 'int main() {}\n' }],
   };
@@ -71,8 +72,6 @@ test('a submission an outage withholds is asked for slowly, and shows its result
       : {
           ...base,
           status: null,
-          verdict: null,
-          score: null,
           result: null,
           withheld: { reason: 'plugin_outage', outage: DISABLED_OUTAGE },
         },
@@ -247,10 +246,8 @@ for (const [name, locale, translations, parkedBy, label] of [
     );
     await mockApi(page, 'contestant', { translations });
     await answerGets(page, /\/api\/v1\/submissions\/4(\?|$)/, () => ({
-      ...submission(4, 2, 'Accepted'),
+      ...opened(submission(4, 2, 'Accepted')),
       status: 'Queued',
-      verdict: null,
-      score: null,
       files: [{ filename: 'main.cpp', content: 'int main() {}\n' }],
       result: null,
       parked_by: parkedBy,

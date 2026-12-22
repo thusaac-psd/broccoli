@@ -3,8 +3,10 @@ import { expect, test } from '@playwright/test';
 import {
   CONTEST_TYPE,
   cursorPage,
+  judgement,
   mockApi,
   NOW,
+  opened,
   openFilters,
   problem,
   submission,
@@ -133,7 +135,7 @@ test('a parked submission says it is waiting and is asked for ever more slowly',
   await page.route(/\/api\/v1\/submissions\/6(\?|$)/, (route) => {
     polls += 1;
     return route.fulfill({
-      json: { ...parked(6), files: [], result: null },
+      json: { ...opened(parked(6)), files: [], result: null },
     });
   });
   await page.route('**/api/v1/submissions/6/judgements', (route) =>
@@ -153,7 +155,7 @@ test('a parked submission shows one consistent status: waiting, with nothing in 
 }) => {
   await mockApi(page, 'contestant');
   await page.route(/\/api\/v1\/submissions\/6(\?|$)/, (route) =>
-    route.fulfill({ json: { ...parked(6), files: [], result: null } }),
+    route.fulfill({ json: { ...opened(parked(6)), files: [], result: null } }),
   );
   await page.route('**/api/v1/submissions/6/judgements', (route) =>
     route.fulfill({ json: [] }),
@@ -170,9 +172,9 @@ test('a parked judgement in the history says what it waits for, as its submissio
 }) => {
   await mockApi(page, 'admin');
   await page.route(/\/api\/v1\/submissions\/6(\?|$)/, (route) =>
-    route.fulfill({ json: { ...parked(6), files: [], result: null } }),
+    route.fulfill({ json: { ...opened(parked(6)), files: [], result: null } }),
   );
-  const judgement = {
+  const waiting = {
     id: 61,
     submission_id: 6,
     version: 2,
@@ -200,10 +202,7 @@ test('a parked judgement in the history says what it waits for, as its submissio
   };
   await page.route('**/api/v1/submissions/6/judgements', (route) =>
     route.fulfill({
-      json: [
-        { ...judgement, id: 60, version: 1, is_current: false },
-        judgement,
-      ],
+      json: [{ ...waiting, id: 60, version: 1, is_current: false }, waiting],
     }),
   );
   await page.goto('/submissions/6');
@@ -242,7 +241,9 @@ async function judgementOne(
   configIssues: boolean | null,
 ) {
   await page.route('**/api/v1/submissions/1/judgements/1?**', (route) =>
-    route.fulfill({ json: { id: 1, config_issues: configIssues } }),
+    route.fulfill({
+      json: { ...judgement(1, 1), config_issues: configIssues },
+    }),
   );
 }
 
@@ -375,7 +376,7 @@ for (const status of ['Running', 'Judged'] as const) {
         json: { ...SYSTEM_ERROR_DETAIL, id: 9, status, result },
       }),
     );
-    await page.route(/\/api\/v1\/submissions\/9\/judgements/, (route) =>
+    await page.route(/\/api\/v1\/submissions\/9\/judgements$/, (route) =>
       route.fulfill({ json: [] }),
     );
     await page.goto('/submissions/9');
@@ -418,8 +419,9 @@ test('a compilation error shows its compiler output once, and no test cases', as
   await page.route(/\/api\/v1\/submissions\/9\/judgements\/9/, (route) =>
     route.fulfill({
       json: {
+        ...judgement(9, 9),
         test_case_results: result.test_case_results,
-        pagination: result.test_case_pagination,
+        test_case_pagination: result.test_case_pagination,
       },
     }),
   );

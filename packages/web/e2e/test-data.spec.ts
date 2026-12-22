@@ -44,6 +44,7 @@ const ISSUE = {
 
 const TEST_CASE = {
   id: 7,
+  problem_id: 1,
   label: 't2',
   position: 0,
   score: 50,
@@ -51,10 +52,6 @@ const TEST_CASE = {
   description: null,
   input_preview: '1 2',
   output_preview: '3',
-  input_size: 3,
-  output_size: 1,
-  input_is_binary: false,
-  expected_output_is_binary: false,
   created_at: '2025-10-01T00:00:00Z',
 };
 
