@@ -16,3 +16,6 @@ pnpm-lock.yaml
 
 # Generated from the language packs (packages/web/scripts/language-packs.ts).
 /packages/web/src/lib/i18n/packs.gen.ts
+
+# Written from each plugin's Rust types (`just gen-plugin-contract`).
+/plugins/*/frontend/src/contract.gen.ts

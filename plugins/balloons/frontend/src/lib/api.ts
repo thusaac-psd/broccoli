@@ -1,25 +1,18 @@
-import { useApiClient, usePluginApi } from '@broccoli/web-sdk/api';
+import { useApiClient, usePluginRoutes } from '@broccoli/web-sdk/api';
 import { contestChannel } from '@broccoli/web-sdk/live';
 import { useMemo } from 'react';
 
+import { LIMITS, type Routes } from '../contract.gen';
 import type {
   Board,
   ColorEntry,
   Item,
-  Line,
   LineView,
-  Mine,
   Move,
-  Outcome,
-  Page,
-  Problem,
-  SharedBoard,
-  Summary,
-  TeamCard,
   TeamView,
 } from '../types';
 
-const ROUTES = '/api/plugins/balloons/contests';
+const CONTEST = '/api/plugins/balloons/contests/{contest_id}';
 
 /** What narrows a list: a room ('' for all), typed text and a page. */
 export interface ListParams {
@@ -71,45 +64,33 @@ export const balloonsLive = (contestId: number | undefined) => ({
 });
 
 /** Rows a list page holds. */
-export const PER_PAGE = 20;
-
-function search(params: Record<string, string | number>): string {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== '') query.set(key, String(value));
-  }
-  return query.toString();
-}
+export const PER_PAGE = LIMITS.PER_PAGE;
 
 export function useBalloonsApi(contestId: number) {
-  const api = usePluginApi('balloons');
+  const routes = usePluginRoutes<Routes>('balloons');
   const apiClient = useApiClient();
 
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const path = { contest_id: contestId };
+    return {
       board: (room: string) =>
-        api.get<SharedBoard>(
-          `${ROUTES}/${contestId}/board?${search({ room })}`,
-        ),
-      mine: () => api.get<Mine>(`${ROUTES}/${contestId}/mine`),
+        routes.get(`${CONTEST}/board`, { path, query: { room } }),
+      mine: () => routes.get(`${CONTEST}/mine`, { path }),
       teams: (view: TeamView, p: ListParams) =>
-        api.get<Page<TeamCard>>(
-          `${ROUTES}/${contestId}/teams?${search({ view, ...p, per_page: PER_PAGE })}`,
-        ),
+        routes.get(`${CONTEST}/teams`, {
+          path,
+          query: { view, ...p, per_page: PER_PAGE },
+        }),
       lines: (view: LineView, p: ListParams) =>
-        api.get<Page<Line>>(
-          `${ROUTES}/${contestId}/balloons?${search({ view, ...p, per_page: PER_PAGE })}`,
-        ),
-      summary: () => api.get<Summary>(`${ROUTES}/${contestId}/summary`),
+        routes.get(`${CONTEST}/balloons`, {
+          path,
+          query: { view, ...p, per_page: PER_PAGE },
+        }),
+      summary: () => routes.get(`${CONTEST}/summary`, { path }),
       move: (move: Move, items: Item[], force = false) =>
-        api.post<{ items: Outcome[] }>(`${ROUTES}/${contestId}/${move}`, {
-          items,
-          force,
-        }),
+        routes.post(`${CONTEST}/${move}`, { path, body: { items, force } }),
       setColors: (colors: ColorEntry[]) =>
-        api.post<{ problems: Problem[] }>(`${ROUTES}/${contestId}/colors`, {
-          colors,
-        }),
+        routes.post(`${CONTEST}/colors`, { path, body: { colors } }),
       /** Stores the contest's `balloons` settings through the host. */
       saveSettings: async (settings: Board['settings']) => {
         const { error } = await apiClient.PUT(
@@ -127,7 +108,6 @@ export function useBalloonsApi(contestId: number) {
         );
         if (error) throw error;
       },
-    }),
-    [api, apiClient, contestId],
-  );
+    };
+  }, [routes, apiClient, contestId]);
 }

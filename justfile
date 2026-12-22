@@ -84,6 +84,10 @@ gen-api:
     cargo run -p server -- --openapi > target/openapi.json
     node packages/web-sdk/scripts/generate-api.mjs target/openapi.json
 
+# Write a plugin's TypeScript contract from its Rust types (e.g. just gen-plugin-contract balloons)
+gen-plugin-contract plugin:
+    WRITE_PLUGIN_CONTRACT=1 cargo test --manifest-path plugins/{{plugin}}/Cargo.toml the_frontend_contract_is_current
+
 # Build all JS packages (sdk before web)
 build-js:
     pnpm build

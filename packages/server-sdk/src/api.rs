@@ -1,6 +1,34 @@
 use crate::error::SdkError;
 use crate::types::PluginHttpResponse;
 
+/// A route's success: 200 with `T` as its JSON body. A handler that returns
+/// it says in its signature what the route answers, which is what
+/// `testing::Contract` writes for the plugin's frontend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer<T>(pub T);
+
+/// What a route handler may answer success with: an [`Answer`], or a
+/// [`PluginHttpResponse`] built by hand.
+pub trait RouteAnswer {
+    fn into_response(self) -> Result<PluginHttpResponse, ApiError>;
+}
+
+impl RouteAnswer for PluginHttpResponse {
+    fn into_response(self) -> Result<PluginHttpResponse, ApiError> {
+        Ok(self)
+    }
+}
+
+impl<T: serde::Serialize> RouteAnswer for Answer<T> {
+    fn into_response(self) -> Result<PluginHttpResponse, ApiError> {
+        Ok(PluginHttpResponse {
+            status: 200,
+            body: Some(serde_json::to_value(self.0)?),
+            per_viewer: false,
+        })
+    }
+}
+
 /// Why a plugin route handler did not answer with success.
 ///
 /// It is one of two things, and only the first ever reaches the caller:
@@ -84,17 +112,15 @@ impl From<String> for ApiError {
 /// returned as the response; an internal error fails the call, which the
 /// host logs and answers with 500 `INTERNAL_ERROR`.
 #[cfg(target_arch = "wasm32")]
-pub fn run_api_handler(
+pub fn run_api_handler<A: RouteAnswer>(
     input: &str,
-    handler: impl FnOnce(
-        &crate::sdk::Host,
-        &crate::types::PluginHttpRequest,
-    ) -> Result<PluginHttpResponse, ApiError>,
+    handler: impl FnOnce(&crate::sdk::Host, &crate::types::PluginHttpRequest) -> Result<A, ApiError>,
 ) -> extism_pdk::FnResult<String> {
     let host = crate::sdk::Host::new();
     let req: crate::types::PluginHttpRequest =
         serde_json::from_str(input).map_err(|e| SdkError::Serialization(e.to_string()))?;
-    let resp = match handler(&host, &req).map_err(ApiError::into_result) {
+    let answer = handler(&host, &req).and_then(RouteAnswer::into_response);
+    let resp = match answer.map_err(ApiError::into_result) {
         Ok(r) | Err(Ok(r)) => r,
         Err(Err(detail)) => return Err(extism_pdk::Error::msg(detail).into()),
     };
@@ -114,6 +140,13 @@ mod tests {
         let resp = err.into_response();
         assert_eq!(resp.status, 500);
         assert!(resp.body.is_none());
+    }
+
+    #[test]
+    fn an_answer_is_its_value_with_200() {
+        let resp = Answer(vec![1, 2]).into_response().unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, Some(serde_json::json!([1, 2])));
     }
 
     #[test]

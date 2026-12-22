@@ -32,4 +32,4 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT_DIR}"
 
-cargo clippy -p broccoli-server-sdk --features guest --all-targets --locked -- -D warnings
+cargo clippy -p broccoli-server-sdk --features guest,typescript --all-targets --locked -- -D warnings

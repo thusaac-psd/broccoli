@@ -261,10 +261,11 @@ jobs:
 
       # `cargo test --workspace` does not reach `broccoli-server-sdk`'s `guest`
       # feature, which gates the evaluator code every plugin judges with and
-      # its tests (see `scripts/clippy-server-sdk-guest.sh`).
-      - name: Test server-sdk (guest feature)
+      # its tests, nor `typescript`, which writes the plugin contracts (see
+      # `scripts/clippy-server-sdk-guest.sh`).
+      - name: Test server-sdk (guest and typescript features)
         if: matrix.part.name == 'workspace'
-        run: cargo test -p broccoli-server-sdk --features guest --locked
+        run: cargo test -p broccoli-server-sdk --features guest,typescript --locked
 
       # `cargo test --workspace` does not reach plugin crates either.
       - name: Test plugins
@@ -334,7 +335,7 @@ jobs:
       # dependencies) ever lints server-sdk with it enabled. See the script
       # for why this is a single fixed invocation rather than a discovery
       # loop like the plugin scripts above.
-      - name: Clippy server-sdk (guest feature)
+      - name: Clippy server-sdk (guest and typescript features)
         run: ./scripts/clippy-server-sdk-guest.sh
 
       # The generator below imports `openapi-typescript` from the workspace.
