@@ -31,6 +31,10 @@ const BACKOFF: [Duration; 4] = [
     Duration::from_secs(30),
 ];
 
+/// How long a connection holds before the failure that ends it counts as a
+/// new one rather than one more in the row.
+const STEADY_AFTER: Duration = Duration::from_secs(60);
+
 /// How long the long connection may say nothing, not even a heartbeat
 /// reply, before it counts as lost.
 const SILENT_AFTER: Duration = Duration::from_secs(60);
@@ -46,6 +50,25 @@ const HELD_MAX: usize = 500;
 
 /// The file in the agent's directory that names the session it runs.
 const GAME_FILE: &str = "game";
+
+/// The waits between sessions: longer with each failure in a row.
+#[derive(Default)]
+struct Backoff {
+    failures: usize,
+}
+
+impl Backoff {
+    /// The wait after a session that failed, having been connected for
+    /// `held` (none when it never was).
+    fn next(&mut self, held: Option<Duration>) -> Duration {
+        if held.is_some_and(|held| held >= STEADY_AFTER) {
+            self.failures = 0;
+        }
+        let wait = BACKOFF[self.failures.min(BACKOFF.len() - 1)];
+        self.failures += 1;
+        wait
+    }
+}
 
 /// Where and as what the agent runs.
 pub struct Options {
@@ -74,6 +97,9 @@ pub struct State {
     /// The Operations condition `error` raises.
     #[serde(skip)]
     pub condition: Option<&'static str>,
+    /// When the session running now, or the last one, connected.
+    #[serde(skip)]
+    connected_at: Option<Instant>,
 }
 
 /// One danmaku as the inbox takes it.
@@ -149,7 +175,7 @@ pub async fn run(options: Options, stop: CancellationToken) -> anyhow::Result<()
     let posting = tokio::spawn(post_loop(inbox, ops, received, state.clone(), stop.clone()));
 
     end_leftover(&platform, &options.dir).await;
-    let mut failures = 0usize;
+    let mut backoff = Backoff::default();
     while !stop.is_cancelled() {
         let ran = session(&platform, &options, &sender, &state, &stop).await;
         match ran {
@@ -157,14 +183,14 @@ pub async fn run(options: Options, stop: CancellationToken) -> anyhow::Result<()
             Err(e) => {
                 let (condition, words) = condition_of(&e);
                 warn!("the danmaku session stopped: {words}");
-                {
+                let held = {
                     let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
                     state.connected = false;
                     state.error = Some(words);
                     state.condition = Some(condition);
-                }
-                let wait = BACKOFF[failures.min(BACKOFF.len() - 1)];
-                failures += 1;
+                    state.connected_at.take().map(|at| at.elapsed())
+                };
+                let wait = backoff.next(held);
                 tokio::select! {
                     () = tokio::time::sleep(wait) => {}
                     () = stop.cancelled() => {}
@@ -328,6 +354,7 @@ async fn read_link(
                             authed = true;
                             let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
                             state.connected = true;
+                            state.connected_at = Some(Instant::now());
                             state.error = None;
                             state.condition = None;
                         }
@@ -371,6 +398,9 @@ enum Posting {
     Off,
     /// The token is not the contest's current one.
     Refused(String),
+    /// Studio will never take these danmaku: they are dropped, so the ones
+    /// behind them get through.
+    Invalid(String),
     /// The server could not be reached or answered with an error: try again.
     Failed(String),
 }
@@ -394,6 +424,14 @@ impl Inbox {
             Ok(res) if res.status() == reqwest::StatusCode::CONFLICT => Posting::Off,
             Ok(res) if res.status() == reqwest::StatusCode::UNAUTHORIZED => {
                 Posting::Refused(format!("studio refused the inbox token ({})", res.status()))
+            }
+            Ok(res)
+                if matches!(
+                    res.status(),
+                    reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::PAYLOAD_TOO_LARGE
+                ) =>
+            {
+                Posting::Invalid(format!("studio answered {}", res.status()))
             }
             Ok(res) => Posting::Failed(format!("studio answered {}", res.status())),
             Err(e) => Posting::Failed(format!("reaching studio: {}", e.without_url())),
@@ -459,6 +497,10 @@ async fn post_loop(
                     ops.issue("danmaku-inbox", &format!("{why}: issue a new one on the broadcast setup page and run `danmaku init` again")).await;
                 }
             }
+            Posting::Invalid(why) => {
+                warn!("dropping {} danmaku: {why}", batch.len());
+                held.drain(..batch.len());
+            }
             Posting::Failed(why) => warn!("posting to the inbox: {why}"),
         }
         last_post = Some(Instant::now());
@@ -505,5 +547,76 @@ mod tests {
         assert!(words.contains("access keys"), "{words}");
         let (condition, _) = condition_of(&anyhow::anyhow!("reaching Bilibili: refused"));
         assert_eq!(condition, "danmaku-unreachable");
+    }
+
+    #[test]
+    fn a_connection_that_held_starts_the_waits_over() {
+        let mut backoff = Backoff::default();
+        for wait in BACKOFF {
+            assert_eq!(backoff.next(None), wait);
+        }
+        assert_eq!(backoff.next(None), BACKOFF[3], "the last wait repeats");
+        assert_eq!(
+            backoff.next(Some(Duration::from_secs(1))),
+            BACKOFF[3],
+            "a connection dropped at once is one more failure in the row"
+        );
+        assert_eq!(backoff.next(Some(STEADY_AFTER)), BACKOFF[0]);
+        assert_eq!(backoff.next(None), BACKOFF[1]);
+    }
+
+    #[tokio::test]
+    async fn danmaku_studio_calls_invalid_do_not_hold_up_the_ones_behind_them() {
+        let (seen, mut posts) = mpsc::unbounded_channel();
+        let app = axum::Router::new().fallback(
+            move |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                let ids: Vec<String> = body["messages"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|m| m["msg_id"].as_str().unwrap_or_default().to_string())
+                    .collect();
+                let bad = ids.iter().any(|id| id == "bad");
+                if !ids.is_empty() {
+                    let _ = seen.send(ids);
+                }
+                if bad {
+                    axum::http::StatusCode::BAD_REQUEST
+                } else {
+                    axum::http::StatusCode::OK
+                }
+            },
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+        let (sender, received) = mpsc::channel(HELD_MAX);
+        let stop = CancellationToken::new();
+        let posting = tokio::spawn(post_loop(
+            Inbox {
+                client: client.clone(),
+                url: inbox_url(&server),
+                token: "token".into(),
+                contest: 4,
+            },
+            Operations::new(client, &server, 4, "key", "danmaku"),
+            received,
+            Arc::default(),
+            stop.clone(),
+        ));
+        let posted = |id: &str| Posted {
+            msg_id: id.into(),
+            open_id: String::new(),
+            uname: "viewer".into(),
+            text: "hello".into(),
+            at: 0,
+        };
+        sender.send(posted("bad")).await.unwrap();
+        assert_eq!(posts.recv().await.unwrap(), ["bad"]);
+        sender.send(posted("good")).await.unwrap();
+        assert_eq!(posts.recv().await.unwrap(), ["good"]);
+        stop.cancel();
+        posting.await.unwrap();
     }
 }

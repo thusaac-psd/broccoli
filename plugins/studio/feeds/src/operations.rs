@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tracing::warn;
 
+/// How long the server has to answer one report. A tool reports between
+/// its other work, so a server that hangs costs it this long and no more.
+const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Where one tool reports, and under which source name.
 #[derive(Clone)]
 pub struct Operations {
@@ -45,6 +49,7 @@ impl Operations {
             .client
             .post(format!("{}/{what}", self.base))
             .header("X-Broadcast-Key", &self.key)
+            .timeout(REPORT_TIMEOUT)
             .json(&body)
             .send()
             .await
@@ -132,5 +137,18 @@ mod tests {
         assert!(!raised.due("media", at(80)), "seen 50 s ago");
         assert!(raised.due("media-restart", at(80)), "each condition apart");
         assert!(raised.due("media", at(140)));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_does_not_hold_the_tool() {
+        // Bound and never read from: the kernel takes the connection and
+        // nobody answers it. The clock is the test's, so no wait is real.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let ops = Operations::new(reqwest::Client::new(), &server, 4, "key", "tool");
+        tokio::time::pause();
+        tokio::time::timeout(REPORT_TIMEOUT * 2, ops.issue("media", "down"))
+            .await
+            .expect("the report gives up on its own");
     }
 }
