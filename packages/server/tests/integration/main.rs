@@ -22,6 +22,7 @@ mod contest;
 mod contest_activity;
 mod contest_attachment;
 mod contest_pause;
+mod contest_progress;
 mod contest_report;
 mod database_metric;
 mod database_outage;

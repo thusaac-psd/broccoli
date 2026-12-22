@@ -6,8 +6,9 @@ use crate::error::AppError;
 
 use super::shared::Pagination;
 pub use broccoli_api_types::submission::{
-    CreateSubmissionRequest, JudgeResultResponse, SubmissionFileDto, SubmissionListItem,
-    SubmissionListResponse, SubmissionResponse, TestCaseResultResponse,
+    CreateSubmissionRequest, JudgeResultResponse, ProblemProgress, ProblemProgressResponse,
+    SubmissionFileDto, SubmissionListItem, SubmissionListResponse, SubmissionResponse,
+    TestCaseResultResponse,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

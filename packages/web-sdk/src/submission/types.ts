@@ -25,6 +25,9 @@ export type JudgeResult = components['schemas']['JudgeResultResponse'];
 export type TestCaseResult = components['schemas']['TestCaseResultResponse'];
 export type Verdict = TestCaseResult['verdict'];
 
+/** Where the viewer stands on a contest's problem. */
+export type ProblemProgress = components['schemas']['ProblemProgress'];
+
 export type CodeRun = components['schemas']['CodeRunResponse'];
 export type CodeRunJudgeResult = components['schemas']['CodeRunJudgeResult'];
 export type CodeRunResult = components['schemas']['CodeRunResultResponse'];

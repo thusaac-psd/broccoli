@@ -58,6 +58,19 @@ const VIEWS: LiveView[] = [
     pending: servePendingList,
   },
   {
+    name: "a contestant's progress on a contest's problems",
+    viewer: 'contestant',
+    path: '/contests/1',
+    reads: /^\/contests\/1\/submissions\/progress$/,
+    change: { topic: 'submission', contest: 1, subject: 3 },
+    pollsWithinMs: 15_000,
+    pending: async (page) => {
+      await page.route('**/api/v1/contests/1/submissions/progress', (route) =>
+        route.fulfill({ json: [{ problem_id: 1, progress: 'judging' }] }),
+      );
+    },
+  },
+  {
     name: "a judge's contest submissions",
     viewer: 'admin',
     path: '/contests/1/submissions',

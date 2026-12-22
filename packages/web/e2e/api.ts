@@ -937,6 +937,15 @@ const ROUTES: [string, RegExp, Handler][] = [
     (url) => problem(trailingId(url)),
   ],
   ['GET', /^\/contests\/1\/submissions$/, () => cursorPage(SUBMISSIONS)],
+  [
+    'GET',
+    /^\/contests\/1\/submissions\/progress$/,
+    () => [
+      { problem_id: 1, progress: 'solved' },
+      { problem_id: 2, progress: 'tried' },
+    ],
+  ],
+  ['GET', /^\/contests\/\d+\/submissions\/progress$/, () => []],
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
   [
     'GET',

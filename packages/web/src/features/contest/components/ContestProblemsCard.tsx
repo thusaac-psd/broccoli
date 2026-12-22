@@ -12,7 +12,9 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { ProblemProgressMark } from '@/features/contest/components/ProblemProgressMark';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { useContestProgress } from '@/features/contest/hooks/use-contest-progress';
 
 export function ContestProblemsCard({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
@@ -20,6 +22,11 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const problemsQuery = useContestProblems(contestId);
   const { awaitingStart } = problemsQuery;
+  const progress = useContestProgress(contestId);
+  const showProgress = !!progress?.size;
+  // On a narrow screen the mark takes the arrow's place, so a long title
+  // keeps its width.
+  const arrowCell = showProgress && 'max-xl:hidden';
 
   return (
     <div>
@@ -59,35 +66,50 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
                     <th className={TABLE_HEAD_CELL}>
                       {t('problems.titleColumn')}
                     </th>
-                    <th className="w-10" />
+                    {showProgress && (
+                      <th className={cn(TABLE_HEAD_CELL, 'w-px max-xl:pl-0')}>
+                        <span className="max-xl:sr-only">
+                          {t('contests.progress.title')}
+                        </span>
+                      </th>
+                    )}
+                    <th className={cn('w-10', arrowCell)} />
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {problems.map((p) => (
-                    <tr
-                      key={p.problem_id}
-                      className="group transition-colors hover:bg-muted/50"
-                    >
-                      {!hideLabels && (
+                  {problems.map((p) => {
+                    const mark = progress?.get(p.problem_id);
+                    return (
+                      <tr
+                        key={p.problem_id}
+                        className="group transition-colors hover:bg-muted/50"
+                      >
+                        {!hideLabels && (
+                          <td className="px-3 py-2">
+                            <span className="inline-flex size-6 items-center justify-center rounded bg-muted font-mono text-xs font-semibold">
+                              {p.label}
+                            </span>
+                          </td>
+                        )}
                         <td className="px-3 py-2">
-                          <span className="inline-flex size-6 items-center justify-center rounded bg-muted font-mono text-xs font-semibold">
-                            {p.label}
-                          </span>
+                          <Link
+                            to={`/contests/${contestId}/problems/${p.problem_id}`}
+                            className="font-medium group-hover:text-primary transition-colors"
+                          >
+                            {contestProblemTitle(p, t)}
+                          </Link>
                         </td>
-                      )}
-                      <td className="px-3 py-2">
-                        <Link
-                          to={`/contests/${contestId}/problems/${p.problem_id}`}
-                          className="font-medium group-hover:text-primary transition-colors"
-                        >
-                          {contestProblemTitle(p, t)}
-                        </Link>
-                      </td>
-                      <td className="px-2 py-2">
-                        <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
-                      </td>
-                    </tr>
-                  ))}
+                        {showProgress && (
+                          <td className="whitespace-nowrap py-2 pr-3 xl:pl-3">
+                            {mark && <ProblemProgressMark progress={mark} />}
+                          </td>
+                        )}
+                        <td className={cn('px-2 py-2', arrowCell)}>
+                          <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

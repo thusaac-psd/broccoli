@@ -478,7 +478,9 @@ fn contest_activity_routes() -> OpenApiRouter<AppState> {
 }
 
 fn contest_submission_routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(handlers::submission::list_contest_submissions))
+    OpenApiRouter::new()
+        .routes(routes!(handlers::submission::list_contest_submissions))
+        .routes(routes!(handlers::submission::list_my_contest_progress))
 }
 
 fn contest_problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {

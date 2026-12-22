@@ -116,6 +116,30 @@ pub struct SubmissionListResponse {
     pub pagination: ListPagination,
 }
 
+/// Where a contestant stands on a problem, from the least to the furthest:
+/// of several submissions, the furthest counts.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemProgress {
+    /// Every submission was judged and none was accepted.
+    Tried,
+    /// A result is hidden from the contestant.
+    Withheld,
+    /// A submission is waiting for its result.
+    Judging,
+    /// A submission was accepted.
+    Solved,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ProblemProgressResponse {
+    #[schema(example = 1)]
+    pub problem_id: i32,
+    pub progress: ProblemProgress,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct JudgeResultResponse {
     #[serde(default)]
