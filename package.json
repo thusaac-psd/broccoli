@@ -9,7 +9,9 @@
     "dev": "pnpm -r --parallel dev",
     "format": "pnpm prettier --write \"{.,packages/**,plugins/**}/*.{ts,tsx,css,scss,html,json,md}\"",
     "format:check": "pnpm prettier --check \"{.,packages/**,plugins/**}/*.{ts,tsx,css,scss,html,json,md}\"",
-    "lint": "pnpm --filter @broccoli/web gen:language-packs && node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js .",
+    "lint": "pnpm --filter @broccoli/web gen:language-packs && pnpm run \"/^lint:/\"",
+    "lint:packages": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js packages",
+    "lint:others": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js . --ignore-pattern \"packages/**\"",
     "test": "node --experimental-strip-types --test $(find eslint-rules packages/web/src packages/web/plugins packages/web-sdk/src plugins -name '*.test.ts' -not -path '*/node_modules/*')",
     "typecheck": "pnpm -r typecheck",
     "prepare": "husky"
