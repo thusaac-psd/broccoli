@@ -2,6 +2,7 @@
 // these whenever it serves the plugin.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
 import { listedPage } from '../../../../packages/web/e2e/listed';
+import type { ContestInfo, ScoreboardView } from '../src/contract.gen';
 
 export const SCOREBOARD: MockRoute = [
   'GET',
@@ -29,7 +30,7 @@ export const SCOREBOARD: MockRoute = [
             problems: [{ problem_id: 1, score: 40, max_score: 100 }],
           },
         ],
-      },
+      } satisfies ScoreboardView,
       url,
       'rankings',
     ),
@@ -39,13 +40,14 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     /^\/p\/ioi\/api\/plugins\/ioi\/contests\/1\/info$/,
-    () => ({
-      scoring_mode: 'sum_best_subtask',
-      feedback_level: 'full',
-      scoreboard_visibility: 'all_contest_viewers',
-      scoreboard_tiebreaker: 'equal_rank',
-      token_mode: 'none',
-    }),
+    () =>
+      ({
+        scoring_mode: 'sum_best_subtask',
+        feedback_level: 'full',
+        scoreboard_visibility: 'all_contest_viewers',
+        scoreboard_tiebreaker: 'equal_rank',
+        token_mode: 'none',
+      }) satisfies ContestInfo,
   ],
   SCOREBOARD,
 ];

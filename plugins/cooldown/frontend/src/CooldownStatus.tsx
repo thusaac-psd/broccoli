@@ -138,7 +138,7 @@ export function CooldownStatus({ submission, contestId, problemId }: Props) {
         </div>
       )}
 
-      <div className="mt-2 text-2xs text-muted-foreground">
+      <div className="mt-2 text-xs text-muted-foreground">
         {t('cooldown.betweenSubmissions', { seconds: data.cooldown_seconds })}
         {sourceLabel && (
           <span className="ml-1 opacity-60">({sourceLabel})</span>

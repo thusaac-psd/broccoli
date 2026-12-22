@@ -113,7 +113,7 @@ export function BracketScoreboard({
         <SummaryBar
           matches={matches}
           stageCount={Math.log2(data.player_count)}
-          thirdPlace={data.third_place_enabled ?? false}
+          thirdPlace={data.third_place_enabled}
           contestEndMs={data.contest_end_ms}
           staff={staff}
           presenting={presenting}
@@ -125,7 +125,7 @@ export function BracketScoreboard({
         />
         <TournamentBracket
           players={data.player_count}
-          thirdPlace={data.third_place_enabled ?? false}
+          thirdPlace={data.third_place_enabled}
           matches={matches}
           viewerId={presenting ? null : viewerId}
           onOpen={setOpenMatch}

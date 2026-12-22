@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 /// namespace's schema in `plugin.toml`; the host fills the defaults in, so
 /// every field is present here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ContestConfig {
     /// Zero disables the setup notice. The actual problem list comes from the contest.

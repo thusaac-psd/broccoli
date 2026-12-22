@@ -39,6 +39,9 @@ const scoreOf = (cells: (ProblemCell | null)[]) => ({
     (sum, c) => sum + (c?.solved ? (c.penalty ?? 0) : 0),
     0,
   ),
+  solve_minutes_latest_first: cells
+    .flatMap((c) => (c?.solved ? [c.time ?? 0] : []))
+    .sort((a, b) => b - a),
 });
 
 function teams(): Team[] {
@@ -163,6 +166,7 @@ export function resolver(tied = false): ResolverResponse {
   }
   return {
     revealed: false,
+    ceremony: null,
     judging: false,
     frozen_since_ms: Date.parse('2026-06-01T13:00:00Z'),
     penalty_minutes: 20,

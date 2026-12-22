@@ -24,7 +24,7 @@ const GRID = 'var(--color-border)';
 const INK = 'var(--color-muted-foreground)';
 const AXIS = {
   stroke: GRID,
-  tick: { fill: INK, fontSize: 11 },
+  tick: { fill: INK, fontSize: 12 },
   tickLine: false,
 } as const;
 

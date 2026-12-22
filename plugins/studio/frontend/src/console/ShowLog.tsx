@@ -1,3 +1,4 @@
+import { useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { Button, QueryView, Timestamp } from '@broccoli/web-sdk/ui';
@@ -103,6 +104,7 @@ function ExportLog({
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
   const noteText = useNoteText(board);
+  const errorMessage = useErrorMessage();
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const words: CsvWords = {
@@ -144,11 +146,7 @@ function ExportLog({
       window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
       if (data.truncated) setSaid(t('studio.console.log.exportTruncated'));
     } catch (error) {
-      setSaid(
-        t('studio.console.log.exportFailed', {
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      );
+      setSaid(errorMessage(error, t('studio.console.log.exportFailed')));
     } finally {
       setBusy(false);
     }

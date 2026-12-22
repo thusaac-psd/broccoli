@@ -1,9 +1,8 @@
 import type { ControlledServerTableState } from '@broccoli/web-sdk/hooks';
 import { useState } from 'react';
 
-import type { PairFilters } from '../types';
-import type { ExportKind } from './csv';
-import { matchQueryString, pairQueryString } from './query';
+import type { ExportKind, PairFilters } from '../types';
+import { matchQuery, pairQuery } from './query';
 
 /** The table and its export share the search box and current sort order. */
 export function useResultTable(filters: PairFilters, kind: ExportKind) {
@@ -16,9 +15,9 @@ export function useResultTable(filters: PairFilters, kind: ExportKind) {
     sortBy: kind === 'pairs' ? 'similarity' : undefined,
     sortOrder: 'desc',
   });
-  const queryString = kind === 'pairs' ? pairQueryString : matchQueryString;
+  const listQuery = kind === 'pairs' ? pairQuery : matchQuery;
   return {
-    query: queryString(filters, {
+    query: listQuery(filters, {
       search: state.search,
       sort_by: state.sortBy,
       sort_order: state.sortOrder,

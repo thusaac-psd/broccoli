@@ -6,6 +6,7 @@ import {
   submission,
   test,
 } from '../../../../packages/web/e2e/api';
+import { makeBracket, makeMatch } from '../src/lib/fixtures.test-util.ts';
 
 // While a player's live bracket stream is connected, it alone keeps the
 // bracket current: the server re-reads the bracket for it every second, so
@@ -18,45 +19,15 @@ const MATCH =
   /^\/p\/codelink-bracket\/api\/plugins\/codelink-bracket\/contests\/1\/matches\/1$/;
 
 /** Alice's (user 2) first-round match, waiting for both orders. */
-const SNAPSHOT = {
-  player_count: 2,
-  matches: [
-    {
-      id: 1,
-      round: 1,
-      stage_count: 1,
-      kind: 'elimination',
-      third_place_enabled: false,
-      stage_start_at_ms: null,
-      ordering_deadline_ms: null,
-      next_game_at_ms: null,
-      pos: 0,
-      player_a: 2,
-      player_b: 3,
-      player_a_name: 'alice',
-      player_b_name: 'bob',
-      group_a: [1, 2, 3],
-      group_b: [4, 5, 6],
-      order_a: null,
-      order_b: null,
-      tiebreak_problem: null,
-      viewer_problem_ids: [4, 5, 6],
-      wins_to_advance: 2,
-      score_a: 0,
-      score_b: 0,
-      state: 'ordering',
-      winner: null,
-      decided_at_ms: 0,
-      awaiting_submission_id: null,
-      adjudication_reason: null,
-      current_xiaoju_index: null,
-      current_xiaoju_deadline_ms: null,
-      current_xiaoju_opened_at_ms: null,
-      games: [],
-      starts_at_ms: null,
-    },
-  ],
-};
+const SNAPSHOT = makeBracket([
+  makeMatch({
+    id: 1,
+    stage_count: 1,
+    player_a: 2,
+    player_b: 3,
+    viewer_problem_ids: [201, 202, 203],
+  }),
+]);
 
 test('a connected bracket stream stops the bracket polls', async ({ page }) => {
   await page.clock.install({ time: NOW });

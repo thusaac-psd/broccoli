@@ -6,28 +6,64 @@
 use std::collections::HashSet;
 
 use broccoli_server_sdk::prelude::*;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::config;
 use crate::engine::analyze::{Document, Options, fragments};
 use crate::engine::tokenize::Grammar;
 use crate::jobs::{self, Trigger};
-use crate::references::{self, MatchQuery, NewReference};
+use crate::references::{self, MatchQuery, MatchRow, NewReference, ReferenceRow};
 use crate::refusal::Refusal;
-use crate::store::{self, PairQuery, Review};
+use crate::store::{self, Cluster, PairQuery, PairRow, Review, StoredFragment};
 
 /// At most this many pairs are reviewed in one request.
 pub const MAX_BULK_REVIEW: usize = 1000;
 /// Review notes longer than this are refused.
 pub const MAX_NOTE_LEN: usize = 2000;
 
-pub(crate) fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(body),
-        per_viewer: false,
-    })
+/// The body of every answer but a page's.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Data<T> {
+    pub data: T,
+}
+
+pub(crate) fn data<T>(data: T) -> Result<Answer<Data<T>>, ApiError> {
+    Ok(Answer(Data { data }))
+}
+
+/// A page of a list.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Page<T> {
+    pub data: Vec<T>,
+    pub pagination: Pagination,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Pagination {
+    pub page: i64,
+    pub per_page: i64,
+    pub total: i64,
+    pub total_pages: i64,
+}
+
+impl Pagination {
+    pub fn of(total: i64, page: i64, per_page: i64) -> Self {
+        Self {
+            page,
+            per_page,
+            total,
+            total_pages: ((total + per_page - 1) / per_page).max(1),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Updated {
+    pub updated: u64,
 }
 
 fn bad_filter(name: &str) -> ApiError {
@@ -37,23 +73,6 @@ fn bad_filter(name: &str) -> ApiError {
         format!("Invalid filter: {name}"),
     )
     .into()
-}
-
-pub(crate) fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
-    let value = req.body.clone().unwrap_or(serde_json::Value::Null);
-    let value = if value.is_null() {
-        serde_json::json!({})
-    } else {
-        value
-    };
-    serde_json::from_value(value).map_err(|e| {
-        PluginHttpResponse::refuse(
-            400,
-            Refusal::InvalidRequestBody,
-            format!("Invalid request body: {e}"),
-        )
-        .into()
-    })
 }
 
 pub(crate) fn query_opt<T: std::str::FromStr>(
@@ -104,12 +123,30 @@ pub fn flagged_pair_query(
     Ok(q)
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Overview {
+    problems: Vec<store::ProblemStatus>,
+    /// Percent: the threshold of a problem that has none of its own.
+    flag_threshold: u32,
+    /// Whether each problem is flagged from its own threshold.
+    flag_per_problem: bool,
+    /// Percent.
+    reference_flag_threshold: u32,
+    import_options: crate::archive::ImportOptions,
+    /// Percent.
+    min_similarity: u32,
+    auto_check: bool,
+    contest_ended: bool,
+    auto_queued: bool,
+}
+
 /// Every problem's check status, the contest's settings and whether it has
 /// ended.
 pub fn handle_overview(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<Overview>>, ApiError> {
     let contest = req.contest()?;
     let cfg = config::load(host, contest.id)?;
     let problems = store::problem_statuses(
@@ -137,35 +174,41 @@ pub fn handle_overview(
         &p.into_args(),
     )?;
     let (ended, auto_queued) = ended.map_or((false, false), |e| (e.ended, e.auto_queued));
-    ok(serde_json::json!({
-        "data": {
-            "problems": problems,
-            "flag_threshold": cfg.flag_threshold,
-            "flag_per_problem": cfg.flag_per_problem,
-            "reference_flag_threshold": cfg.reference_flag_threshold,
-            "import_options": crate::archive::options(),
-            "min_similarity": cfg.min_similarity,
-            "auto_check": cfg.auto_check,
-            "contest_ended": ended,
-            "auto_queued": auto_queued,
-        }
-    }))
+    data(Overview {
+        problems,
+        flag_threshold: cfg.flag_threshold,
+        flag_per_problem: cfg.flag_per_problem,
+        reference_flag_threshold: cfg.reference_flag_threshold,
+        import_options: crate::archive::options(),
+        min_similarity: cfg.min_similarity,
+        auto_check: cfg.auto_check,
+        contest_ended: ended,
+        auto_queued,
+    })
 }
 
 #[derive(Debug, Deserialize)]
-struct RunRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RunRequest {
     /// The problems to check; every problem of the contest when left out.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     problem_ids: Option<Vec<i32>>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Queued {
+    queued: u64,
 }
 
 /// Queue a check of the given problems, or all of them.
 pub fn handle_start_runs(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: RunRequest,
+) -> Result<Answer<Data<Queued>>, ApiError> {
     let contest_id = req.contest()?.id;
-    let body: RunRequest = parse_body(req)?;
     let all = jobs::contest_problem_ids(host, contest_id)?;
     let problems = match body.problem_ids {
         None => all,
@@ -190,27 +233,32 @@ pub fn handle_start_runs(
         .into());
     }
     let queued = jobs::queue_runs(host, contest_id, &problems, Trigger::Manual, req.user_id())?;
-    ok(serde_json::json!({ "data": { "queued": queued } }))
+    data(Queued { queued })
 }
 
 /// A page of pairs, most similar first unless asked otherwise.
 pub fn handle_list_pairs(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Page<PairRow>>, ApiError> {
     let contest_id = req.contest()?.id;
     let q = flagged_pair_query(req, &config::load(host, contest_id)?)?;
     let (rows, total) = store::list_pairs(host, contest_id, &q)?;
-    let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
-    ok(serde_json::json!({
-        "data": rows,
-        "pagination": {
-            "page": q.page,
-            "per_page": q.per_page,
-            "total": total,
-            "total_pages": total_pages,
-        }
+    Ok(Answer(Page {
+        data: rows,
+        pagination: Pagination::of(total, q.page, q.per_page),
     }))
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SubmissionLinks {
+    /// The strongest pairs holding each submission, most similar first.
+    pairs: Vec<PairRow>,
+    /// Each submission's closest reference, most similar first.
+    matches: Vec<MatchRow>,
+    /// What the AI signals list flags each submission for.
+    flags: Vec<crate::habits::Flags>,
 }
 
 /// What the current results say about each of the submissions in `ids` (a
@@ -220,7 +268,7 @@ pub fn handle_list_pairs(
 pub fn handle_submission_links(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<SubmissionLinks>>, ApiError> {
     let contest_id = req.contest()?.id;
     let ids = submission_ids(req.query.get("ids").map_or("", String::as_str))?;
     let pairs = store::pairs_of_submissions(host, contest_id, &ids)?;
@@ -233,13 +281,11 @@ pub fn handle_submission_links(
         &cfg.markers(),
         &ids,
     )?;
-    ok(serde_json::json!({
-        "data": {
-            "pairs": pairs,
-            "matches": matches,
-            "flags": flags,
-        }
-    }))
+    data(SubmissionLinks {
+        pairs,
+        matches,
+        flags,
+    })
 }
 
 /// The submission ids of a `ids` filter: positive, at most
@@ -258,11 +304,30 @@ pub fn submission_ids(raw: &str) -> Result<Vec<i32>, ApiError> {
     Ok(ids)
 }
 
+/// One of two programs shown side by side.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Program {
+    language: String,
+    source: String,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PairDetail {
+    pair: PairRow,
+    left_total: i32,
+    right_total: i32,
+    fragments: Vec<StoredFragment>,
+    left: Program,
+    right: Program,
+}
+
 /// One pair with both sources and the matched fragments.
 pub fn handle_get_pair(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<PairDetail>>, ApiError> {
     let contest_id = req.contest()?.id;
     let pair_id: i64 = req.param("pair_id")?;
     let Some(row) = store::get_pair(host, contest_id, pair_id)? else {
@@ -272,23 +337,27 @@ pub fn handle_get_pair(
     };
     let left_source = jobs::joined_source(&row.left_files)?;
     let right_source = jobs::joined_source(&row.right_files)?;
-    ok(serde_json::json!({
-        "data": {
-            "pair": row.pair,
-            "left_total": row.left_total,
-            "right_total": row.right_total,
-            "fragments": row.fragments,
-            "left": { "language": row.left_language, "source": left_source },
-            "right": { "language": row.right_language, "source": right_source },
-        }
-    }))
+    data(PairDetail {
+        pair: row.pair,
+        left_total: row.left_total,
+        right_total: row.right_total,
+        fragments: row.fragments,
+        left: Program {
+            language: row.left_language,
+            source: left_source,
+        },
+        right: Program {
+            language: row.right_language,
+            source: right_source,
+        },
+    })
 }
 
 /// Contestants linked by flagged pairs.
 pub fn handle_clusters(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<Vec<Cluster>>>, ApiError> {
     let contest_id = req.contest()?.id;
     let cfg = config::load(host, contest_id)?;
     let linked = match query_opt::<f64>(req, "min_similarity")? {
@@ -297,26 +366,27 @@ pub fn handle_clusters(
         Some(_) => return Err(bad_filter("min_similarity")),
     };
     let clusters = store::clusters(host, contest_id, query_opt(req, "problem_id")?, linked)?;
-    ok(serde_json::json!({ "data": clusters }))
+    data(clusters)
 }
 
 #[derive(Debug, Deserialize)]
-struct ReviewRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReviewRequest {
     pair_ids: Vec<i64>,
-    status: String,
+    status: Review,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     note: Option<String>,
 }
 
 /// Mark pairs confirmed, dismissed or back to unreviewed.
-pub fn handle_review(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_review(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: ReviewRequest,
+) -> Result<Answer<Data<Updated>>, ApiError> {
     let contest_id = req.contest()?.id;
     let reviewer = req.require_user_id()?;
-    let body: ReviewRequest = parse_body(req)?;
-    let invalid = |why: &str| -> ApiError {
-        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, why.to_string()).into()
-    };
-    let review = Review::parse(&body.status).ok_or_else(|| invalid("Unknown review status"))?;
     if body.pair_ids.is_empty() || body.pair_ids.len() > MAX_BULK_REVIEW {
         return Err(invalid("Review between 1 and 1000 pairs at a time"));
     }
@@ -331,11 +401,11 @@ pub fn handle_review(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpR
         host,
         contest_id,
         &body.pair_ids,
-        review,
+        body.status,
         body.note.as_deref(),
         reviewer,
     )?;
-    ok(serde_json::json!({ "data": { "updated": updated } }))
+    data(Updated { updated })
 }
 
 /// The match list's filters, from the query string.
@@ -356,39 +426,46 @@ fn invalid(why: &str) -> ApiError {
     PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, why.to_string()).into()
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ReferenceBrief {
+    contest_id: i32,
+    problems: Vec<references::ProblemBrief>,
+    /// Languages contestants submitted in, most used first.
+    languages: Vec<String>,
+}
+
 /// What a reference generator needs: every problem with its statement, and
 /// the languages contestants submit in.
 pub fn handle_reference_brief(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<ReferenceBrief>>, ApiError> {
     let contest = req.contest()?;
     let problems = references::problem_briefs(host, contest.id)?;
     let languages = references::submitted_languages(host, contest.id)?;
-    ok(serde_json::json!({
-        "data": {
-            "contest_id": contest.id,
-            "problems": problems,
-            "languages": languages,
-        }
-    }))
+    data(ReferenceBrief {
+        contest_id: contest.id,
+        problems,
+        languages,
+    })
 }
 
 /// The contest's references, without their source.
 pub fn handle_list_references(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<Vec<ReferenceRow>>>, ApiError> {
     let contest_id = req.contest()?.id;
     let rows = references::list(host, contest_id, query_opt(req, "problem_id")?)?;
-    ok(serde_json::json!({ "data": rows }))
+    data(rows)
 }
 
 /// One reference with its source.
 pub fn handle_get_reference(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<references::ReferenceSource>>, ApiError> {
     let contest_id = req.contest()?.id;
     let id: i64 = req.param("reference_id")?;
     let Some(row) = references::get(host, contest_id, id)? else {
@@ -399,23 +476,33 @@ pub fn handle_get_reference(
         )
         .into());
     };
-    ok(serde_json::json!({ "data": row }))
+    data(row)
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(untagged)]
-enum AddReferencesRequest {
+pub enum AddReferencesRequest {
     Sources { references: Vec<NewReference> },
     Zip { zip: String },
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Added {
+    added: u64,
+    /// Already held.
+    skipped: u64,
 }
 
 /// Add references to the contest's problems, skipping any already held.
 pub fn handle_add_references(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: AddReferencesRequest,
+) -> Result<Answer<Data<Added>>, ApiError> {
     let contest_id = req.contest()?.id;
-    let items = match parse_body(req)? {
+    let items = match body {
         AddReferencesRequest::Sources { references } => references,
         AddReferencesRequest::Zip { zip } => crate::archive::import(host, contest_id, &zip)?,
     };
@@ -441,38 +528,47 @@ pub fn handle_add_references(
     }
     let added = references::add(host, contest_id, &items, req.user_id())?;
     let skipped = items.len() as u64 - added;
-    ok(serde_json::json!({ "data": { "added": added, "skipped": skipped } }))
+    data(Added { added, skipped })
 }
 
 /// Update a reference on its own problem.
 pub fn handle_edit_reference(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let item: NewReference = parse_body(req)?;
+    item: NewReference,
+) -> Result<Answer<Data<Updated>>, ApiError> {
     if references::invalid_reason(&item).is_some() {
         return Err(crate::archive::invalid());
     }
     let contest = req.contest()?.id;
     references::edit(host, contest, req.param("reference_id")?, item)?;
-    ok(serde_json::json!({"data":{"updated":1}}))
+    data(Updated { updated: 1 })
 }
 
 #[derive(Debug, Deserialize)]
-struct DeleteReferencesRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DeleteReferencesRequest {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     ids: Option<Vec<i64>>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     problem_id: Option<i32>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Deleted {
+    deleted: u64,
 }
 
 /// Delete references by id, or every reference of a problem.
 pub fn handle_delete_references(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: DeleteReferencesRequest,
+) -> Result<Answer<Data<Deleted>>, ApiError> {
     let contest_id = req.contest()?.id;
-    let body: DeleteReferencesRequest = parse_body(req)?;
     if body.ids.is_none() && body.problem_id.is_none() {
         return Err(invalid("Name the references or the problem to delete"));
     }
@@ -484,27 +580,44 @@ pub fn handle_delete_references(
         return Err(invalid("Delete between 1 and 500 references at a time"));
     }
     let deleted = references::delete(host, contest_id, body.ids.as_deref(), body.problem_id)?;
-    ok(serde_json::json!({ "data": { "deleted": deleted } }))
+    data(Deleted { deleted })
 }
 
 /// A page of contestants' closest references, most similar first.
 pub fn handle_list_matches(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Page<MatchRow>>, ApiError> {
     let contest_id = req.contest()?.id;
     let q = match_query(req)?;
     let (rows, total) = references::list_matches(host, contest_id, &q)?;
-    let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
-    ok(serde_json::json!({
-        "data": rows,
-        "pagination": {
-            "page": q.page,
-            "per_page": q.per_page,
-            "total": total,
-            "total_pages": total_pages,
-        }
+    Ok(Answer(Page {
+        data: rows,
+        pagination: Pagination::of(total, q.page, q.per_page),
     }))
+}
+
+/// A [`Page`] of the AI signals list, with what it is judged from.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct HabitPage {
+    data: Vec<crate::habits::Flagged>,
+    pagination: Pagination,
+    profile: crate::habits::ProfileStatus,
+    flag_one_in: u32,
+    /// Rows across the contest with no decision yet.
+    to_review: i64,
+    /// Problems whose accepted submissions have a structure score.
+    structure_problems: i64,
+    structure_needs: StructureNeeds,
+}
+
+/// What a problem needs before its structure is scored.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct StructureNeeds {
+    references: usize,
+    submissions: usize,
 }
 
 /// A page of submissions flagged by their coding habits, with the state of
@@ -512,7 +625,7 @@ pub fn handle_list_matches(
 pub fn handle_list_habits(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<HabitPage>, ApiError> {
     let contest_id = req.contest()?.id;
     let cfg = crate::config::load(host, contest_id)?;
     let pairs = pair_query(req)?;
@@ -526,25 +639,37 @@ pub fn handle_list_habits(
     };
     let (rows, counts, profile) =
         crate::habits::list(host, contest_id, cfg.habit_flag_one_in, &cfg.markers(), &q)?;
-    let total = counts.total;
-    let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
-    ok(serde_json::json!({
-        "data": rows,
-        "profile": profile,
-        "flag_one_in": cfg.habit_flag_one_in,
-        "to_review": counts.to_review,
-        "structure_problems": counts.structure_problems,
-        "structure_needs": {
-            "references": crate::engine::structure::FIT_REFERENCES,
-            "submissions": crate::engine::structure::FIT_SUBMISSIONS,
+    Ok(Answer(HabitPage {
+        data: rows,
+        pagination: Pagination::of(counts.total, q.page, q.per_page),
+        profile,
+        flag_one_in: cfg.habit_flag_one_in,
+        to_review: counts.to_review,
+        structure_problems: counts.structure_problems,
+        structure_needs: StructureNeeds {
+            references: crate::engine::structure::FIT_REFERENCES,
+            submissions: crate::engine::structure::FIT_SUBMISSIONS,
         },
-        "pagination": {
-            "page": q.page,
-            "per_page": q.per_page,
-            "total": total,
-            "total_pages": total_pages,
-        }
     }))
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Likeness {
+    problem_id: i32,
+    label: Option<String>,
+    title: Option<String>,
+    user_id: i32,
+    username: String,
+    display_name: Option<String>,
+    submission_id: i32,
+    score: f64,
+    alike: f64,
+    reference_id: i64,
+    reference_label: String,
+    fragments: Vec<StoredFragment>,
+    left: Program,
+    right: Program,
 }
 
 /// A structure-scored submission beside the reference it is most like,
@@ -552,7 +677,7 @@ pub fn handle_list_habits(
 pub fn handle_get_likeness(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<Likeness>>, ApiError> {
     let contest_id = req.contest()?.id;
     let submission_id: i32 = req.param("submission_id")?;
     let Some(row) = crate::habits::likeness(host, contest_id, submission_id)? else {
@@ -578,24 +703,39 @@ pub fn handle_get_likeness(
         &options,
     );
     let fragments = fragments(&left.prints, &right.prints, &HashSet::new());
-    ok(serde_json::json!({
-        "data": {
-            "fragments": fragments,
-            "problem_id": row.problem_id,
-            "label": row.label,
-            "title": row.title,
-            "user_id": row.user_id,
-            "username": row.username,
-            "display_name": row.display_name,
-            "submission_id": row.submission_id,
-            "score": row.score,
-            "alike": row.alike,
-            "reference_id": row.reference_id,
-            "reference_label": row.reference_label,
-            "left": { "language": row.submission_language, "source": source },
-            "right": { "language": row.reference_language, "source": row.reference_source },
-        }
-    }))
+    data(Likeness {
+        problem_id: row.problem_id,
+        label: row.label,
+        title: row.title,
+        user_id: row.user_id,
+        username: row.username,
+        display_name: row.display_name,
+        submission_id: row.submission_id,
+        score: row.score,
+        alike: row.alike,
+        reference_id: row.reference_id,
+        reference_label: row.reference_label,
+        fragments: fragments.into_iter().map(StoredFragment::from).collect(),
+        left: Program {
+            language: row.submission_language,
+            source,
+        },
+        right: Program {
+            language: row.reference_language,
+            source: row.reference_source,
+        },
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct MatchDetail {
+    r#match: MatchRow,
+    left_total: i32,
+    right_total: i32,
+    fragments: Vec<StoredFragment>,
+    left: Program,
+    right: Program,
 }
 
 /// One match with the submission, the reference and the matched fragments,
@@ -603,7 +743,7 @@ pub fn handle_get_likeness(
 pub fn handle_get_match(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Data<MatchDetail>>, ApiError> {
     let contest_id = req.contest()?.id;
     let match_id: i64 = req.param("match_id")?;
     let Some(row) = references::get_match(host, contest_id, match_id)? else {
@@ -612,26 +752,29 @@ pub fn handle_get_match(
         );
     };
     let source = jobs::joined_source(&row.submission_files)?;
-    ok(serde_json::json!({
-        "data": {
-            "match": row.r#match,
-            "left_total": row.submission_total,
-            "right_total": row.reference_total,
-            "fragments": row.fragments,
-            "left": { "language": row.submission_language, "source": source },
-            "right": {
-                "language": row.r#match.reference_language,
-                "source": row.reference_source,
-            },
-        }
-    }))
+    data(MatchDetail {
+        left_total: row.submission_total,
+        right_total: row.reference_total,
+        fragments: row.fragments,
+        left: Program {
+            language: row.submission_language,
+            source,
+        },
+        right: Program {
+            language: row.r#match.reference_language.clone(),
+            source: row.reference_source,
+        },
+        r#match: row.r#match,
+    })
 }
 
 #[derive(Debug, Deserialize)]
-struct MatchReviewRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct MatchReviewRequest {
     match_ids: Vec<i64>,
-    status: String,
+    status: Review,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     note: Option<String>,
 }
 
@@ -639,11 +782,10 @@ struct MatchReviewRequest {
 pub fn handle_review_matches(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: MatchReviewRequest,
+) -> Result<Answer<Data<Updated>>, ApiError> {
     let contest_id = req.contest()?.id;
     let reviewer = req.require_user_id()?;
-    let body: MatchReviewRequest = parse_body(req)?;
-    let review = Review::parse(&body.status).ok_or_else(|| invalid("Unknown review status"))?;
     if body.match_ids.is_empty() || body.match_ids.len() > MAX_BULK_REVIEW {
         return Err(invalid("Review between 1 and 1000 matches at a time"));
     }
@@ -658,19 +800,21 @@ pub fn handle_review_matches(
         host,
         contest_id,
         &body.match_ids,
-        review,
+        body.status,
         body.note.as_deref(),
         reviewer,
     )?;
-    ok(serde_json::json!({ "data": { "updated": updated } }))
+    data(Updated { updated })
 }
 
 #[derive(Debug, Deserialize)]
-struct HabitReviewRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct HabitReviewRequest {
     /// Each listed row, as its problem and contestant.
     rows: Vec<(i32, i32)>,
-    status: String,
+    status: Review,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     note: Option<String>,
 }
 
@@ -679,11 +823,10 @@ struct HabitReviewRequest {
 pub fn handle_review_habits(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: HabitReviewRequest,
+) -> Result<Answer<Data<Updated>>, ApiError> {
     let contest_id = req.contest()?.id;
     let reviewer = req.require_user_id()?;
-    let body: HabitReviewRequest = parse_body(req)?;
-    let review = Review::parse(&body.status).ok_or_else(|| invalid("Unknown review status"))?;
     if body.rows.is_empty() || body.rows.len() > MAX_BULK_REVIEW {
         return Err(invalid("Review between 1 and 1000 rows at a time"));
     }
@@ -701,11 +844,11 @@ pub fn handle_review_habits(
         cfg.habit_flag_one_in,
         &cfg.markers(),
         &body.rows,
-        review,
+        body.status,
         body.note.as_deref(),
         reviewer,
     )?;
-    ok(serde_json::json!({ "data": { "updated": updated } }))
+    data(Updated { updated })
 }
 
 #[cfg(test)]

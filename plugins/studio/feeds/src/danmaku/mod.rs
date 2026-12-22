@@ -72,7 +72,7 @@ impl Secrets {
         // The parse error could quote a secret, so it is not passed on.
         let secrets: Self = toml::from_str(&text).map_err(|e| {
             anyhow::anyhow!(
-                "{} is not a danmaku secrets file ({}); write it again with `danmaku init`",
+                "{} is not a danmaku secrets file ({}); write it again with `danmaku init`, then run `danmaku install`",
                 path.display(),
                 e.message()
             )

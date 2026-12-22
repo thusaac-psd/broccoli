@@ -24,6 +24,7 @@ pub const STALE_RUN_MINUTES: i64 = 15;
 pub const AUTO_CHECK_WINDOW_HOURS: i64 = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
     Manual,

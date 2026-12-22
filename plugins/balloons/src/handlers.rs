@@ -19,21 +19,6 @@ use crate::refusal::Refusal;
 /// The longest color name a runner reads off a card.
 pub const MAX_COLOR_NAME_CHARS: usize = 24;
 
-/// The request's body, for a handler that takes one parsed.
-pub fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
-    let value = req.body.clone().ok_or_else(|| {
-        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
-    })?;
-    serde_json::from_value(value).map_err(|e| {
-        PluginHttpResponse::refuse(
-            400,
-            Refusal::InvalidRequestBody,
-            format!("Invalid request body: {e}"),
-        )
-        .into()
-    })
-}
-
 fn contest_of(host: &Host, req: &PluginHttpRequest) -> Result<ContestRow, ApiError> {
     let id: i32 = req.param("contest_id")?;
     board::contest(host, id)?.ok_or_else(|| {

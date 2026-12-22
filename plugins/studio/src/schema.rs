@@ -75,6 +75,8 @@ const STATEMENTS: &[&str] = &[
         changed_by  TEXT        NOT NULL
     )
     "#,
+    // Grows by one with every save, and a save names the version it read.
+    "ALTER TABLE studio_preset ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0",
     // Where the overlays play team feeds from (`feeds::Feeds`).
     r#"
     CREATE TABLE IF NOT EXISTS studio_feed (

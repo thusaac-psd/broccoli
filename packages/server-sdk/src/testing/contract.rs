@@ -2,7 +2,7 @@ use std::any::TypeId;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
-use broccoli_types::manifest::PluginManifest;
+use broccoli_types::manifest::{PluginManifest, RouteList, ServerRouteConfig};
 use broccoli_types::types::PluginHttpRequest;
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -13,6 +13,9 @@ use crate::sdk::Host;
 const CONTRACT_FILE: &str = "frontend/src/contract.gen.ts";
 /// Set to write the contract instead of checking it.
 const WRITE_ENV: &str = "WRITE_PLUGIN_CONTRACT";
+/// What the host adds to the answer of a route that declares `list`, a type
+/// of the web SDK.
+const PAGE_TYPE: &str = "ScoreboardPageBody";
 
 /// The TypeScript contract between a plugin's routes and its frontend, written
 /// from the plugin's Rust types to `frontend/src/contract.gen.ts`: every type
@@ -36,9 +39,12 @@ const WRITE_ENV: &str = "WRITE_PLUGIN_CONTRACT";
 /// }
 /// ```
 ///
+/// A route that declares `list` answers with what its handler computes plus
+/// what the host adds to a page of it (`ScoreboardPageBody` of the web SDK).
+///
 /// The types derive `ts_rs::TS`, under `#[cfg_attr(test, ...)]` so the WASM
 /// module never carries it. A field with `skip_serializing_if` also needs
-/// `#[serde(default)]`: only then is it written as one that may be missing.
+/// `ts(optional)`: only then is it written as one that may be missing.
 #[derive(Default)]
 pub struct Contract {
     /// What each handler's route answers with and reads, as TypeScript.
@@ -157,6 +163,13 @@ impl Contract {
             "// Written from the plugin's Rust types: change those, then run its tests with\n\
              // WRITE_PLUGIN_CONTRACT=1. The tests fail while the two differ.\n",
         );
+        let called = |r: &&ServerRouteConfig| matches!(self.routes.get(&r.handler), Some(Some(_)));
+        if declared.iter().filter(called).any(|r| r.list.is_some()) {
+            let _ = writeln!(
+                out,
+                "\nimport type {{ {PAGE_TYPE} }} from '@broccoli/web-sdk/contest';"
+            );
+        }
         if !self.limits.is_empty() {
             out.push_str("\n/** What the plugin holds its callers to. */\n");
             out.push_str("export const LIMITS = {\n");
@@ -176,7 +189,14 @@ impl Contract {
             };
             let (method, path) = (&route.method, &route.path);
             let _ = writeln!(out, "  '{method} {path}': {{");
-            let _ = writeln!(out, "    answer: {};", types.answer);
+            let answer = match &route.list {
+                Some(RouteList { field, .. }) => {
+                    let whole = &types.answer;
+                    format!("{whole} & {PAGE_TYPE}<{whole}['{field}'][number]>")
+                }
+                None => types.answer.clone(),
+            };
+            let _ = writeln!(out, "    answer: {answer};");
             if let Some(body) = &types.body {
                 let _ = writeln!(out, "    body: {body};");
             }
@@ -409,6 +429,27 @@ export interface Routes {
   };
 }
 "#;
+
+    #[test]
+    fn a_listed_route_answers_with_a_page() {
+        let mut manifest = manifest();
+        manifest.server.as_mut().unwrap().routes[0].list = Some(RouteList {
+            field: "data".into(),
+            key: "id".into(),
+            search: Vec::new(),
+        });
+        let text = Contract::new()
+            .route("api_things", things)
+            .route_with_body("api_push", push)
+            .not_for_the_frontend("api_feed")
+            .render(&manifest);
+        assert!(
+            text.contains("import type { ScoreboardPageBody } from '@broccoli/web-sdk/contest';")
+        );
+        assert!(text.contains(
+            "    answer: Paged<Thing> & ScoreboardPageBody<Paged<Thing>['data'][number]>;"
+        ));
+    }
 
     #[test]
     #[should_panic(expected = "does not name: [\"api_feed\"]")]

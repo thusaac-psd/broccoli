@@ -1,29 +1,8 @@
 import { type CsvCell, csvHeaderLine, csvLine } from '@broccoli/web-sdk/utils';
 
-import type { FlaggedHabits, Pair, ReferenceMatch } from '../types.ts';
+import type { ExportedMatch, ExportedPair } from '../contract.gen.ts';
+import type { ExportKind, ExportRow, FlaggedHabits } from '../types.ts';
 import { submissionPath } from './links.ts';
-
-export type ExportKind = 'pairs' | 'matches';
-
-interface Audit {
-  run_id: number;
-  reviewer: string | null;
-  reviewed_at_utc: string | null;
-}
-
-type PairRow = Pair &
-  Audit & {
-    /** The similarity the pair's problem is flagged from, 0..1. */
-    flag_at?: number | null;
-    left_language: string | null;
-    right_language: string | null;
-  };
-type MatchRow = ReferenceMatch &
-  Audit & {
-    language: string | null;
-    pass_id: number;
-  };
-export type ExportRow = PairRow | MatchRow;
 
 interface Context {
   contestId: number;
@@ -80,7 +59,7 @@ const audit = {
   result_id: (r) => r.id,
 } satisfies Columns<ExportRow>;
 
-const pairs = report<PairRow>({
+const pairs = report<ExportedPair>({
   ...problem,
   username_a: (r) => r.left_username,
   username_b: (r) => r.right_username,
@@ -99,7 +78,7 @@ const pairs = report<PairRow>({
   submission_url_b: (r, c) => submission(c, r.right_submission),
 });
 
-const matches = report<MatchRow>({
+const matches = report<ExportedMatch>({
   ...problem,
   username: (r) => r.username,
   display_name: (r) => r.display_name,

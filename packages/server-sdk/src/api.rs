@@ -12,8 +12,17 @@ pub struct Answer<T>(pub T);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created<T>(pub T);
 
+/// The success of a shared read (`[server.routes.shared]`), as [`Answer`]:
+/// one body for every viewer of a class, or a request to be asked again for
+/// each viewer by name ([`PluginHttpResponse::per_viewer`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SharedAnswer<T> {
+    Everyone(T),
+    PerViewer,
+}
+
 /// What a route handler may answer success with: an [`Answer`], a
-/// [`Created`], or a [`PluginHttpResponse`] built by hand.
+/// [`Created`], a [`SharedAnswer`], or a [`PluginHttpResponse`] built by hand.
 pub trait RouteAnswer {
     fn into_response(self) -> Result<PluginHttpResponse, ApiError>;
 }
@@ -44,6 +53,15 @@ impl<T: serde::Serialize> RouteAnswer for Created<T> {
     }
 }
 
+impl<T: serde::Serialize> RouteAnswer for SharedAnswer<T> {
+    fn into_response(self) -> Result<PluginHttpResponse, ApiError> {
+        match self {
+            Self::Everyone(body) => success(200, body),
+            Self::PerViewer => Ok(PluginHttpResponse::per_viewer()),
+        }
+    }
+}
+
 /// A [`RouteAnswer`] whose type says what its body holds.
 pub trait TypedAnswer: RouteAnswer {
     type Body;
@@ -54,6 +72,10 @@ impl<T: serde::Serialize> TypedAnswer for Answer<T> {
 }
 
 impl<T: serde::Serialize> TypedAnswer for Created<T> {
+    type Body = T;
+}
+
+impl<T: serde::Serialize> TypedAnswer for SharedAnswer<T> {
     type Body = T;
 }
 
@@ -136,6 +158,19 @@ impl From<String> for ApiError {
     }
 }
 
+/// The request's body as `T`, for a handler that takes one parsed. A missing
+/// or malformed body is refused with 400 and the plugin's own `code`.
+pub fn parse_body<T: serde::de::DeserializeOwned>(
+    req: &crate::types::PluginHttpRequest,
+    code: impl crate::types::RefusalCode,
+) -> Result<T, ApiError> {
+    let parsed = match &req.body {
+        Some(body) => T::deserialize(body).map_err(|e| format!("Invalid request body: {e}")),
+        None => Err("Missing request body".to_owned()),
+    };
+    parsed.map_err(|message| PluginHttpResponse::refuse(400, code, message).into())
+}
+
 /// Run a route handler on the proxy's JSON request. A client error is
 /// returned as the response; an internal error fails the call, which the
 /// host logs and answers with 500 `INTERNAL_ERROR`.
@@ -176,6 +211,51 @@ mod tests {
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, Some(serde_json::json!([1, 2])));
         assert_eq!(Created(1).into_response().unwrap().status, 201);
+    }
+
+    #[test]
+    fn a_shared_answer_is_its_value_or_the_ask_for_a_viewer() {
+        let everyone = SharedAnswer::Everyone(1).into_response().unwrap();
+        assert_eq!((everyone.status, everyone.per_viewer), (200, false));
+        assert_eq!(everyone.body, Some(serde_json::json!(1)));
+        let named = SharedAnswer::<i32>::PerViewer.into_response().unwrap();
+        assert!(named.per_viewer);
+        assert_eq!(named.body, None);
+    }
+
+    #[test]
+    fn a_missing_or_malformed_body_is_refused_with_the_plugins_code() {
+        crate::refusal_codes! {
+            enum Refusal {
+                BadBody = "BAD_BODY",
+            }
+        }
+        let mut req = crate::types::PluginHttpRequest {
+            method: "POST".into(),
+            path: String::new(),
+            params: Default::default(),
+            query: Default::default(),
+            headers: Default::default(),
+            body: None,
+            auth: None,
+            contest: None,
+            problem_id: None,
+            viewer: None,
+        };
+        let refusal = |req: &_| {
+            let resp = parse_body::<Vec<i32>>(req, Refusal::BadBody)
+                .unwrap_err()
+                .into_response();
+            (resp.status, resp.body.unwrap()["code"].clone())
+        };
+        assert_eq!(refusal(&req), (400, "BAD_BODY".into()));
+        req.body = Some(serde_json::json!({ "not": "a list" }));
+        assert_eq!(refusal(&req), (400, "BAD_BODY".into()));
+        req.body = Some(serde_json::json!([1, 2]));
+        assert_eq!(
+            parse_body::<Vec<i32>>(&req, Refusal::BadBody).unwrap(),
+            [1, 2]
+        );
     }
 
     #[test]

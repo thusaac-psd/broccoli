@@ -53,7 +53,7 @@ pub struct TryPenalty {
 /// list is not, so an anonymous spectator or a signed-in non-participant
 /// reads labels only.
 pub fn names_problems(contest: &crate::types::RouteContest, staff: bool) -> bool {
-    contest.phase.stage() != "before"
+    contest.phase.stage() != crate::types::ContestStage::Before
         && (staff || contest.participant || contest.broadcast.is_some())
 }
 

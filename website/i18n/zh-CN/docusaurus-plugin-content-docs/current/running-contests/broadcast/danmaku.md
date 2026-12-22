@@ -60,4 +60,4 @@ sidebar_position: 5
 sudo ./broccoli-feeds danmaku uninstall --contest 4
 ```
 
-如果怀疑弹幕程序泄露，选择**重新生成令牌**，旧令牌立即失效。
+如果怀疑弹幕程序泄露，选择**重新生成令牌**，旧令牌立即失效。要让正在运行的弹幕程序换用新令牌，请重新运行 `danmaku init` 和 `danmaku install`，服务会带着新令牌重启。

@@ -190,7 +190,8 @@ fn init(contest: i32, path: Option<PathBuf>, from: Option<PathBuf>) -> anyhow::R
     };
     secrets.write(&path)?;
     println!(
-        "The danmaku secrets are in {}, readable by you only.",
+        "The danmaku secrets are in {}, readable by you only.\n\
+         An agent running already takes them when it restarts: `danmaku install` does that.",
         path.display()
     );
     Ok(())

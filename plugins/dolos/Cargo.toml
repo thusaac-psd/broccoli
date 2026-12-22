@@ -28,6 +28,10 @@ tree-sitter-python = "0.23"
 tree-sitter-rust = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+[dev-dependencies]
+broccoli-server-sdk = { path = "../../packages/server-sdk", features = ["guest", "typescript"] }
+ts-rs = "12.0.1"
+
 [profile.release]
 # Analysis runs in background timer calls over every submission of a
 # problem, so the module is built for speed.

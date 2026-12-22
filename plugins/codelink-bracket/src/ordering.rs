@@ -14,7 +14,7 @@
 //! the fields being swapped).
 
 use broccoli_server_sdk::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::bracket;
 use crate::model::{MatchState, Phase};
@@ -121,28 +121,30 @@ pub fn record_order(
 
 /// Wire body for `POST /contests/{contest_id}/matches/{match_id}/order`.
 #[derive(Debug, Deserialize)]
-struct OrderRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OrderRequest {
     order: Vec<i32>,
+}
+
+/// The rankings the match holds now, unmasked: `None` is one nobody sent yet.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Rankings {
+    order_a: Option<Vec<i32>>,
+    order_b: Option<Vec<i32>>,
 }
 
 /// Handle `POST /contests/{contest_id}/matches/{match_id}/order`. Kept off
 /// the WASM ABI (the `api_order` wrapper in `lib.rs` adapts this) so it
 /// unit-tests on the host, matching `handle_setup` in `setup.rs`.
-pub fn handle_order(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_order(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: OrderRequest,
+) -> Result<Answer<Rankings>, ApiError> {
     let contest_id = req.contest()?.id;
     let match_id: u8 = req.param("match_id")?;
     let submitter = req.require_user_id()?;
-
-    let body = req.body.clone().ok_or_else(|| {
-        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
-    })?;
-    let body: OrderRequest = serde_json::from_value(body).map_err(|e| {
-        PluginHttpResponse::refuse(
-            400,
-            Refusal::InvalidRequestBody,
-            format!("Invalid request body: {e}"),
-        )
-    })?;
 
     let current = storage::load_match(host, contest_id, match_id)?.ok_or_else(|| {
         PluginHttpResponse::refuse(404, Refusal::MatchNotFound, "Match not found")
@@ -233,22 +235,25 @@ pub fn handle_order(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         ));
     }
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "order_a": updated.order_a,
-            "order_b": updated.order_b,
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(Rankings {
+        order_a: updated.order_a,
+        order_b: updated.order_b,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::test_support::bracket_contest;
+    use broccoli_server_sdk::api::RouteAnswer;
     use std::collections::HashMap;
 
     use super::*;
+
+    /// The route as `api_order` serves it.
+    fn handle_order(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+        super::handle_order(host, req, parse_body(req, Refusal::InvalidRequestBody)?)?
+            .into_response()
+    }
 
     fn group_a() -> Vec<i32> {
         vec![101, 102, 103]

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { standingsTable } from './export-table.ts';
-import type { StandingsResponse } from './types.ts';
 
 test('the export table holds points, credits and times as numbers', () => {
   const table = standingsTable(
@@ -13,6 +12,7 @@ test('the export table holds points, credits and times as numbers', () => {
       ],
       rows: [
         {
+          rank: 1,
           user_id: 2,
           username: 'alice',
           display_name: 'Alice',
@@ -37,8 +37,10 @@ test('the export table holds points, credits and times as numbers', () => {
           },
         },
         {
+          rank: 2,
           user_id: 3,
           username: 'bob',
+          display_name: 'Bob',
           credited: 0,
           score: 0,
           accepted: 0,
@@ -47,7 +49,7 @@ test('the export table holds points, credits and times as numbers', () => {
           problems: {},
         },
       ],
-    } as unknown as StandingsResponse,
+    },
     {
       username: 'Username',
       displayName: 'Display name',
@@ -89,6 +91,6 @@ test('the export table holds points, credits and times as numbers', () => {
       'slots_full',
       900,
     ],
-    ['bob', null, 0, 0, 0, null, null, null, null, null, null],
+    ['bob', 'Bob', 0, 0, 0, null, null, null, null, null, null],
   ]);
 });

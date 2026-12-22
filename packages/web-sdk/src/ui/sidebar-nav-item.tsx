@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { useTranslation } from '@/i18n';
+import { useCollectedPage } from '@/ui/nav-pages';
 import {
   SidebarMenuBadge,
   SidebarMenuButton,
@@ -22,7 +23,7 @@ export interface SidebarNavItemProps {
    * The link, such as react-router's `<Link to="…" />`, without children:
    * the icon and label are put inside it.
    */
-  children: React.ReactElement<{ children?: React.ReactNode }>;
+  children: React.ReactElement<{ children?: React.ReactNode; to?: unknown }>;
 }
 
 const BADGE_TONE = {
@@ -35,7 +36,8 @@ const BADGE_TONE = {
 
 /**
  * One page in the sidebar. The host's own items and every plugin's use it, so
- * a page a plugin adds looks and behaves like a built-in one.
+ * a page a plugin adds looks and behaves like a built-in one, and the staff
+ * search finds it.
  */
 export function SidebarNavItem({
   label,
@@ -47,6 +49,13 @@ export function SidebarNavItem({
   children,
 }: SidebarNavItemProps) {
   const { t } = useTranslation();
+  const { to } = children.props;
+  const collected = useCollectedPage({
+    label,
+    icon: Icon,
+    to: typeof to === 'string' ? to : '',
+  });
+  if (collected) return null;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={isActive} tooltip={label}>

@@ -85,9 +85,10 @@ class FakeShow {
   moves: { action: string; version: number }[] = [];
   slates: { id: number; name: string; version: number }[] = [];
   presets: {
+    version: number;
     lower_thirds: { name: string; role: string }[];
     notices: string[];
-  } = { lower_thirds: [], notices: [] };
+  } = { version: 0, lower_thirds: [], notices: [] };
   auto: {
     driver: { by: string; on_at_ms: number } | null;
     paused: boolean;
@@ -371,7 +372,14 @@ async function open(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/presets$/,
     (route, request) => {
       if (request.method() === 'PUT') {
-        state.presets = request.postDataJSON() as FakeShow['presets'];
+        const body = request.postDataJSON() as FakeShow['presets'];
+        if (body.version !== state.presets.version) {
+          return route.fulfill({
+            status: 409,
+            json: { code: 'studio.PRESETS_CHANGED', message: '' },
+          });
+        }
+        state.presets = { ...body, version: body.version + 1 };
       }
       return route.fulfill({ json: state.presets });
     },
@@ -1336,6 +1344,41 @@ test.describe('director console', () => {
     expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
+  test('a preset saved here keeps what another console saved since', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.presets = {
+      version: 4,
+      lower_thirds: [],
+      notices: ['Lunch is served', 'Doors close at nine'],
+    };
+    await open(page, { state });
+    await page.locator('[role="radio"][data-scene="board"]').click();
+    await expect(
+      page.getByRole('button', { name: 'Lunch is served', exact: true }),
+    ).toBeVisible();
+    // Another console forgets one notice and saves a lower third.
+    state.presets = {
+      version: 6,
+      lower_thirds: [{ name: 'Wang Fang', role: 'Host' }],
+      notices: ['Lunch is served'],
+    };
+    await page.getByLabel('Notice on the bar').fill('Ten minutes left');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect
+      .poll(() => state.presets)
+      .toEqual({
+        version: 7,
+        lower_thirds: [{ name: 'Wang Fang', role: 'Host' }],
+        notices: ['Lunch is served', 'Ten minutes left'],
+      });
+    // This console now shows the list as it is.
+    await expect(
+      page.getByRole('button', { name: 'Doors close at nine', exact: true }),
+    ).toHaveCount(0);
+  });
+
   test('the board scene pages from the foot of the standings', async ({
     page,
   }) => {
@@ -1796,6 +1839,10 @@ test.describe('danmaku', () => {
     await expect(pane(page, 'program').locator('.layer.in .chat')).toHaveCount(
       0,
     );
+    // The panel offers no way to take off what is no longer on air.
+    await page.getByRole('tab', { name: 'Danmaku' }).click();
+    await expect(page.getByTestId('danmaku-panel')).toBeVisible();
+    await expect(page.getByTestId('danmaku-on-air')).toHaveCount(0);
   });
 
   test('an agent that went silent or failed says so in the console', async ({
@@ -1873,6 +1920,23 @@ test('the log downloads as one CSV of moves and openings of recordings, oldest f
     `2026-06-01T09:02:00.000Z,Recordings,Opened recordings,,"'=炸鸡块, 不加辣",dana`,
   ]);
   await expect(page.getByTestId('log-export-said')).toHaveCount(0);
+});
+
+test('a log that cannot be downloaded says why in plain words', async ({
+  page,
+}) => {
+  await open(page);
+  await page.route(/\/contests\/1\/log\/export$/, (route) =>
+    route.fulfill({
+      status: 403,
+      json: { code: 'PERMISSION_DENIED', message: 'raw server text' },
+    }),
+  );
+  await page.getByRole('tab', { name: 'Log' }).click();
+  await page.getByTestId('log-export').click();
+  const said = page.getByTestId('log-export-said');
+  await expect(said).toHaveText(/\S/);
+  await expect(said).not.toContainText('raw server text');
 });
 
 test.describe('Auto', () => {

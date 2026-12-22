@@ -224,7 +224,7 @@ export function ThreadStatus({
   if (c.clarification_type !== 'question') return null;
   const size = cn(
     'shrink-0 whitespace-nowrap',
-    compact && 'h-5 px-1.5 text-2xs',
+    compact && 'h-5 px-1.5 text-xs',
   );
   if (c.resolved) {
     return (

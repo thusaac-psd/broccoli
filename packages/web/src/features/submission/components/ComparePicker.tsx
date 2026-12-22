@@ -273,7 +273,7 @@ function AttemptRow({
         <span className="w-14 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
           #{attempt.id}
         </span>
-        <Badge variant={variant} className="shrink-0 text-2xs">
+        <Badge variant={variant} className="shrink-0 text-xs">
           {label}
         </Badge>
         {showOwner ? (

@@ -23,6 +23,16 @@ export interface ScoreboardPageBody<T> {
   list_version: string;
 }
 
+/** The query a route that declares `list` reads: which page of the board. */
+export type ScoreboardPageQuery = {
+  page: number;
+  per_page: number;
+  /** Only the rows this text matches. */
+  search?: string;
+  /** The account whose row comes as `pinned`. */
+  pin?: number;
+};
+
 /** The page and search a viewer asks a scoreboard for. */
 export interface ScoreboardPaging {
   page: number;
@@ -33,10 +43,10 @@ export interface ScoreboardPaging {
   /** The search the server is asked for: `search`, trimmed and settled. */
   query: string;
   /**
-   * The query string that asks for this page, this search and the
-   * viewer's own row: put it in the board's query key and request.
+   * The query that asks for this page, this search and the viewer's own
+   * row: put it in the board's query key and request.
    */
-  params: string;
+  params: ScoreboardPageQuery;
 }
 
 /**
@@ -52,18 +62,15 @@ export function useScoreboardPaging(
   // the first page once it is sent.
   const [paging, setPaging] = useState({ query, page: 1 });
   const page = paging.query === query ? paging.page : 1;
-  const params = new URLSearchParams({
-    page: String(page),
-    per_page: String(pageSize),
-  });
-  if (query) params.set('search', query);
-  if (user) params.set('pin', String(user.id));
+  const params: ScoreboardPageQuery = { page, per_page: pageSize };
+  if (query) params.search = query;
+  if (user) params.pin = user.id;
   return {
     page,
     setPage: (next) => setPaging({ query, page: next }),
     search,
     setSearch,
     query,
-    params: params.toString(),
+    params,
   };
 }

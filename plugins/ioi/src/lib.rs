@@ -6,8 +6,6 @@ pub mod feedback;
 pub mod judge;
 pub mod persist;
 pub mod refusal;
-// The run feed's rule is pure and tested natively; its handler is wasm32 only.
-#[cfg(any(target_arch = "wasm32", test))]
 pub mod runs;
 pub mod score;
 pub mod scoreboard;
@@ -16,25 +14,16 @@ pub mod subtasks;
 pub mod tokens;
 pub mod validate;
 
-// Host/SdkError/TestCaseRow (via the prelude) and everything below are only
-// used by the wasm32-gated plugin entry points and loader helpers in this
-// file; this file has no #[cfg(test)] unit tests of its own, so gate the
-// same way a native (test/clippy) build doesn't see these as unused.
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use extism_pdk::{FnResult, plugin_fn};
 
-#[cfg(target_arch = "wasm32")]
 use crate::config::{SubtaskDef, TaskConfig};
 #[cfg(target_arch = "wasm32")]
 use crate::evaluate_batch::{handle_detached_eval_callback, recover_detached_callback_error};
-#[cfg(target_arch = "wasm32")]
 use crate::subtasks::effective_subtasks;
-#[cfg(target_arch = "wasm32")]
 use crate::tokens::TokenState;
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn load_task_config(
     host: &Host,
     contest_id: i32,
@@ -47,7 +36,6 @@ pub(crate) fn load_task_config(
         .parse_config()
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn load_effective_subtasks(
     host: &Host,
     problem_id: i32,
@@ -59,7 +47,6 @@ pub(crate) fn load_effective_subtasks(
     Ok((test_cases, subtasks))
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn load_token_state(
     host: &Host,
     contest_id: i32,

@@ -243,8 +243,8 @@ fn handle_submission_status(
 `RouteContest` carries `id`, `contest_type`, `is_public`, `participant` (whether
 the caller is registered) and `phase`. `phase` is the server's `ContestPhase`:
 `Unactivated`, `Upcoming`, `Running`, `Ended` or `Deactivated`. Compare against
-it, or use `has_started()`, `has_ended()` and `stage()` (`"before"`, `"during"`,
-`"after"`) for a scoreboard. Do not compute a phase from `start_time` and
+it, or use `has_started()`, `has_ended()` and `stage()`, a `ContestStage`
+(`Before`, `During` or `After`), for a scoreboard. Do not compute a phase from `start_time` and
 `end_time` in your own SQL.
 
 `phase` is the contest's. It stays `Running` until its last contestant is
@@ -413,15 +413,22 @@ fn the_frontend_contract_is_current() {
 }
 ```
 
-`Created<T>` answers 201 instead. A handler that reads a body takes it, parsed, as
-a third argument. A route your
+`Created<T>` answers 201 instead. A handler that reads a body takes it as a third
+argument, which its export parses with `parse_body(req, code)`: a missing or
+malformed body is refused with 400 and your own refusal code. A route your
 frontend does not call is named with `not_for_the_frontend`, and `query_value`
 adds a type that only a query parameter takes. The test fails when a route is
 missing or the file is out of date. Write the file by running the test with
 `WRITE_PLUGIN_CONTRACT=1`, and commit it.
 
-A field with `skip_serializing_if` also needs `#[serde(default)]`. Only then is
-it written as a field that may be missing.
+A route that declares `shared` can return `SharedAnswer<T>`: `Everyone(answer)`, or
+`PerViewer` in place of `PluginHttpResponse::per_viewer()`. When its `shared` also
+declares a `list`, the generated answer type carries the paging fields the server
+adds.
+
+A field with `skip_serializing_if` also needs
+`#[cfg_attr(test, ts(optional))]`. Only then is it written as a field that may be
+missing.
 
 Call the routes with `usePluginRoutes`, which checks the path, its parameters and
 the body, and types the answer:

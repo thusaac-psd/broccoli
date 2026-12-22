@@ -574,6 +574,8 @@ function GamesTable({
             problem_b: match.order_b?.[index] ?? null,
             opened_at_ms: 0,
             deadline_ms: 0,
+            base_deadline_ms: 0,
+            extra_time_used_ms: 0,
             winner: null,
             decided: false,
           }));
@@ -685,7 +687,7 @@ function OutcomeBadge({
   const { t, lookup } = useTranslation();
   const { label, variant } = getVerdictBadge(submission, { t, lookup });
   return (
-    <Badge variant={variant} className="text-2xs">
+    <Badge variant={variant} className="text-xs">
       {label}
     </Badge>
   );

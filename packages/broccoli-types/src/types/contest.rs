@@ -43,15 +43,25 @@ impl ContestPhase {
         matches!(self, Self::Ended | Self::Deactivated)
     }
 
-    /// The three stages a scoreboard shows: `"before"` the start (or before
-    /// activation), `"during"` the contest, `"after"` its end.
-    pub fn stage(self) -> &'static str {
+    /// The stage a scoreboard shows.
+    pub fn stage(self) -> ContestStage {
         match self {
-            Self::Unactivated | Self::Upcoming => "before",
-            Self::Running => "during",
-            Self::Ended | Self::Deactivated => "after",
+            Self::Unactivated | Self::Upcoming => ContestStage::Before,
+            Self::Running => ContestStage::During,
+            Self::Ended | Self::Deactivated => ContestStage::After,
         }
     }
+}
+
+/// The three stages of a contest that decide which results show: before its
+/// start (or its activation), while it runs, and after its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ContestStage {
+    Before,
+    During,
+    After,
 }
 
 /// The contest a plugin route addresses, resolved and checked by the host
@@ -205,11 +215,11 @@ mod tests {
     fn phase_predicates_follow_the_timeline() {
         use ContestPhase::*;
         let cases = [
-            (Unactivated, false, false, false, "before"),
-            (Upcoming, true, false, false, "before"),
-            (Running, true, true, false, "during"),
-            (Ended, true, true, true, "after"),
-            (Deactivated, false, false, true, "after"),
+            (Unactivated, false, false, false, ContestStage::Before),
+            (Upcoming, true, false, false, ContestStage::Before),
+            (Running, true, true, false, ContestStage::During),
+            (Ended, true, true, true, ContestStage::After),
+            (Deactivated, false, false, true, ContestStage::After),
         ];
         for (phase, active, started, ended, stage) in cases {
             assert_eq!(phase.is_active(), active, "{phase:?}");

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use broccoli_server_sdk::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::{RoundDef, Setup, ThirdPlaceConfig};
 use crate::refusal::Refusal;
@@ -189,8 +189,9 @@ pub fn validate_setup(setup: &Setup, seeds: &[i32]) -> Result<(), String> {
 
 /// Wire body for `POST /contests/{contest_id}/setup`.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
-struct SetupRequest {
+pub struct SetupRequest {
     rounds: Vec<RoundDef>,
     #[serde(default)]
     third_place: Option<ThirdPlaceConfig>,
@@ -205,22 +206,33 @@ struct SetupRequest {
     seeds: Vec<i32>,
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SetupSaved {
+    ok: bool,
+}
+
+/// The setup as staff edit it, with the window its stages must start in.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SetupView {
+    /// `None` until the bracket is set up.
+    setup: Option<Setup>,
+    started: bool,
+    /// `None`, like the end, if the server could not read the contest's times.
+    contest_start_ms: Option<i64>,
+    contest_end_ms: Option<i64>,
+}
+
 /// Save a complete configuration. Opening a stage and editing its rules CAS
 /// the same setup document, so an edit cannot race past the frozen prefix.
-pub fn handle_setup(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_setup(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: SetupRequest,
+) -> Result<Answer<SetupSaved>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
-
-    let body = req.body.clone().ok_or_else(|| {
-        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
-    })?;
-    let body: SetupRequest = serde_json::from_value(body).map_err(|e| {
-        PluginHttpResponse::refuse(
-            400,
-            Refusal::InvalidRequestBody,
-            format!("Invalid request body: {e}"),
-        )
-    })?;
 
     let mut setup = Setup {
         rounds: body.rounds,
@@ -261,8 +273,12 @@ pub fn handle_setup(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         let snapshot = host.storage.snapshot(&key)?;
         if let Some(previous) = snapshot.as_ref() {
             let previous: Setup = serde_json::from_str(&previous.value)?;
-            validate_edit(&previous, &setup, info.phase.stage() != "before")
-                .map_err(|msg| PluginHttpResponse::refuse(409, Refusal::SetupEditRefused, msg))?;
+            validate_edit(
+                &previous,
+                &setup,
+                info.phase.stage() != ContestStage::Before,
+            )
+            .map_err(|msg| PluginHttpResponse::refuse(409, Refusal::SetupEditRefused, msg))?;
             crate::stages::carry_progress(previous, &mut setup);
         }
         let previous: Option<Setup> = snapshot
@@ -320,11 +336,7 @@ pub fn handle_setup(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         }
     }
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({ "ok": true })),
-        per_viewer: false,
-    })
+    Ok(Answer(SetupSaved { ok: true }))
 }
 
 fn validate_edit(previous: &Setup, next: &Setup, started: bool) -> Result<(), String> {
@@ -358,25 +370,30 @@ fn validate_edit(previous: &Setup, next: &Setup, started: bool) -> Result<(), St
 pub fn handle_get_setup(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<SetupView>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let times = crate::clock::contest_times(host, contest_id).ok();
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(
-            serde_json::json!({"setup": storage::load_setup(host, contest_id)?, "started": info.phase.stage() != "before",
-                "contest_start_ms": times.as_ref().map(|t| t.start_ms), "contest_end_ms": times.and_then(|t| t.end_ms)}),
-        ),
-        per_viewer: false,
-    })
+    Ok(Answer(SetupView {
+        setup: storage::load_setup(host, contest_id)?,
+        started: info.phase.stage() != ContestStage::Before,
+        contest_start_ms: times.as_ref().map(|t| t.start_ms),
+        contest_end_ms: times.and_then(|t| t.end_ms),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::bracket_contest;
+    use broccoli_server_sdk::api::RouteAnswer;
     use broccoli_server_sdk::permissions as perm;
+
+    /// The route as `api_setup` serves it.
+    fn handle_setup(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+        super::handle_setup(host, req, parse_body(req, Refusal::InvalidRequestBody)?)?
+            .into_response()
+    }
 
     fn valid_seeds() -> [i32; 16] {
         std::array::from_fn(|i| (i as i32) + 1)

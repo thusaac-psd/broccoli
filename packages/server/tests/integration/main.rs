@@ -67,6 +67,7 @@ mod rejudge_visibility;
 mod request_rejections;
 mod results_hold;
 mod scaling;
+mod search_index;
 mod source_invariants;
 mod staff_alerts;
 mod submission;

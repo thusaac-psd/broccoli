@@ -2,25 +2,24 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { GameView, MatchView } from '../types.ts';
-import { makeMatch } from './fixtures.test-util.ts';
+import { makeBracket, makeGame, makeMatch } from './fixtures.test-util.ts';
 import { RECONNECT_MS, runGameStream } from './game-stream.ts';
 
 function game(index: number, winner: number | null, decided = true): GameView {
-  return {
+  return makeGame({
     index,
     winner,
     decided,
-    tiebreak: false,
     opened_at_ms: 1000 + index,
     deadline_ms: 2000 + index,
     problem_a: 101,
     problem_b: 201,
-  };
+  });
 }
 
 /** A stream that sends one snapshot of `matches` and ends. */
 function snapshotStream(matches: MatchView[]): Response {
-  const text = `event: snapshot\ndata: ${JSON.stringify({ matches })}\n\n`;
+  const text = `event: snapshot\ndata: ${JSON.stringify(makeBracket(matches))}\n\n`;
   return new Response(text, {
     headers: { 'content-type': 'text/event-stream' },
   });

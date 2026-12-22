@@ -1,30 +1,23 @@
-#[cfg(any(target_arch = "wasm32", test))]
 use std::collections::HashMap;
 
 use broccoli_server_sdk::prelude::*;
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::sealed::Sealed;
 use serde::{Deserialize, Serialize};
 
 use crate::case_ratios::CaseRatios;
-#[cfg(target_arch = "wasm32")]
 use crate::case_ratios::{JOIN_JUDGED_RATIOS, JudgedSubtasks};
-#[cfg(target_arch = "wasm32")]
 use crate::config::{ContestConfig, TaskConfig};
 use crate::config::{SubtaskDef, round_score};
-#[cfg(target_arch = "wasm32")]
 use crate::judge::{JudgeContext, judge_with_context_detached};
-#[cfg(target_arch = "wasm32")]
 use crate::load_task_config;
-#[cfg(any(target_arch = "wasm32", test))]
 use crate::scoring::score_sum_best_subtask;
-#[cfg(any(target_arch = "wasm32", test))]
 use crate::subtasks::effective_subtasks;
 use crate::subtasks::score_all_subtasks;
 
 /// One subtask's result as judging scored it, in the order of the subtasks
 /// the judgement was scored by.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SubtaskScoreDetail {
     pub(crate) name: String,
     pub(crate) scoring_method: crate::config::SubtaskScoringMethod,
@@ -59,7 +52,6 @@ pub(crate) fn score_submission_subtask_details(
 /// The subtask results a submission's current judgement was scored with,
 /// once the submission holds it as its standing result: sealed, for the level
 /// its viewer reads at to open.
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn load_current_judged_subtasks(
     host: &Host,
     contest_id: i32,
@@ -83,8 +75,7 @@ pub(crate) fn load_current_judged_subtasks(
     Ok(Sealed::new(row.map(|row| row.subtasks)))
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn run_judge(
+pub fn run_judge(
     host: &Host,
     req: &OnSubmissionInput,
     contest_id: i32,
@@ -114,9 +105,6 @@ pub(crate) fn run_judge(
 /// subtask from its judged case ratios, then for each subtask take
 /// the best across submissions and sum. The scoreboard's sum-best-subtask
 /// cell (`crate::scoreboard`) reads its score through this.
-// Called from `scoreboard.rs`'s wasm32-gated sum-best-subtask cell loader AND
-// directly by the #[cfg(test)] unit tests below; gate the same way.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn sum_best_subtask_score<'a>(
     subtask_defs: &[SubtaskDef],
     test_cases: &[TestCaseRow],

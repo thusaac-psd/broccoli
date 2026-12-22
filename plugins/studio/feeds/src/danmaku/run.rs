@@ -132,7 +132,7 @@ fn condition_of(error: &anyhow::Error) -> (&'static str, String) {
         Some(refused) if refused.bad_code() => (
             "danmaku-code",
             format!(
-                "Bilibili does not take the 身份码 ({}): ask the streamer for the current one",
+                "Bilibili does not take the 身份码 ({}): ask the streamer for the current one, then run `danmaku init` and `danmaku install` again",
                 refused.code
             ),
         ),
@@ -498,7 +498,7 @@ async fn post_loop(
             Posting::Refused(why) => {
                 warn!("{why}");
                 if raised.due("danmaku-inbox", Instant::now()) {
-                    ops.issue("danmaku-inbox", &format!("{why}: issue a new one on the broadcast setup page and run `danmaku init` again")).await;
+                    ops.issue("danmaku-inbox", &format!("{why}: issue a new one on the broadcast setup page and run `danmaku init` and `danmaku install` again")).await;
                 }
             }
             Posting::Invalid(_) if batch.len() > 1 => {

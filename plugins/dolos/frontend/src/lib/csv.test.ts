@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  csvHeader,
-  csvRow,
-  type ExportRow,
-  habitsCsvHeader,
-  habitsCsvRow,
-} from './csv.ts';
+import type { ExportedPair } from '../contract.gen.ts';
+import { csvHeader, csvRow, habitsCsvHeader, habitsCsvRow } from './csv.ts';
 
 test('each export names its columns in one header line', () => {
   assert.equal(
@@ -20,7 +15,8 @@ test('each export names its columns in one header line', () => {
   );
 });
 
-const pair: ExportRow = {
+const pair: ExportedPair = {
+  flag_at: null,
   label: 'A',
   title: 'Sum',
   problem_id: 11,

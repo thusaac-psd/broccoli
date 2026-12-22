@@ -227,7 +227,7 @@ function SourceSection({
         </span>
       </div>
       {source.archive_hash && (
-        <p className="font-mono text-2xs text-muted-foreground break-all">
+        <p className="font-mono text-xs text-muted-foreground break-all">
           {t('plugins.archiveHash', { hash: source.archive_hash })}
         </p>
       )}

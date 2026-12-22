@@ -2,29 +2,81 @@
 //! then let its owner download bounded pages and encode the CSV locally.
 
 use broccoli_server_sdk::prelude::*;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use crate::handlers::{match_query, ok, parse_body};
-use crate::references::{MATCH_COLS, MATCH_JOINS, MATCH_ORDER, MATCH_REVIEW, match_where};
+use crate::handlers::{Data, data, match_query};
+use crate::references::{
+    MATCH_COLS, MATCH_JOINS, MATCH_ORDER, MATCH_REVIEW, MatchRow, match_where,
+};
 use crate::refusal::Refusal;
-use crate::store::{PAIR_COLS, PAIR_JOINS, REVIEW_JOIN, pair_order, pair_where};
+use crate::store::{PAIR_COLS, PAIR_JOINS, PairRow, REVIEW_JOIN, pair_order, pair_where};
 
 const PAGE_SIZE: usize = 128;
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ExportKind"))]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub enum Kind {
     Pairs,
     Matches,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
-struct Export {
+pub struct Export {
     kind: Kind,
     /// Absent for the entire query, including when the query has no filters.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ExportCreated {
+    id: String,
+    pages: u64,
+    /// Percent: the flag threshold of a row that has none of its own.
+    threshold: u32,
+}
+
+/// A pair as an export page holds it.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ExportedPair {
+    #[serde(flatten)]
+    pair: PairRow,
+    run_id: i64,
+    /// The similarity the pair's problem is flagged from, 0..=1.
+    flag_at: Option<f64>,
+    left_language: Option<String>,
+    right_language: Option<String>,
+    reviewer: Option<String>,
+    reviewed_at_utc: Option<String>,
+}
+
+/// A reference match as an export page holds it.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ExportedMatch {
+    #[serde(flatten)]
+    r#match: MatchRow,
+    run_id: i64,
+    pass_id: i64,
+    language: Option<String>,
+    reviewer: Option<String>,
+    reviewed_at_utc: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum ExportRow {
+    Pair(ExportedPair),
+    Match(ExportedMatch),
 }
 
 #[derive(Deserialize)]
@@ -33,10 +85,13 @@ struct ExportId {
 }
 
 /// Use the list projections so neither sources nor matched fragments enter the snapshot.
-pub fn create(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn create(
+    host: &Host,
+    req: &PluginHttpRequest,
+    Export { kind, ids }: Export,
+) -> Result<Answer<Data<ExportCreated>>, ApiError> {
     let contest = req.contest()?.id;
     let owner = req.require_user_id()?;
-    let Export { kind, ids } = parse_body(req)?;
     if ids.as_ref().is_some_and(Vec::is_empty) {
         return Err(PluginHttpResponse::refuse(
             400,
@@ -126,11 +181,18 @@ pub fn create(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse
         )
         .into());
     }
-    ok(json!({"data": {"id":id, "pages":pages, "threshold":threshold}}))
+    data(ExportCreated {
+        id,
+        pages,
+        threshold,
+    })
 }
 
 /// A snapshot belongs to the requesting reviewer in this contest only.
-pub fn page(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn page(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<Data<Vec<ExportRow>>>, ApiError> {
     let mut p = Params::new();
     let sql = format!(
         "SELECT data FROM dolos_export_page
@@ -143,9 +205,9 @@ pub fn page(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, 
     );
     let row = host
         .db
-        .query_one_with_args::<Value>(&sql, &p.into_args())?
+        .query_one_with_args::<Data<Vec<ExportRow>>>(&sql, &p.into_args())?
         .ok_or_else(|| {
             PluginHttpResponse::refuse(404, Refusal::ExportNotFound, "Export unavailable")
         })?;
-    ok(row)
+    Ok(Answer(row))
 }

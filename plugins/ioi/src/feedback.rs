@@ -1,34 +1,16 @@
-#[cfg(any(target_arch = "wasm32", test))]
 use std::collections::HashMap;
 
-// Host/PluginHttpRequest/SdkError/WireDecision/VisibilityQueryInput/Params are
-// used by both the wasm32-gated handlers below and the #[cfg(test)] unit
-// tests in `visibility_tests`, which exercise `decide_visibility_decisions`
-// directly via `Host::mock()`; gate the same way so a native (test/clippy)
-// build doesn't see this as unused.
-#[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::prelude::*;
-#[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::visibility::{
     ContestSubmission, decide_contest_submissions, hide_outcome,
 };
-#[cfg(any(target_arch = "wasm32", test))]
 use serde::de::IgnoredAny;
 
-// ContestConfig/FeedbackLevel are used by `decide_visibility_decisions` and
-// `mask_for_level` (both wasm32-gated production code) and directly by the
-// #[cfg(test)] unit tests below; gate the same way so a native (test/clippy)
-// build doesn't see this as unused.
-#[cfg(any(target_arch = "wasm32", test))]
 use crate::config::{ContestConfig, FeedbackLevel, ShownLevel};
-#[cfg(target_arch = "wasm32")]
 use crate::load_token_state;
-#[cfg(any(target_arch = "wasm32", test))]
 use crate::scoreboard::full_scoreboard_visible_for_phase;
-#[cfg(any(target_arch = "wasm32", test))]
 use crate::tokens::TokenState;
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn viewer_has_token_feedback_for_submission(
     host: &Host,
     req: &PluginHttpRequest,
@@ -68,7 +50,6 @@ pub(crate) fn viewer_has_token_feedback_for_submission(
 /// all nulled. Uses the `*` wildcard to reach every element
 /// of `result.test_case_results` with one path per field, rather than one
 /// path per test case.
-#[cfg(any(target_arch = "wasm32", test))]
 fn per_test_case_mask_fields() -> Vec<String> {
     broccoli_server_sdk::visibility::per_test_mask_fields()
 }
@@ -79,7 +60,6 @@ fn per_test_case_mask_fields() -> Vec<String> {
 /// enforced by IOI's own `/subtask-scores` route (`api::
 /// handle_submission_subtask_scores`), not by this generic submission-DTO
 /// mask.
-#[cfg(any(target_arch = "wasm32", test))]
 fn mask_for_level(shown: ShownLevel) -> WireDecision {
     match shown.level() {
         FeedbackLevel::Full => WireDecision::Allow {},
@@ -92,13 +72,11 @@ fn mask_for_level(shown: ShownLevel) -> WireDecision {
     }
 }
 
-/// Core decision logic. Exercised directly by tests via `Host::mock()` (no
-/// wasm32 target required). That organisers see unredacted judgements, which
+/// Core decision logic. That organisers see unredacted judgements, which
 /// the host rule decides, is pinned end-to-end by
 /// `ioi_feedback_organiser_without_submission_view_all_sees_unredacted_judgement`
 /// in `packages/server/tests/e2e/plugins/ioi.rs`.
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn decide_visibility_decisions(
+pub fn decide_visibility_decisions(
     host: &Host,
     req: &VisibilityQueryInput,
 ) -> Result<Vec<WireDecision>, SdkError> {
@@ -162,7 +140,9 @@ pub(crate) fn decide_visibility_decisions(
                 // (`FeedbackLevel::for_scores`).
                 let level = match submission.resource.contest_phase {
                     Some(phase) => config.feedback_level.for_scores(false, phase.stage()),
-                    None => config.feedback_level.for_scores(false, "during"),
+                    None => config
+                        .feedback_level
+                        .for_scores(false, ContestStage::During),
                 };
                 return mask_for_level(level);
             }
@@ -198,7 +178,7 @@ mod visibility_tests {
 
     /// The level a contestant reads at while the contest runs.
     fn during(level: FeedbackLevel) -> ShownLevel {
-        level.for_scores(false, "during")
+        level.for_scores(false, ContestStage::During)
     }
 
     #[test]

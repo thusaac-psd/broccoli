@@ -97,4 +97,5 @@ sudo ./broccoli-feeds danmaku uninstall --contest 4
 ```
 
 To cut off an agent you no longer trust, choose **Issue a new token**. The old
-token stops working at once.
+token stops working at once. To give a running agent the new token, run
+`danmaku init` and `danmaku install` again: the service restarts with it.

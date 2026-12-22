@@ -1,31 +1,46 @@
-import { usePluginApi } from '@broccoli/web-sdk/api';
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
+import type { ScoreboardPageQuery } from '@broccoli/web-sdk/contest';
 import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { keepPreviousData } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
+import type { Ranking, Routes } from './contract.gen';
 import type { ContestInfoResponse } from './types';
 
-/** The Codelink route of a contest: `endpoint`, asked with `params`. */
-export function codelinkPath(
-  contestId: number,
-  endpoint: 'info' | 'standings',
-  params = '',
-) {
-  return `/api/plugins/codelink-qualifier/contests/${contestId}/${endpoint}${
-    params ? `?${params}` : ''
-  }`;
+const CONTEST = '/api/plugins/codelink-qualifier/contests/{contest_id}';
+
+export function useCodelinkApi() {
+  const routes = usePluginRoutes<Routes>('codelink-qualifier');
+  return useMemo(
+    () => ({
+      getContestInfo: (contestId: number) =>
+        routes.get(`${CONTEST}/info`, { path: { contest_id: contestId } }),
+
+      /** The page of the standings `query` asks for, ranked by `ranking`. */
+      getStandings: (
+        contestId: number,
+        query: ScoreboardPageQuery & { ranking?: Ranking },
+      ) =>
+        routes.get(`${CONTEST}/standings`, {
+          path: { contest_id: contestId },
+          query,
+        }),
+    }),
+    [routes],
+  );
 }
 
+/** A Codelink answer kept current as often as the organizer set. */
 export function useCodelinkQuery<T extends ContestInfoResponse>(
   contestId: number | undefined,
-  endpoint: 'info' | 'standings',
+  queryKey: readonly unknown[],
+  queryFn: (contestId: number) => Promise<T>,
   autoRefresh = true,
-  params = '',
 ) {
-  const api = usePluginApi('codelink-qualifier');
   return useLiveQuery<T>({
-    queryKey: [`codelink-qualifier-${endpoint}`, contestId, params],
+    queryKey,
     enabled: !!contestId,
-    queryFn: () => api.get<T>(codelinkPath(contestId!, endpoint, params)),
+    queryFn: () => queryFn(contestId!),
     // Another page or ranking keeps the board on screen until it arrives.
     placeholderData: keepPreviousData,
     // Polling starts after the server supplies this contest's interval. Zero

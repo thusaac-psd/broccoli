@@ -114,6 +114,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Broadcast Keys", description = "Read-only, revocable keys a contest's broadcast overlays read its spectator view with"),
         (name = "Broadcast", description = "What a contest's broadcast sources report, and how each stands"),
         (name = "Roles", description = "Role and permission management"),
+        (name = "Search", description = "Names for the staff search to match"),
         (name = "Submissions", description = "Submitted solutions to problems"),
         (name = "Telemetry", description = "Public client error and web-vitals reporting"),
         (name = "Users", description = "User account management"),

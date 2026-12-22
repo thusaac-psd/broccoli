@@ -19,10 +19,24 @@ use crate::{bracket, clock, executor, storage};
 
 pub const ORDERING_SECONDS: i64 = 180;
 
+/// Where a stage is, as the schedule shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum StagePhase {
+    Scheduled,
+    AwaitingReschedule,
+    Ordering,
+    Preparing,
+    Playing,
+    Complete,
+}
+
 #[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StageView {
     pub round: u8,
-    pub phase: &'static str,
+    pub phase: StagePhase,
     pub start_at_ms: Option<i64>,
     pub ordering_deadline_ms: Option<i64>,
     pub starts_at_ms: Option<i64>,
@@ -47,17 +61,17 @@ pub fn views(setup: &Setup, matches: &[(u8, MatchState)], now: i64) -> Vec<Stage
                 .filter(|(_, m)| m.round == round && m.winner().is_some())
                 .count();
             let phase = if decided_count == usize::from(setup.match_count(round)) {
-                "complete"
+                StagePhase::Complete
             } else if clock.as_ref().is_some_and(|c| c.awaiting_reschedule) {
-                "awaiting_reschedule"
+                StagePhase::AwaitingReschedule
             } else if setup.opened_rounds < usize::from(round) {
-                "scheduled"
+                StagePhase::Scheduled
             } else if clock.as_ref().is_some_and(|c| now < c.ordering_deadline_ms) {
-                "ordering"
+                StagePhase::Ordering
             } else if clock.as_ref().is_some_and(|c| now < c.starts_at_ms) {
-                "preparing"
+                StagePhase::Preparing
             } else {
-                "playing"
+                StagePhase::Playing
             };
             StageView {
                 round,

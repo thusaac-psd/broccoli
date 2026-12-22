@@ -153,7 +153,7 @@ fn handle_submission_status(
 }
 ```
 
-`RouteContest` 包含 `id`、`contest_type`、`is_public`、`participant`（调用者是否已报名）和 `phase`。`phase` 是服务器的 `ContestPhase`：`Unactivated`、`Upcoming`、`Running`、`Ended` 或 `Deactivated`。直接与其比较，或使用 `has_started()`、`has_ended()` 以及供排行榜使用的 `stage()`（`"before"`、`"during"`、`"after"`）。不要在自己的 SQL 中根据 `start_time` 和 `end_time` 计算阶段。
+`RouteContest` 包含 `id`、`contest_type`、`is_public`、`participant`（调用者是否已报名）和 `phase`。`phase` 是服务器的 `ContestPhase`：`Unactivated`、`Upcoming`、`Running`、`Ended` 或 `Deactivated`。直接与其比较，或使用 `has_started()`、`has_ended()` 以及供排行榜使用的 `stage()`（返回 `ContestStage`：`Before`、`During` 或 `After`）。不要在自己的 SQL 中根据 `start_time` 和 `end_time` 计算阶段。
 
 `phase` 是整场比赛的阶段。它会保持 `Running`，直到最后一位选手结束（延后开始、延长了时间或被单独暂停的选手），因此按时开始的选手可能已过了自己的结束时间，而阶段仍在进行中。选手为自己执行的操作（使用令牌、领取某样东西）还要像宿主检查提交那样按他自己的计时把关：`contest::participant_clock(host, contest_id, user_id)?.may_act()` 在他自己的时间窗口内、且比赛和他本人都未暂停时为真。
 
@@ -253,9 +253,11 @@ fn the_frontend_contract_is_current() {
 }
 ```
 
-`Created<T>` 则以 201 状态返回。读取请求体的处理函数，第三个参数是解析后的请求体。前端不调用的路由用 `not_for_the_frontend` 列出；只用于查询参数的类型用 `query_value` 添加。缺少路由或文件过期时，测试会失败。设置 `WRITE_PLUGIN_CONTRACT=1` 运行该测试即可写入文件，然后提交它。
+`Created<T>` 则以 201 状态返回。读取请求体的处理函数，第三个参数是请求体，由导出函数用 `parse_body(req, code)` 解析：缺少或格式错误的请求体会以 400 状态和你自己的拒绝代码拒绝。前端不调用的路由用 `not_for_the_frontend` 列出；只用于查询参数的类型用 `query_value` 添加。缺少路由或文件过期时，测试会失败。设置 `WRITE_PLUGIN_CONTRACT=1` 运行该测试即可写入文件，然后提交它。
 
-带有 `skip_serializing_if` 的字段还需要 `#[serde(default)]`，这样生成的字段才会标记为可能缺失。
+声明了 `shared` 的路由可以返回 `SharedAnswer<T>`：`Everyone(answer)`，或用 `PerViewer` 代替 `PluginHttpResponse::per_viewer()`。如果 `shared` 还声明了 `list`，生成的返回类型会包含服务器添加的分页字段。
+
+带有 `skip_serializing_if` 的字段还需要 `#[cfg_attr(test, ts(optional))]`，这样生成的字段才会标记为可能缺失。
 
 前端用 `usePluginRoutes` 调用路由，它会检查路径、路径参数和请求体，并给出返回值的类型：
 

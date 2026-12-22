@@ -115,7 +115,7 @@ function DisqualifiedBadge({ reason }: { reason?: string }) {
     <abbr
       title={label}
       aria-label={label}
-      className="inline-flex items-center justify-center rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-2xs font-bold text-destructive no-underline"
+      className="inline-flex items-center justify-center rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-xs font-bold text-destructive no-underline"
     >
       {t('icpc.scoreboard.disqualified.short')}
     </abbr>
@@ -185,7 +185,7 @@ function ProblemCellView({
     // No attempts
     return (
       <td className="py-1.5 px-1 text-center border-b border-border">
-        <span className="text-2xs text-muted-foreground">&mdash;</span>
+        <span className="text-xs text-muted-foreground">&mdash;</span>
       </td>
     );
   }
@@ -209,7 +209,7 @@ function ProblemCellView({
           >
             {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
           </div>
-          <div className="font-mono text-2xs text-muted-foreground">
+          <div className="font-mono text-xs text-muted-foreground">
             {cell.time}
           </div>
         </CellOpener>
@@ -227,7 +227,7 @@ function ProblemCellView({
           <div className="font-mono text-sm font-bold text-amber-800 dark:text-amber-400 leading-tight">
             ?
           </div>
-          <div className="whitespace-nowrap font-mono text-2xs text-muted-foreground leading-tight">
+          <div className="whitespace-nowrap font-mono text-xs text-muted-foreground leading-tight">
             {cell.attempts > 0 && (
               <span className="text-destructive">-{cell.attempts} </span>
             )}
@@ -454,7 +454,7 @@ function Standings({
               {t('icpc.scoreboard.reveal')}
             </Button>
           )}
-          <span className="text-2xs text-muted-foreground">{updated}</span>
+          <span className="text-xs text-muted-foreground">{updated}</span>
           {phase === 'during' && (
             <Label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer font-normal">
               <Switch
@@ -607,7 +607,7 @@ function ProblemStatsRow({
       <th
         scope="row"
         colSpan={4}
-        className="py-1 px-3 text-right text-2xs font-normal text-muted-foreground border-b border-border bg-muted/60 whitespace-nowrap"
+        className="py-1 px-3 text-right text-xs font-normal text-muted-foreground border-b border-border bg-muted/60 whitespace-nowrap"
       >
         {t('icpc.scoreboard.problemStats')}
       </th>
@@ -616,7 +616,7 @@ function ProblemStatsRow({
         return (
           <td
             key={label}
-            className="py-1 px-1 text-center border-b border-border bg-muted/60 whitespace-nowrap font-mono tabular-nums text-2xs leading-tight"
+            className="py-1 px-1 text-center border-b border-border bg-muted/60 whitespace-nowrap font-mono tabular-nums text-xs leading-tight"
             title={t('icpc.scoreboard.problemStatsCell', {
               label,
               solved: stat.solved,

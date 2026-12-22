@@ -43,8 +43,8 @@ import {
 import { useRef, useState } from 'react';
 
 import { keys, useSimilarityApi } from '../api';
+import { LIMITS } from '../contract.gen';
 import {
-  ADD_BATCH,
   batches,
   generatorCommands,
   languageForFile,
@@ -105,7 +105,7 @@ export function ReferencesPanel({
     let added = 0;
     let skipped = 0;
     try {
-      for (const batch of batches(references, ADD_BATCH)) {
+      for (const batch of batches(references, LIMITS.MAX_ADD)) {
         const data = await settled(api.addReferences(batch), t);
         added += data?.data.added ?? batch.length;
         skipped += data?.data.skipped ?? 0;
