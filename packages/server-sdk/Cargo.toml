@@ -14,7 +14,7 @@ default = []
 guest = ["dep:extism-pdk", "broccoli-types/guest"]
 # Writes a plugin's TypeScript contract from its Rust types
 # (`testing::Contract`). Only a plugin's dev-dependencies turn it on.
-typescript = ["dep:ts-rs"]
+typescript = ["dep:ts-rs", "broccoli-types/typescript"]
 
 [dependencies]
 broccoli-types = { path = "../broccoli-types", version = "0.1.1" }

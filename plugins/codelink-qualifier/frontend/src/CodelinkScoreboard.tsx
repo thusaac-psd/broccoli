@@ -1,4 +1,3 @@
-import { usePluginApi } from '@broccoli/web-sdk/api';
 import {
   allScoreboardRows,
   ScoreboardPager,
@@ -18,14 +17,16 @@ import { type ReactNode, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { type ExportText, standingsTable } from './export-table';
-import type { ProblemCell, Standing, StandingsResponse } from './types';
-import { codelinkPath, useCodelinkQuery } from './useCodelinkQuery';
-
-/** How the board may be ranked: the server ranks it (`?ranking=`). */
-type RankingMode = StandingsResponse['ranking'];
+import type {
+  ProblemCell,
+  Ranking,
+  Standing,
+  StandingsResponse,
+} from './types';
+import { useCodelinkApi, useCodelinkQuery } from './useCodelinkQuery';
 
 /** Ranking modes offered by the toggle, in display order. */
-const RANKING_MODES: readonly RankingMode[] = ['points', 'accepted'];
+const RANKING_MODES: readonly Ranking[] = ['points', 'accepted'];
 
 interface Props {
   contestId?: number;
@@ -69,7 +70,7 @@ function Cell({
           <div className="whitespace-nowrap text-xs font-medium">
             {acceptedView
               ? t('codelink-qualifier.cell.acceptedShort')
-              : cell.status === 'credited'
+              : cell.slot !== null
                 ? t('codelink-qualifier.cell.slot', { slot: cell.slot })
                 : t(`codelink-qualifier.cell.${cell.status}`)}
           </div>
@@ -132,18 +133,17 @@ function exportText(
 export function CodelinkScoreboard({ contestId, children }: Props) {
   const { t } = useTranslation();
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [rankingMode, setRankingMode] = useState<RankingMode>('points');
+  const [rankingMode, setRankingMode] = useState<Ranking>('points');
   const paging = useScoreboardPaging();
-  const params = new URLSearchParams(paging.params);
-  params.set('ranking', rankingMode);
+  const params = { ...paging.params, ranking: rankingMode };
+  const api = useCodelinkApi();
   const { data, isError, isPending, isFetching, isPlaceholderData, refetch } =
-    useCodelinkQuery<StandingsResponse>(
+    useCodelinkQuery(
       contestId,
-      'standings',
+      ['codelink-qualifier-standings', contestId, params],
+      (contest) => api.getStandings(contest, params),
       autoRefresh,
-      params.toString(),
     );
-  const api = usePluginApi('codelink-qualifier');
   // The page exports the whole board in its official order, fetched when
   // asked, with the values as they are, not as the cells draw them.
   const hasRows = (data?.pagination.total ?? 0) > 0 || paging.query !== '';
@@ -153,10 +153,7 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
         ? {
             table: async () => {
               const { body, rows } = await allScoreboardRows(
-                (page) =>
-                  api.get<StandingsResponse>(
-                    codelinkPath(contestId, 'standings', page),
-                  ),
+                (query) => api.getStandings(contestId, query),
                 (page) => page.rows,
               );
               const board = { ...body, rows };
@@ -513,7 +510,7 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
                     {data.problems.map((p) => (
                       <Cell
                         key={p.problem_id}
-                        cell={row.problems[String(p.problem_id)]}
+                        cell={row.problems[p.problem_id]}
                         acceptedView={acceptedView}
                       />
                     ))}

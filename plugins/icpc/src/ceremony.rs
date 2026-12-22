@@ -47,6 +47,7 @@ pub fn cursor_key(contest_id: i32) -> String {
 
 /// A team taking part, as the ceremony started with it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PinnedTeam {
     pub user_id: i32,
     pub username: String,
@@ -56,6 +57,7 @@ pub struct PinnedTeam {
 /// How many places each award goes to, from the top: the first `gold`
 /// places, then `silver`, then `bronze`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Medals {
     pub gold: usize,
     pub silver: usize,
@@ -101,6 +103,7 @@ pub struct Pinned {
 
 /// Which part of a step a press showed, as the presenter's beats split them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Beat {
     /// The cell a reveal step opens, lit but still closed.
@@ -115,6 +118,7 @@ pub enum Beat {
 
 /// Where the ceremony stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "at", rename_all = "snake_case")]
 pub enum Spot {
     /// The frozen board, nothing revealed.
@@ -155,6 +159,7 @@ impl Spot {
 
 /// The presenter driving the ceremony and its last write.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Cursor {
     /// The presenter's window, which names itself when it opens.
     pub presenter: String,

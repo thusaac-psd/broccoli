@@ -2,7 +2,8 @@ import { RequestError } from '@broccoli/web-sdk/api';
 import { sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { type CeremonyWrite, useIcpcApi } from '../hooks/useIcpcApi';
+import type { CeremonyWrite } from '../contract.gen';
+import { useIcpcApi } from '../hooks/useIcpcApi';
 import type { Medals, ResolverResponse, WireSpot } from './board';
 import { meet, type OnAir, retryDelay } from './on-air';
 

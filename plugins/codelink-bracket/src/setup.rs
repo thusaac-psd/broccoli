@@ -261,8 +261,12 @@ pub fn handle_setup(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         let snapshot = host.storage.snapshot(&key)?;
         if let Some(previous) = snapshot.as_ref() {
             let previous: Setup = serde_json::from_str(&previous.value)?;
-            validate_edit(&previous, &setup, info.phase.stage() != "before")
-                .map_err(|msg| PluginHttpResponse::refuse(409, Refusal::SetupEditRefused, msg))?;
+            validate_edit(
+                &previous,
+                &setup,
+                info.phase.stage() != ContestStage::Before,
+            )
+            .map_err(|msg| PluginHttpResponse::refuse(409, Refusal::SetupEditRefused, msg))?;
             crate::stages::carry_progress(previous, &mut setup);
         }
         let previous: Option<Setup> = snapshot
@@ -365,7 +369,7 @@ pub fn handle_get_setup(
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(
-            serde_json::json!({"setup": storage::load_setup(host, contest_id)?, "started": info.phase.stage() != "before",
+            serde_json::json!({"setup": storage::load_setup(host, contest_id)?, "started": info.phase.stage() != ContestStage::Before,
                 "contest_start_ms": times.as_ref().map(|t| t.start_ms), "contest_end_ms": times.and_then(|t| t.end_ms)}),
         ),
         per_viewer: false,

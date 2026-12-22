@@ -1,8 +1,9 @@
 use broccoli_server_sdk::sealed::ResultsGate;
-use broccoli_server_sdk::types::{ResultsHold, TestCaseRow};
+use broccoli_server_sdk::types::{ContestStage, ResultsHold, TestCaseRow};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ScoringMode {
     MaxSubmission,
@@ -11,6 +12,7 @@ pub enum ScoringMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FeedbackLevel {
     Full,
@@ -24,8 +26,8 @@ impl FeedbackLevel {
     /// (its subtask scores, the scoreboard): staff see every score, and so
     /// does everyone once the contest has ended (`phase` is the contest's
     /// stage); before that the configured level holds.
-    pub fn for_scores(self, staff: bool, phase: &str) -> ShownLevel {
-        if staff || phase == "after" {
+    pub fn for_scores(self, staff: bool, phase: ContestStage) -> ShownLevel {
+        if staff || phase == ContestStage::After {
             ShownLevel(Self::Full)
         } else {
             ShownLevel(self)
@@ -36,7 +38,12 @@ impl FeedbackLevel {
     /// show (its subtask scores, its problem's last-submission status): a
     /// token the viewer spent on it unlocks full feedback on that one
     /// submission, otherwise [`Self::for_scores`] holds.
-    pub fn for_submission_scores(self, staff: bool, phase: &str, tokened: bool) -> ShownLevel {
+    pub fn for_submission_scores(
+        self,
+        staff: bool,
+        phase: ContestStage,
+        tokened: bool,
+    ) -> ShownLevel {
         if tokened {
             ShownLevel(Self::Full)
         } else {
@@ -84,6 +91,7 @@ impl ResultsGate<ScoreDetail> for ShownLevel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreboardVisibility {
     AdminsOnly,
@@ -91,6 +99,7 @@ pub enum ScoreboardVisibility {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreboardTiebreaker {
     EqualRank,
@@ -99,6 +108,7 @@ pub enum ScoreboardTiebreaker {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TokenMode {
     None,
@@ -111,6 +121,7 @@ pub enum TokenMode {
 /// remaining members need no judging (`settled_by`), so the two never
 /// disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SubtaskScoringMethod {
     /// CMS GroupMin: the max score times the lowest member's ratio.
@@ -218,7 +229,7 @@ impl ContestConfig {
         if self.scoreboard_visibility == ScoreboardVisibility::AllContestViewers
             && self
                 .feedback_level
-                .for_scores(false, "during")
+                .for_scores(false, ContestStage::During)
                 .shows(&ScoreDetail::Parts)
         {
             ResultsHold::Never
@@ -315,14 +326,17 @@ mod tests {
                 config.scoreboard_visibility = visibility;
                 config.feedback_level = level;
                 let rule = config.results_hold();
-                for (phase, now) in [("during", 100 * MIN), ("after", 310 * MIN)] {
+                for (phase, now) in [
+                    (ContestStage::During, 100 * MIN),
+                    (ContestStage::After, 310 * MIN),
+                ] {
                     let readable = crate::scoreboard::full_scoreboard_visible_for_phase(
                         phase, false, visibility,
                     ) && level.for_scores(false, phase).shows(&ScoreDetail::Parts);
                     assert_eq!(
                         rule.holds_at(&clock, now),
                         !readable,
-                        "{visibility:?} {level:?} {phase}: {rule:?}"
+                        "{visibility:?} {level:?} {phase:?}: {rule:?}"
                     );
                 }
             }

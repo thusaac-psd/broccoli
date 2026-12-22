@@ -51,6 +51,7 @@ dependencies = [
  "extism-pdk",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

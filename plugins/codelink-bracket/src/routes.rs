@@ -59,7 +59,7 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let current = storage::load_match(host, contest_id, match_id)?.ok_or_else(|| {
         PluginHttpResponse::refuse(404, Refusal::MatchNotFound, "Match not found")
     })?;
-    if info.phase.stage() == "before" {
+    if info.phase.stage() == ContestStage::Before {
         return Err(PluginHttpResponse::refuse(
             400,
             Refusal::ContestNotStarted,
@@ -67,7 +67,7 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         )
         .into());
     }
-    if info.phase.stage() == "after" {
+    if info.phase.stage() == ContestStage::After {
         return Err(PluginHttpResponse::refuse(
             400,
             Refusal::ContestEnded,

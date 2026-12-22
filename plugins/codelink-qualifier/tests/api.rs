@@ -1,6 +1,20 @@
+use broccoli_server_sdk::api::RouteAnswer;
 use broccoli_server_sdk::prelude::*;
-use codelink_qualifier::api::{handle_contest_info, handle_standings};
+use codelink_qualifier::api;
 use serde_json::json;
+
+/// `handle_contest_info`'s answer as the caller reads it.
+fn handle_contest_info(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    api::handle_contest_info(host, req).and_then(RouteAnswer::into_response)
+}
+
+/// `handle_standings`' answer as the caller reads it.
+fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    api::handle_standings(host, req).and_then(RouteAnswer::into_response)
+}
 
 /// A request to contest 7, as the host forwards it once it has checked the
 /// caller may read the contest.

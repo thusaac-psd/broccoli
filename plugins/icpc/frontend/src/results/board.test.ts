@@ -16,6 +16,7 @@ import {
   pendingCells,
   type ResolverResponse,
   restingBeat,
+  type Score,
   seek,
   shownMedalLines,
   spotOf,
@@ -27,11 +28,19 @@ const team = (i: number) => ({
   display_name: `Team ${i}`,
 });
 
+/** The score of a team with at most one solve, at its first try. */
+const score = (solved: number, penalty: number): Score => ({
+  solved,
+  penalty,
+  solve_minutes_latest_first: solved ? [penalty] : [],
+});
+
 // Three teams, frozen: t0 (1 solved), t1 and t2 (0 solved, one pending
 // each). t2 solves its pending problem first and overtakes t0 on penalty;
 // t1 fails its own.
 const DATA: ResolverResponse = {
   revealed: false,
+  ceremony: null,
   judging: false,
   frozen_since_ms: 0,
   penalty_minutes: 20,
@@ -40,7 +49,7 @@ const DATA: ResolverResponse = {
   initial: [
     {
       team: 0,
-      score: { solved: 1, penalty: 100 },
+      score: score(1, 100),
       cells: [
         {
           attempts: 0,
@@ -54,12 +63,12 @@ const DATA: ResolverResponse = {
     },
     {
       team: 1,
-      score: { solved: 0, penalty: 0 },
+      score: score(0, 0),
       cells: [null, { attempts: 0, solved: false, pending: 1 }],
     },
     {
       team: 2,
-      score: { solved: 0, penalty: 0 },
+      score: score(0, 0),
       cells: [null, { attempts: 0, solved: false, pending: 2 }],
     },
   ],
@@ -77,7 +86,7 @@ const DATA: ResolverResponse = {
         penalty: 270,
         first_solve: true,
       },
-      score: { solved: 1, penalty: 270 },
+      score: score(1, 270),
     },
     {
       kind: 'reveal',
@@ -86,7 +95,7 @@ const DATA: ResolverResponse = {
       from: 2,
       to: 2,
       cell: { attempts: 1, solved: false },
-      score: { solved: 0, penalty: 0 },
+      score: score(0, 0),
     },
     { kind: 'finalize', team: 1, position: 2, rank: 3 },
     { kind: 'finalize', team: 2, position: 1, rank: 2 },
@@ -201,10 +210,10 @@ const TIED: ResolverResponse = {
   initial: [
     {
       team: 0,
-      score: { solved: 0, penalty: 0 },
+      score: score(0, 0),
       cells: [{ attempts: 0, solved: false, pending: 1 }],
     },
-    { team: 1, score: { solved: 0, penalty: 0 }, cells: [null] },
+    { team: 1, score: score(0, 0), cells: [null] },
   ],
   steps: [
     { kind: 'finalize', team: 1, position: 1, rank: 2 },
@@ -215,7 +224,7 @@ const TIED: ResolverResponse = {
       from: 0,
       to: 0,
       cell: { attempts: 1, solved: true, time: 10, penalty: 10 },
-      score: { solved: 1, penalty: 10 },
+      score: score(1, 10),
     },
     { kind: 'finalize', team: 0, position: 0, rank: 1 },
   ],
@@ -291,7 +300,7 @@ test('a medal line falls below every team tied into the medal', () => {
     teams: [team(0), team(1), team(2)],
     initial: [0, 1, 2].map((i) => ({
       team: i,
-      score: { solved: 1, penalty: 5 },
+      score: score(1, 5),
       cells: [solvedCell],
     })),
     steps: [
@@ -315,7 +324,7 @@ test('a medal line stands at its count until the reveal shows where it falls', (
     teams: [team(0), team(1), team(2)],
     initial: [0, 1, 2].map((i) => ({
       team: i,
-      score: { solved: 1, penalty: 5 },
+      score: score(1, 5),
       cells: [solvedCell],
     })),
     steps: [

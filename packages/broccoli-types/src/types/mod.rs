@@ -36,7 +36,9 @@ pub use config::{
     CascadeLevel, CascadeLevels, ConfigResult, ConfigSource, ConfigValidateInput,
     ConfigValidateOutput, ConfigViolation, EffectiveConfig, decides_enabled, resolve_cascade,
 };
-pub use contest::{BroadcastScope, ContestPhase, RouteContest, UnknownBroadcastScope};
+pub use contest::{
+    BroadcastScope, ContestPhase, ContestStage, RouteContest, UnknownBroadcastScope,
+};
 pub use contest_clock::{ContestClock, ContestPause, ContestPauses, ParticipantTime};
 pub use evaluate::{
     BuildEvalOpsInput, CompileSpec, DEFAULT_EVALUATION_CHECKER_SLACK_S,

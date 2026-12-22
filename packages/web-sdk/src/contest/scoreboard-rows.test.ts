@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { ScoreboardPageQuery } from './scoreboard-paging.ts';
 import { allScoreboardRows } from './scoreboard-rows.ts';
 
 interface Body {
@@ -11,11 +12,11 @@ interface Body {
 
 /** A board of `rows` served 200 to a page, as version `version`. */
 function serve(boards: () => { rows: number[]; version: string }) {
-  const asked: string[] = [];
-  const fetchPage = async (params: string): Promise<Body> => {
-    asked.push(params);
+  const asked: ScoreboardPageQuery[] = [];
+  const fetchPage = async (query: ScoreboardPageQuery): Promise<Body> => {
+    asked.push(query);
     const { rows, version } = boards();
-    const page = Number(new URLSearchParams(params).get('page'));
+    const { page } = query;
     return {
       rows: rows.slice((page - 1) * 200, page * 200),
       pagination: { total_pages: Math.ceil(rows.length / 200) },

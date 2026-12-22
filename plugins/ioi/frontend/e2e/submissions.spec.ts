@@ -9,6 +9,13 @@ import {
   test,
 } from '../../../../packages/web/e2e/api';
 import { AxeBuilder } from '../../../../packages/web/e2e/page-check';
+import type {
+  ContestInfo,
+  SubtaskScores,
+  TaskInfo,
+  TokensLeft,
+  TokenStatus,
+} from '../src/contract.gen';
 
 test('an IOI submission that failed to judge shows the server message once, as the host labels it', async ({
   page,
@@ -21,8 +28,9 @@ test('an IOI submission that failed to judge shows the server message once, as t
         json: {
           scoring_mode: 'sum_best_subtask',
           feedback_level: 'none',
+          max_score: 0,
           subtasks: [],
-        },
+        } satisfies TaskInfo,
       }),
   );
   await page.route('**/api/v1/p/ioi/api/plugins/ioi/contests/1/info', (route) =>
@@ -33,7 +41,7 @@ test('an IOI submission that failed to judge shows the server message once, as t
         scoreboard_visibility: 'all_contest_viewers',
         scoreboard_tiebreaker: 'equal_rank',
         token_mode: 'none',
-      },
+      } satisfies ContestInfo,
     }),
   );
   await page.route(/\/api\/v1\/submissions\/5$/, (route) =>
@@ -105,7 +113,7 @@ test('a token unlocks a hidden IOI result where the problem page shows it, witho
         scoreboard_visibility: 'all_contest_viewers',
         scoreboard_tiebreaker: 'equal_rank',
         token_mode: 'fixed_budget',
-      },
+      } satisfies ContestInfo,
     }),
   );
   await page.route(`${IOI}/token-status`, (route) =>
@@ -120,12 +128,14 @@ test('a token unlocks a hidden IOI result where the problem page shows it, witho
         usable_submissions: tokened
           ? []
           : [{ submission_id: 9, problem_id: 1 }],
-      },
+      } satisfies TokenStatus,
     }),
   );
   await page.route(`${IOI}/submissions/9/token`, (route) => {
     tokened = true;
-    return route.fulfill({ json: { remaining_tokens: 0 } });
+    return route.fulfill({
+      json: { remaining_tokens: 0 } satisfies TokensLeft,
+    });
   });
 
   await page.goto('/contests/1/problems/1?tab=coding');
@@ -251,29 +261,38 @@ async function serveTokenAt(
         scoreboard_visibility: 'all_contest_viewers',
         scoreboard_tiebreaker: 'equal_rank',
         token_mode: 'fixed_budget',
-      },
+      } satisfies ContestInfo,
     }),
   );
-  const subtask = { name: subtaskName, scoring_method: 'sum', max_score: 100 };
+  const subtask = {
+    name: subtaskName,
+    scoring_method: 'sum' as const,
+    max_score: 100,
+  };
   await page.route(`${IOI}/problems/1/config`, (route) =>
     route.fulfill({
       json: {
         scoring_mode: 'max_submission',
         feedback_level: feedback,
         max_score: 100,
-        subtasks: [{ ...subtask, test_cases: shown.map((r) => r.label) }],
+        subtasks: [
+          { ...subtask, test_cases: shown.map((r) => r.label), depends_on: [] },
+        ],
         label_map: Object.fromEntries(
           shown.map((r) => [r.label, r.test_case_id]),
         ),
         test_case_max_scores: Object.fromEntries(
           shown.map((r) => [r.label, 1]),
         ),
-      },
+      } satisfies TaskInfo,
     }),
   );
   await page.route(`${IOI}/submissions/9/subtask-scores`, (route) =>
     route.fulfill({
-      json: { subtasks: [{ ...subtask, score: 100 }], max_score: 100 },
+      json: {
+        subtasks: [{ ...subtask, score: 100, gated: false }],
+        max_score: 100,
+      } satisfies SubtaskScores,
     }),
   );
   await page.route(`${IOI}/token-status`, (route) =>
@@ -288,12 +307,14 @@ async function serveTokenAt(
         usable_submissions: state.tokened
           ? []
           : [{ submission_id: 9, problem_id: 1 }],
-      },
+      } satisfies TokenStatus,
     }),
   );
   await page.route(`${IOI}/submissions/9/token`, (route) => {
     state.tokened = true;
-    return route.fulfill({ json: { remaining_tokens: 0 } });
+    return route.fulfill({
+      json: { remaining_tokens: 0 } satisfies TokensLeft,
+    });
   });
 }
 

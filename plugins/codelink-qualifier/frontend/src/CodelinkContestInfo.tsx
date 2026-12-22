@@ -1,16 +1,19 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Badge, Button, RefreshFailedNotice } from '@broccoli/web-sdk/ui';
 
-import type { ContestInfoResponse } from './types';
-import { useCodelinkQuery } from './useCodelinkQuery';
+import { useCodelinkApi, useCodelinkQuery } from './useCodelinkQuery';
 
 /** Product name shown on the rules card; a brand, so it is not translated. */
 const BRAND_NAME = 'Codelink';
 
 export function CodelinkContestInfo({ contestId }: { contestId?: number }) {
   const { t } = useTranslation();
-  const { data, isError, isPending, refetch } =
-    useCodelinkQuery<ContestInfoResponse>(contestId, 'info');
+  const api = useCodelinkApi();
+  const { data, isError, isPending, refetch } = useCodelinkQuery(
+    contestId,
+    ['codelink-qualifier-info', contestId],
+    api.getContestInfo,
+  );
   if (!contestId) return null;
   if (isPending)
     return (

@@ -34,7 +34,7 @@ mod sdk;
 pub use sdk::*;
 
 pub mod prelude {
-    pub use crate::api::{Answer, ApiError, Created};
+    pub use crate::api::{Answer, ApiError, Created, SharedAnswer};
     pub use crate::error::SdkError;
     pub use crate::refusal_codes;
     pub use crate::types::*;

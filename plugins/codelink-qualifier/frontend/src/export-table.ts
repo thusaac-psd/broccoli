@@ -25,7 +25,7 @@ export interface ExportText {
  * status and accepted time in seconds (empty with no accepted solution).
  */
 export function standingsTable(
-  standings: StandingsResponse,
+  standings: Pick<StandingsResponse, 'problems' | 'rows'>,
   text: ExportText,
 ): ScoreboardTable {
   const problems = standings.problems;
@@ -52,7 +52,7 @@ export function standingsTable(
       text.qualificationOf(row),
       row.qualified_at_seconds,
       ...problems.flatMap(({ problem_id }) => {
-        const cell = row.problems[String(problem_id)];
+        const cell = row.problems[problem_id];
         return cell
           ? [text.creditStatus(cell.status), cell.time_seconds]
           : [null, null];
