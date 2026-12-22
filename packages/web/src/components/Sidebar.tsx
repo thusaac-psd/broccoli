@@ -286,7 +286,7 @@ function ContestProblemsGroup() {
                 {!hideLabels && (
                   <span className="relative flex size-4 shrink-0 items-center justify-center">
                     <span
-                      className={`absolute flex size-5 items-center justify-center rounded text-2xs font-bold leading-none ${
+                      className={`absolute flex size-5 items-center justify-center rounded text-xs font-bold leading-none ${
                         isActive
                           ? 'bg-sidebar-primary text-sidebar-primary-foreground'
                           : 'bg-sidebar-foreground/10 text-sidebar-foreground/60'

@@ -118,12 +118,12 @@ export function SubmissionLimitStatus({
           {submissions_made} / {max_submissions}
         </span>
         {remaining !== null && remaining > 0 && (
-          <span className="text-2xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {t('submission-limit.remaining', { count: remaining })}
           </span>
         )}
         {remaining === 0 && (
-          <span className="text-2xs text-red-500 font-medium">
+          <span className="text-xs text-red-500 font-medium">
             {t('submission-limit.reached')}
           </span>
         )}
@@ -143,7 +143,7 @@ export function SubmissionLimitStatus({
         />
       </div>
       {sourceLabel && (
-        <div className="mt-1.5 text-2xs text-muted-foreground opacity-60">
+        <div className="mt-1.5 text-xs text-muted-foreground opacity-60">
           ({sourceLabel})
         </div>
       )}

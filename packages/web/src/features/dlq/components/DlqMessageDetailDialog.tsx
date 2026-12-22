@@ -174,13 +174,13 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
             </Field>
 
             <Field label={t('dlq.detail.payload')}>
-              <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 text-2xs font-mono">
+              <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 text-xs font-mono">
                 {JSON.stringify(data.payload, null, 2)}
               </pre>
             </Field>
 
             <Field label={t('dlq.detail.retryHistory')}>
-              <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-2xs font-mono">
+              <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-xs font-mono">
                 {JSON.stringify(data.retry_history, null, 2)}
               </pre>
             </Field>

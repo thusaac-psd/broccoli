@@ -153,26 +153,26 @@ export function ConfigInheritanceInfo({
               {row.value !== undefined ? (
                 <code
                   className={cn(
-                    'bg-muted px-1.5 rounded text-2xs',
+                    'bg-muted px-1.5 rounded text-xs',
                     row.disabled && 'line-through opacity-60',
                   )}
                 >
                   {formatValue(row.value)}
                 </code>
               ) : (
-                <span className="italic text-2xs">
+                <span className="italic text-xs">
                   {defaultLabel
                     ? labels.notSetWithDefault(defaultLabel)
                     : labels.notSet}
                 </span>
               )}
               {row.disabled && (
-                <span className="text-2xs text-muted-foreground italic">
+                <span className="text-xs text-muted-foreground italic">
                   {t('config.inheritance.disabled')}
                 </span>
               )}
               {!row.disabled && row.label === activeInherited?.source && (
-                <span className="text-2xs text-primary">← {labels.active}</span>
+                <span className="text-xs text-primary">← {labels.active}</span>
               )}
             </div>
           ))}

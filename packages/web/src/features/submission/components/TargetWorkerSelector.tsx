@@ -38,7 +38,7 @@ export function TargetWorkerSelector({ selected, onChange, disabled }: Props) {
         <Badge
           key={id}
           variant="outline"
-          className="gap-1 font-mono text-2xs py-0.5"
+          className="gap-1 font-mono text-xs py-0.5"
         >
           {id}
           <WithTooltip content={t('submit.removeWorker', { id })}>
@@ -65,7 +65,7 @@ export function TargetWorkerSelector({ selected, onChange, disabled }: Props) {
             variant="ghost"
             size="sm"
             disabled={disabled}
-            className="h-6 px-2 text-2xs"
+            className="h-6 px-2 text-xs"
           >
             {selected.length === 0
               ? t('submit.addWorker')

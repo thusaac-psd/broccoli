@@ -111,7 +111,7 @@ export function Composer({
               data-testid="open-slates"
               onClick={onOpenSlates}
               className={
-                'flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-sm transition-colors ' +
+                'flex items-center justify-between gap-1 rounded-md border px-1.5 py-1 text-left text-sm transition-colors ' +
                 (scene === 'slate'
                   ? 'border-emerald-600 bg-emerald-600/10'
                   : 'hover:bg-accent')
@@ -140,7 +140,7 @@ export function Composer({
               }
               onClick={() => choose(name)}
               className={
-                'flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-sm transition-colors ' +
+                'flex items-center justify-between gap-1 rounded-md border px-1.5 py-1 text-left text-sm transition-colors ' +
                 (scene === name
                   ? 'border-emerald-600 bg-emerald-600/10'
                   : 'hover:bg-accent')

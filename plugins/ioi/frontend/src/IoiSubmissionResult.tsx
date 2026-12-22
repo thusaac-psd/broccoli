@@ -222,7 +222,7 @@ function TestCaseDetailPanel({
         </span>
         {verdictLabel && (
           <span
-            className={cn('ml-1 text-2xs font-semibold', caseVerdictText(tc))}
+            className={cn('ml-1 text-xs font-semibold', caseVerdictText(tc))}
             title={verdictLabel.verdict}
           >
             {verdictLabel.label}
@@ -230,12 +230,12 @@ function TestCaseDetailPanel({
         )}
         <span className="flex-1" />
         {tc.time_used != null && (
-          <span className="font-mono tabular-nums text-2xs text-muted-foreground">
+          <span className="font-mono tabular-nums text-xs text-muted-foreground">
             {formatMs(tc.time_used)}
           </span>
         )}
         {tc.memory_used != null && (
-          <span className="font-mono tabular-nums text-2xs text-muted-foreground">
+          <span className="font-mono tabular-nums text-xs text-muted-foreground">
             {formatKibibytes(tc.memory_used)}
           </span>
         )}
@@ -321,16 +321,16 @@ function TestCaseTile({
         )}
         aria-hidden
       />
-      <span className="text-2xs text-muted-foreground">#{index + 1}</span>
+      <span className="text-xs text-muted-foreground">#{index + 1}</span>
       {tc.isMissing && (
-        <span className="truncate text-2xs text-amber-700 dark:text-amber-300">
+        <span className="truncate text-xs text-amber-700 dark:text-amber-300">
           {t('ioi.submission.missingTestCase', { label: tc.label ?? '' })}
         </span>
       )}
       {verdictLabel && (
         <span
           className={cn(
-            'min-w-0 truncate text-2xs font-semibold',
+            'min-w-0 truncate text-xs font-semibold',
             caseVerdictText(tc),
           )}
           title={verdictLabel.verdict}
@@ -340,12 +340,12 @@ function TestCaseTile({
       )}
       <span className="flex-1" />
       {tc.time_used != null && (
-        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-2xs text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-xs text-muted-foreground">
           {formatMs(tc.time_used)}
         </span>
       )}
       {tc.memory_used != null && (
-        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-2xs text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-xs text-muted-foreground">
           {formatKibibytes(tc.memory_used)}
         </span>
       )}
@@ -449,7 +449,7 @@ function TotalScoreSummary({
   return (
     <div className="flex items-center justify-center rounded-lg border border-border bg-muted px-5 py-4">
       <div className="flex w-full flex-col items-center justify-center text-center">
-        <div className="mb-1.5 flex items-center justify-center gap-1.5 text-2xs font-semibold text-muted-foreground">
+        <div className="mb-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-muted-foreground">
           {t('ioi.submission.totalScore')}
           {tokened && <TokenedBadge />}
         </div>
@@ -551,7 +551,7 @@ function SubtaskCard({
           </div>
           <span
             className={cn(
-              'rounded font-mono tabular-nums px-1.5 py-px text-2xs font-bold',
+              'rounded font-mono tabular-nums px-1.5 py-px text-xs font-bold',
               method.text,
             )}
             style={{ background: `${method.fill}14` }}
@@ -559,7 +559,7 @@ function SubtaskCard({
             {method.abbr}
           </span>
           {gatedBy && (
-            <span className="truncate rounded bg-muted px-1.5 py-px text-2xs text-muted-foreground">
+            <span className="truncate rounded bg-muted px-1.5 py-px text-xs text-muted-foreground">
               {gatedBy.length > 0
                 ? t('ioi.subtask.needs', {
                     names: formatList(gatedBy, locale),
@@ -656,7 +656,7 @@ function TokenedBadge() {
   return (
     <Badge
       variant="secondary"
-      className="rounded-full bg-blue-500/10 px-2 py-0.5 text-2xs font-semibold normal-case tracking-normal text-blue-700 dark:text-blue-300"
+      className="rounded-full bg-blue-500/10 px-2 py-0.5 text-xs font-semibold normal-case tracking-normal text-blue-700 dark:text-blue-300"
     >
       {t('ioi.submission.tokened')}
     </Badge>
@@ -871,7 +871,7 @@ export function IoiSubmissionResult({
       {/* Total score summary bar */}
       <div className="flex items-center justify-between rounded-lg border border-border bg-muted px-3.5 py-2">
         <div className="flex items-center gap-2.5 ml-2">
-          <span className="flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             {t('ioi.submission.total')}
             {visibility.usesTokenMode && isTokened && <TokenedBadge />}
           </span>
