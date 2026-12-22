@@ -401,8 +401,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: plugin-e2e
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          # One cache for every job that builds the end-to-end crates, the
+          # sandbox jobs and the load tests too: they build the same
+          # dependencies with the same features (plugins/e2e-support). The
+          # studio's shards save it, since they build a few more than the rest.
+          shared-key: plugin-e2e
+          save-if: ${{ github.ref == 'refs/heads/master' && contains(matrix.shard.packages, 'studio-e2e') }}
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
@@ -416,12 +420,17 @@ jobs:
       # The studio relay's test runs the pinned MediaMTX; the capture
       # agent's runs the distribution's ffmpeg, as contestant machines do.
       - name: Fetch MediaMTX
+        if: contains(matrix.shard.packages, 'studio-e2e')
         run: echo "MEDIAMTX=$(./scripts/fetch-mediamtx.sh)" >> "$GITHUB_ENV"
 
       - name: Install ffmpeg
+        if: contains(matrix.shard.packages, 'studio-e2e')
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          .github/actions/ubuntu-apt-sources/ensure-sources.sh
+          # A mirror that stops answering is tried again, not waited for.
+          apt=(sudo apt-get -y -o Acquire::Retries=3 -o Acquire::http::Timeout=20)
+          "${apt[@]}" update
+          "${apt[@]}" install --no-install-recommends ffmpeg
           echo "FFMPEG=$(command -v ffmpeg)" >> "$GITHUB_ENV"
 
       - name: Test
@@ -454,7 +463,6 @@ jobs:
         part:
           - name: suites
             worker: true
-            e2e: --workspace --exclude stress-test --exclude plugin-e2e-support
           - name: contest day 1
             worker: false
             e2e: -p plugin-e2e-support
@@ -478,8 +486,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: sandbox
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          shared-key: plugin-e2e
+          save-if: false
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
@@ -494,12 +502,30 @@ jobs:
 
       - uses: ./.github/actions/plugin-assets
 
+      # Every crate with an `e2e` test target but the contest day's. Named one
+      # by one, with the worker: cargo picks dependency features by the crates
+      # a command names, and `--workspace` or the worker alone would pick
+      # others than the shared cache holds.
+      - name: List the suites' crates
+        if: matrix.part.worker
+        run: |
+          crates="$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[]
+              | select(.name != "plugin-e2e-support")
+              | select(any(.targets[]; .name == "e2e" and (.kind | index("test"))))
+              | "-p \(.name)"' | xargs)"
+          if [[ -z "$crates" ]]; then
+            echo "::error::no crate has an e2e test target"
+            exit 1
+          fi
+          echo "SUITES=-p worker $crates" >> "$GITHUB_ENV"
+
       # One test at a time: isolate box ids are a host-wide resource.
       - name: Worker isolate suite
         if: matrix.part.worker
         timeout-minutes: 20
         run:
-          cargo test -p worker --locked --test worker_isolate_sandbox --
+          cargo test $SUITES --locked --test worker_isolate_sandbox --
           --ignored --test-threads=1
 
       # Every crate's `e2e` target: the server's and each plugin's
@@ -509,7 +535,7 @@ jobs:
         env:
           E2E_SANDBOX_BACKEND: isolate
         run:
-          cargo test ${{ matrix.part.e2e }} --locked --test e2e --
+          cargo test ${{ matrix.part.e2e || '$SUITES' }} --locked --test e2e --
           --ignored --test-threads=1 ${{ matrix.part.filter }}
 
   frontend:
