@@ -49,7 +49,13 @@ async function ceremonyServer(
     writes.push(write);
     if (write.action === 'start') await startAnswered;
     return route.fulfill({
-      json: { ceremony: { presenter: write.presenter, seq: write.seq } },
+      json: {
+        ceremony: {
+          presenter: write.presenter,
+          seq: write.seq,
+          spot: write.spot,
+        },
+      },
     });
   });
   return writes;

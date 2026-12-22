@@ -28,6 +28,7 @@ pub struct ResolverTeam {
 
 /// One team's row on the frozen board the ceremony starts from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct InitialRow {
     /// Index of the team in the teams the ceremony was computed for.
     pub team: usize,
@@ -39,6 +40,7 @@ pub struct InitialRow {
 
 /// One step of the ceremony.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Step {
     /// The team at board position `from` opens the pending cell of problem

@@ -4,76 +4,24 @@
 // browser. Ranking is the server's: this module only moves rows where the
 // steps say and shows equal scores as a shared rank.
 
-import type { ProblemCell } from '../types.ts';
+import type {
+  Medals,
+  ProblemCell,
+  ResolverView,
+  Score,
+  Step,
+} from '../contract.gen.ts';
 
-export interface ResolverTeam {
-  user_id: number;
-  username: string;
-  display_name: string;
-}
-
-/** How a team stands; compared only for equality, to show ties. */
-export type Score = { solved: number; penalty: number } & Record<
-  string,
-  unknown
->;
-
-export interface InitialRow {
-  /** Index into `teams`. */
-  team: number;
-  score: Score;
-  /** One per problem, `null` for a problem never tried. */
-  cells: (ProblemCell | null)[];
-}
-
-export type ResolverStep =
-  | {
-      kind: 'reveal';
-      team: number;
-      problem: number;
-      from: number;
-      to: number;
-      cell: ProblemCell | null;
-      score: Score;
-    }
-  | { kind: 'finalize'; team: number; position: number; rank: number };
-
-export interface ResolverResponse {
-  /** Whether contestants already see the final board. */
-  revealed: boolean;
-  /** Whether a result may still change (judging or rejudging). */
-  judging: boolean;
-  /**
-   * The freeze window's key, not an instant to show: its scheduled start,
-   * unmoved by pauses or start offsets. It keys the ceremony's fingerprint.
-   */
-  frozen_since_ms: number;
-  penalty_minutes: number;
-  problem_labels: string[];
-  teams: ResolverTeam[];
-  initial: InitialRow[];
-  steps: ResolverStep[];
-  /** The ceremony on air, while one runs: the board and steps above are
-      the ones it started with. */
-  ceremony?: CeremonyStatus | null;
-}
-
-/** Where the ceremony on air stands, as the server last took it. */
-export interface CeremonyStatus {
-  presenter: string;
-  seq: number;
-  spot: WireSpot;
-  medals: Medals;
-  /** The board as it stands now differs from the one on air: a rejudge
-      since the start. */
-  board_changed: boolean;
-}
-
-/** A spot as the server names it: a step's beat, not a beat's index. */
-export type WireSpot =
-  | { at: 'start' }
-  | { at: 'end' }
-  | { at: 'beat'; step: number; beat: Beat['kind'] };
+export type {
+  CeremonyStatus,
+  InitialRow,
+  Medals,
+  ResolverView as ResolverResponse,
+  Step as ResolverStep,
+  PinnedTeam as ResolverTeam,
+  Score,
+  Spot as WireSpot,
+} from '../contract.gen.ts';
 
 /** The board at some point of the ceremony. Mutated in place by `seek`. */
 export interface Board {
@@ -94,7 +42,7 @@ export interface Board {
 
 const keyOf = (score: Score) => JSON.stringify(score);
 
-export function createBoard(data: ResolverResponse): Board {
+export function createBoard(data: ResolverView): Board {
   const n = data.teams.length;
   const board: Board = {
     order: data.initial.map((row) => row.team),
@@ -123,7 +71,7 @@ function move(board: Board, team: number, from: number, to: number) {
   for (let p = lo; p <= hi; p++) board.position[board.order[p]] = p;
 }
 
-function apply(board: Board, step: ResolverStep) {
+function apply(board: Board, step: Step) {
   if (step.kind === 'finalize') {
     board.finalRank[step.team] = step.rank;
     board.undo.push({ cell: null, score: board.score[step.team] });
@@ -140,7 +88,7 @@ function apply(board: Board, step: ResolverStep) {
   board.applied++;
 }
 
-function revert(board: Board, step: ResolverStep) {
+function revert(board: Board, step: Step) {
   const undo = board.undo.pop()!;
   if (step.kind === 'finalize') {
     board.finalRank[step.team] = null;
@@ -154,7 +102,7 @@ function revert(board: Board, step: ResolverStep) {
 }
 
 /** Applies or undoes steps until exactly `applied` of them are applied. */
-export function seek(board: Board, steps: ResolverStep[], applied: number) {
+export function seek(board: Board, steps: Step[], applied: number) {
   const target = Math.max(0, Math.min(applied, steps.length));
   while (board.applied < target) apply(board, steps[board.applied]);
   while (board.applied > target) revert(board, steps[board.applied - 1]);
@@ -179,12 +127,6 @@ export function displayRanks(board: Board): number[] {
 export type Medal = 'gold' | 'silver' | 'bronze';
 
 export const MEDALS: readonly Medal[] = ['gold', 'silver', 'bronze'];
-
-export interface Medals {
-  gold: number;
-  silver: number;
-  bronze: number;
-}
 
 /**
  * The medal a final rank earns: the first `gold` ranks gold, and so on. A
@@ -227,7 +169,7 @@ export interface Tally {
 
 /** Whether the finalized team earns a pause of its own. */
 export function earnsAward(
-  step: Extract<ResolverStep, { kind: 'finalize' }>,
+  step: Extract<Step, { kind: 'finalize' }>,
   tally: Tally,
   options: PresentationOptions,
 ): boolean {
@@ -244,7 +186,7 @@ export function earnsAward(
  * cells are final, so `tally` (`finalTally`) holds for it.
  */
 export function buildBeats(
-  steps: ResolverStep[],
+  steps: Step[],
   tally: Tally,
   options: PresentationOptions,
 ): Beat[] {
@@ -266,7 +208,7 @@ export function buildBeats(
  * What each team ends with on the final board, from the steps: a cell is
  * set either on the frozen board or by a reveal.
  */
-export function finalTally(data: ResolverResponse): Tally {
+export function finalTally(data: ResolverView): Tally {
   const cells = data.teams.map(() => [] as (ProblemCell | null)[]);
   for (const row of data.initial) cells[row.team] = [...row.cells];
   for (const step of data.steps) {
@@ -319,7 +261,7 @@ export function restingBeat(beats: Beat[], spot: Spot): number {
  * Tells ceremonies apart: a rejudge that keeps the number of steps but
  * changes them is another ceremony.
  */
-export function boardFingerprint(data: ResolverResponse): string {
+export function boardFingerprint(data: ResolverView): string {
   const text = JSON.stringify([data.frozen_since_ms, data.initial, data.steps]);
   // FNV-1a, 32 bits: a checksum, not a secret.
   let hash = 0x811c9dc5;
@@ -339,7 +281,7 @@ export function appliedAt(beats: Beat[], index: number, total: number) {
 }
 
 /** The board position the cursor is at when step `i` runs. */
-export function cursorOf(step: ResolverStep): number {
+export function cursorOf(step: Step): number {
   return step.kind === 'reveal' ? step.from : step.position;
 }
 
@@ -350,7 +292,7 @@ export function cursorOf(step: ResolverStep): number {
  */
 export function beatAbove(
   beats: Beat[],
-  steps: ResolverStep[],
+  steps: Step[],
   position: number,
 ): number {
   const index = beats.findIndex(
@@ -360,17 +302,13 @@ export function beatAbove(
 }
 
 /** The first beat about `team`. */
-export function beatOfTeam(
-  beats: Beat[],
-  steps: ResolverStep[],
-  team: number,
-): number {
+export function beatOfTeam(beats: Beat[], steps: Step[], team: number): number {
   const index = beats.findIndex((beat) => steps[beat.step].team === team);
   return index < 0 ? beats.length : index;
 }
 
 /** How many cells are still pending on the frozen board. */
-export function pendingCells(data: ResolverResponse): {
+export function pendingCells(data: ResolverView): {
   cells: number;
   teams: number;
 } {
@@ -393,7 +331,7 @@ export interface Standing {
 }
 
 /** The final standings the ceremony ends on, best first. */
-export function finalStandings(data: ResolverResponse): Standing[] {
+export function finalStandings(data: ResolverView): Standing[] {
   const board = createBoard(data);
   const frozen = [...board.position];
   seek(board, data.steps, data.steps.length);
@@ -461,10 +399,7 @@ export function shownMedalLines(
  * ends with that medal or a better one. Ties share a medal and teams that
  * solved nothing earn none, so a line follows the medals, not the counts.
  */
-export function medalLines(
-  data: ResolverResponse,
-  medals: Medals,
-): MedalLine[] {
+export function medalLines(data: ResolverView, medals: Medals): MedalLine[] {
   const solved = finalTally(data).solved;
   const won = MEDALS.map(() => 0);
   for (const step of data.steps) {

@@ -12,6 +12,7 @@ import {
   scoreboardChecks,
   UNAVAILABLE,
 } from '../../../../packages/web/e2e/scoreboard-checks';
+import type { StandingsView, TeamAttempts } from '../src/contract.gen';
 import { STANDINGS } from './routes';
 
 // The ICPC scoreboard and contest card say when they cannot load or
@@ -89,7 +90,7 @@ test('a board without problem counts draws no summary row', async ({
   page,
 }) => {
   await openScoreboardContest(page, 'icpc');
-  // A server from before the counts: the board answers without them.
+  // A board that does not hold every team counts none.
   await page.route(`${ICPC}/standings?**`, async (route) => {
     const body = (await STANDINGS[2](
       new URL(route.request().url()),
@@ -97,7 +98,7 @@ test('a board without problem counts draws no summary row', async ({
       [],
       {},
     )) as Record<string, unknown>;
-    delete body.problem_stats;
+    body.problem_stats = null;
     await route.fulfill({ json: body });
   });
   await page.goto('/contests/1/rankings');
@@ -223,7 +224,7 @@ test('a cell opens its tries when the board shows them', async ({ page }) => {
           },
           { minute: 3, result: 'accepted', verdict: 'Accepted', counts: true },
         ],
-      },
+      } satisfies TeamAttempts,
     }),
   );
   await page.goto('/contests/1/rankings');
@@ -255,6 +256,11 @@ test('thirteen problems fit a 1280px window, in rows of one height', async ({
             {
               phase: 'during',
               live: true,
+              frozen: false,
+              revealed: false,
+              can_reveal: false,
+              contestants_frozen_since_ms: null,
+              tries_shown: false,
               penalty_minutes: 20,
               problem_labels: labels,
               full_board: true,
@@ -274,7 +280,7 @@ test('thirteen problems fit a 1280px window, in rows of one height', async ({
                   ),
                 }),
               ),
-            },
+            } satisfies StandingsView,
             url,
           ),
       ],

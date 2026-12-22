@@ -2,6 +2,13 @@
 // these whenever it serves the plugin.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
 import { listedPage } from '../../../../packages/web/e2e/listed';
+import type {
+  ContestInfo,
+  OnAir,
+  ResolverView,
+  Score,
+  StandingsView,
+} from '../src/contract.gen';
 
 export const STANDINGS: MockRoute = [
   'GET',
@@ -11,6 +18,11 @@ export const STANDINGS: MockRoute = [
       {
         phase: 'during',
         live: true,
+        frozen: false,
+        revealed: false,
+        can_reveal: false,
+        contestants_frozen_since_ms: null,
+        tries_shown: false,
         penalty_minutes: 20,
         problem_labels: ['A', 'B', 'C'],
         full_board: true,
@@ -42,7 +54,7 @@ export const STANDINGS: MockRoute = [
             },
           },
         ],
-      },
+      } satisfies StandingsView,
       url,
     ),
 ];
@@ -53,6 +65,13 @@ const team = (user_id: number, name: string) => ({
   display_name: name,
 });
 
+/** The score of one solve at `minute`, or of none. */
+const score = (minute?: number, penalty = 0): Score => ({
+  solved: minute === undefined ? 0 : 1,
+  penalty,
+  solve_minutes_latest_first: minute === undefined ? [] : [minute],
+});
+
 /**
  * A results presentation of three teams, as the server computes it: Carol
  * solves B inside the freeze and climbs past Bob, whose own frozen attempt
@@ -61,7 +80,7 @@ const team = (user_id: number, name: string) => ({
 export const RESOLVER: MockRoute = [
   'GET',
   /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/resolver$/,
-  () => ({
+  (): ResolverView => ({
     revealed: false,
     judging: false,
     frozen_since_ms: Date.parse('2026-06-01T13:00:00Z'),
@@ -71,7 +90,7 @@ export const RESOLVER: MockRoute = [
     initial: [
       {
         team: 0,
-        score: { solved: 1, penalty: 30 },
+        score: score(30, 30),
         cells: [
           {
             attempts: 0,
@@ -85,7 +104,7 @@ export const RESOLVER: MockRoute = [
       },
       {
         team: 1,
-        score: { solved: 0, penalty: 0 },
+        score: score(),
         cells: [
           { attempts: 1, solved: false },
           { attempts: 0, solved: false, pending: 1 },
@@ -93,7 +112,7 @@ export const RESOLVER: MockRoute = [
       },
       {
         team: 2,
-        score: { solved: 0, penalty: 0 },
+        score: score(),
         cells: [null, { attempts: 0, solved: false, pending: 2 }],
       },
     ],
@@ -111,7 +130,7 @@ export const RESOLVER: MockRoute = [
           penalty: 270,
           first_solve: true,
         },
-        score: { solved: 1, penalty: 270 },
+        score: score(250, 270),
       },
       {
         kind: 'reveal',
@@ -120,12 +139,13 @@ export const RESOLVER: MockRoute = [
         from: 2,
         to: 2,
         cell: { attempts: 1, solved: false },
-        score: { solved: 0, penalty: 0 },
+        score: score(),
       },
       { kind: 'finalize', team: 1, position: 2, rank: 3 },
       { kind: 'finalize', team: 2, position: 1, rank: 2 },
       { kind: 'finalize', team: 0, position: 0, rank: 1 },
     ],
+    ceremony: null,
   }),
 ];
 
@@ -133,14 +153,16 @@ export const RESOLVER: MockRoute = [
 export const CEREMONY_WRITE: MockRoute = [
   'POST',
   /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/ceremony$/,
-  () => ({ ceremony: { presenter: 'presenter', seq: 1 } }),
+  (): OnAir => ({
+    ceremony: { presenter: 'presenter', seq: 1, spot: { at: 'start' } },
+  }),
 ];
 
 export const ROUTES: MockRoute[] = [
   [
     'GET',
     /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/info$/,
-    () => ({
+    (): ContestInfo => ({
       penalty_minutes: 20,
       count_compile_error: false,
       show_test_details: false,

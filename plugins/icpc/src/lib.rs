@@ -1,3 +1,4 @@
+pub mod answers;
 pub mod ceremony;
 pub mod config;
 pub mod evaluate;
@@ -14,7 +15,6 @@ pub mod standings;
 ///   hidden until the contest ends;
 /// - scoreboard freeze: while the freeze window is open (and not revealed),
 ///   any submission made at/after the window start is pending everywhere.
-#[cfg(any(target_arch = "wasm32", test))]
 fn must_hide_other_submission(
     public_standings: bool,
     freeze_minutes: i32,
@@ -37,11 +37,7 @@ fn must_hide_other_submission(
 /// `public_standings = false`: it drives the SQL `WHERE cu.user_id = $N` in
 /// `handle_standings` that removes every other team's row from the query
 /// entirely, a distinct mechanism from `decide_visibility_decisions`'
-/// per-submission field redaction (which blanks fields, not rows). Extracted
-/// out from behind `#[cfg(target_arch = "wasm32")]` so it is reachable by
-/// `cargo test`, mirroring `must_hide_other_submission` above and
-/// `decide_visibility_decisions` below.
-#[cfg(any(target_arch = "wasm32", test))]
+/// per-submission field redaction (which blanks fields, not rows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StandingsRestriction {
     /// No restriction: every registered contestant's row is visible.
@@ -54,7 +50,6 @@ pub(crate) enum StandingsRestriction {
     RestrictedAnonymous,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn standings_restriction(
     phase: ContestStage,
     can_view_all: bool,
@@ -82,7 +77,6 @@ pub(crate) fn standings_restriction(
 /// who is not one of its contestants, signed in or not. A contestant never:
 /// their board shows each cell's counts, as an ICPC board does, and the
 /// tries of other teams stay theirs.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn tries_shown(staff: bool, participant: bool, publishes_results: bool) -> bool {
     staff || (!participant && publishes_results)
 }
@@ -102,7 +96,6 @@ pub(crate) fn tries_shown(staff: bool, participant: bool, publishes_results: boo
 /// manage without being registered (`require_participant_window`), and a
 /// removed team's rows stay behind. Neither has a row on the board, so
 /// neither may take a first solve or hold one back while it is judged.
-#[cfg(any(target_arch = "wasm32", test))]
 fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
@@ -899,39 +892,34 @@ mod sql_tests {
     }
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 use std::collections::HashMap;
 
-#[cfg(any(target_arch = "wasm32", test))]
+use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow};
+use broccoli_server_sdk::ceremony_feed::{CeremonyFeed, CeremonyRow};
 use broccoli_server_sdk::prelude::*;
-#[cfg(target_arch = "wasm32")]
+use broccoli_server_sdk::run_feed::RunFeed;
 use broccoli_server_sdk::sealed::Sealed;
-#[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::visibility::{
     ContestSubmission, decide_contest_submissions, hide_test_details,
 };
 #[cfg(target_arch = "wasm32")]
 use extism_pdk::{FnResult, plugin_fn};
-#[cfg(any(target_arch = "wasm32", test))]
 use serde::Deserialize;
-#[cfg(target_arch = "wasm32")]
-use serde::Serialize;
 
-#[cfg(any(target_arch = "wasm32", test))]
-use crate::config::ContestConfig;
-#[cfg(any(target_arch = "wasm32", test))]
-use crate::config::{FreezeWindow, freeze_cut_key, freeze_duration_ms, is_revealed, reveal_key};
-#[cfg(target_arch = "wasm32")]
-use crate::config::{ProblemState, freeze_cut_to_record, freeze_view, freeze_window_start_ms};
-#[cfg(target_arch = "wasm32")]
-use crate::evaluate::{
-    evaluate_short_circuit_detached, handle_detached_eval_callback, recover_detached_callback_error,
+use crate::answers::{
+    CeremonyStatus, ContestInfo, OnAir, ResolverView, Revealed, StandingsEntry, StandingsView,
+    TeamAttempts,
 };
+use crate::ceremony::PinnedTeam;
+use crate::config::ContestConfig;
+use crate::config::{FreezeWindow, freeze_cut_key, freeze_duration_ms, is_revealed, reveal_key};
+use crate::config::{ProblemState, freeze_cut_to_record, freeze_view, freeze_window_start_ms};
+use crate::evaluate::evaluate_short_circuit_detached;
 #[cfg(target_arch = "wasm32")]
+use crate::evaluate::{handle_detached_eval_callback, recover_detached_callback_error};
 use crate::resolver::{ResolverInput, ResolverTeam, resolve};
-#[cfg(target_arch = "wasm32")]
 use crate::standings::{
-    ProblemCell, ProblemStat, RunResult, Score, SealedSubmission, StandingsSubmission, board_cell,
+    ProblemStat, RunResult, Score, SealedSubmission, StandingsSubmission, board_cell,
     cell_attempts, compute_first_solvers, compute_pending, compute_problem_states, open_all,
     problem_cell, problem_stats, run_feed, shared_board_ranks,
 };
@@ -975,7 +963,6 @@ pub fn init() -> FnResult<String> {
 
 /// This plugin's columns of the batched visibility read: the timing the
 /// freeze and private-standings rules need.
-#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Deserialize)]
 struct SubmissionFreezeRow {
     start_epoch_ms: Option<f64>,
@@ -988,7 +975,6 @@ struct SubmissionFreezeRow {
 /// clock, so a pause moves them as it moves the board's. A submission's is
 /// on its contestant's own clock, as on the board, so a late starter's
 /// submissions freeze at the same contest time as everyone's.
-#[cfg(any(target_arch = "wasm32", test))]
 fn submission_freeze_columns() -> String {
     use broccoli_server_sdk::contest::{elapsed_ms_sql, participant_elapsed_ms_sql};
     // The host's batch query joins no registration, so the offset is read
@@ -1062,8 +1048,7 @@ pub fn results_hold(input: String) -> FnResult<String> {
 /// pinned end-to-end by
 /// `icpc_scoreboard_freeze_redacts_peer_submission_but_not_owner_or_organizer`
 /// in `packages/server/tests/e2e/plugins/icpc.rs` (see below).
-#[cfg(any(target_arch = "wasm32", test))]
-fn decide_visibility_decisions(
+pub fn decide_visibility_decisions(
     host: &Host,
     req: &VisibilityQueryInput,
 ) -> Result<Vec<WireDecision>, SdkError> {
@@ -1240,8 +1225,7 @@ pub fn on_icpc_eval_result(input: String) -> FnResult<String> {
 
 // -- Core judging logic --------------------------------------------------
 
-#[cfg(target_arch = "wasm32")]
-fn run_judge(host: &Host, req: &OnSubmissionInput) -> Result<OnSubmissionOutput, SdkError> {
+pub fn run_judge(host: &Host, req: &OnSubmissionInput) -> Result<OnSubmissionOutput, SdkError> {
     let test_cases = req.test_cases.clone();
 
     if test_cases.is_empty() {
@@ -1261,8 +1245,7 @@ fn run_judge(host: &Host, req: &OnSubmissionInput) -> Result<OnSubmissionOutput,
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn run_standalone_judge(host: &Host, req: &OnSubmissionInput) -> OnSubmissionOutput {
+pub fn run_standalone_judge(host: &Host, req: &OnSubmissionInput) -> OnSubmissionOutput {
     let _ = host.log.info(&format!(
         "ICPC: Judging standalone submission {} for problem {}",
         req.submission_id, req.problem_id
@@ -1288,7 +1271,6 @@ fn run_standalone_judge(host: &Host, req: &OnSubmissionInput) -> OnSubmissionOut
 /// counts any Accepted verdict) and hand the earliest submitter a first-solve
 /// balloon. It is a system error every attempt repeats, so it stands instead
 /// of being re-judged.
-#[cfg(target_arch = "wasm32")]
 fn refuse_without_test_cases(
     host: &Host,
     req: &OnSubmissionInput,
@@ -1319,11 +1301,10 @@ pub fn api_contest_info(input: String) -> FnResult<String> {
     run_api_handler(&input, handle_contest_info)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn handle_contest_info(
+pub fn handle_contest_info(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ContestInfo>, ApiError> {
     let contest_id = req.contest()?.id;
     let config = ContestConfig::load(host, contest_id)?;
     // The freeze the board applies, not the raw setting: a short round that
@@ -1332,16 +1313,12 @@ fn handle_contest_info(
     // is a freeze to reveal.
     let times = query_contest_times(host, contest_id)?;
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "penalty_minutes": config.penalty_minutes,
-            "count_compile_error": config.count_compile_error,
-            "show_test_details": config.show_test_details,
-            "freeze_minutes": config.freeze_minutes_for(times.duration_ms),
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(ContestInfo {
+        penalty_minutes: config.penalty_minutes,
+        count_compile_error: config.count_compile_error,
+        show_test_details: config.show_test_details,
+        freeze_minutes: config.freeze_minutes_for(times.duration_ms),
+    }))
 }
 
 // -- API: GET /contests/{contest_id}/standings ---------------------------
@@ -1380,7 +1357,6 @@ pub fn api_reveal(input: String) -> FnResult<String> {
 /// A contest's clock, in ms: its start as an epoch, its length, the contest
 /// time now (pauses taken out, as for every submission's `elapsed_ms`, so the
 /// freeze boundary compares like with like), and the clock itself.
-#[cfg(target_arch = "wasm32")]
 struct ContestTimes {
     start_epoch_ms: i64,
     duration_ms: i64,
@@ -1388,7 +1364,6 @@ struct ContestTimes {
     time: contest::ContestTime,
 }
 
-#[cfg(target_arch = "wasm32")]
 fn query_contest_times(host: &Host, contest_id: i32) -> Result<ContestTimes, ApiError> {
     let time = contest::clock(host, contest_id)?;
     Ok(ContestTimes {
@@ -1402,7 +1377,6 @@ fn query_contest_times(host: &Host, contest_id: i32) -> Result<ContestTimes, Api
 /// The length the freeze rules read for this contest
 /// ([`freeze_duration_ms`]), from its recorded freeze cut. A storage error
 /// reads the contest's own length.
-#[cfg(target_arch = "wasm32")]
 fn freeze_length(host: &Host, contest_id: i32, freeze_minutes: i32, times: &ContestTimes) -> i64 {
     let cut = match host.storage.get_one(&freeze_cut_key(contest_id)) {
         Ok(cut) => cut,
@@ -1425,8 +1399,7 @@ fn freeze_length(host: &Host, contest_id: i32, freeze_minutes: i32, times: &Cont
 /// has ended with a freeze configured. Records the freeze window it reveals, so
 /// a later change to the contest times or `freeze_minutes` freezes the board
 /// again. Idempotent.
-#[cfg(target_arch = "wasm32")]
-fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Revealed>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     if !info.phase.has_ended() {
@@ -1471,16 +1444,11 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
             .log
             .info(&format!("Could not announce the revealed results: {error}"));
     }
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({ "revealed": true })),
-        per_viewer: false,
-    })
+    Ok(Answer(Revealed { revealed: true }))
 }
 
 /// A team on the board: its account, the people it stands for
 /// (`contest_user.members`, in roster order), and where it comes from.
-#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 struct Team {
     #[serde(flatten)]
@@ -1502,7 +1470,6 @@ struct Team {
 /// The same query is in `plugins/ioi/src/api.rs` (`load_participants`) and
 /// inline in `plugins/codelink-qualifier/src/api.rs` (`handle_standings`);
 /// `docs/plans/dedup-backlog.md` says when to extract it.
-#[cfg(target_arch = "wasm32")]
 fn load_participants(
     host: &Host,
     contest_id: i32,
@@ -1532,7 +1499,6 @@ fn load_participants(
 /// own clock: `clock`, the contest's clock read once by the caller, with the
 /// contestant's own time. Each result comes sealed: a viewer's
 /// [`BoardGate`](crate::standings::BoardGate) opens it.
-#[cfg(target_arch = "wasm32")]
 fn load_submissions(
     host: &Host,
     contest_id: i32,
@@ -1586,7 +1552,6 @@ fn load_submissions(
 // -- API: GET /contests/{contest_id}/runs --------------------------------
 
 /// How many runs the run feed holds.
-#[cfg(target_arch = "wasm32")]
 const RUN_FEED_LENGTH: usize = 100;
 
 #[cfg(target_arch = "wasm32")]
@@ -1599,11 +1564,13 @@ pub fn api_board(input: String) -> FnResult<String> {
 /// (`broccoli_server_sdk::board_feed`): the same rows, ranks and cells
 /// `/standings` gives this viewer, frozen cells included, so the two never
 /// disagree.
-#[cfg(target_arch = "wasm32")]
-fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_board(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<SharedAnswer<BoardFeed>, ApiError> {
     let feed = match compute_standings(host, req)? {
-        Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
-        Standings::Hidden(hidden) => broccoli_server_sdk::board_feed::BoardFeed {
+        Standings::PerViewer => return Ok(SharedAnswer::PerViewer),
+        Standings::Hidden(hidden) => BoardFeed {
             held_back: false,
             holds_from_seconds: None,
             full: false,
@@ -1613,16 +1580,11 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
         },
         Standings::Board(board) => board_feed_of(&board, named(req)?),
     };
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::to_value(&feed)?),
-        per_viewer: false,
-    })
+    Ok(SharedAnswer::Everyone(feed))
 }
 
 /// Whether this reader's board names its problems
 /// (`board_feed::names_problems`).
-#[cfg(target_arch = "wasm32")]
 fn named(req: &PluginHttpRequest) -> Result<bool, ApiError> {
     Ok(broccoli_server_sdk::board_feed::names_problems(
         req.contest()?,
@@ -1632,7 +1594,6 @@ fn named(req: &PluginHttpRequest) -> Result<bool, ApiError> {
 
 /// A contest's problems as the contest-neutral feeds name their columns,
 /// titled when `named`.
-#[cfg(target_arch = "wasm32")]
 fn board_columns(
     problems: &[contest::ContestProblem],
     named: bool,
@@ -1649,9 +1610,7 @@ fn board_columns(
 }
 
 /// A board one viewer reads, in the contest-neutral shape.
-#[cfg(target_arch = "wasm32")]
-fn board_feed_of(board: &Board, named: bool) -> broccoli_server_sdk::board_feed::BoardFeed {
-    use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow};
+fn board_feed_of(board: &Board, named: bool) -> BoardFeed {
     BoardFeed {
         held_back: board.frozen,
         holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
@@ -1698,8 +1657,7 @@ pub fn api_runs(input: String) -> FnResult<String> {
 /// cell's tries (`tries_shown`): each as the board this viewer reads shows
 /// it (`run_feed`), so on a frozen board a run made in the freeze stays
 /// pending until the reveal, as its cell's "?" does.
-#[cfg(target_arch = "wasm32")]
-fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<Answer<RunFeed>, ApiError> {
     let team = broccoli_server_sdk::run_feed::team_of(&req.query).map_err(|_| -> ApiError {
         PluginHttpResponse::refuse(
             400,
@@ -1804,16 +1762,11 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         run.language = languages.get(&run.id).cloned();
     }
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::to_value(&feed)?),
-        per_viewer: false,
-    })
+    Ok(Answer(feed))
 }
 
 /// The language of each of a feed's runs, by run id: read for the runs the
 /// feed carries only, so the board's own reads stay as they are.
-#[cfg(target_arch = "wasm32")]
 fn run_languages(
     host: &Host,
     contest_id: i32,
@@ -1853,8 +1806,10 @@ pub fn api_resolver(input: String) -> FnResult<String> {
 /// else: contestants keep the frozen board until an organizer reveals it
 /// (`/reveal`), which the ceremony's presenter does when it ends. Read again
 /// after a reveal, it replays the same ceremony.
-#[cfg(target_arch = "wasm32")]
-fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_resolver(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<ResolverView>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let computed = compute_resolution(host, req)?;
@@ -1862,75 +1817,47 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
     // While a ceremony runs, the presenter reads the board it started from:
     // a rejudge since then changes nothing on air until a restart.
     let ceremony = read_ceremony(host, contest_id)?;
-    let (frozen_since_ms, labels, teams, resolution, status) = match &ceremony {
-        Some(c) => (
-            c.pinned.frozen_since_ms,
-            c.pinned.problem_labels.clone(),
-            c.pinned
-                .teams
-                .iter()
-                .map(|t| (t.user_id, t.username.clone(), t.display_name.clone()))
-                .collect::<Vec<_>>(),
-            &c.pinned.resolution,
-            Some(serde_json::json!({
-                "presenter": c.cursor.presenter,
-                "seq": c.cursor.seq,
-                "spot": c.cursor.spot,
-                "medals": c.pinned.medals,
-                // The board as it stands now differs from the one on air.
-                "board_changed": c.pinned.resolution != computed.resolution
-                    || c.pinned.frozen_since_ms != computed.frozen_since_ms,
-            })),
-        ),
+    let judging = contest::results_may_change(host, contest_id, info.phase)?;
+    let (frozen_since_ms, problem_labels, teams, resolution, ceremony) = match ceremony {
+        Some(c) => {
+            let board_changed = c.pinned.resolution != computed.resolution
+                || c.pinned.frozen_since_ms != computed.frozen_since_ms;
+            (
+                c.pinned.frozen_since_ms,
+                c.pinned.problem_labels,
+                c.pinned.teams,
+                c.pinned.resolution,
+                Some(CeremonyStatus {
+                    presenter: c.cursor.presenter,
+                    seq: c.cursor.seq,
+                    spot: c.cursor.spot,
+                    medals: c.pinned.medals,
+                    board_changed,
+                }),
+            )
+        }
         None => (
             computed.frozen_since_ms,
             computed.problems.iter().map(|p| p.label.clone()).collect(),
-            computed
-                .participants
-                .iter()
-                .map(|p| {
-                    (
-                        p.identity.user_id,
-                        p.identity.username.clone(),
-                        p.identity.display_label().to_string(),
-                    )
-                })
-                .collect(),
-            &computed.resolution,
+            computed.pinned_teams(),
+            computed.resolution,
             None,
         ),
     };
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            // Whether contestants already see the final board.
-            "revealed": computed.revealed,
-            // Whether a result may still change: a submission is still being
-            // judged or rejudged, so the ceremony would not end on the
-            // final board.
-            "judging": contest::results_may_change(host, contest_id, info.phase)?,
-            // The freeze window's key, not an instant to show: the window's
-            // scheduled start, unmoved by pauses or start offsets. The
-            // ceremony fingerprints its steps with it, so a changed window
-            // starts a new ceremony.
-            "frozen_since_ms": frozen_since_ms,
-            "penalty_minutes": config.penalty_minutes,
-            "problem_labels": labels,
-            "teams": teams.iter().map(|(user_id, username, display_name)| serde_json::json!({
-                "user_id": user_id,
-                "username": username,
-                "display_name": display_name,
-            })).collect::<Vec<_>>(),
-            "initial": resolution.initial,
-            "steps": resolution.steps,
-            "ceremony": status,
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(ResolverView {
+        revealed: computed.revealed,
+        judging,
+        frozen_since_ms,
+        penalty_minutes: config.penalty_minutes,
+        problem_labels,
+        teams,
+        initial: resolution.initial,
+        steps: resolution.steps,
+        ceremony,
+    }))
 }
 
 /// The ceremony the board as it stands calls for.
-#[cfg(target_arch = "wasm32")]
 struct Computed {
     revealed: bool,
     frozen_since_ms: i64,
@@ -1939,9 +1866,22 @@ struct Computed {
     resolution: crate::resolver::Resolution,
 }
 
+impl Computed {
+    /// The ceremony's teams, which its steps name by index.
+    fn pinned_teams(&self) -> Vec<PinnedTeam> {
+        self.participants
+            .iter()
+            .map(|p| PinnedTeam {
+                user_id: p.identity.user_id,
+                username: p.identity.username.clone(),
+                display_name: p.identity.display_label().to_string(),
+            })
+            .collect()
+    }
+}
+
 /// Computes the ceremony of a contest that has ended with a freeze, from
 /// the board as it stands now (`resolver::resolve`).
-#[cfg(target_arch = "wasm32")]
 fn compute_resolution(host: &Host, req: &PluginHttpRequest) -> Result<Computed, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
@@ -2016,7 +1956,6 @@ fn compute_resolution(host: &Host, req: &PluginHttpRequest) -> Result<Computed, 
 /// write can swap it only if nothing moved since. The cursor names the pin
 /// it moves; a pin it names that is missing or of another generation reads
 /// as none.
-#[cfg(target_arch = "wasm32")]
 fn read_ceremony_held(
     host: &Host,
     contest_id: i32,
@@ -2038,7 +1977,6 @@ fn read_ceremony_held(
 }
 
 /// A contest's running ceremony, if one is.
-#[cfg(target_arch = "wasm32")]
 fn read_ceremony(
     host: &Host,
     contest_id: i32,
@@ -2060,35 +1998,35 @@ pub fn api_ceremony(input: String) -> FnResult<String> {
 /// past. Read with the board's own access: a viewer who reads no full board
 /// reads no rows here either. Before a ceremony starts it is the board this
 /// viewer reads.
-#[cfg(target_arch = "wasm32")]
-fn handle_ceremony(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    use broccoli_server_sdk::board_feed::BoardRow;
-    use broccoli_server_sdk::ceremony_feed::{CeremonyFeed, CeremonyRow};
+pub fn handle_ceremony(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<SharedAnswer<CeremonyFeed>, ApiError> {
     let contest_id = req.contest()?.id;
     let board = match compute_standings(host, req)? {
-        Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
+        Standings::PerViewer => return Ok(SharedAnswer::PerViewer),
         Standings::Hidden(hidden) => {
-            return feed_response(&CeremonyFeed {
+            return Ok(SharedAnswer::Everyone(CeremonyFeed {
                 started: false,
                 ended: false,
                 problems: board_columns(&hidden.problems, named(req)?),
                 rows: Vec::new(),
                 focus: None,
-            });
+            }));
         }
         Standings::Board(board) => board_feed_of(&board, named(req)?),
     };
     if !board.full {
-        return feed_response(&CeremonyFeed {
+        return Ok(SharedAnswer::Everyone(CeremonyFeed {
             started: false,
             ended: false,
             problems: board.problems,
             rows: Vec::new(),
             focus: None,
-        });
+        }));
     }
     let Some(ceremony) = read_ceremony(host, contest_id)? else {
-        return feed_response(&CeremonyFeed {
+        return Ok(SharedAnswer::Everyone(CeremonyFeed {
             started: false,
             ended: false,
             problems: board.problems,
@@ -2104,31 +2042,20 @@ fn handle_ceremony(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
                 })
                 .collect(),
             focus: None,
-        });
+        }));
     };
     // The board gives each team its name, school and pictures; ranks,
     // scores and cells come from the ceremony alone.
     let rows: HashMap<i32, BoardRow> = board.rows.into_iter().map(|r| (r.user_id, r)).collect();
     let problems = board.problems;
-    feed_response(&ceremony.feed(problems, &rows))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn feed_response(
-    feed: &broccoli_server_sdk::ceremony_feed::CeremonyFeed,
-) -> Result<PluginHttpResponse, ApiError> {
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::to_value(feed)?),
-        per_viewer: false,
-    })
+    Ok(SharedAnswer::Everyone(ceremony.feed(problems, &rows)))
 }
 
 /// A presenter's write to the ceremony.
-#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "action", rename_all = "snake_case")]
-enum CeremonyWrite {
+pub enum CeremonyWrite {
     /// Pin the board as it stands now and put the cursor at `spot`. Over a
     /// ceremony already running it is a move, keeping that ceremony's pin,
     /// unless `restart` says to pin afresh: a start sent again late can then
@@ -2139,8 +2066,10 @@ enum CeremonyWrite {
         spot: crate::ceremony::Spot,
         medals: crate::ceremony::Medals,
         #[serde(default)]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
         take_over: bool,
         #[serde(default)]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
         restart: bool,
     },
     /// Move the cursor.
@@ -2149,44 +2078,50 @@ enum CeremonyWrite {
         seq: u64,
         spot: crate::ceremony::Spot,
         #[serde(default)]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
         take_over: bool,
     },
     /// End the ceremony: the board on air is the viewer's own board again.
     Stop {
         presenter: String,
         #[serde(default)]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
         take_over: bool,
     },
+}
+
+/// The write a request's body holds.
+pub fn ceremony_write(req: &PluginHttpRequest) -> Result<CeremonyWrite, ApiError> {
+    serde_json::from_value(req.body.clone().unwrap_or_default()).map_err(|e| {
+        PluginHttpResponse::refuse(
+            400,
+            crate::refusal::Refusal::InvalidCeremonyWrite,
+            format!("Invalid ceremony write: {e}"),
+        )
+        .into()
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_ceremony_write(input: String) -> FnResult<String> {
-    run_api_handler(&input, handle_ceremony_write)
+    run_api_handler(&input, |host, req| {
+        handle_ceremony_write(host, req, ceremony_write(req)?)
+    })
 }
 
 /// Starts, moves or stops a contest's ceremony, for organizers. A move is
 /// taken from the presenter driving it when it is that presenter's latest,
 /// so a step back lands and a late write never undoes a newer one; another
 /// presenter moves it only by taking over. Answers where the cursor stands.
-#[cfg(target_arch = "wasm32")]
-fn handle_ceremony_write(
+pub fn handle_ceremony_write(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    use crate::ceremony::{
-        Ceremony, Cursor, Pinned, PinnedTeam, Stored, cursor_key, pin_id, pin_key,
-    };
+    write: CeremonyWrite,
+) -> Result<Answer<OnAir>, ApiError> {
+    use crate::ceremony::{Ceremony, Cursor, Pinned, Stored, cursor_key, pin_id, pin_key};
     use crate::refusal::Refusal;
     let contest_id = req.contest()?.id;
-    let write: CeremonyWrite = serde_json::from_value(req.body.clone().unwrap_or_default())
-        .map_err(|e| {
-            PluginHttpResponse::refuse(
-                400,
-                Refusal::InvalidCeremonyWrite,
-                format!("Invalid ceremony write: {e}"),
-            )
-        })?;
     let taken = || -> ApiError {
         PluginHttpResponse::refuse(
             409,
@@ -2239,7 +2174,7 @@ fn handle_ceremony_write(
                     take_over,
                 )? {
                     Ok(c) => c,
-                    Err(stale) => return Ok(stale),
+                    Err(cursor) => return Ok(Answer(OnAir::at(&cursor))),
                 }
             }
             current => {
@@ -2248,22 +2183,14 @@ fn handle_ceremony_write(
                         return Err(taken());
                     }
                     if c.cursor.presenter == presenter && seq <= c.cursor.seq {
-                        return cursor_response(c);
+                        return Ok(Answer(OnAir::at(&c.cursor)));
                     }
                 }
                 let computed = compute_resolution(host, req)?;
                 let pinned = Pinned {
                     generation: held_generation + 1,
                     frozen_since_ms: computed.frozen_since_ms,
-                    teams: computed
-                        .participants
-                        .iter()
-                        .map(|p| PinnedTeam {
-                            user_id: p.identity.user_id,
-                            username: p.identity.username.clone(),
-                            display_name: p.identity.display_label().to_string(),
-                        })
-                        .collect(),
+                    teams: computed.pinned_teams(),
                     problem_ids: computed.problems.iter().map(|p| p.problem_id).collect(),
                     problem_labels: computed.problems.iter().map(|p| p.label.clone()).collect(),
                     resolution: computed.resolution,
@@ -2314,7 +2241,7 @@ fn handle_ceremony_write(
                 take_over,
             )? {
                 Ok(c) => c,
-                Err(stale) => return Ok(stale),
+                Err(cursor) => return Ok(Answer(OnAir::at(&cursor))),
             }
         }
         CeremonyWrite::Stop {
@@ -2332,11 +2259,7 @@ fn handle_ceremony_write(
             host.storage
                 .delete(&keys.iter().map(String::as_str).collect::<Vec<_>>())?;
             announce_ceremony(host, contest_id);
-            return Ok(PluginHttpResponse {
-                status: 200,
-                body: Some(serde_json::json!({ "ceremony": null })),
-                per_viewer: false,
-            });
+            return Ok(Answer(OnAir { ceremony: None }));
         }
     };
     let pin = match (&created_pin, &held_pin) {
@@ -2366,22 +2289,20 @@ fn handle_ceremony_write(
         host.storage.delete(&[pin_key(contest_id, old).as_str()])?;
     }
     announce_ceremony(host, contest_id);
-    cursor_response(&ceremony)
+    Ok(Answer(OnAir::at(&ceremony.cursor)))
 }
 
 /// A move of the running ceremony: the ceremony as it moves, or, for a
-/// write older than the presenter's latest, the answer that says where the
-/// cursor stands.
-#[cfg(target_arch = "wasm32")]
+/// write older than the presenter's latest, where the cursor stands.
 fn moved(
     mut ceremony: crate::ceremony::Ceremony,
     cursor: crate::ceremony::Cursor,
     take_over: bool,
-) -> Result<Result<crate::ceremony::Ceremony, PluginHttpResponse>, ApiError> {
+) -> Result<Result<crate::ceremony::Ceremony, crate::ceremony::Cursor>, ApiError> {
     use crate::ceremony::{Moved, Refused};
     match ceremony.write(cursor, take_over) {
         Ok(Moved::Moved) => Ok(Ok(ceremony)),
-        Ok(Moved::Stale) => Ok(Err(cursor_response(&ceremony)?)),
+        Ok(Moved::Stale) => Ok(Err(ceremony.cursor)),
         Err(Refused::Taken) => Err(PluginHttpResponse::refuse(
             409,
             crate::refusal::Refusal::CeremonyTaken,
@@ -2394,7 +2315,6 @@ fn moved(
 
 /// Another write landed since this one read the cursor: the presenter sends
 /// its latest again.
-#[cfg(target_arch = "wasm32")]
 fn moved_refusal() -> ApiError {
     PluginHttpResponse::refuse(
         409,
@@ -2404,7 +2324,6 @@ fn moved_refusal() -> ApiError {
     .into()
 }
 
-#[cfg(target_arch = "wasm32")]
 fn no_such_spot() -> ApiError {
     PluginHttpResponse::refuse(
         400,
@@ -2414,25 +2333,9 @@ fn no_such_spot() -> ApiError {
     .into()
 }
 
-#[cfg(target_arch = "wasm32")]
-fn cursor_response(ceremony: &crate::ceremony::Ceremony) -> Result<PluginHttpResponse, ApiError> {
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "ceremony": {
-                "presenter": ceremony.cursor.presenter,
-                "seq": ceremony.cursor.seq,
-                "spot": ceremony.cursor.spot,
-            }
-        })),
-        per_viewer: false,
-    })
-}
-
 /// Tells the contest's pages the ceremony moved. The event carries nothing:
 /// a page reads where it stands through `/ceremony`, which shows it no more
 /// than its board allows.
-#[cfg(target_arch = "wasm32")]
 fn announce_ceremony(host: &Host, contest_id: i32) {
     if let Err(error) = host
         .live
@@ -2447,7 +2350,6 @@ fn announce_ceremony(host: &Host, contest_id: i32) {
 /// The freeze a board of `contest_id` is under for a viewer: whether it is
 /// revealed, the contest's clock when the freeze read it, the freeze's length
 /// and minutes, and the viewer's view of it (`freeze_view`).
-#[cfg(target_arch = "wasm32")]
 struct BoardFreeze {
     revealed: bool,
     time: Option<contest::ContestTime>,
@@ -2459,7 +2361,6 @@ struct BoardFreeze {
 /// Reads the freeze a board is under, as `handle_standings` and the tries of
 /// a cell (`handle_attempts`) both draw it, so the two never disagree on
 /// what a viewer may see.
-#[cfg(target_arch = "wasm32")]
 fn board_freeze(
     host: &Host,
     contest_id: i32,
@@ -2549,93 +2450,47 @@ fn board_freeze(
 }
 
 /// What a standings request reads.
-#[cfg(target_arch = "wasm32")]
-fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_standings(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<SharedAnswer<StandingsView>, ApiError> {
     let standings = match compute_standings(host, req)? {
-        Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
+        Standings::PerViewer => return Ok(SharedAnswer::PerViewer),
         Standings::Hidden(hidden) => {
-            return Ok(PluginHttpResponse {
-                status: 200,
-                body: Some(serde_json::json!({
-                    "phase": hidden.phase,
-                    "live": hidden.live,
-                    "penalty_minutes": hidden.penalty_minutes,
-                    "problem_labels": hidden.problem_labels,
-                    "full_board": false,
-                    "rows": [],
-                })),
-                per_viewer: false,
-            });
+            return Ok(SharedAnswer::Everyone(StandingsView {
+                phase: hidden.phase,
+                live: hidden.live,
+                frozen: false,
+                revealed: false,
+                can_reveal: false,
+                contestants_frozen_since_ms: None,
+                penalty_minutes: hidden.penalty_minutes,
+                problem_labels: hidden.problem_labels,
+                full_board: false,
+                problem_stats: None,
+                tries_shown: false,
+                rows: Vec::new(),
+            }));
         }
         Standings::Board(board) => board,
     };
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "phase": standings.phase,
-            // Whether the board may still change: the contest runs, a
-            // submission is still being judged, or a frozen board awaits its
-            // reveal. The board polls while it does.
-            "live": standings.live,
-            "frozen": standings.frozen,
-            "revealed": standings.revealed,
-            // Organizer-only Reveal button - shown only while the board is actually
-            // frozen (window open, not yet revealed), so it can't disable the freeze early.
-            "can_reveal": standings.can_reveal,
-            // On an organizer's live board while contestants read a frozen
-            // one: when (epoch milliseconds) their board froze.
-            // On the contest's clock: a pause before the freeze moves it.
-            "contestants_frozen_since_ms": standings.contestants_frozen_since_ms,
-            "penalty_minutes": standings.penalty_minutes,
-            "problem_labels": standings.problem_labels,
-            // Whether `rows` holds every team, rather than only the viewer's
-            // own row (or nothing, for a viewer with none).
-            "full_board": standings.full_board,
-            // Per problem label: `{ solved, attempted }` team counts.
-            "problem_stats": standings.problem_stats,
-            // Whether this viewer may open a cell's tries (`tries_shown`).
-            "tries_shown": standings.tries_shown,
-            "rows": standings.entries,
-        })),
-        per_viewer: false,
-    })
-}
-
-/// One team's row of the board, as `/standings` serves it.
-#[cfg(target_arch = "wasm32")]
-#[derive(Serialize)]
-struct StandingsEntry {
-    rank: Option<usize>,
-    user_id: i32,
-    username: String,
-    display_name: String,
-    /// The people the team's account stands for, in roster order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    members: Vec<String>,
-    /// The school or organisation the team comes from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    organization: Option<String>,
-    /// The team's name where its full one does not fit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    short_name: Option<String>,
-    /// The content hashes of the team's school logo and photo.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    logo_hash: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    photo_hash: Option<String>,
-    solved: i32,
-    penalty: i32,
-    problems: HashMap<String, ProblemCell>,
-    /// The team is disqualified: shown, unranked, counted nowhere.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    disqualified: bool,
-    /// Why, for organizers only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    disqualified_reason: Option<String>,
+    Ok(SharedAnswer::Everyone(StandingsView {
+        phase: standings.phase,
+        live: standings.live,
+        frozen: standings.frozen,
+        revealed: standings.revealed,
+        can_reveal: standings.can_reveal,
+        contestants_frozen_since_ms: standings.contestants_frozen_since_ms,
+        penalty_minutes: standings.penalty_minutes,
+        problem_labels: standings.problem_labels,
+        full_board: standings.full_board,
+        problem_stats: standings.problem_stats,
+        tries_shown: standings.tries_shown,
+        rows: standings.entries,
+    }))
 }
 
 /// The board one viewer reads, before either route shapes it.
-#[cfg(target_arch = "wasm32")]
 enum Standings {
     /// A signed-in viewer of a restricted board reads their own row with
     /// their own request.
@@ -2645,7 +2500,6 @@ enum Standings {
     Board(Board),
 }
 
-#[cfg(target_arch = "wasm32")]
 struct HiddenBoard {
     phase: ContestStage,
     live: bool,
@@ -2654,7 +2508,6 @@ struct HiddenBoard {
     problems: Vec<contest::ContestProblem>,
 }
 
-#[cfg(target_arch = "wasm32")]
 struct Board {
     phase: ContestStage,
     live: bool,
@@ -2679,7 +2532,6 @@ struct Board {
 /// The board one viewer reads: the rows the freeze and the board's
 /// visibility leave them, ranked, in board order. Both `/standings` and the
 /// broadcast `/board` serve it.
-#[cfg(target_arch = "wasm32")]
 fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
@@ -2874,7 +2726,6 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
 /// is active), as the host decides who may read a spectator route. A caller
 /// with a broadcast key reads the contest as if it did: the organizers issued
 /// the key to put these results on air.
-#[cfg(target_arch = "wasm32")]
 fn publishes_results(host: &Host, info: &RouteContest) -> Result<bool, ApiError> {
     if info.broadcast.is_some() {
         return Ok(true);
@@ -2907,8 +2758,10 @@ pub fn api_attempts(input: String) -> FnResult<String> {
 /// cell's tries (`tries_shown`): what the board this viewer reads shows of
 /// each, so a frozen board's list shows a try made in the freeze as pending,
 /// as its cell shows "?". Staff also get each try's submission to open.
-#[cfg(target_arch = "wasm32")]
-fn handle_attempts(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_attempts(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<TeamAttempts>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let phase = info.phase.stage();
@@ -2967,30 +2820,41 @@ fn handle_attempts(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         )?,
         fview.gate,
     );
-    let attempts: Vec<serde_json::Value> = cell_attempts(&submissions, config.count_compile_error)
-        .into_iter()
-        .map(|attempt| {
-            let mut value = serde_json::to_value(&attempt)?;
-            // A submission's page is staff's to open; the list names it for them only.
-            if !can_view_all && let Some(object) = value.as_object_mut() {
-                object.remove("submission_id");
-            }
-            Ok(value)
-        })
-        .collect::<Result<_, serde_json::Error>>()?;
+    let mut attempts = cell_attempts(&submissions, config.count_compile_error);
+    if !can_view_all {
+        for attempt in &mut attempts {
+            attempt.submission_id = None;
+        }
+    }
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "user_id": team.identity.user_id,
-            "username": team.identity.username,
-            "display_name": team.identity.display_label(),
-            "members": team.members,
-            "label": label,
-            "frozen": fview.frozen,
-            "penalty_minutes": config.penalty_minutes,
-            "attempts": attempts,
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(TeamAttempts {
+        user_id: team.identity.user_id,
+        display_name: team.identity.display_label().to_owned(),
+        username: team.identity.username,
+        members: team.members,
+        label,
+        frozen: fview.frozen,
+        penalty_minutes: config.penalty_minutes,
+        attempts,
+    }))
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    #[test]
+    fn the_frontend_contract_is_current() {
+        broccoli_server_sdk::testing::Contract::new()
+            .route("api_standings", handle_standings)
+            .route("api_attempts", handle_attempts)
+            .route("api_contest_info", handle_contest_info)
+            .route("api_reveal", handle_reveal)
+            .route("api_resolver", handle_resolver)
+            .route_with_body("api_ceremony_write", handle_ceremony_write)
+            .not_for_the_frontend("api_board")
+            .not_for_the_frontend("api_runs")
+            .not_for_the_frontend("api_ceremony")
+            .check();
+    }
 }

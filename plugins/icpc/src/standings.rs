@@ -208,6 +208,7 @@ pub fn compute_pending(
 /// board shows, so a viewer can check every place from the board itself.
 /// Teams equal in all of these share a rank.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Score {
     pub solved: i32,
     pub penalty: i32,
@@ -323,20 +324,25 @@ pub fn ranks_by_score<K: Copy + Eq + std::hash::Hash>(
 
 /// One team's cell for one problem, as a board draws it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemCell {
     pub attempts: i32,
     pub solved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub time: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub penalty: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub first_solve: Option<bool>,
     /// Tries on a not-yet-solved problem whose result the viewer is not
     /// shown: other teams' tries made during the freeze, whatever their
     /// result, and any try still awaiting one (`compute_pending`). The
     /// board shows "?". Absent when there are none.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub pending: Option<i32>,
 }
 
@@ -404,6 +410,7 @@ pub fn board_cell(cell: Option<&ProblemCell>) -> BoardCell {
 /// How many teams solved and how many tried one problem, as the board's
 /// summary row under the problem letters draws it ("solved / tried").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemStat {
     pub solved: i32,
     pub attempted: i32,
@@ -507,6 +514,7 @@ pub fn compute_first_solvers(
 
 /// What one try on a problem shows in a team's cell's list of tries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptResult {
     Accepted,
@@ -520,6 +528,7 @@ pub enum AttemptResult {
 
 /// One try in a team's cell, as the cell's list of tries draws it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Attempt {
     /// The contest minute it was made in, on the team's own clock, as a
     /// solve's time on the board.
@@ -527,12 +536,16 @@ pub struct Attempt {
     pub result: AttemptResult,
     /// The judged verdict; absent while the result is pending.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "string", optional))]
     pub verdict: Option<Verdict>,
     /// Whether the try counts toward the cell: a rejected try before the
     /// first solve that the contest counts (`is_penalty_attempt`), or the
     /// first solve itself. Always false while pending.
     pub counts: bool,
-    pub submission_id: i32,
+    /// For organizers only, who may open the submission.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub submission_id: Option<i32>,
 }
 
 /// Every try one team made on one problem, oldest first, as the board shows
@@ -560,7 +573,7 @@ pub fn cell_attempts(
                 result,
                 verdict,
                 counts,
-                submission_id: row.submission_id,
+                submission_id: Some(row.submission_id),
             }
         })
         .collect()
