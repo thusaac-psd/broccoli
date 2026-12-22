@@ -5,7 +5,8 @@ import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useEffect, useState } from 'react';
 
 /** The query key of the contest `contestId`, for refetching it from elsewhere. */
-export const contestQueryKey = (contestId: number) => ['contest', contestId];
+export const contestQueryKey = (contestId: number) =>
+  ['contest', contestId] as const;
 
 /**
  * The contest `contestId`, with the phase and plugin outage the server

@@ -4,24 +4,18 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useSessionView } from '@broccoli/web-sdk/auth';
-import {
-  isAlreadyDone,
-  REGISTRIES_QUERY_KEY,
-  useIdempotentRequest,
-} from '@broccoli/web-sdk/hooks';
+import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   type CodeRun,
   type Submission,
-  submissionViewKeys,
   useSubmissionVisibilityChange,
 } from '@broccoli/web-sdk/submission';
 import { pollSleep } from '@broccoli/web-sdk/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { contestQueryKey } from '@/features/contest/hooks/use-contest-info';
 import { pairFanOutSubmissions } from '@/features/submission/hooks/fan-out-response';
 import {
   entriesReducer,
@@ -89,7 +83,7 @@ export function useSubmissions({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [entries, dispatch] = useReducer(entriesReducer, []);
   const [activeEntryId, setActiveEntryId] = useState<number | null>(null);
   // Idempotency-Key bound to the submission itself: re-clicking Submit after
@@ -191,14 +185,12 @@ export function useSubmissions({
     (err: unknown) => {
       if (!isStaleViewRefusal(err)) return;
       if (contestId) {
-        void queryClient.invalidateQueries({
-          queryKey: contestQueryKey(contestId),
-        });
+        void announceChange('contests', { contest: contestId });
       }
-      void queryClient.invalidateQueries({ queryKey: ['problem', problemId] });
-      void queryClient.invalidateQueries({ queryKey: REGISTRIES_QUERY_KEY });
+      void announceChange('problems', { problem: problemId });
+      void announceChange('registries');
     },
-    [contestId, problemId, queryClient],
+    [contestId, problemId, announceChange],
   );
 
   const submit = useCallback(
@@ -209,23 +201,11 @@ export function useSubmissions({
       targetWorkerIds?: string[],
     ) => {
       // Lists that show this problem's submissions now include new ones.
-      const invalidateSubmissionLists = () => {
-        if (contestId) {
-          queryClient.invalidateQueries({
-            queryKey: submissionViewKeys.list('contest', String(contestId)),
-          });
-        }
-        queryClient.invalidateQueries({
-          queryKey: submissionViewKeys.list(
-            'problem-recent',
-            contestId,
-            problemId,
-          ),
+      const announceSubmitted = () =>
+        announceChange('submissions', {
+          contest: contestId,
+          problem: problemId,
         });
-        queryClient.invalidateQueries({
-          queryKey: submissionViewKeys.list('admin'),
-        });
-      };
 
       // Fan-out path: one pinned submission per worker, grouped together for
       // the comparison-strip UI.
@@ -269,7 +249,7 @@ export function useSubmissions({
               dispatch({ type: 'withdrawn', id: placeholder.id }),
             );
             setActiveEntryId(null);
-            invalidateSubmissionLists();
+            void announceSubmitted();
             toast.success(t('toast.submission.alreadySubmitted'));
             return;
           }
@@ -313,7 +293,7 @@ export function useSubmissions({
             });
           });
 
-          invalidateSubmissionLists();
+          void announceSubmitted();
 
           toast.success(
             t('toast.submission.fannedOut', {
@@ -323,7 +303,7 @@ export function useSubmissions({
         } catch (err) {
           if (
             toastUnsettled(err, t, {
-              refetch: invalidateSubmissionLists,
+              refetch: announceSubmitted,
               outcomeUnknownKey: 'toast.submission.outcomeUnknown',
             })
           ) {
@@ -394,12 +374,7 @@ export function useSubmissions({
           data = res.data ?? null;
         }
 
-        invalidateSubmissionLists();
-        if (contestId) {
-          queryClient.invalidateQueries({
-            queryKey: ['contest-submission-languages', contestId],
-          });
-        }
+        void announceSubmitted();
 
         if (!data) {
           // It is in the submissions list; there is nothing to poll here.
@@ -417,7 +392,7 @@ export function useSubmissions({
       } catch (err) {
         if (
           toastUnsettled(err, t, {
-            refetch: invalidateSubmissionLists,
+            refetch: announceSubmitted,
             outcomeUnknownKey: 'toast.submission.outcomeUnknown',
           })
         ) {
@@ -438,7 +413,7 @@ export function useSubmissions({
       contestId,
       errorMessage,
       problemId,
-      queryClient,
+      announceChange,
       rereadStaleView,
       sendIdempotent,
       t,

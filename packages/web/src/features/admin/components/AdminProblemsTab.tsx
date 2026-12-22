@@ -14,6 +14,7 @@ import {
   useSelection,
 } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
@@ -63,7 +64,6 @@ import {
   type AttachOutcome,
   useAttachToContest,
 } from '@/features/admin/hooks/use-attach-to-contest';
-import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import {
   NEW_PROBLEM,
   problemFormProblem,
@@ -138,7 +138,7 @@ function CreateProblemForm({
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const apiClient = useApiClient();
   const navigate = useNavigate();
   const sendIdempotent = useIdempotentRequest();
@@ -155,12 +155,9 @@ function CreateProblemForm({
     );
 
     const refetchProblems = () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
-      invalidateReadiness(queryClient);
+      void announceChange('problem-list');
       if (contestId) {
-        queryClient.invalidateQueries({
-          queryKey: ['contest-problems', contestId],
-        });
+        void announceChange('contest-problems', { contest: contestId });
       }
     };
 
@@ -426,6 +423,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
   const { user } = useAuth();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const table = useTableSearchParams({
     defaultSortBy: 'created_at',
@@ -472,8 +470,8 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
       .map((id) => ({ value: id, label: identifierLabel(kind, id) })),
   ];
   const problemsQueryKey = contestId
-    ? ['admin-problems', 'contest', String(contestId)]
-    : ['admin-problems', visibility, problemType, checkerFormat];
+    ? (['admin-problems', 'contest', String(contestId)] as const)
+    : (['admin-problems', visibility, problemType, checkerFormat] as const);
 
   // Picked problems, kept across pages until an action takes them or the
   // list shows other problems.
@@ -533,9 +531,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
         });
         if (error) throw error;
         toast.success(t('toast.problem.deleted'));
-        // Prefix invalidation: refreshes the global list and every
-        // contest-scoped list, since the problem may appear in any of them.
-        queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
+        void announceChange('problem-list');
       },
     });
   }
@@ -556,10 +552,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
         );
         if (error) throw error;
         toast.success(t('toast.problem.removed'));
-        queryClient.invalidateQueries({ queryKey: problemsQueryKey });
-        queryClient.invalidateQueries({
-          queryKey: ['contest-problems', contestId],
-        });
+        void announceChange('contest-problems', { contest: contestId });
       },
     });
   }

@@ -1,6 +1,6 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useQueryClient } from '@tanstack/react-query';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -23,7 +23,7 @@ function body(selection: DlqSelection) {
  */
 export function useDlqBulk() {
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const errorMessage = useErrorMessage();
   const { t } = useTranslation();
   const [pending, setPending] = useState(false);
@@ -34,7 +34,7 @@ export function useDlqBulk() {
       return await action();
     } finally {
       setPending(false);
-      await queryClient.invalidateQueries({ queryKey: ['dlq'] });
+      await announceChange('dlq');
     }
   }
 

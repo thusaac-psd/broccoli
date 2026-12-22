@@ -6,6 +6,7 @@ import {
 import type { CreatedUser } from '@broccoli/web-sdk/auth';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Dialog,
@@ -26,7 +27,6 @@ import {
   Textarea,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { Download, Loader2, RotateCcw } from 'lucide-react';
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
@@ -62,7 +62,7 @@ export function CreateUsersDialog({
   const format = useFormat();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   const formId = useId();
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -124,9 +124,7 @@ export function CreateUsersDialog({
   }
 
   function refreshUserLists() {
-    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    // A new user can be added to any contest.
-    queryClient.invalidateQueries({ queryKey: ['contest-participants'] });
+    void announceChange('users');
   }
 
   /** Sends one batch of a bulk import; a failed send throws its error. */

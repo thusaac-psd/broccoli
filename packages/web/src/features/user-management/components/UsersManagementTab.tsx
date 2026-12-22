@@ -2,6 +2,7 @@ import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useSelection } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -173,6 +174,7 @@ export function UsersManagementTab() {
   const { user: viewer } = useAuth();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const table = useTableSearchParams({
     defaultSortBy: 'created_at',
@@ -207,7 +209,7 @@ export function UsersManagementTab() {
         });
         if (error) throw error;
         toast.success(t('users.users.deleteUserSuccess'));
-        queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+        void announceChange('users');
       },
     });
   }
@@ -231,7 +233,7 @@ export function UsersManagementTab() {
     },
   });
   const roles = rolesQuery.isSuccess ? rolesQuery.data : NO_ROLES;
-  const usersQueryKey = ['admin-users', role];
+  const usersQueryKey = ['admin-users', role] as const;
   const [selected, setSelected] = useSelection<number>([
     role,
     searchParams.get('query'),

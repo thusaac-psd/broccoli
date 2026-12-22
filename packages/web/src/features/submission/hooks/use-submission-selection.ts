@@ -1,14 +1,10 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { isStaff, SUBMISSION_REJUDGE } from '@broccoli/web-sdk/permissions';
 import type { SubmissionSummary } from '@broccoli/web-sdk/submission';
-import {
-  type QueryKey,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -17,11 +13,9 @@ interface SubmissionSelectionOptions {
    * Identifies the list's current filters: the submissions they match are
    * fetched once per key while anything is selected.
    */
-  filterKey: QueryKey;
+  filterKey: readonly unknown[];
   /** Every submission the list's current filters match, on all pages. */
   fetchMatching: () => Promise<SubmissionSummary[]>;
-  /** The list's own queries, refetched once a rejudge is queued. */
-  listKey: QueryKey;
 }
 
 /**
@@ -34,12 +28,11 @@ interface SubmissionSelectionOptions {
 export function useSubmissionSelection({
   filterKey,
   fetchMatching,
-  listKey,
 }: SubmissionSelectionOptions) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const canRejudge = !!user?.permissions.includes(SUBMISSION_REJUDGE);
   const allowed = canRejudge || (!!user && isStaff(user.permissions));
   const [selected, setSelected] = useState<ReadonlySet<number>>(
@@ -51,7 +44,7 @@ export function useSubmissionSelection({
     'submission-selection-matching',
     viewerCacheKey(user),
     filterKey,
-  ];
+  ] as const;
   const matching = useQuery({
     queryKey: matchingKey,
     enabled: allowed && selected.size > 0,
@@ -78,12 +71,7 @@ export function useSubmissionSelection({
         t('submissions.bulkRejudge.queued', { count: data.queued }),
       );
       setSelected((prev) => without(prev, submissionIds));
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: listKey }),
-        queryClient.invalidateQueries({
-          queryKey: ['submission-selection-matching'],
-        }),
-      ]);
+      await announceChange('judgements');
     },
   });
 

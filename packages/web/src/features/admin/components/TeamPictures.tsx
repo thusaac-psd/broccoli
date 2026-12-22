@@ -1,6 +1,7 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Popover,
@@ -9,7 +10,7 @@ import {
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Ban,
   Check,
@@ -160,16 +161,14 @@ function PictureSlot({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const upload = useUploadPicture(contestId);
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const hash = kind === 'logo' ? team.logo_hash : team.photo_hash;
   const name = t(`admin.participants.pictures.${kind}`);
   const refresh = () =>
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
 
   async function replace(file: File) {
     setBusy(true);
@@ -348,7 +347,7 @@ export function PicturesTab({
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const upload = useUploadPicture(contestId);
   const inputId = useId();
   const [kind, setKind] = useState<PictureKind>('logo');
@@ -406,9 +405,7 @@ export function PicturesTab({
     };
     await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, worker));
     setRunning(false);
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
   }
 
   return (

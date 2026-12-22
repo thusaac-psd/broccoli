@@ -234,7 +234,6 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   });
 
   const selection = useSubmissionSelection({
-    listKey: submissionViewKeys.list('contest', String(contestId)),
     filterKey: ['contest', filters],
     fetchMatching: () =>
       fetchAllPages((cursor) =>

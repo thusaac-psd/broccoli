@@ -203,7 +203,6 @@ export function AllSubmissions() {
   });
 
   const selection = useSubmissionSelection({
-    listKey: submissionViewKeys.list('admin'),
     filterKey: ['all', filters, appliedContest],
     fetchMatching: () =>
       fetchAllPages((cursor) =>

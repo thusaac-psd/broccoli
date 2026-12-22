@@ -2,7 +2,7 @@ import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useLiveQuery } from '@broccoli/web-sdk/live';
+import { useAnnounceChange, useLiveQuery } from '@broccoli/web-sdk/live';
 import { SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
 import {
   EmptyState,
@@ -10,11 +10,9 @@ import {
   QueryView,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 
-import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type {
   FleetEntry,
   FleetState,
@@ -50,7 +48,7 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const canForget = !!user?.permissions.includes(SYSTEM_ADMIN);
   const [search, setSearch] = useState('');
@@ -90,10 +88,7 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
           { params: { path: { id: entry.id } } },
         );
         if (error) throw error;
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: fleetKey }),
-          queryClient.invalidateQueries({ queryKey: systemOverviewKey }),
-        ]);
+        await announceChange('workers');
       },
     });
 

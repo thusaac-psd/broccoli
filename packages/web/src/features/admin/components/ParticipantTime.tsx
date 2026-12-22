@@ -6,6 +6,7 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -28,7 +29,6 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { Pause } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -140,7 +140,7 @@ export function AdjustTimeDialog({
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [action, setAction] = useState<TimeAction>('add_extra_time');
   const [minutes, setMinutes] = useState('');
   const [reason, setReason] = useState('');
@@ -181,9 +181,7 @@ export function AdjustTimeDialog({
         t('toast.participant.timeChanged', { count: data.changed }),
       );
     }
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-time-log', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
     onDone();
     onOpenChange(false);
   }

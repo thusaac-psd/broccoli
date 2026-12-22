@@ -1,6 +1,7 @@
 import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import type { Contest } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { Button, Input, toast, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pause, Play } from 'lucide-react';
@@ -16,6 +17,7 @@ export function ContestPauseControl({ contest }: { contest: Contest }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const reason = useRef<HTMLInputElement>(null);
 
@@ -24,9 +26,7 @@ export function ContestPauseControl({ contest }: { contest: Contest }) {
 
   const done = (next: Contest) => {
     queryClient.setQueryData(contestQueryKey(contest.id), next);
-    void queryClient.invalidateQueries({
-      queryKey: contestQueryKey(contest.id),
-    });
+    void announceChange('contests', { contest: contest.id });
   };
 
   const ask = () =>

@@ -3,7 +3,7 @@ import type { ServerTableParams } from '@broccoli/web-sdk/hooks';
 
 export type Archive = ApiSchemas['ArchiveResponse'];
 
-export const ARCHIVES_QUERY_KEY = ['admin-archives'];
+export const ARCHIVES_QUERY_KEY = ['admin-archives'] as const;
 
 export type ArchiveStatus = Archive['status'];
 

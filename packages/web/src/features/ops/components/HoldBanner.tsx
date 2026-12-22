@@ -1,17 +1,16 @@
 import { errorKind, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   SUBMISSION_REJUDGE,
   SUBMISSION_VIEW_ALL,
 } from '@broccoli/web-sdk/permissions';
 import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { PauseCircle } from 'lucide-react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
-import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type { JudgingHold } from '@/features/system/types';
 
 import { queueHref } from '../ops-links';
@@ -32,7 +31,7 @@ export function HoldBanners({
   const format = useFormat();
   const { user } = useAuth();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const canRelease = !!user?.permissions.includes(SUBMISSION_REJUDGE);
   const canSeeQueue = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
@@ -58,7 +57,7 @@ export function HoldBanners({
         });
         // Already released by someone else: what they wanted is done.
         if (error && errorKind(error) !== 'notFound') throw error;
-        await queryClient.invalidateQueries({ queryKey: systemOverviewKey });
+        await announceChange('holds');
         toast.success(t('ops.hold.released'));
       },
     });

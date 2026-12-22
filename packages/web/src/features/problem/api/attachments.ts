@@ -10,10 +10,8 @@ export interface Attachment {
   created_at: string;
 }
 
-export const attachmentsQueryKey = (problemId: number) => [
-  'attachments',
-  problemId,
-];
+export const attachmentsQueryKey = (problemId: number) =>
+  ['attachments', problemId] as const;
 
 export async function fetchAttachments(
   apiClient: ApiClient,

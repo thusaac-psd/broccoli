@@ -1,4 +1,5 @@
 import type { ApiClient, ApiSchemas } from '@broccoli/web-sdk/api';
+import type { ChangedIds } from '@broccoli/web-sdk/live';
 import { useQuery } from '@tanstack/react-query';
 
 import type { ConfigScope } from './types';
@@ -8,29 +9,41 @@ export type ConfigEntry = ApiSchemas['PluginConfigResponse'];
 /** What a namespace reads and inherits at a resource scope. */
 export type CascadeEntry = ApiSchemas['ConfigCascadeResponse'];
 
-/** Every cascade query starts with this, so a save refreshes them all. */
-export const CONFIG_CASCADE_QUERY_KEY = ['config-cascade'] as const;
+/** The records a config at `scope` belongs to, as a change names them. */
+export function configIds(scope: ConfigScope | undefined): ChangedIds {
+  switch (scope?.scope) {
+    case 'problem':
+      return { problem: scope.problemId };
+    case 'contest':
+      return { contest: scope.contestId };
+    case 'contest_problem':
+      return { contest: scope.contestId, problem: scope.problemId };
+    case 'plugin':
+    case undefined:
+      return {};
+  }
+}
 
-export function configListQueryKey(scope: ConfigScope): string[] {
+export function configListQueryKey(scope: ConfigScope) {
   switch (scope.scope) {
     case 'problem':
-      return ['config-list', 'problem', String(scope.problemId)];
+      return ['config-list', 'problem', String(scope.problemId)] as const;
     case 'contest':
-      return ['config-list', 'contest', String(scope.contestId)];
+      return ['config-list', 'contest', String(scope.contestId)] as const;
     case 'contest_problem':
       return [
         'config-list',
         'contest_problem',
         String(scope.contestId),
         String(scope.problemId),
-      ];
+      ] as const;
     case 'plugin':
-      return ['config-list', 'plugin', scope.pluginId];
+      return ['config-list', 'plugin', scope.pluginId] as const;
   }
 }
 
 export function cascadeQueryKey(scope: ConfigScope) {
-  return [...CONFIG_CASCADE_QUERY_KEY, scope] as const;
+  return ['config-cascade', scope] as const;
 }
 
 /**

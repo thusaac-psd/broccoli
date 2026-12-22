@@ -11,10 +11,8 @@ export interface AdditionalFile {
   created_at: string;
 }
 
-export const additionalFilesQueryKey = (problemId: number) => [
-  'additional-files',
-  problemId,
-];
+export const additionalFilesQueryKey = (problemId: number) =>
+  ['additional-files', problemId] as const;
 
 export function groupFilesByLanguage(
   files: AdditionalFile[],

@@ -5,6 +5,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   FileDropZone,
@@ -18,7 +19,6 @@ import {
   Textarea,
 } from '@broccoli/web-sdk/ui';
 import { cn, downloadCsv } from '@broccoli/web-sdk/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   CircleCheck,
@@ -392,7 +392,7 @@ export function ImportTeams({
   const format = useFormat();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   const [stage, setStage] = useState<Stage>({ at: 'input' });
   const [fileName, setFileName] = useState('');
@@ -403,10 +403,8 @@ export function ImportTeams({
   const [downloaded, setDownloaded] = useState(false);
 
   const refetchAffected = () => {
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contest.id],
-    });
-    void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    void announceChange('participants', { contest: contest.id });
+    void announceChange('users');
   };
 
   /** Reads `text` as a team sheet and works out what importing it does. */

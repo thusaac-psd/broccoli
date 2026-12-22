@@ -11,6 +11,7 @@ import {
   useIdempotentRequest,
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Checkbox,
@@ -23,11 +24,9 @@ import {
   DialogTitle,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ARCHIVES_QUERY_KEY } from '@/features/archive/api/archives';
 import { useCanReviewActivity } from '@/features/integrity/hooks';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
@@ -79,7 +78,7 @@ export function NewArchiveDialog({
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   // In the order picked, which is the order the archive lists them.
   const [selected, setSelected] = useState<Map<number, string>>(
@@ -163,8 +162,7 @@ export function NewArchiveDialog({
       }),
     );
     setPending(false);
-    const refetch = () =>
-      queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
+    const refetch = () => announceChange('archives');
     if (toastUnsettled(error, t, { refetch })) return;
     if (error && !isAlreadyDone(error)) {
       toast.error(errorMessage(error, t('archives.createError')));

@@ -1,6 +1,7 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -14,7 +15,6 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -32,7 +32,7 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const open = messageId !== null;
 
   const messageQuery = useDlqMessage(messageId);
@@ -55,7 +55,7 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
         return;
       }
       toast.success(t('dlq.detail.retrySuccess'));
-      await queryClient.invalidateQueries({ queryKey: ['dlq'] });
+      await announceChange('dlq');
       onOpenChange(false);
     } finally {
       setBusy(false);
@@ -75,7 +75,7 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
         });
         if (error) throw error;
         toast.success(t('dlq.detail.deleteSuccess'));
-        await queryClient.invalidateQueries({ queryKey: ['dlq'] });
+        await announceChange('dlq');
         onOpenChange(false);
       },
     });

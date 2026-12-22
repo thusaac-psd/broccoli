@@ -1,5 +1,6 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   TEST_CASE_MERGE_STRATEGIES,
   type TestCaseMergeStrategy,
@@ -20,12 +21,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { invalidateProblemTestCases } from '@/features/admin/hooks/test-case-queries';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
 import { awaitImportJob, type ImportProgress } from '@/lib/import-job';
 
@@ -46,7 +45,7 @@ export function TestCaseBulkUploadDialog({
   const apiClient = useApiClient();
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [sendTestDataWrite, configBreakDialog] = useTestDataWrite();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -146,7 +145,7 @@ export function TestCaseBulkUploadDialog({
       if (result.error) throw result.error;
 
       toast.success(t('admin.testCases.bulkUpload.uploadSuccess'));
-      invalidateProblemTestCases(queryClient, problemId);
+      void announceChange('test-cases', { problem: problemId });
       onOpenChange(false);
       setSelectedFile(null);
       setInputFormat(DEFAULT_INPUT_FORMAT);

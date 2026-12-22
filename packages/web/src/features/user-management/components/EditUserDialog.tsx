@@ -2,6 +2,7 @@ import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useAsyncDialog } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Dialog,
@@ -13,7 +14,6 @@ import {
   Input,
   Label,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -35,7 +35,7 @@ export function EditUserDialog({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const { user: signedInUser, refresh } = useAuth();
 
   const [username, setUsername] = useState('');
@@ -90,11 +90,7 @@ export function EditUserDialog({
         throw error;
       }
       toast.success(t('users.users.updateUserSuccess'));
-      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-      queryClient.invalidateQueries({
-        queryKey: ['admin-user-detail', editedId],
-      });
-      queryClient.invalidateQueries({ queryKey: ['contest-participants'] });
+      void announceChange('users', { user: editedId });
       if (signedInUser?.id === editedId) await refresh();
     });
   }

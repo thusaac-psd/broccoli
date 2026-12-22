@@ -4,6 +4,7 @@ import {
   useIdentifierLabel,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   DropdownMenu,
@@ -12,7 +13,6 @@ import {
   DropdownMenuTrigger,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ShieldMinus, ShieldPlus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -42,7 +42,7 @@ export function UserBulkActions({
   const format = useFormat();
   const label = useIdentifierLabel();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const ids = [...selected];
   const count = ids.length;
@@ -101,9 +101,7 @@ export function UserBulkActions({
           .POST('/users/bulk/roles', {
             body: { user_ids: ids, role, action },
           })
-          .finally(() =>
-            queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
-          );
+          .finally(() => announceChange('users'));
         if (error) throw error;
         announce(
           data,
@@ -132,9 +130,7 @@ export function UserBulkActions({
         // the server failed partway may have changed records before it stopped.
         const { data, error } = await apiClient
           .DELETE('/users/bulk', { body: { user_ids: ids } })
-          .finally(() =>
-            queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
-          );
+          .finally(() => announceChange('users'));
         if (error) throw error;
         announce(data, t('users.bulk.deleted', { count: data.done.length }));
         onDone(data.done);

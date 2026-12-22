@@ -1,5 +1,6 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Dialog,
@@ -10,7 +11,7 @@ import {
   DialogTitle,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { FolderPlus, Loader2, Trash2, Unlink } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -67,7 +68,7 @@ export function ProblemLibraryBulkActions({
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const [addOpen, setAddOpen] = useState(false);
   const announce = useAnnounce(nameOf);
@@ -86,9 +87,7 @@ export function ProblemLibraryBulkActions({
         // the server failed partway may have changed records before it stopped.
         const { data, error } = await apiClient
           .DELETE('/problems/bulk', { body: { problem_ids: ids } })
-          .finally(() =>
-            queryClient.invalidateQueries({ queryKey: ['admin-problems'] }),
-          );
+          .finally(() => announceChange('problem-list'));
         if (error) throw error;
         announce(
           data,
@@ -158,7 +157,7 @@ function AddToContestDialog({
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [contestId, setContestId] = useState<number | null>(null);
   const add = useMutation({
     mutationFn: async (contest: number) => {
@@ -175,12 +174,7 @@ function AddToContestDialog({
     // Refreshed however the request ended: one the server failed partway may
     // have added problems before it stopped.
     onSettled: (_outcome, _error, contest) =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['admin-problems'] }),
-        queryClient.invalidateQueries({
-          queryKey: ['contest-problems', contest],
-        }),
-      ]),
+      announceChange('contest-problems', { contest }),
     onSuccess: (outcome) => {
       onOpenChange(false);
       setContestId(null);
@@ -234,7 +228,7 @@ export function ContestProblemsBulkActions({
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const ids = [...selected];
   const count = ids.length;
@@ -261,14 +255,7 @@ export function ContestProblemsBulkActions({
                   body: { problem_ids: ids },
                 })
                 .finally(() =>
-                  Promise.all([
-                    queryClient.invalidateQueries({
-                      queryKey: ['admin-problems'],
-                    }),
-                    queryClient.invalidateQueries({
-                      queryKey: ['contest-problems', contestId],
-                    }),
-                  ]),
+                  announceChange('contest-problems', { contest: contestId }),
                 );
               if (error) throw error;
               toast.success(t('admin.bulk.removed', { count: data.removed }));

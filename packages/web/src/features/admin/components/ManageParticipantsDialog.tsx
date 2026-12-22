@@ -21,6 +21,7 @@ import {
   useIdentifierLabel,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   BulkActionBar,
@@ -245,6 +246,7 @@ function EnrolledTab({
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   // Under the contest's participants, so whatever changes them (a seat, a
   // seat plan, an enrollment) refreshes the roster.
@@ -284,9 +286,7 @@ function EnrolledTab({
   };
 
   const refresh = () => {
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contest.id],
-    });
+    void announceChange('participants', { contest: contest.id });
   };
 
   /** The roster rows on the pages already fetched, by user id. */
@@ -788,7 +788,7 @@ function SeatCell({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const formId = useId();
   const [editing, setEditing] = useState(false);
   const [room, setRoom] = useState(participant.room ?? '');
@@ -820,9 +820,7 @@ function SeatCell({
       return;
     }
     setEditing(false);
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
   }
 
   const label = t('admin.participants.editSeat', {
@@ -899,7 +897,7 @@ function MembersCell({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const format = useFormat();
   const formId = useId();
   const members = participant.members ?? [];
@@ -929,9 +927,7 @@ function MembersCell({
       return;
     }
     setEditing(false);
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
   }
 
   const label = t('admin.participants.editMembers', {
@@ -980,7 +976,7 @@ function ProfileCell({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const formId = useId();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<ProfileField, string>>({
@@ -1018,9 +1014,7 @@ function ProfileCell({
       return;
     }
     setEditing(false);
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
   }
 
   const { organization, short_name: shortName } = participant;
@@ -1079,7 +1073,7 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
   const label = useIdentifierLabel();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   const [search, setSearch] = useState('');
   const [addingId, setAddingId] = useState<number | null>(null);
@@ -1112,9 +1106,7 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
     if (
       toastUnsettled(error, t, {
         refetch: () =>
-          queryClient.invalidateQueries({
-            queryKey: ['contest-participants', contest.id],
-          }),
+          void announceChange('participants', { contest: contest.id }),
       })
     ) {
       return;
@@ -1123,9 +1115,7 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
       toast.error(errorMessage(error, t('toast.participant.addError')));
     } else {
       toast.success(t('toast.participant.added'));
-      queryClient.invalidateQueries({
-        queryKey: ['contest-participants', contest.id],
-      });
+      void announceChange('participants', { contest: contest.id });
     }
   }
 

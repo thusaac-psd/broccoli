@@ -6,6 +6,7 @@ import {
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   SUBMISSION_REJUDGE,
   SYSTEM_ADMIN,
@@ -24,7 +25,7 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Check,
@@ -61,7 +62,7 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
   const errorMessage = useErrorMessage();
   const { user } = useAuth();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const canRejudge = !!user?.permissions.includes(SUBMISSION_REJUDGE);
   // Judgement version history (including pending regrade candidates) is a
@@ -109,14 +110,8 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
     });
   };
 
-  const invalidate = async () => {
-    await queryClient.invalidateQueries({
-      queryKey: submissionViewKeys.detail(submissionId),
-    });
-    await queryClient.invalidateQueries({
-      queryKey: submissionViewKeys.judgements(submissionId),
-    });
-  };
+  const invalidate = () =>
+    announceChange('judgements', { submission: submissionId });
 
   const rejudgeMutation = useMutation({
     mutationFn: async (applyImmediately: boolean) => {

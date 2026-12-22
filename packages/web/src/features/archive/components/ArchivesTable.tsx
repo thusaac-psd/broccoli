@@ -5,6 +5,7 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -18,7 +19,6 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatBytes } from '@broccoli/web-sdk/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import { CircleDot, Download, Trash2, TriangleAlert } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -199,7 +199,7 @@ export function ArchivesTable() {
   const apiClient = useApiClient();
   const apiBasePath = useApiBasePath();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   // Poll only while an export is queued or running.
   const [active, setActive] = useState(false);
@@ -230,7 +230,7 @@ export function ArchivesTable() {
       await downloadArchive(apiClient, apiBasePath, archive.id);
     } catch (error) {
       toast.error(errorMessage(error, t('archives.downloadError')));
-      queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
+      void announceChange('archives');
     }
   }
 
@@ -261,7 +261,7 @@ export function ArchivesTable() {
             });
           }
         } finally {
-          queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
+          void announceChange('archives');
         }
         toast.success(t('archives.deletedMany', { count: ids.length }));
       },
@@ -282,7 +282,7 @@ export function ArchivesTable() {
       onConfirm: async () => {
         await deleteArchive(archive.id);
         toast.success(t('archives.deleted'));
-        queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
+        void announceChange('archives');
       },
     });
   }

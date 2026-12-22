@@ -1,5 +1,6 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -18,7 +19,7 @@ import {
   useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -41,7 +42,7 @@ export function ManageUserRolesDialog({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
 
   const userId = user?.id;
   const [selectedRole, setSelectedRole] = useState('');
@@ -131,8 +132,7 @@ export function ManageUserRolesDialog({
 
     setManualRole('');
     toast.success(t('users.users.assignRoleSuccess'));
-    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    queryClient.invalidateQueries({ queryKey: ['admin-user-detail', userId] });
+    void announceChange('users', { user: userId });
   }
 
   function handleRevokeRole(roleName: string) {
@@ -148,10 +148,7 @@ export function ManageUserRolesDialog({
         });
         if (error) throw error;
         toast.success(t('users.users.revokeRoleSuccess'));
-        queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-        queryClient.invalidateQueries({
-          queryKey: ['admin-user-detail', userId],
-        });
+        void announceChange('users', { user: userId });
       },
     });
   }

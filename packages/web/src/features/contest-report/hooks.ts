@@ -21,7 +21,7 @@ export function useCanArchive(): boolean {
 function useReportQuery(contestId: number, enabled: boolean) {
   const apiClient = useApiClient();
   return {
-    queryKey: ['contest-report', contestId],
+    queryKey: ['contest-report', contestId] as const,
     enabled,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const { data, error } = await apiClient.GET('/contests/{id}/report', {

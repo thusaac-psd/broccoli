@@ -2,10 +2,8 @@ import type { ApiClient } from '@broccoli/web-sdk/api';
 
 import type { Attachment } from '@/features/problem/api/attachments';
 
-export const contestAttachmentsQueryKey = (contestId: number) => [
-  'contest-attachments',
-  contestId,
-];
+export const contestAttachmentsQueryKey = (contestId: number) =>
+  ['contest-attachments', contestId] as const;
 
 export async function fetchContestAttachments(
   apiClient: ApiClient,

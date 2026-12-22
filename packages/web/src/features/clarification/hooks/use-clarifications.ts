@@ -3,7 +3,11 @@ import type { CreateClarificationBody } from '@broccoli/web-sdk/clarification';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
+import {
+  contestChannel,
+  useAnnounceChange,
+  useLiveQuery,
+} from '@broccoli/web-sdk/live';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -89,7 +93,7 @@ export function useCreateClarification(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   // The key follows the clarification's content: a retry of the same text
   // reuses it, an edited one gets a fresh key.
   const sendIdempotent = useIdempotentRequest();
@@ -106,9 +110,7 @@ export function useCreateClarification(contestId: number) {
       toast.error(errorMessage(error, t('clarification.submitError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ['contest-clarifications', contestId],
-      });
+      void announceChange('clarifications', { contest: contestId });
     },
   });
 }
@@ -117,7 +119,7 @@ export function useReplyClarification(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   return useMutation({
     mutationFn: (payload: {
@@ -149,9 +151,7 @@ export function useReplyClarification(contestId: number) {
       toast.error(errorMessage(error, t('clarification.replyError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ['contest-clarifications', contestId],
-      });
+      void announceChange('clarifications', { contest: contestId });
     },
   });
 }
@@ -160,7 +160,7 @@ export function useResolveClarification(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: (payload: { clarificationId: number; resolved: boolean }) =>
       resolveClarification(apiClient, contestId, payload.clarificationId, {
@@ -177,9 +177,7 @@ export function useResolveClarification(contestId: number) {
       toast.error(errorMessage(error, t('clarification.resolveError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ['contest-clarifications', contestId],
-      });
+      void announceChange('clarifications', { contest: contestId });
     },
   });
 }
@@ -188,7 +186,7 @@ export function useSetReplyPublic(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: (payload: {
       clarificationId: number;
@@ -213,14 +211,10 @@ export function useSetReplyPublic(contestId: number) {
       toast.error(errorMessage(error, t('clarification.toggleError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ['contest-clarifications', contestId],
-      });
+      void announceChange('clarifications', { contest: contestId });
     },
   });
 }
-
-const listKey = (contestId: number) => ['contest-clarifications', contestId];
 
 /**
  * Claims a question for the signed-in judge, or releases it. Quiet: a claim
@@ -228,7 +222,7 @@ const listKey = (contestId: number) => ['contest-clarifications', contestId];
  */
 export function useClaimClarification(contestId: number) {
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: (payload: { clarificationId: number; claimed: boolean }) =>
       claimClarification(
@@ -238,7 +232,7 @@ export function useClaimClarification(contestId: number) {
         payload.claimed,
       ),
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
+      void announceChange('clarifications', { contest: contestId });
     },
   });
 }
@@ -248,7 +242,7 @@ export function usePinClarification(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: (payload: { clarificationId: number; pinned: boolean }) =>
       pinClarification(
@@ -268,7 +262,7 @@ export function usePinClarification(contestId: number) {
       toast.error(errorMessage(error, t('clarification.pin.error')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
+      void announceChange('clarifications', { contest: contestId });
     },
   });
 }
@@ -278,7 +272,7 @@ export function useAnswerClarifications(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   return useMutation({
     mutationFn: (body: {
@@ -302,15 +296,13 @@ export function useAnswerClarifications(contestId: number) {
       toast.error(errorMessage(error, t('clarification.replyError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
+      void announceChange('clarifications', { contest: contestId });
     },
   });
 }
 
-const templatesKey = (contestId: number) => [
-  'contest-clarification-templates',
-  contestId,
-];
+const templatesKey = (contestId: number) =>
+  ['contest-clarification-templates', contestId] as const;
 
 /** The canned replies a contest's judges share. */
 export function useClarificationTemplates(contestId: number, enabled = true) {
@@ -326,7 +318,7 @@ export function useCreateClarificationTemplate(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: (body: { title: string; content: string }) =>
       createClarificationTemplate(apiClient, contestId, body),
@@ -337,7 +329,7 @@ export function useCreateClarificationTemplate(contestId: number) {
       toast.error(errorMessage(error, t('clarification.canned.saveError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: templatesKey(contestId) });
+      void announceChange('clarification-templates', { contest: contestId });
     },
   });
 }
@@ -346,7 +338,7 @@ export function useDeleteClarificationTemplate(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: (templateId: number) =>
       deleteClarificationTemplate(apiClient, contestId, templateId),
@@ -354,15 +346,13 @@ export function useDeleteClarificationTemplate(contestId: number) {
       toast.error(errorMessage(error, t('clarification.canned.deleteError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: templatesKey(contestId) });
+      void announceChange('clarification-templates', { contest: contestId });
     },
   });
 }
 
-const judgesKey = (contestId: number) => [
-  'contest-clarification-judges',
-  contestId,
-];
+const judgesKey = (contestId: number) =>
+  ['contest-clarification-judges', contestId] as const;
 
 /**
  * Who answers the questions about which problem, and which the viewer is
@@ -383,6 +373,7 @@ export function useSetProblemJudges(contestId: number) {
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: ({
       problemId,
@@ -398,8 +389,7 @@ export function useSetProblemJudges(contestId: number) {
       toast.error(errorMessage(error, t('clarification.judges.saveError')));
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: judgesKey(contestId) });
-      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
+      void announceChange('clarification-judges', { contest: contestId });
     },
   });
 }

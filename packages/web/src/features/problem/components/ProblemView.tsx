@@ -159,14 +159,14 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
   // problem is read again whenever the polled contest says that changed. A
   // problem on its own keeps the key the submission page shares.
   const problemKey = contestId
-    ? [
+    ? ([
         'problem',
         problemId,
         contestId,
         viewerKey,
         contest?.plugin_outage?.state ?? null,
-      ]
-    : ['problem', problemId, null, viewerKey];
+      ] as const)
+    : (['problem', problemId, null, viewerKey] as const);
   const problemQuery = useLiveQuery({
     queryKey: problemKey,
     enabled:

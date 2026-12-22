@@ -3,6 +3,7 @@ import {
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -13,12 +14,12 @@ import {
   useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { Info, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 
 import { RecordLoader } from '@/components/RecordLoader';
 
+import { configIds } from './queries';
 import { SchemaFields } from './SchemaFields';
 import { StoredValues } from './stored-values';
 import type {
@@ -59,7 +60,6 @@ export interface ConfigFormProps {
     config: Record<string, unknown>,
   ) => Promise<{ error?: unknown; config?: Record<string, unknown> }>;
   deleteConfig: () => Promise<{ error?: unknown }>;
-  invalidateQueryKeys?: string[][];
 }
 
 /** A user's edit of one field: the value now at `path`. */
@@ -98,9 +98,8 @@ function ConfigFormFields({
   initialStored,
   putConfig,
   deleteConfig,
-  invalidateQueryKeys,
 }: ConfigFormProps & { initialStored: Record<string, unknown> }) {
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const { t } = useTranslation();
   const [confirm, confirmDialog] = useConfirmDialog();
   const problemText = useFieldProblemText();
@@ -267,11 +266,7 @@ function ConfigFormFields({
       setFromDefaults(false);
       setEdits(new Map());
       toast.success(t('plugins.config.saveSuccess'));
-      if (invalidateQueryKeys) {
-        for (const key of invalidateQueryKeys) {
-          queryClient.invalidateQueries({ queryKey: key });
-        }
-      }
+      void announceChange('configs', configIds(scope));
     }
   }
 
@@ -308,11 +303,7 @@ function ConfigFormFields({
       setEdits(new Map());
       setErrors({});
       toast.success(t('plugins.config.deleteSuccess'));
-      if (invalidateQueryKeys) {
-        for (const key of invalidateQueryKeys) {
-          queryClient.invalidateQueries({ queryKey: key });
-        }
-      }
+      void announceChange('configs', configIds(scope));
     }
   }
 

@@ -1,0 +1,197 @@
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
+
+/**
+ * What can change on the host, as a page says it: a fact, never the queries
+ * it touches. A plugin's own are `<plugin_id>.<name>`, as its live topics.
+ * `contest-list` and `problem-list` are one made or deleted: what lists them
+ * changes, while no page of a deleted one asks for it again.
+ */
+export const HOST_CHANGES = [
+  'alert-channels',
+  'archives',
+  'attachments',
+  'clarification-judges',
+  'clarification-templates',
+  'clarifications',
+  'configs',
+  'contest-attachments',
+  'contest-list',
+  'contest-problems',
+  'contests',
+  'disqualifications',
+  'dlq',
+  'holds',
+  'issues',
+  'judgements',
+  'live-updates',
+  'participants',
+  'plugins',
+  'prewarm',
+  'problem-list',
+  'problems',
+  'registration',
+  'registries',
+  'role-permissions',
+  'sources',
+  'submission-visibility',
+  'submissions',
+  'test-cases',
+  'users',
+  'workers',
+] as const;
+
+export type HostChange = (typeof HOST_CHANGES)[number];
+
+export type Change = HostChange | `${string}.${string}`;
+
+/** The records a change or a read can be about. */
+export type ChangeScope = 'contest' | 'problem' | 'submission' | 'user';
+
+/** Which records changed; one not named may be any. */
+export type ChangedIds = Partial<Record<ChangeScope, number | string>>;
+
+/** What changes the data one read shows. */
+export type Read =
+  | {
+      /**
+       * The ids that follow the read's name in its query key, in order: a
+       * change that names another contest leaves a contest's read alone.
+       */
+      scope?: readonly ChangeScope[];
+      changedBy: readonly Change[];
+    }
+  /** No page changes it; `fixed` says why, for the reader. */
+  | { fixed: string };
+
+/**
+ * Every read an app or a plugin makes, by the start of its query key:
+ * `'admin-users'`, or `'ops/queue'` for `['ops', 'queue', ...]`.
+ */
+export type Reads = Readonly<Record<string, Read>>;
+
+/**
+ * The query keys `R` declares, to register as react-query's own key type, so
+ * a query whose data nobody said the changes of does not compile.
+ */
+export type ReadKey<R extends Reads> = NamedKey<keyof R & string>;
+
+type NamedKey<Name extends string> = Name extends string
+  ? readonly [...Segments<Name>, ...unknown[]]
+  : never;
+
+type Segments<Name extends string> = Name extends `${infer Head}/${infer Rest}`
+  ? [Head, ...Segments<Rest>]
+  : [Name];
+
+/** The reads the SDK itself makes. */
+const SDK_READS = {
+  'contest-disqualification': {
+    scope: ['contest', 'user'],
+    changedBy: ['disqualifications', 'participants', 'users'],
+  },
+  i18n: { changedBy: ['plugins'] },
+  'plugin-registries': { changedBy: ['plugins', 'registries'] },
+  'submission-views/detail': {
+    scope: ['submission'],
+    changedBy: ['judgements', 'submission-visibility'],
+  },
+  'submission-views/judgements': {
+    scope: ['submission'],
+    changedBy: ['judgements', 'submission-visibility'],
+  },
+  'submission-views/judgement': {
+    scope: ['submission'],
+    changedBy: ['judgements', 'submission-visibility'],
+  },
+  'submission-views/list': {
+    changedBy: ['submissions', 'judgements', 'submission-visibility'],
+  },
+  'submission-views/plugin': { changedBy: ['submission-visibility'] },
+  'submission-views/test-cases': {
+    scope: ['submission'],
+    changedBy: ['judgements', 'submission-visibility'],
+  },
+  'text-preview': { fixed: 'its key names the content it shows' },
+} as const satisfies Reads;
+
+/** The query keys of the SDK's own reads, which every app's cache holds. */
+export type SdkReadKey = ReadKey<typeof SDK_READS>;
+
+const registered = new WeakMap<QueryClient, Set<Reads>>();
+
+/**
+ * Tell `queryClient` what changes `reads`. The app registers its own once;
+ * a plugin registers its own on the client it shares with the app, and may
+ * name the host's changes as well as its own.
+ */
+export function registerReads(queryClient: QueryClient, reads: Reads): void {
+  const all = registered.get(queryClient) ?? new Set<Reads>([SDK_READS]);
+  registered.set(queryClient, all.add(reads));
+}
+
+/** The line of `reads` that `key` falls under: the longest name it starts with. */
+function readOf(
+  reads: Reads,
+  key: readonly unknown[],
+): { read: Read; ids: readonly unknown[] } | null {
+  let name = '';
+  let found: { read: Read; ids: readonly unknown[] } | null = null;
+  for (const [i, part] of key.entries()) {
+    if (typeof part !== 'string') break;
+    name = i === 0 ? part : `${name}/${part}`;
+    if (Object.hasOwn(reads, name)) {
+      found = { read: reads[name]!, ids: key.slice(i + 1) };
+    }
+  }
+  return found;
+}
+
+/** Whether `change` to the records `ids` names changes what `key` reads. */
+export function isChanged(
+  reads: Reads,
+  key: readonly unknown[],
+  change: Change,
+  ids: ChangedIds = {},
+): boolean {
+  const found = readOf(reads, key);
+  if (!found || 'fixed' in found.read) return false;
+  if (!found.read.changedBy.includes(change)) return false;
+  return (found.read.scope ?? []).every((scope, i) => {
+    const changed = ids[scope];
+    const shown = found.ids[i];
+    return (
+      changed == null || shown == null || String(shown) === String(changed)
+    );
+  });
+}
+
+/**
+ * Say that `change` happened (to the records `ids` names): every read it
+ * changes is read again, now if a view shows it, else when one next does.
+ * Resolves once those shown now were read. The one way a page refreshes
+ * what it changed: which queries that is, each read says itself.
+ */
+export async function announceChange(
+  queryClient: QueryClient,
+  change: Change,
+  ids?: ChangedIds,
+): Promise<void> {
+  const all = registered.get(queryClient) ?? [SDK_READS];
+  await queryClient.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      [...all].some((reads) => isChanged(reads, queryKey, change, ids)),
+  });
+}
+
+/** `announceChange` on the page's own client. */
+export function useAnnounceChange(): (
+  change: Change,
+  ids?: ChangedIds,
+) => Promise<void> {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (change, ids) => announceChange(queryClient, change, ids),
+    [queryClient],
+  );
+}

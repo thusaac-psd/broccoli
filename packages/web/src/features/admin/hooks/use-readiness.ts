@@ -1,24 +1,12 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
-import { type QueryClient, useQuery } from '@tanstack/react-query';
-
-/**
- * The cache key every readiness shares: what a problem or contest lacks
- * follows its test data, its configs, its checker source and the plugins,
- * so any of those changing refetches all of them.
- */
-export const READINESS_QUERY_KEY = ['readiness'] as const;
+import { useQuery } from '@tanstack/react-query';
 
 export function problemReadinessQueryKey(problemId: number) {
-  return [...READINESS_QUERY_KEY, 'problem', problemId];
+  return ['readiness', 'problem', problemId] as const;
 }
 
 export function contestReadinessQueryKey(contestId: number) {
-  return [...READINESS_QUERY_KEY, 'contest', contestId];
-}
-
-/** Refetch every readiness shown. */
-export function invalidateReadiness(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: READINESS_QUERY_KEY });
+  return ['readiness', 'contest', contestId] as const;
 }
 
 /** What the problem still lacks before it can be judged. */

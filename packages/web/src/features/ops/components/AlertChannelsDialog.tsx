@@ -5,6 +5,7 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Checkbox,
@@ -26,7 +27,7 @@ import {
   useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { MessageSquareShare, Send, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -106,11 +107,10 @@ function Channels() {
 function ChannelRow({ channel }: { channel: Channel }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const errorMessage = useErrorMessage();
   const [confirm, confirmDialog] = useConfirmDialog();
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: channelsKey });
+  const refresh = () => announceChange('alert-channels');
 
   const update = useMutation({
     mutationFn: async (body: ApiSchemas['UpdateAlertChannelRequest']) => {
@@ -228,7 +228,7 @@ function ChannelRow({ channel }: { channel: Channel }) {
 function AddChannel() {
   const { t, locale, availableLocales } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const errorMessage = useErrorMessage();
   const [name, setName] = useState('');
   const [webhook, setWebhook] = useState('');
@@ -252,7 +252,7 @@ function AddChannel() {
     onSuccess: async () => {
       setName('');
       setWebhook('');
-      await queryClient.invalidateQueries({ queryKey: channelsKey });
+      await announceChange('alert-channels');
       toast.success(t('ops.channels.added'));
     },
     onError: (e) => toast.error(errorMessage(e, t('ops.channels.addFailed'))),

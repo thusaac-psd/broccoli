@@ -1,6 +1,7 @@
 import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import { useDebouncedValue } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   BulkActionBar,
@@ -20,21 +21,14 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Eye, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 
 import { TestCaseBulkUploadDialog } from '@/features/admin/components/TestCaseBulkUploadDialog';
 import { TestCaseFormDialog } from '@/features/admin/components/TestCaseFormDialog';
-import {
-  invalidateProblemTestCases,
-  testCasesQueryKey,
-} from '@/features/admin/hooks/test-case-queries';
+import { testCasesQueryKey } from '@/features/admin/hooks/test-case-queries';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
 
 /** Test cases on a page of the list. */
@@ -51,7 +45,7 @@ type SampleFilter = 'all' | 'samples' | 'hidden';
 export function TestCaseList({ problemId }: { problemId: number }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const [sendTestDataWrite, configBreakDialog] = useTestDataWrite();
   const [formOpen, setFormOpen] = useState(false);
@@ -131,7 +125,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
     toast.success(
       t('admin.testCases.bulkUpdated', { count: result.data.updated }),
     );
-    invalidateProblemTestCases(queryClient, problemId);
+    void announceChange('test-cases', { problem: problemId });
   }
 
   function openForm(testCaseId?: number) {
@@ -158,7 +152,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
         if (result === null) return;
         if (result.error) throw result.error;
         toast.success(t('toast.testCase.deleted'));
-        invalidateProblemTestCases(queryClient, problemId);
+        void announceChange('test-cases', { problem: problemId });
       },
     });
   }
@@ -184,7 +178,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
           t('admin.testCases.bulkDeleted', { count: result.data.deleted }),
         );
         setPicked(new Set());
-        invalidateProblemTestCases(queryClient, problemId);
+        void announceChange('test-cases', { problem: problemId });
       },
     });
   }

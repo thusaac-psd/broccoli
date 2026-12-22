@@ -2,7 +2,11 @@ import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { SITE_CHANNEL, useLiveQuery } from '@broccoli/web-sdk/live';
+import {
+  SITE_CHANNEL,
+  useAnnounceChange,
+  useLiveQuery,
+} from '@broccoli/web-sdk/live';
 import {
   SUBMISSION_REJUDGE,
   SUBMISSION_VIEW_ALL,
@@ -18,7 +22,7 @@ import {
   Switch,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Bug,
   CheckCircle2,
@@ -34,7 +38,6 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
-import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type {
   ClientIssueEntry,
   ClientIssueKind,
@@ -286,7 +289,7 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
   const { t } = useTranslation();
   const duration = useDuration();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const errorMessage = useErrorMessage();
   const { user } = useAuth();
   const canResolve = !!user?.permissions.includes(SUBMISSION_REJUDGE);
@@ -327,10 +330,7 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
         toast.error(errorMessage(error, t('ops.issues.resolveFailed')));
         return;
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: clientIssuesKey }),
-        queryClient.invalidateQueries({ queryKey: systemOverviewKey }),
-      ]);
+      await announceChange('issues');
     } finally {
       setResolving(false);
     }

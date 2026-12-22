@@ -27,6 +27,10 @@ These rules cover `packages/web`, `packages/web-sdk` and every
 - Be careful with exported package entrypoints in `packages/web-sdk`, since its
   `package.json` exposes multiple subpaths, and plugin bundles resolve them
   through `SDK_SHARED_DEPS` in `packages/web/plugins/shared-deps.ts`.
+- A page that changed something says what it changed (`useAnnounceChange`),
+  never which queries to read again. Every query has its line in
+  `packages/web/src/lib/reads.ts`, which names what changes it; a query without
+  one does not compile.
 - `pnpm lint` enforces the import boundary, the server clock, lazy Monaco and
   KaTeX, query failures shown through `QueryView`, translated text, labelled
   controls and exhaustive switches. Each message says what to use instead.

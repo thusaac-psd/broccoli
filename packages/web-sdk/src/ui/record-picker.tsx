@@ -1,4 +1,8 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  type QueryKey,
+  useQuery,
+} from '@tanstack/react-query';
 import { Check, ChevronDown, Loader2, Search, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 
@@ -42,7 +46,7 @@ export function RecordPicker({
   placeholder: string;
   searchPlaceholder?: string;
   /** Distinguishes this picker's searches in the query cache. */
-  queryKey: readonly unknown[];
+  queryKey: QueryKey;
   load: (search: string) => Promise<RecordOption[]>;
   /** The picked record; `null` for none. */
   selected: RecordOption | null;
