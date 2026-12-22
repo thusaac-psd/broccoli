@@ -1,3 +1,7 @@
+import type {
+  SlateSummary,
+  StoredSlate as ServedSlate,
+} from '../contract.gen.ts';
 import type { FloorProps } from './floor.ts';
 
 // A slate as the server stores it (`slate.rs`): a 1920×1080 frame of blocks
@@ -21,14 +25,14 @@ export type Colour =
 export type Fit = 'cover' | 'contain';
 
 /** How a block sets its text: a role the theme draws, never a free font. */
-export interface TypeSet {
+export type TypeSet = {
   role: Role;
   align: Align;
   weight: Weight;
   colour: Colour;
   /** Up to two steps smaller (-2) or larger (2) than the role. */
   step?: -2 | -1 | 0 | 1 | 2;
-}
+};
 
 /** How a sponsors block lays the logos out: all in a row, a grid, or one at a time. */
 export const SPONSOR_LAYOUTS = ['strip', 'grid', 'rotate'] as const;
@@ -146,22 +150,16 @@ export interface Slate {
 }
 
 /** One slate at one version, as the server answers it. */
-export interface StoredSlate {
-  id: number;
-  name: string;
-  version: number;
-  slate: Slate;
-}
+export type StoredSlate = Omit<ServedSlate, 'slate'> & { slate: Slate };
 
-/** One slate as the console lists it. */
-export interface SlateSummary {
-  id: number;
-  name: string;
-  version: number;
-  changed_at_ms: number;
-  changed_by: string;
-  pictures: string[];
-}
+/** `served` with its blocks read by their kind: the server checks each
+    block's props against its kind before it stores a slate. */
+export const storedSlate = (served: ServedSlate): StoredSlate => ({
+  ...served,
+  slate: served.slate as Slate,
+});
+
+export type { SlateSummary };
 
 const KINDS = new Set([
   'text',

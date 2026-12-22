@@ -49,6 +49,8 @@ const CODE_LEN: usize = 6;
 
 /// What a screen shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "VenueItem"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Item {
     /// The director's program graphics, drawn in the screen's browser:
@@ -61,6 +63,8 @@ pub enum Item {
 
 /// A set of screens shown the same thing, unless a screen has its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "VenueGroup"))]
 #[serde(deny_unknown_fields)]
 pub struct Group {
     /// `hall`, `lobby` and `teams` are the starting groups, which the
@@ -73,6 +77,8 @@ pub struct Group {
 
 /// A contest's groups, in the order the Screens page shows them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "VenuePlan"))]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     pub groups: Vec<Group>,

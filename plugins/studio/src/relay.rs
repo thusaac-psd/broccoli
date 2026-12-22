@@ -614,6 +614,7 @@ pub fn contest_of(host: &Host, secret: &str) -> Result<Option<i32>, SdkError> {
 
 /// How one team feed stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FeedState {
     /// Published once and not now.
@@ -629,6 +630,7 @@ pub enum FeedState {
 
 /// One team feed, as the setup page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FeedStatus {
     pub state: FeedState,
     pub readers: u32,
@@ -646,6 +648,7 @@ impl FeedStatus {
 
 /// A team and its two feeds.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TeamFeedStatus {
     pub user_id: i32,
     pub username: String,
@@ -668,6 +671,7 @@ impl TeamFeedStatus {
 
 /// The relay as the setup page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RelayStatus {
     /// Seconds since the relay last reported; `None` before its first.
     pub heard_secs_ago: Option<f64>,

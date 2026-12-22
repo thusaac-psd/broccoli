@@ -8,19 +8,16 @@ use serde_json::Value;
 use crate::show::{self, Auto, Move, Note, Shot, Show};
 
 /// A show as read, with when and by whom it last changed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Stored {
-    #[serde(flatten)]
     pub show: Show,
     /// Epoch milliseconds; absent while nothing was ever moved.
     pub changed_at_ms: Option<i64>,
     pub changed_by: Option<String>,
     /// When the director's suggestions were last posted, epoch
     /// milliseconds: Auto turns off a minute after the last.
-    #[serde(skip)]
     pub heard_at_ms: Option<i64>,
     /// The server's clock at the read, epoch milliseconds.
-    #[serde(skip)]
     pub now_ms: i64,
 }
 
@@ -327,6 +324,7 @@ fn insert_log(
 
 /// One logged move, as the log export writes it: its time as UTC text.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ExportedMove {
     pub action: String,
     pub shot: Option<Shot>,
@@ -357,6 +355,7 @@ pub fn export_log(host: &Host, contest_id: i32, limit: i64) -> Result<Vec<Export
 
 /// One logged move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LogEntry {
     pub id: i64,
     pub version: i64,

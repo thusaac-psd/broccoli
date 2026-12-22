@@ -52,6 +52,8 @@ pub const WINDOW_SECS: i64 = 10;
 
 /// How the agent stands, as it last said.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DanmakuAgent"))]
 pub struct AgentState {
     #[serde(default)]
     pub connected: bool,
@@ -154,6 +156,8 @@ pub fn one_line(text: &str) -> String {
 
 /// A stored danmaku as the console lists it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DanmakuMessage"))]
 pub struct Message {
     pub msg_id: String,
     pub uname: String,
@@ -181,6 +185,8 @@ impl Message {
 
 /// Danmaku for a contest, as setup and the console read it.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "Danmaku"))]
 pub struct Status {
     pub enabled: bool,
     /// An inbox token was issued.

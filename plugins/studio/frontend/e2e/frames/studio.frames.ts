@@ -15,15 +15,14 @@ import {
   type Marks,
   Reel as Shot,
 } from '../../../../../packages/web/e2e/frames/capture';
+import type { Show } from '../../src/contract.gen';
 import { instantiate, TEMPLATES } from '../../src/slate/templates';
 import {
-  ACTIVITY,
   board,
   ceremony,
   climbed,
   FEED,
-  FEEDS,
-  FLOOR,
+  feeds,
   floor,
   runs,
   servePictures,
@@ -31,6 +30,7 @@ import {
   show,
 } from '../data';
 import { serveRelay } from '../relay';
+import { studio } from '../studio';
 
 // The program screen's reels for the frame checker (`scripts/frame-check`):
 // every scene and every cut between them, each data change landing both
@@ -123,7 +123,7 @@ type Rows = ReturnType<typeof board>['rows'];
 
 /** Everything the overlay reads, changed by the scenario as it runs. */
 class World {
-  shot: object = show('board');
+  shot: Show = show('board');
   live: ReturnType<typeof board>;
   feed: object | null = null;
   runList = runs(false);
@@ -174,25 +174,22 @@ async function open(
   await mockApi(page, 'guest', {
     plugins: ['studio'],
     pluginRoutes: [
-      ['GET', at(SHOW), () => (w.count('show'), w.shot)],
+      studio('GET /show', () => (w.count('show'), w.shot)),
       ['GET', at(`${FEED}/board`), () => (w.count('board'), w.live)],
       ['GET', at(`${FEED}/runs`), () => (w.count('runs'), w.runList)],
       ['GET', at(`${FEED}/ceremony`), () => (w.count('ceremony'), w.feed)],
-      [
-        'GET',
-        at(FEEDS),
-        () => ({
+      studio('GET /feeds', () =>
+        feeds({
           relay_url: RELAY,
           tokens_enforced: true,
           small_copies: relay !== undefined,
         }),
-      ],
-      [
-        'GET',
-        at(ACTIVITY),
+      ),
+      studio(
+        'GET /activity',
         () => (w.count('activity'), { working: w.working }),
-      ],
-      ['GET', at(FLOOR), () => floor(240)],
+      ),
+      studio('GET /floor', () => floor(240)),
       [
         'GET',
         new RegExp(`${at(SLATES).source.slice(0, -1)}\\/\\d+$`),
@@ -366,7 +363,7 @@ for (const locale of LOCALES) {
     const reel = new Reel(page, `sweep-cuts-${tag}`);
     reel.mark('load board');
     await settle(reel);
-    const steps: [string, object, (() => void) | null, string][] = [
+    const steps: [string, Show, (() => void) | null, string][] = [
       ['team', show('team', { team: 1003 }), () => solve(w, 3, 1), 'board'],
       [
         'split',

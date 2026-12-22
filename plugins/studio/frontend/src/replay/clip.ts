@@ -7,12 +7,13 @@
  * does.
  */
 
-/** A clip runs this long, from 3 s before its verdict to 7 s after. Pinned
-    to the server's `show::REPLAY_BEFORE_MS` and `show::REPLAY_AFTER_MS`. */
-export const REPLAY_LENGTH_MS = 10_000;
+import { LIMITS } from '../contract.gen.ts';
+
+/** A clip runs this long, from before its verdict to after it. */
+export const REPLAY_LENGTH_MS = LIMITS.REPLAY_BEFORE_MS + LIMITS.REPLAY_AFTER_MS;
 /** A replay plays once this long after its verdict is recorded: its end,
-    and a second for the relay to write it (`show::REPLAY_READY_MS`). */
-export const REPLAY_READY_MS = 8_000;
+    and a second for the relay to write it. */
+export const { REPLAY_READY_MS } = LIMITS;
 
 /** One stretch of recording, as MediaMTX's playback `/list` answers it. */
 export interface Recorded {

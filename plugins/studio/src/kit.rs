@@ -16,22 +16,28 @@ pub const SPONSORS_MAX: usize = 24;
 /// A brand kit as stored and drawn. Every slot may be empty: a slate
 /// binding to an empty slot draws nothing there.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Kit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub logo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub wordmark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub background: Option<String>,
     /// In the order the sponsors block draws them.
     #[serde(default)]
     pub sponsors: Vec<Sponsor>,
     /// `#rrggbb`, for the accent colour role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub accent: Option<String>,
     /// `#rrggbb`, for the secondary colour role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub secondary: Option<String>,
     #[serde(default)]
     pub tone: Tone,
@@ -39,6 +45,7 @@ pub struct Kit {
 
 /// One sponsor's logo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Sponsor {
     pub asset: String,
@@ -50,6 +57,7 @@ pub struct Sponsor {
 
 /// Whether the slates draw light text on a dark frame or the reverse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Tone {
     #[default]

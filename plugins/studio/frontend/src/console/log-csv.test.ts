@@ -33,6 +33,7 @@ test('moves and playbacks share one table, oldest first, read as UTF-8', () => {
           held: false,
           at: '2026-12-16T09:00:00.000Z',
           by: 'admin',
+          note: null,
         },
         {
           action: 'preview',
@@ -40,6 +41,7 @@ test('moves and playbacks share one table, oldest first, read as UTF-8', () => {
           held: false,
           at: '2026-12-16T09:05:00.000Z',
           by: 'dana',
+          note: null,
         },
       ],
       playbacks: [
@@ -52,11 +54,12 @@ test('moves and playbacks share one table, oldest first, read as UTF-8', () => {
         },
         {
           user_id: 1002,
+          username: null,
+          display_name: null,
           viewer: 'lee',
           at: '2026-12-16T09:05:00.000Z',
         },
       ],
-      truncated: false,
     },
     words,
   );

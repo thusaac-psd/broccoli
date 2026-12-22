@@ -16,6 +16,8 @@ pub const KEPT: i64 = 10;
 
 /// One slate as listed: what the console and the editor pick from.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SlateSummary"))]
 pub struct Summary {
     pub id: i64,
     pub name: String,
@@ -29,6 +31,8 @@ pub struct Summary {
 
 /// One slate at one version.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "StoredSlate"))]
 pub struct Stored {
     pub id: i64,
     pub name: String,

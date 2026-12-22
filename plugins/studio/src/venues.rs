@@ -15,6 +15,8 @@ use crate::venue::{
 /// The groups at a version. A contest that never saved any has the starting
 /// groups at version 0.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "StoredVenue"))]
 pub struct Stored {
     pub version: i64,
     pub plan: Plan,
@@ -93,6 +95,8 @@ pub fn save(
 
 /// What a screen says of itself each time it asks.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ScreenReport"))]
 pub struct Report {
     /// Its size in CSS pixels.
     #[serde(default)]
@@ -124,6 +128,8 @@ impl Report {
 /// One screen as the Screens page lists it. A waiting screen has no name
 /// and shows `code`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "VenueScreen"))]
 pub struct Screen {
     pub id: i64,
     pub name: Option<String>,

@@ -297,20 +297,24 @@ contest = "{contest_id}"
 handler = "api_activity"
 access = "spectator"
 
-# Sets the relay address; announces `studio.feeds`.
+# Sets the relay address and answers the settings as the read does; announces
+# `studio.feeds`.
 [[server.routes]]
 method = "PUT"
 path = "/api/plugins/studio/contests/{contest_id}/feeds"
 contest = "{contest_id}"
 permission = "contest:manage"
+results_held = true
 handler = "api_save_feeds"
 
-# Lets team screens on air while results are hidden, or stops it; logged.
+# Lets team screens on air while results are hidden, or stops it; logged, and
+# answered as the read is.
 [[server.routes]]
 method = "PUT"
 path = "/api/plugins/studio/contests/{contest_id}/feeds/screens-while-held"
 contest = "{contest_id}"
 permission = "contest:manage"
+results_held = true
 handler = "api_screens_while_held"
 
 # A feed token for watching team feeds on the relay. Declared `spectator`

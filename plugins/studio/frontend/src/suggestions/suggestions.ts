@@ -2,66 +2,23 @@
 // serves to staff (`GET …/suggestions`). The engine ranks; a reader shows the
 // list in its order and names each reason in its own language. Kept apart
 // from React so it unit-tests.
-import type { Shot } from '../feed/types.ts';
+import {
+  LIMITS,
+  type Reason,
+  type Served,
+  type Suggestion,
+} from '../contract.gen.ts';
 
-/**
- * Why a suggestion is worth a cut, as the engine writes it: a message key
- * and its values, with teams by user id. Auto's note carries the same.
- */
-export type Reason =
-  | { key: 'first-solve'; team: number; problem: string }
-  | { key: 'new-leader'; team: number }
-  | {
-      key: 'overtake';
-      team: number;
-      place: number;
-      from: number;
-      tied: boolean;
-    }
-  | {
-      key: 'solve-after-misses';
-      team: number;
-      problem: string;
-      misses: number;
-    }
-  | { key: 'top-ten'; team: number; place: number }
-  | { key: 'solve'; team: number; problem: string; misses: number }
-  | { key: 'freeze-soon'; minutes: number }
-  | { key: 'about-to-pass'; team: number; problem: string; passes: number }
-  | { key: 'waiting'; team: number; problem: string }
-  | { key: 'many-tries'; team: number; problem: string; tries: number }
-  | { key: 'working'; team: number; problem: string };
-
-/** One suggestion, best first in its list. */
-export interface Suggestion {
-  /** Stable while the story lasts. */
-  id: string;
-  shot: Shot;
-  reason: Reason;
-  stakes: 'high' | 'normal' | 'filler';
-  /** Contest seconds after which the story is no news. */
-  expires_at_seconds: number;
-}
-
-/** The list as studio serves it. */
-export interface Served {
-  version: number;
-  /** No post for `STALE_MS` by the server's clock: the list is empty. */
-  stale: boolean;
-  /** Milliseconds since the last post; none before the first. */
-  heard_ms_ago?: number | null;
-  engine?: string | null;
-  list: Suggestion[];
-}
+export type { Reason, Served, Suggestion };
 
 /**
  * How long a list stands without a post: three of the engine's 2-second
- * heartbeats, as studio counts it (`STALE_MS` in the engine crate).
+ * heartbeats.
  */
-export const STALE_MS = 6_000;
+export const STALE_MS = LIMITS.SUGGESTIONS_STALE_MS;
 
 /** The most suggestions a list holds, each with its number key. */
-export const MAX_SUGGESTIONS = 5;
+export const MAX_SUGGESTIONS = LIMITS.SUGGESTIONS_SERVED;
 
 /** The team a reason is about, if one. */
 export function reasonTeam(reason: Reason): number | null {

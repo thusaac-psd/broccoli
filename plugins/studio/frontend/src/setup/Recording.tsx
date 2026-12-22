@@ -24,6 +24,7 @@ import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
+import { LIMITS } from '../contract.gen.ts';
 import type {
   FullRecordingMode,
   Recording,
@@ -389,7 +390,7 @@ function Setting({ contestId, view }: { contestId: number; view: Recording }) {
               value={days}
               onChange={setDays}
               min={1}
-              max={365}
+              max={LIMITS.RETENTION_MAX_DAYS}
               integer
               unit={t('studio.setup.recording.days')}
               className="w-32"

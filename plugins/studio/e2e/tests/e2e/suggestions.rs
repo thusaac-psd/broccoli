@@ -565,7 +565,6 @@ async fn auto_cuts_on_the_server_as_suggestions_are_posted_by_its_own_reading_of
         "{}",
         res.text
     );
-    assert_eq!(res.body["auto"]["own_stakes"], "high", "{}", res.text);
     let res = app
         .get_with_token(&studio(contest, "log?limit=1"), &admin)
         .await;

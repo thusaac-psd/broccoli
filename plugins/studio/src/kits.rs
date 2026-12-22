@@ -11,6 +11,8 @@ use crate::kit::Kit;
 /// The kit at a version. A contest that never saved one has the empty kit
 /// at version 0.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "StoredKit"))]
 pub struct Stored {
     pub version: i64,
     pub kit: Kit,

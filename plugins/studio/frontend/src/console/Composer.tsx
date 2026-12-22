@@ -5,6 +5,7 @@ import { ChevronRight, X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router';
 
+import { LIMITS } from '../contract.gen.ts';
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { firstSolveOf } from '../scenes/Cards.tsx';
 import type { Scene } from '../shot.ts';
@@ -201,13 +202,13 @@ export function Composer({
                 <TextField
                   label={t('studio.console.field.name')}
                   value={params.name}
-                  max={80}
+                  max={LIMITS.PRESET_LINE_MAX}
                   onChange={(name) => set({ name })}
                 />
                 <TextField
                   label={t('studio.console.field.role')}
                   value={params.role}
-                  max={80}
+                  max={LIMITS.PRESET_LINE_MAX}
                   onChange={(role) => set({ role })}
                 />
               </div>
@@ -843,7 +844,7 @@ function NoticeField({
         id={id}
         className="min-w-0 flex-1"
         value={typeof params.notice === 'string' ? params.notice : ''}
-        maxLength={200}
+        maxLength={LIMITS.NOTICE_MAX}
         onChange={(event) => set({ notice: event.target.value })}
       />
       {presets && typed && !presets.notices.includes(typed) ? (

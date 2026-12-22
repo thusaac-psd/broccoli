@@ -41,6 +41,8 @@ fn announce(host: &Host, contest_id: i32) {
 /// [`REPLAY_KEEP_MINUTES`] of webcams, for the broadcast's replays; the
 /// others keep what they name for the retention's days.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RecordingMode"))]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
@@ -108,6 +110,7 @@ pub const RELAY_SILENT_SECS: f64 = 60.0;
 
 /// The relay's disk, as it last reported it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct DiskReport {
     /// Free bytes on the recordings' filesystem.
     pub free_bytes: u64,
@@ -129,6 +132,8 @@ impl DiskReport {
 
 /// The setting staff save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RecordingSetting"))]
 pub struct Setting {
     pub mode: Mode,
     pub retention_days: i32,
@@ -429,6 +434,7 @@ pub fn recorded_now(host: &Host, contest_id: i32) -> Result<crate::warm::Recorde
 
 /// Recording as the setup page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RecordingView {
     pub mode: Mode,
     /// Staff chose the mode; until then it is the default.
@@ -470,6 +476,7 @@ pub struct RecordingView {
 
 /// One playback token issued: who opened which team's recordings, when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Playback {
     pub user_id: i32,
     pub username: Option<String>,
@@ -494,6 +501,7 @@ pub fn playbacks(host: &Host, contest_id: i32) -> Result<Vec<Playback>, SdkError
 
 /// One playback, as the log export writes it: its time as UTC text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ExportedPlayback {
     pub user_id: i32,
     pub username: Option<String>,
@@ -522,6 +530,7 @@ pub fn export_playbacks(
 
 /// What each mode takes over the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Estimates {
     /// Steady, not over the window: the last minutes only.
     pub replays: u64,
@@ -621,6 +630,8 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
 /// What a contestant is told: whether their contest captures machines and
 /// what it records, and for how long it keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RecordingNotice"))]
 pub struct Notice {
     pub capture: bool,
     pub mode: Mode,

@@ -11,23 +11,30 @@ import {
   test,
 } from '../../../../packages/web/e2e/api';
 import { HOVER_DWELL_MS } from '../src/console/looking';
+import type {
+  Auto,
+  Presets,
+  ReplayOffer,
+  Served,
+  Shot,
+  Show,
+  Suggestion,
+  Unoffered,
+} from '../src/contract.gen';
 import {
   board,
   broadcastKey,
-  CAPTURE,
   capture,
-  DANMAKU,
   danmaku,
   FEED,
-  FEEDS,
-  RELAY,
+  feeds,
   relayStatus,
   runs,
   servePictures,
-  SHOW,
   show,
 } from './data';
 import { serveRelay } from './relay';
+import { studio } from './studio';
 
 // The director console: preview and program drawn from what a broadcast key
 // reads, the next shot built below, Take, Undo and Hold, and every overlay's
@@ -51,7 +58,7 @@ function firstSolveOfC() {
 }
 
 /** The engine's suggestion of 今天也要AC's first solve of C. */
-const FIRST_SOLVE_OF_C = {
+const FIRST_SOLVE_OF_C: Suggestion = {
   id: 'first-solve:C',
   shot: { scene: 'first-solve', params: { problem: 'C' } },
   reason: { key: 'first-solve', team: 1003, problem: 'C' },
@@ -60,7 +67,7 @@ const FIRST_SOLVE_OF_C = {
 };
 
 /** The engine's suggestion of a team card, at normal stakes. */
-const NEW_LEADER = {
+const NEW_LEADER: Suggestion = {
   id: 'new-leader:1001',
   shot: { scene: 'team', params: { team: 1001 } },
   reason: { key: 'new-leader', team: 1001 },
@@ -69,11 +76,6 @@ const NEW_LEADER = {
 };
 
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
-
-interface Shot {
-  scene: string;
-  params: Record<string, unknown>;
-}
 
 /** The studio's show as the mocked server keeps it, moved by the console. */
 class FakeShow {
@@ -85,41 +87,26 @@ class FakeShow {
   pinned_run: number | null = null;
   moves: { action: string; version: number }[] = [];
   slates: { id: number; name: string; version: number }[] = [];
-  presets: {
-    version: number;
-    lower_thirds: { name: string; role: string }[];
-    notices: string[];
-  } = { version: 0, lower_thirds: [], notices: [] };
-  auto: {
-    driver: { by: string; on_at_ms: number } | null;
-    paused: boolean;
-    own: Shot | null;
-    last: Record<string, unknown> | null;
-  } = { driver: null, paused: false, own: null, last: null };
+  presets: Presets = { version: 0, lower_thirds: [], notices: [] };
+  auto: Auto = { driver: null, paused: false, own: null, last: null };
   /**
    * The engine's list as studio serves it: posted half a second ago and
    * empty unless a check fills it; `heard_ms_ago` null before any post.
    */
-  suggestions: {
-    heard_ms_ago: number | null;
-    stale: boolean;
-    list: unknown[];
-  } = { heard_ms_ago: 500, stale: false, list: [] };
+  suggestions: Pick<Served, 'heard_ms_ago' | 'stale' | 'list'> = {
+    heard_ms_ago: 500,
+    stale: false,
+    list: [],
+  };
   /** Epoch milliseconds program last changed by Auto. */
   onAirAt: number | null = null;
   /** The replay the server offers, if any, or why none. */
-  replayOffer: {
-    team: number;
-    verdict_at_ms: number;
-    why: Record<string, unknown>;
-    ready_in_ms: number;
-    until_ms: number;
-  } | null = null;
-  replayUnoffered: string | null = null;
+  replayOffer: ReplayOffer | null = null;
+  replayUnoffered: Unoffered | null = null;
   /** The Auto switches the console sent, with their bodies. */
   autoMoves: { action: string; body: Record<string, unknown> }[] = [];
 
-  body() {
+  body(): Show {
     return {
       ...show(this.program.scene, this.program.params, this.version),
       preview: this.preview,
@@ -130,8 +117,10 @@ class FakeShow {
       auto: this.auto,
       on_air_at_ms: this.onAirAt,
       manual_at_ms: null,
-      replay_offer: this.replayOffer,
-      replay_unoffered: this.replayOffer ? null : this.replayUnoffered,
+      ...(this.replayOffer ? { replay_offer: this.replayOffer } : {}),
+      ...(!this.replayOffer && this.replayUnoffered
+        ? { replay_unoffered: this.replayUnoffered }
+        : {}),
       // The story offered is the last one on air.
       aired: this.replayOffer
         ? {
@@ -182,7 +171,7 @@ async function open(
     plugins: ['studio'],
     pluginRoutes: [
       ...routes,
-      ['GET', at(SHOW), () => state.body()],
+      studio('GET /show', () => state.body()),
       ['GET', at(`${FEED}/board`), () => board(false)],
       [
         'POST',
@@ -190,66 +179,50 @@ async function open(
         () => ({ key: KEY, broadcast_key: broadcastKey(9, 'console') }),
       ],
       ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
-      [
-        'GET',
-        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/slates$/,
-        () => ({
-          slates: state.slates.map((s) => ({
-            ...s,
-            changed_at_ms: 0,
-            changed_by: 'admin',
-            pictures: [],
-          })),
-          max: 100,
-        }),
-      ],
-      [
-        'GET',
-        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/slates\/\d+$/,
-        (url) => {
-          const id = Number(url.pathname.split('/').pop());
-          const slate = state.slates.find((s) => s.id === id)!;
-          return {
-            ...slate,
-            version: Number(url.searchParams.get('version')),
-            slate: {
-              theme: 'default',
-              background: { source: 'theme', fit: 'cover' },
-              blocks: [
-                {
-                  id: 'head',
-                  kind: 'text',
-                  x: 96,
-                  y: 432,
-                  w: 1728,
-                  h: 216,
-                  props: {
-                    text: `${slate.name} v${url.searchParams.get('version')}`,
-                    role: 'display',
-                    align: 'center',
-                    weight: 'bold',
-                    colour: 'paper',
-                  },
+      studio('GET /slates', () => ({
+        slates: state.slates.map((s) => ({
+          ...s,
+          changed_at_ms: 0,
+          changed_by: 'admin',
+          pictures: [],
+        })),
+        max: 100,
+      })),
+      studio('GET /slates/{slate_id}', (url) => {
+        const id = Number(url.pathname.split('/').pop());
+        const slate = state.slates.find((s) => s.id === id)!;
+        return {
+          ...slate,
+          version: Number(url.searchParams.get('version')),
+          slate: {
+            theme: 'default',
+            background: { source: 'theme', fit: 'cover' },
+            blocks: [
+              {
+                id: 'head',
+                kind: 'text',
+                x: 96,
+                y: 432,
+                w: 1728,
+                h: 216,
+                props: {
+                  text: `${slate.name} v${url.searchParams.get('version')}`,
+                  role: 'display',
+                  align: 'center',
+                  weight: 'bold',
+                  colour: 'paper',
                 },
-              ],
-            },
-          };
-        },
-      ],
-      [
-        'GET',
-        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log$/,
-        () => ({ entries: [] }),
-      ],
-      [
-        'GET',
-        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
-        () => ({
-          version: 1,
-          engine: 'director@0.1.0',
-          ...state.suggestions,
-        }),
-      ],
+              },
+            ],
+          },
+        };
+      }),
+      studio('GET /log', () => ({ entries: [] })),
+      studio('GET /suggestions', () => ({
+        version: 1,
+        engine: 'director@0.1.0',
+        ...state.suggestions,
+      })),
     ],
   });
   // The server serves who drives Auto and who moved last to staff
@@ -831,11 +804,12 @@ test.describe('director console', () => {
     expect(state.held).toBe(true);
   });
 
-  const RELAY_ROUTE: MockRoute = [
-    'GET',
-    at(FEEDS),
-    () => ({ relay_url: 'http://relay.test:8889', tokens_enforced: true }),
-  ];
+  const RELAY_ROUTE: MockRoute = studio('GET /feeds', () =>
+    feeds({
+      relay_url: 'http://relay.test:8889',
+      tokens_enforced: true,
+    }),
+  );
   /** Waits for the frames' way in to finish, so a screenshot shows them
       whole. */
   const settled = (page: Page) =>
@@ -1038,7 +1012,7 @@ test.describe('director console', () => {
   test('a solve names its misses only from the fourth on, and a team at work names no result', async ({
     page,
   }) => {
-    const solve = (team: number, misses: number) => ({
+    const solve = (team: number, misses: number): Suggestion => ({
       id: `solve:${team}:B`,
       shot: { scene: 'team', params: { team } },
       reason: { key: 'solve', team, problem: 'B', misses },
@@ -1078,11 +1052,12 @@ test.describe('director console', () => {
       state,
       routes: [
         ['GET', at(`${FEED}/board`), () => board(true)],
-        [
-          'GET',
-          at(FEEDS),
-          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
-        ],
+        studio('GET /feeds', () =>
+          feeds({
+            relay_url: 'http://relay.test',
+            tokens_enforced: true,
+          }),
+        ),
       ],
     });
     const row = page
@@ -1639,11 +1614,12 @@ test.describe('director console', () => {
   }) => {
     const { state } = await open(page, {
       routes: [
-        [
-          'GET',
-          at(FEEDS),
-          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
-        ],
+        studio('GET /feeds', () =>
+          feeds({
+            relay_url: 'http://relay.test',
+            tokens_enforced: true,
+          }),
+        ),
       ],
       before: (page) =>
         page.route('http://relay.test/**', (route) =>
@@ -1675,11 +1651,12 @@ test.describe('director console', () => {
   }) => {
     const { state } = await open(page, {
       routes: [
-        [
-          'GET',
-          at(FEEDS),
-          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
-        ],
+        studio('GET /feeds', () =>
+          feeds({
+            relay_url: 'http://relay.test',
+            tokens_enforced: true,
+          }),
+        ),
       ],
       before: (page) =>
         page.route('http://relay.test/**', (route) =>
@@ -1715,7 +1692,12 @@ test.describe('director console', () => {
       state,
       routes: [
         ['GET', at(`${FEED}/board`), () => board(true)],
-        ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
+        studio('GET /feeds', () =>
+          feeds({
+            relay_url: relay,
+            tokens_enforced: true,
+          }),
+        ),
       ],
       before: async (p) => {
         offers = await serveRelay(p, relay, KEY);
@@ -1749,7 +1731,7 @@ test.describe('danmaku', () => {
     danmaku({
       enabled: true,
       has_token: true,
-      agent: { connected: true, room_id: 7, anchor: 'THU 直播' },
+      agent: { connected: true, room_id: 7, anchor: 'THU 直播', error: null },
       seen_at_ms: NOW,
       messages: messages.map((m) => ({ ...m, received_at_ms: NOW })),
     });
@@ -1764,7 +1746,7 @@ test.describe('danmaku', () => {
     page,
   }) => {
     const { state } = await open(page, {
-      routes: [['GET', at(DANMAKU), () => on()]],
+      routes: [studio('GET /danmaku', () => on())],
       before: (page) =>
         page.route(
           /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/danmaku\/(preview|off)$/,
@@ -1832,7 +1814,7 @@ test.describe('danmaku', () => {
     state.program = { scene: 'board', params: { chat } };
     state.preview = { scene: 'board', params: { chat } };
     state.onAirAt = NOW - 13_000;
-    await open(page, { state, routes: [['GET', at(DANMAKU), () => on()]] });
+    await open(page, { state, routes: [studio('GET /danmaku', () => on())] });
     await expect(
       pane(page, 'preview').locator('.layer.in .chat'),
     ).toBeVisible();
@@ -1853,17 +1835,15 @@ test.describe('danmaku', () => {
   }) => {
     await open(page, {
       routes: [
-        [
-          'GET',
-          at(DANMAKU),
-          () => ({
-            ...on([]),
-            agent: {
-              connected: false,
-              error: 'Bilibili does not take the 身份码 (7007)',
-            },
-          }),
-        ],
+        studio('GET /danmaku', () => ({
+          ...on([]),
+          agent: {
+            connected: false,
+            room_id: null,
+            anchor: null,
+            error: 'Bilibili does not take the 身份码 (7007)',
+          },
+        })),
       ],
     });
     await page.getByRole('tab', { name: 'Danmaku' }).click();
@@ -1881,32 +1861,29 @@ test('the log downloads as one CSV of moves and openings of recordings, oldest f
 }) => {
   await open(page, {
     routes: [
-      [
-        'GET',
-        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log\/export$/,
-        () => ({
-          moves: [
-            {
-              action: 'take',
-              shot: { scene: 'board', params: {} },
-              held: false,
-              at: '2026-06-01T09:00:00.000Z',
-              by: 'admin',
-              note: null,
-            },
-          ],
-          playbacks: [
-            {
-              user_id: 1001,
-              username: 'team1',
-              display_name: '=炸鸡块, 不加辣',
-              viewer: 'dana',
-              at: '2026-06-01T09:02:00.000Z',
-            },
-          ],
-          truncated: false,
-        }),
-      ],
+      studio('GET /log/export', () => ({
+        moves: [
+          {
+            action: 'take',
+            shot: { scene: 'board', params: {} },
+            held: false,
+            at: '2026-06-01T09:00:00.000Z',
+            by: 'admin',
+            note: null,
+          },
+        ],
+        playbacks: [
+          {
+            user_id: 1001,
+            username: 'team1',
+            display_name: '=炸鸡块, 不加辣',
+            viewer: 'dana',
+            at: '2026-06-01T09:02:00.000Z',
+          },
+        ],
+        suggestions: [],
+        truncated: false,
+      })),
     ],
   });
   await page.getByRole('tab', { name: 'Log' }).click();
@@ -2109,13 +2086,14 @@ test.describe('feed wall', () => {
       state,
       routes: [
         ...extra,
-        [
-          'GET',
-          at(FEEDS),
-          () => ({ relay_url: RELAY_URL, tokens_enforced: true }),
-        ],
-        ['GET', at(RELAY), () => relayStatus()],
-        ['GET', at(CAPTURE), () => ({ ...capture(), thumbs })],
+        studio('GET /feeds', () =>
+          feeds({
+            relay_url: RELAY_URL,
+            tokens_enforced: true,
+          }),
+        ),
+        studio('GET /relay/feeds', () => relayStatus()),
+        studio('GET /capture', () => ({ ...capture(), thumbs })),
         ['GET', at(`${FEED}/board`), () => board(heldBack)],
       ],
       before: async (page) => {
@@ -2479,7 +2457,6 @@ test.describe('feed wall', () => {
   test('with on-demand feeds, a cold team still plays its small copies, each tile says whether a cut plays the full feed at once, and the team rested on or picked warms', async ({
     page,
   }) => {
-    const LOOKING = CAPTURE.replace(/\/capture$/, '/feeds/looking');
     const looks: { hovered: number | null; selected: number | null }[] = [];
     page.on('request', (request) => {
       if (
@@ -2495,9 +2472,13 @@ test.describe('feed wall', () => {
     Object.assign(team11, { cam: cold, screen: cold });
     await openWall(page, {
       extra: [
-        ['GET', at(RELAY), () => relay],
-        ['GET', at(CAPTURE), () => ({ ...capture(), on_demand: true })],
-        ['POST', at(LOOKING), () => ({ on: true, repeat_secs: 10, warm: [] })],
+        studio('GET /relay/feeds', () => relay),
+        studio('GET /capture', () => ({ ...capture(), on_demand: true })),
+        studio('POST /feeds/looking', () => ({
+          on: true,
+          repeat_secs: 10,
+          warm: [],
+        })),
       ],
     });
     await expect(tile(page, 1011)).toHaveAttribute('data-state', 'live');
@@ -2560,17 +2541,15 @@ test.describe('feed wall', () => {
   }) => {
     await open(page, {
       routes: [
-        [
-          'GET',
-          at(FEEDS),
-          () => ({
+        studio('GET /feeds', () =>
+          feeds({
             relay_url: RELAY_URL,
             tokens_enforced: true,
             screens_while_held: true,
           }),
-        ],
-        ['GET', at(RELAY), () => relayStatus()],
-        ['GET', at(CAPTURE), () => capture()],
+        ),
+        studio('GET /relay/feeds', () => relayStatus()),
+        studio('GET /capture', () => capture()),
         ['GET', at(`${FEED}/board`), () => board(true)],
       ],
     });

@@ -15,6 +15,7 @@ import {
 import { cn } from '@broccoli/web-sdk/utils';
 import { type ReactNode, useId } from 'react';
 
+import { LIMITS } from '../../contract.gen.ts';
 import { type DeliveryFeed, feedName } from '../../feed/deliveries.ts';
 import type { Pictures } from '../../feed/use-screen-feed.ts';
 import type { FloorProps } from '../floor.ts';
@@ -201,7 +202,7 @@ export function Inspector({
             <Textarea
               id={id}
               value={block.props.text}
-              maxLength={500}
+              maxLength={LIMITS.SLATE_TEXT_MAX}
               rows={3}
               onChange={(event) => onProps({ text: event.target.value })}
             />
@@ -271,7 +272,7 @@ export function Inspector({
                 <Input
                   id={id}
                   value={block.props.after ?? ''}
-                  maxLength={500}
+                  maxLength={LIMITS.SLATE_TEXT_MAX}
                   placeholder={t(
                     block.props.mode === 'to_start'
                       ? 'studio.slate.clock.underWay'
@@ -361,7 +362,7 @@ export function Inspector({
             <Input
               id={id}
               value={block.props.url}
-              maxLength={500}
+              maxLength={LIMITS.SLATE_URL_MAX}
               onChange={(event) => onProps({ url: event.target.value.trim() })}
             />
           )}

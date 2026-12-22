@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { FRAME_RATE } from '@broccoli/web-sdk/motion';
 
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
+import { showOf } from '../feed/show-fixture.ts';
 import type { Show } from '../feed/types.ts';
 import {
   consoleAddress,
@@ -214,12 +215,12 @@ test('the scenes follow the cameras and the mic the desk has', () => {
   assert.ok(!JSON.stringify(quiet.collection).includes('Desk mic'));
 });
 
-const show = (scene: string): Show => ({
-  version: 3,
-  program: { scene, params: {} },
-  preview: { scene, params: {} },
-  held: false,
-});
+const show = (scene: string): Show =>
+  showOf({
+    version: 3,
+    program: { scene, params: {} },
+    preview: { scene, params: {} },
+  });
 
 /** A contest with no relay set and none reporting: no relay line. */
 const noFeeds = {

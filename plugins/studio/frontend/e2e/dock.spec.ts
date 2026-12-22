@@ -10,7 +10,9 @@ import {
   test,
   type WebSocketRoute,
 } from '../../../../packages/web/e2e/api';
-import { SHOW, show } from './data';
+import type { Show } from '../src/contract.gen';
+import { show } from './data';
+import { studio } from './studio';
 
 // The dock inside OBS: it signs in to OBS's own WebSocket server, switches
 // OBS to the scene that goes with each take, says how the stream stands and
@@ -22,7 +24,6 @@ const PAGE = `/screen/contests/1/dock#key=${KEY}&source=dock%40obs-main`;
 const PASSWORD = 'obs-pass';
 const OVERLAY_URL = `http://venue.lan/screen/contests/1/program#key=${KEY}&source=program%40obs-main`;
 
-const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const b64 = (text: string) =>
   createHash('sha256').update(text).digest('base64');
 
@@ -219,7 +220,7 @@ test.describe('OBS dock', () => {
     let program = show('board');
     let version = 1;
     const { obs } = await open(page, [
-      ['GET', at(SHOW), () => ({ ...program, version })],
+      studio('GET /show', () => ({ ...program, version })),
     ]);
     await signIn(page);
     // The collection's scenes are found by name.
@@ -262,7 +263,7 @@ test.describe('OBS dock', () => {
     let program = show('board', { chat });
     let version = 1;
     const { obs } = await open(page, [
-      ['GET', at(SHOW), () => ({ ...program, version })],
+      studio('GET /show', () => ({ ...program, version })),
     ]);
     await signIn(page);
     obs.scenes = [...obs.scenes, 'Hall camera'];
@@ -287,10 +288,10 @@ test.describe('OBS dock', () => {
     ],
   ] as const) {
     test(`${what} leaves a cut made in OBS alone`, async ({ page }) => {
-      let program: object = before;
+      let program: Show = before;
       let version = 1;
       const { obs } = await open(page, [
-        ['GET', at(SHOW), () => ({ ...program, version })],
+        studio('GET /show', () => ({ ...program, version })),
       ]);
       await signIn(page);
       obs.scenes = [...obs.scenes, 'Hall camera'];
@@ -306,7 +307,7 @@ test.describe('OBS dock', () => {
   test('a replay is named in the page’s words and has an OBS scene of its own', async ({
     page,
   }) => {
-    await open(page, [['GET', at(SHOW), () => show('replay', { team: 1 })]]);
+    await open(page, [studio('GET /show', () => show('replay', { team: 1 }))]);
     await signIn(page);
     await expect(page.getByText(/On air: Replay/)).toBeVisible();
     await expect(page.locator('[data-scene="replay"]')).toHaveText('Program');
@@ -318,7 +319,7 @@ test.describe('OBS dock', () => {
     let program = show('board');
     let version = 1;
     const { obs } = await open(page, [
-      ['GET', at(SHOW), () => ({ ...program, version })],
+      studio('GET /show', () => ({ ...program, version })),
     ]);
     await signIn(page);
     await page.locator('[data-scene="lower-third"]').click();
@@ -347,7 +348,7 @@ test.describe('OBS dock', () => {
     page,
   }) => {
     const { obs, posted } = await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
     ]);
     await signIn(page);
     await expect(page.getByText('Not streaming')).toBeVisible();
@@ -444,7 +445,7 @@ test.describe('OBS dock', () => {
     page,
   }) => {
     const { obs, posted } = await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
     ]);
     obs.canvas = { baseWidth: 2560, baseHeight: 1440 };
     await signIn(page);
@@ -470,7 +471,7 @@ test.describe('OBS dock', () => {
     page,
   }) => {
     const { obs, posted } = await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
     ]);
     obs.fps = 30;
     obs.overlaySettings = { url: OVERLAY_URL, fps_custom: true, fps: 30 };
@@ -506,7 +507,7 @@ test.describe('OBS dock', () => {
   }) => {
     const state = { program: 'silent' as const, away: false, reads: 0 };
     const { obs, posted } = await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       health(state),
     ]);
     await signIn(page);
@@ -538,7 +539,7 @@ test.describe('OBS dock', () => {
     const state: { program: 'live' | 'silent'; away: boolean; reads: number } =
       { program: 'live', away: false, reads: 0 };
     const { obs } = await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       health(state),
     ]);
     await signIn(page);

@@ -1033,6 +1033,7 @@ dependencies = [
  "broccoli-server-sdk",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

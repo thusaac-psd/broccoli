@@ -1,36 +1,14 @@
 import { useApiBasePath, useApiFetch } from '@broccoli/web-sdk/api';
 import { useLiveQuery } from '@broccoli/web-sdk/live';
 
-import type { Shot } from '../feed/types.ts';
+import type {
+  Hello,
+  HelloRequest,
+  ScreenReport,
+  VenueItem,
+} from '../contract.gen.ts';
 
-/** What a venue screen shows: the director's Program, or one shot. */
-export type VenueItem = { kind: 'program' } | { kind: 'shot'; shot: Shot };
-
-/** The studio's answer to a screen: its name once paired, else its code. */
-export interface Hello {
-  token: string;
-  id: number;
-  name: string | null;
-  code: string | null;
-  showing: VenueItem | null;
-  /** The screen's display key, given once: the first ask after pairing. */
-  key: string | null;
-  /** How long the screen shows its name large for, from now. */
-  identify_ms: number;
-  /** The contest's title, once the screen is paired. */
-  contest_title: string | null;
-}
-
-/** What a screen says of itself each time it asks. */
-export interface Report {
-  width: number;
-  height: number;
-  /** It hears changes as they happen. */
-  live: boolean;
-  showing: string;
-  /** Why it falls short, when it does: `no-key`, `offline`. */
-  fault: string | null;
-}
+export type { ScreenReport as Report, VenueItem };
 
 /** How often a screen asks while it waits to be paired, and once it is:
     once paired the stream tells it of a change sooner. */
@@ -71,7 +49,7 @@ export function storedKey(contestId: number): string | null {
  * as paired drops its key. A failed ask keeps the last answer: a screen
  * whose server is away keeps showing what it showed.
  */
-export function useVenueHello(contestId: number, report: () => Report) {
+export function useVenueHello(contestId: number, report: () => ScreenReport) {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
   return useLiveQuery<Hello>({
@@ -86,7 +64,7 @@ export function useVenueHello(contestId: number, report: () => Report) {
             contest_id: contestId,
             token: stored(tokenKey(contestId)),
             report: report(),
-          }),
+          } satisfies HelloRequest),
           cache: 'no-store',
           signal,
         },

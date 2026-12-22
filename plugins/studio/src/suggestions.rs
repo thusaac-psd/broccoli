@@ -49,6 +49,7 @@ const VERDICT_AT_MAX_MS: i64 = 32_503_680_000_000;
 
 /// One suggestion as the engine writes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Suggestion {
     /// Stable while the story lasts.
@@ -62,6 +63,7 @@ pub struct Suggestion {
     /// on the server's clock, as the run feed told the engine. A replay is
     /// cut around it; an engine older than replays sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub verdict_at_ms: Option<i64>,
 }
 
@@ -365,6 +367,7 @@ pub fn showable(
 /// The list as readers get it: empty and `stale` once no post came for
 /// [`STALE_MS`], or before the first.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Served {
     pub version: i64,
     pub stale: bool,
@@ -657,10 +660,13 @@ pub fn store(host: &Host, contest_id: i32, post: &Post) -> Result<Taken, SdkErro
 /// One logged suggestion: `shown` when it first appeared, `expired` or
 /// `dropped` when it went, at UTC text `at`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LoggedSuggestion {
     pub action: String,
     pub id: String,
+    #[cfg_attr(test, ts(type = "unknown"))]
     pub shot: Value,
+    #[cfg_attr(test, ts(type = "unknown"))]
     pub reason: Value,
     pub stakes: String,
     pub engine: String,

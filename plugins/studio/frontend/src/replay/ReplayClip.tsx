@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import type { ReplayEndRequest, ReplayGrant } from '../contract.gen.ts';
 import type { StudioCall } from '../feed/use-screen-feed.ts';
 import type { Slot } from '../split.ts';
 import {
@@ -9,21 +10,6 @@ import {
   REPLAY_LENGTH_MS,
   rfc3339,
 } from './clip.ts';
-
-/** What the server answers for a replay token. */
-interface ReplayToken {
-  token: string;
-  /** The clip the team's own machine sent the relay, when the relay's
-      recording does not hold it. */
-  clip: string | null;
-  /** Where the clip starts in the relay's recording, epoch milliseconds on
-      the relay's clock; null before the relay reported. */
-  recorded_from_ms: number | null;
-  /** The relay's playback server. */
-  base: string;
-  /** The team's webcam path on the relay. */
-  path: string;
-}
 
 type State = 'waiting' | 'loading' | 'playing' | 'failed';
 
@@ -54,7 +40,7 @@ function within(outer: AbortSignal, ms: number): AbortSignal {
 /** Where the relay's recording plays the clip; null when it does not hold
     all of it. */
 async function recorded(
-  { base, path, recorded_from_ms: from }: ReplayToken,
+  { base, path, recorded_from_ms: from }: ReplayGrant,
   headers: HeadersInit,
   signal: AbortSignal,
 ): Promise<string | null> {
@@ -116,7 +102,10 @@ export function ReplayClip({
       .current('replay/end', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ at_ms: atMs, unavailable }),
+        body: JSON.stringify({
+          at_ms: atMs,
+          unavailable,
+        } satisfies ReplayEndRequest),
       })
       .catch(() => {
         // The server ends a replay no overlay reports.
@@ -140,7 +129,7 @@ export function ReplayClip({
         signal: within(abort.signal, ASK_TIMEOUT_MS),
       });
       if (!issued.ok) return fail();
-      const reply = (await issued.json()) as ReplayToken;
+      const reply = (await issued.json()) as ReplayGrant;
       const headers = { Authorization: `Bearer ${reply.token}` };
       const address =
         reply.clip ?? (await recorded(reply, headers, abort.signal));

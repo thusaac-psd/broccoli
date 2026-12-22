@@ -9,24 +9,20 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
+import type { RecordingMode } from '../src/contract.gen';
 import {
   board,
   broadcastKey,
-  CAPTURE,
   capture,
   CODE,
-  DANMAKU,
   danmaku,
   FEED,
-  FEEDS,
-  NOTICE,
-  RECORDING,
+  feeds,
   recording,
-  RELAY,
   relayStatus,
-  SHOW,
   show,
 } from './data';
+import { studio } from './studio';
 
 // Broadcast setup: a key for OBS with its addresses and scene collection,
 // the keys the contest has, and the preflight before going on air.
@@ -35,7 +31,6 @@ const CONSOLE_KEY = 'bk_console_e2e';
 const OBS_KEY = 'bk_obs_e2e';
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
-const CRIB = '/p/studio/api/plugins/studio/contests/1/crib';
 const CRIB_BODY = {
   teams: [],
   problems: [
@@ -67,7 +62,6 @@ const source = (health: string, release = 'studio@0.1.0') => ({
   last_seen_at: '2026-06-01T10:00:00Z',
 });
 
-const SUGGESTIONS = '/p/studio/api/plugins/studio/contests/1/suggestions';
 // The director posting: an empty list, heard a moment ago.
 const DIRECTOR_LIVE = {
   version: 1,
@@ -112,9 +106,9 @@ async function open(
       ...routes,
       ['GET', /^\/contests\/1\/broadcast-keys$/, () => ({ keys })],
       ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
-      ['GET', at(SHOW), () => show(onAir)],
+      studio('GET /show', () => show(onAir)),
       ['GET', at(`${FEED}/board`), () => board(true)],
-      ['GET', at(SUGGESTIONS), () => DIRECTOR_LIVE],
+      studio('GET /suggestions', () => DIRECTOR_LIVE),
     ],
   });
   await before?.(page);
@@ -188,10 +182,8 @@ test.describe('broadcast setup', () => {
       keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
       routes: [
-        [
-          'GET',
-          at(FEEDS),
-          () => ({
+        studio('GET /feeds', () =>
+          feeds({
             relay_url: null,
             tokens_enforced: false,
             screens_while_held: false,
@@ -200,7 +192,7 @@ test.describe('broadcast setup', () => {
             started: true,
             ended: false,
           }),
-        ],
+        ),
       ],
     });
     await expect(check(page, 'results')).toHaveAttribute('data-state', 'warn');
@@ -306,7 +298,7 @@ test.describe('broadcast setup', () => {
   }) => {
     const saved: unknown[] = [];
     await open(page, {
-      routes: [['GET', at(CRIB), () => CRIB_BODY]],
+      routes: [studio('GET /crib', () => CRIB_BODY)],
       before: (p) =>
         p.route(/\/problems\/12\/note$/, (route, request) => {
           if (request.method() !== 'PUT') return route.fallback();
@@ -332,7 +324,7 @@ test.describe('broadcast setup', () => {
 
   test('shows why a desk note was refused', async ({ page }) => {
     await open(page, {
-      routes: [['GET', at(CRIB), () => CRIB_BODY]],
+      routes: [studio('GET /crib', () => CRIB_BODY)],
       before: (p) =>
         p.route(/\/problems\/12\/note$/, (route, request) =>
           request.method() !== 'PUT'
@@ -361,13 +353,14 @@ test.describe('broadcast setup', () => {
   }) => {
     const writes: unknown[] = [];
     let on = false;
-    const feeds = () => ({
-      relay_url: 'http://10.0.0.5:8889',
-      tokens_enforced: true,
-      screens_while_held: on,
-    });
+    const settings = () =>
+      feeds({
+        relay_url: 'http://10.0.0.5:8889',
+        tokens_enforced: true,
+        screens_while_held: on,
+      });
     await open(page, {
-      routes: [['GET', at(FEEDS), feeds]],
+      routes: [studio('GET /feeds', settings)],
       before: (p) =>
         p.route(
           /\/studio\/contests\/1\/feeds\/screens-while-held$/,
@@ -375,7 +368,7 @@ test.describe('broadcast setup', () => {
             const body = request.postDataJSON() as { on: boolean };
             writes.push(body);
             on = body.on;
-            return route.fulfill({ json: feeds() });
+            return route.fulfill({ json: settings() });
           },
         ),
     });
@@ -415,11 +408,12 @@ test.describe('broadcast setup', () => {
     let enforced = false;
     await open(page, {
       routes: [
-        [
-          'GET',
-          at(FEEDS),
-          () => ({ relay_url: relay, tokens_enforced: enforced }),
-        ],
+        studio('GET /feeds', () =>
+          feeds({
+            relay_url: relay,
+            tokens_enforced: enforced,
+          }),
+        ),
       ],
       before: (p) =>
         p.route(/\/studio\/contests\/1\/feeds$/, (route, request) => {
@@ -482,7 +476,7 @@ test.describe('broadcast setup', () => {
     for (const locale of ['en', 'zh-CN']) {
       await open(page, {
         locale,
-        routes: [['GET', at(RELAY), () => relayStatus()]],
+        routes: [studio('GET /relay/feeds', () => relayStatus())],
       });
       await page
         .getByRole('tab', { name: locale === 'en' ? 'Team feeds' : '选手画面' })
@@ -523,7 +517,7 @@ test.describe('broadcast setup', () => {
   }) => {
     let heard: number | null = null;
     await open(page, {
-      routes: [['GET', at(RELAY), () => relayStatus(heard)]],
+      routes: [studio('GET /relay/feeds', () => relayStatus(heard))],
     });
     await page.getByRole('tab', { name: 'Team feeds' }).click();
     const state = page.getByTestId('relay-state');
@@ -539,8 +533,13 @@ test.describe('broadcast setup', () => {
     const saved: unknown[] = [];
     await open(page, {
       routes: [
-        ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
-        ['GET', at(RELAY), () => relayStatus()],
+        studio('GET /feeds', () =>
+          feeds({
+            relay_url: relay,
+            tokens_enforced: true,
+          }),
+        ),
+        studio('GET /relay/feeds', () => relayStatus()),
       ],
       before: async (p) => {
         // The old address is gone; the relay answers on its own.
@@ -598,7 +597,9 @@ test.describe('broadcast setup', () => {
             broadcast_key: broadcastKey(6, 'Media relay', false, 'relay'),
           }),
         ],
-        ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
+        studio('GET /feeds', () =>
+          feeds({ relay_url: 'http://10.0.0.5:8889' }),
+        ),
       ],
     });
     await page.getByRole('tab', { name: 'Team feeds' }).click();
@@ -673,7 +674,9 @@ test.describe('broadcast setup', () => {
             return broadcastKey(6, 'Media relay', true, 'relay');
           },
         ],
-        ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
+        studio('GET /feeds', () =>
+          feeds({ relay_url: 'http://10.0.0.5:8889' }),
+        ),
       ],
     });
     await page.getByRole('tab', { name: 'Team feeds' }).click();
@@ -703,7 +706,7 @@ test.describe('broadcast setup', () => {
           }),
         ],
         // A site with no relay makes the suggestions key on its own.
-        ['GET', at(FEEDS), () => ({ relay_url: null })],
+        studio('GET /feeds', () => feeds({ relay_url: null })),
       ],
     });
     const made = page.waitForRequest(
@@ -880,15 +883,14 @@ test.describe('broadcast setup', () => {
   test('reads the run feed hidden before the start as fine, and a 403 after it as a failure', async ({
     page,
   }) => {
-    const feeds = (started: boolean) => ({
-      relay_url: null,
-      tokens_enforced: false,
-      screens_while_held: false,
-      results: 'open',
-      hold: 'never',
-      started,
-      ended: false,
-    });
+    const settings = (started: boolean) =>
+      feeds({
+        screens_while_held: false,
+        results: 'open',
+        hold: 'never',
+        started,
+        ended: false,
+      });
     const hidden = (p: Page) =>
       p.route(/\/contests\/1\/runs(\?.*)?$/, (route) =>
         route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }),
@@ -896,7 +898,7 @@ test.describe('broadcast setup', () => {
     await open(page, {
       keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
-      routes: [['GET', at(FEEDS), () => feeds(false)]],
+      routes: [studio('GET /feeds', () => settings(false))],
       before: hidden,
     });
     await expect(check(page, 'runFeed')).toHaveAttribute('data-state', 'ok');
@@ -907,7 +909,7 @@ test.describe('broadcast setup', () => {
     await open(page, {
       keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
-      routes: [['GET', at(FEEDS), () => feeds(true)]],
+      routes: [studio('GET /feeds', () => settings(true))],
       before: hidden,
     });
     await expect(check(page, 'runFeed')).toHaveAttribute('data-state', 'fail');
@@ -919,11 +921,11 @@ test.describe('broadcast setup', () => {
       keys: [broadcastKey(2, 'OBS main')],
       sources: [source('live')],
       routes: [
-        [
-          'GET',
-          at(SUGGESTIONS),
-          () => ({ ...DIRECTOR_LIVE, version: 0, heard_ms_ago: null }),
-        ],
+        studio('GET /suggestions', () => ({
+          ...DIRECTOR_LIVE,
+          version: 0,
+          heard_ms_ago: null,
+        })),
       ],
     });
     await expect(check(page, 'director')).toHaveAttribute('data-state', 'warn');
@@ -1055,7 +1057,7 @@ test.describe('team machines', () => {
     let current = state;
     await open(page, {
       locale,
-      routes: [['GET', at(CAPTURE), () => current]],
+      routes: [studio('GET /capture', () => current)],
       before: async (p) => {
         await p.route('**/downloads/feeds/manifest.json', (route) =>
           manifest
@@ -1382,12 +1384,12 @@ test.describe('team machines', () => {
     const state = capture();
     const writes = await machines(page, state);
     // Machine 1 has no team; give it the team machine 9 captures.
-    const target = state.teams[8];
+    const target = state.teams[8]!;
     await row(page, 'lab-a-01')
       .getByRole('button', { name: `Team on ${state.agents[0].hostname}` })
       .click();
     const search = page.getByRole('combobox');
-    await search.fill(target.seat);
+    await search.fill(target.seat!);
     const option = page
       .getByRole('option')
       .filter({ hasText: target.display_name });
@@ -1629,7 +1631,7 @@ test.describe('team machines', () => {
     await expect(result).toContainText('lab-z-99');
     await dialog.getByRole('button', { name: 'Done' }).click();
     await expect(dialog).toHaveCount(0);
-    expect(writes).toEqual([{ method: 'POST', path: '/seats', body: {} }]);
+    expect(writes).toEqual([{ method: 'POST', path: '/seats', body: null }]);
   });
 
   test('forgets a machine only once confirmed', async ({ page }) => {
@@ -1655,7 +1657,7 @@ test.describe('recording', () => {
     let current = state;
     const { unanswered } = await open(page, {
       locale,
-      routes: [['GET', at(RECORDING), () => current]],
+      routes: [studio('GET /recording', () => current)],
       before: (p) =>
         p.route(
           /\/studio\/contests\/1\/recording(\/delete)?$/,
@@ -1672,7 +1674,7 @@ test.describe('recording', () => {
                 ? { ...current, delete_pending: true }
                 : {
                     ...current,
-                    mode: body.mode as string,
+                    mode: body.mode as RecordingMode,
                     chosen: true,
                     retention_days: body.retention_days as number,
                   };
@@ -1850,7 +1852,7 @@ test.describe('recording', () => {
     await confirm.click();
     await expect
       .poll(() => writes)
-      .toEqual([{ method: 'POST', path: '/delete', body: {} }]);
+      .toEqual([{ method: 'POST', path: '/delete', body: null }]);
     await expect(page.getByTestId('recording-state')).toHaveText('Deleting');
   });
 
@@ -1874,11 +1876,12 @@ test.describe('recording', () => {
   }) => {
     await open(page, {
       routes: [
-        [
-          'GET',
-          at(NOTICE),
-          () => ({ capture: true, mode: 'both', retention_days: 14 }),
-        ],
+        studio('GET /recording/notice', () => ({
+          capture: true,
+          mode: 'both',
+          retention_days: 14,
+          activity: false,
+        })),
       ],
     });
     const line = page.getByTestId('recording-notice-line');
@@ -1908,11 +1911,12 @@ test.describe('recording', () => {
       await open(page, {
         locale,
         routes: [
-          [
-            'GET',
-            at(NOTICE),
-            () => ({ capture: true, mode: 'replays', retention_days: 30 }),
-          ],
+          studio('GET /recording/notice', () => ({
+            capture: true,
+            mode: 'replays',
+            retention_days: 30,
+            activity: false,
+          })),
         ],
       });
       await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
@@ -1935,16 +1939,12 @@ test.describe('recording', () => {
       await open(page, {
         locale,
         routes: [
-          [
-            'GET',
-            at(NOTICE),
-            () => ({
-              capture: true,
-              mode: 'off',
-              retention_days: 30,
-              activity: true,
-            }),
-          ],
+          studio('GET /recording/notice', () => ({
+            capture: true,
+            mode: 'off',
+            retention_days: 30,
+            activity: true,
+          })),
         ],
       });
       await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
@@ -1952,7 +1952,7 @@ test.describe('recording', () => {
   }
 
   test('tells staff nothing on the contest pages', async ({ page }) => {
-    await open(page, { routes: [['GET', at(NOTICE), () => null]] });
+    await open(page, { routes: [studio('GET /recording/notice', () => null)] });
     await expect(page.getByTestId('studio-setup')).toBeVisible();
     await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
   });
@@ -2022,7 +2022,7 @@ test.describe('playback', () => {
     const asked: string[] = [];
     const played: string[] = [];
     await open(page, {
-      routes: [['GET', at(RELAY), () => relayStatus()]],
+      routes: [studio('GET /relay/feeds', () => relayStatus())],
       before: async (p) => {
         await p.route(
           /\/studio\/contests\/1\/recording\/playback\/\d+$/,
@@ -2120,7 +2120,7 @@ test.describe('danmaku', () => {
     const writes: { path: string; body: unknown }[] = [];
     let current = danmaku();
     await open(page, {
-      routes: [['GET', at(DANMAKU), () => current]],
+      routes: [studio('GET /danmaku', () => current)],
       before: (p) =>
         p.route(
           /\/studio\/contests\/1\/danmaku(\/token)?$/,
@@ -2166,7 +2166,7 @@ test.describe('danmaku', () => {
     );
     expect(writes).toEqual([
       { path: '', body: { enabled: true } },
-      { path: '/token', body: {} },
+      { path: '/token', body: null },
     ]);
   });
 });

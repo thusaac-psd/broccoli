@@ -77,7 +77,7 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
         "screens_while_held": false,
         "small_copies": true
     });
-    assert_eq!(res.body, saved);
+    assert_eq!(res.body, read(saved.clone()));
     assert_eq!(read_with_key().await, read(saved.clone()));
     let res = app.get_with_token(&route(contest), &admin).await;
     assert_eq!(res.body, read(saved.clone()));
@@ -144,6 +144,9 @@ async fn staff_let_screens_on_air_while_results_are_hidden_and_the_log_says_who(
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["screens_while_held"], true, "{}", res.text);
+    // Every save answers the whole settings, which the setup page keeps.
+    assert_eq!(res.body["results"], "held", "{}", res.text);
+    assert_eq!(res.body["hold"], "until_end", "{}", res.text);
     // Setting the relay keeps it.
     let res = app
         .put_with_token(

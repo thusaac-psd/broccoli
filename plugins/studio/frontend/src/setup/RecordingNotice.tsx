@@ -1,4 +1,4 @@
-import { usePluginApi } from '@broccoli/web-sdk/api';
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Video, X } from 'lucide-react';
 import { useState } from 'react';
 
-import type { RecordingNotice as Notice } from '../feed/types.ts';
+import type { Routes } from '../contract.gen.ts';
 import { noticeText } from './notice.ts';
 
 /** How often the notice is read again: staff change it before a contest. */
@@ -40,13 +40,13 @@ export function RecordingNotice({ contestId }: { contestId?: number }) {
 
 function NoticeLine({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
-  const api = usePluginApi('studio');
+  const routes = usePluginRoutes<Routes>('studio');
   const query = useQuery({
     queryKey: ['studio', String(contestId), 'recording-notice'],
     queryFn: () =>
-      api.get<Notice | null>(
-        `/api/plugins/studio/contests/${contestId}/recording/notice`,
-      ),
+      routes.get('/api/plugins/studio/contests/{contest_id}/recording/notice', {
+        path: { contest_id: contestId },
+      }),
     staleTime: NOTICE_STALE_MS,
   });
   const state = useQueryState(query);

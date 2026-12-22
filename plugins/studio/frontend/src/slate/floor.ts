@@ -2,6 +2,7 @@
 // columns and aisles a block names or a grid pasted from a spreadsheet, and
 // the cell size that fits every room into the block.
 
+import type { Place } from '../contract.gen.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 
 const collator = new Intl.Collator(undefined, {
@@ -9,13 +10,7 @@ const collator = new Intl.Collator(undefined, {
   sensitivity: 'base',
 });
 
-/** One team's place, as the `floor` route answers it. */
-export interface Place {
-  user_id: number;
-  room?: string;
-  seat?: string;
-  hostname?: string;
-}
+export type { Place };
 
 /** The places in the `floor` route's answer, each read with a guard;
     null for an answer that is not one. */
@@ -47,7 +42,7 @@ export const floorRooms = (places: Place[] | null): string[] =>
   ].sort(collator.compare);
 
 /** How a floor block lays its seats out. */
-export interface FloorProps {
+export type FloorProps = {
   /** One room by name, or every room for "". */
   room: string;
   /** 0: as many as the room needs. */
@@ -68,7 +63,7 @@ export interface FloorProps {
       pasted grid names its desk with a `desk` cell instead. */
   desk_row?: number;
   desk_col?: number;
-}
+};
 
 /** A seat in its room's grid. */
 export interface Cell {

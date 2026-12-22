@@ -17,6 +17,7 @@ const report = (cam: boolean, screen: boolean): MachineReport => ({
   wayland: false,
   cam_running: cam,
   screen_running: screen,
+  replay_secs: null,
   restarts: 0,
   last_error: null,
   version: '1.0.0',

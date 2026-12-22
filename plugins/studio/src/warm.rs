@@ -60,6 +60,8 @@ pub const TOPIC: &str = "warm";
 
 /// Why a team is warm, from kept longest to dropped first past the ceiling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "WarmWhy"))]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
     Program,
@@ -109,6 +111,7 @@ impl Reasons {
 
 /// A warm team and its strongest reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WarmTeam {
     pub user_id: i32,
     pub why: Why,

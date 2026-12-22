@@ -34,6 +34,7 @@ pub const PER_KIND: usize = 3;
 /// Why a story is worth a cut, as a message key and its values: the
 /// console, the tablet and the log each render it in their own language.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "key", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Reason {
     /// The first team to solve `problem`.
@@ -125,6 +126,7 @@ impl Reason {
 
 /// How much a story matters, coarsely: all a reader needs besides the order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Stakes {
     High,

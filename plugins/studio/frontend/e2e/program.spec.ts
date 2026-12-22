@@ -9,10 +9,10 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
+import type { Show, Slate, StoredSlate } from '../src/contract.gen';
 import { leaderLines, problemBars, scoreSpread } from '../src/slate/charts';
 import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
-  ACTIVITY,
   board,
   ceremony,
   climbed,
@@ -20,10 +20,8 @@ import {
   DARK_CUTOUT,
   FEED,
   FEED_TOKEN,
-  FEEDS,
-  FLOOR,
+  feeds,
   floor,
-  KIT,
   LOGO,
   logoHash,
   ON_NAVY,
@@ -34,6 +32,7 @@ import {
   show,
 } from './data';
 import { serveRelay as serveFakeRelay } from './relay';
+import { studio } from './studio';
 
 // The program overlay OBS lays over the broadcast: the director's shot,
 // drawn on a transparent 1920×1080 frame from the contest-neutral board and
@@ -217,11 +216,9 @@ test.describe('program overlay', () => {
   }) => {
     const text = '这道题我们队想了一个小时终于想出来了，'.repeat(4);
     await open(page, [
-      [
-        'GET',
-        at(SHOW),
-        () => show('board', { chat: { msg_id: 'm1', name: '小明', text } }),
-      ],
+      studio('GET /show', () =>
+        show('board', { chat: { msg_id: 'm1', name: '小明', text } }),
+      ),
     ]);
     const screen = page.locator('.bc-screen');
     await expect(screen.locator('.ticker .item')).toHaveCount(8);
@@ -255,7 +252,7 @@ test.describe('program overlay', () => {
     page,
   }) => {
     await open(page, [
-      ['GET', at(SHOW), () => show('first-solve', { problem: 'F' })],
+      studio('GET /show', () => show('first-solve', { problem: 'F' })),
     ]);
     const card = page.locator('.bc-screen .fs');
     await expect(card.locator('.letter')).toHaveText('F');
@@ -278,14 +275,10 @@ test.describe('program overlay', () => {
       };
       let onAirAt = NOW;
       await open(page, [
-        [
-          'GET',
-          at(SHOW),
-          () => ({
-            ...show('board', { chat }),
-            on_air_at_ms: onAirAt,
-          }),
-        ],
+        studio('GET /show', () => ({
+          ...show('board', { chat }),
+          on_air_at_ms: onAirAt,
+        })),
       ]);
       const strap = page.locator('.bc-screen .chat');
       await expect(strap.locator('.said')).toHaveText(chat.text);
@@ -305,7 +298,7 @@ test.describe('program overlay', () => {
   }) => {
     const team = board(false).rows[3]!;
     const { pictures, leaked, unanswered } = await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      studio('GET /show', () => show('team', { team: team.user_id })),
     ]);
     const card = page.locator('.bc-screen .tc');
     await expect(card.locator('.name')).toHaveText(team.display_name);
@@ -344,7 +337,7 @@ test.describe('program overlay', () => {
     // Thirteen problems leave room for two runs under a photo, four without.
     const shown = Math.min(own.length, photoHash(team - 1000) ? 2 : 4);
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team })],
+      studio('GET /show', () => show('team', { team })),
       ['GET', at(`${FEED}/board`), () => board(true)],
       ['GET', at(`${FEED}/runs`), () => feed],
     ]);
@@ -380,7 +373,7 @@ test.describe('program overlay', () => {
     };
     let asked: string | null = null;
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team })],
+      studio('GET /show', () => show('team', { team })),
       ['GET', at(`${FEED}/board`), () => board(true)],
       [
         'GET',
@@ -407,7 +400,7 @@ test.describe('program overlay', () => {
   }) => {
     const team = board(false).rows[5]!.user_id;
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team })],
+      studio('GET /show', () => show('team', { team })),
       [
         'GET',
         at(`${FEED}/runs`),
@@ -431,16 +424,18 @@ test.describe('program overlay', () => {
     // The relay refuses the first offer of each feed, then plays.
     const offers = await serveRelay(page, 2);
     const { leaked, unanswered } = await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () => show('team', { team: team.user_id })),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
     ]);
     const screen = page.locator('.bc-screen');
-    const feeds = screen.locator('.feed');
-    await expect(feeds).toHaveCount(2);
+    const playing = screen.locator('.feed');
+    await expect(playing).toHaveCount(2);
     // Until a feed plays, the team's photo stands in, and nothing on air
     // says a feed is down.
-    await expect(feeds.first().locator('.fallback img')).toBeVisible();
-    await expect(feeds.first().locator('.fallback')).toHaveText('');
+    await expect(playing.first().locator('.fallback img')).toBeVisible();
+    await expect(playing.first().locator('.fallback')).toHaveText('');
     await expect(screen.locator('.focusbar .name')).toHaveText(
       team.display_name,
     );
@@ -477,12 +472,14 @@ test.describe('program overlay', () => {
       (path) => path.endsWith('/screen/whep') && !warm,
     );
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
-      [
-        'GET',
-        at(FEEDS),
-        () => ({ relay_url: RELAY, tokens_enforced: true, small_copies: true }),
-      ],
+      studio('GET /show', () => show('team', { team: team.user_id })),
+      studio('GET /feeds', () =>
+        feeds({
+          relay_url: RELAY,
+          tokens_enforced: true,
+          small_copies: true,
+        }),
+      ),
     ]);
     const screen = page.locator('.bc-screen');
     const focus = screen.locator('.feed').first();
@@ -523,12 +520,14 @@ test.describe('program overlay', () => {
       (path) => path.endsWith(full) && down,
     );
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
-      [
-        'GET',
-        at(FEEDS),
-        () => ({ relay_url: RELAY, tokens_enforced: true, small_copies: true }),
-      ],
+      studio('GET /show', () => show('team', { team: team.user_id })),
+      studio('GET /feeds', () =>
+        feeds({
+          relay_url: RELAY,
+          tokens_enforced: true,
+          small_copies: true,
+        }),
+      ),
     ]);
     const focus = page.locator('.bc-screen .feed').first();
     await expect(focus).toHaveAttribute('data-state', 'playing');
@@ -601,8 +600,10 @@ test.describe('program overlay', () => {
     let shot = show('team', { team: rows[0]!.user_id });
     const offers = await serveRelay(page);
     await open(page, [
-      ['GET', at(SHOW), () => shot],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () => shot),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
       ['GET', at(`${FEED}/board`), () => board(true)],
     ]);
     const screen = page.locator('.bc-screen');
@@ -628,16 +629,14 @@ test.describe('program overlay', () => {
     const rows = board(true).rows;
     const offers = await serveRelay(page);
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: rows[0]!.user_id })],
-      [
-        'GET',
-        at(FEEDS),
-        () => ({
+      studio('GET /show', () => show('team', { team: rows[0]!.user_id })),
+      studio('GET /feeds', () =>
+        feeds({
           relay_url: RELAY,
           tokens_enforced: true,
           screens_while_held: true,
         }),
-      ],
+      ),
       ['GET', at(`${FEED}/board`), () => board(true)],
     ]);
     await expect
@@ -654,9 +653,11 @@ test.describe('program overlay', () => {
     let shot = show('team', { team });
     await serveRelay(page);
     const { unanswered } = await open(page, [
-      ['GET', at(SHOW), () => shot],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
-      ['GET', at(ACTIVITY), () => ({ working })],
+      studio('GET /show', () => shot),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
+      studio('GET /activity', () => ({ working })),
     ]);
     const mark = page.locator('.bc-screen [data-testid="working-mark"]');
     await expect(page.locator('.bc-screen .tc .name')).toBeVisible();
@@ -698,17 +699,15 @@ test.describe('program overlay', () => {
     let held = true;
     await serveRelay(page);
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () => show('team', { team })),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
       ['GET', at(`${FEED}/board`), () => board(held)],
-      [
-        'GET',
-        at(ACTIVITY),
-        () => {
-          reads += 1;
-          return { working: [team] };
-        },
-      ],
+      studio('GET /activity', () => {
+        reads += 1;
+        return { working: [team] };
+      }),
     ]);
     const mark = page.locator('.bc-screen [data-testid="working-mark"]');
     await expect(page.locator('.bc-screen .tc .frozen')).toBeVisible();
@@ -730,8 +729,10 @@ test.describe('program overlay', () => {
     let held = false;
     const offers = await serveRelay(page, 0);
     await open(page, [
-      ['GET', at(SHOW), () => show('split', { teams, view: 'both' })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () => show('split', { teams, view: 'both' })),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
       ['GET', at(`${FEED}/board`), () => board(held)],
     ]);
     const screen = page.locator('.bc-screen');
@@ -814,8 +815,10 @@ test.describe('program overlay', () => {
     teams.splice(4, 0, 99_999);
     await serveRelay(page);
     await open(page, [
-      ['GET', at(SHOW), () => show('split', { teams })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () => show('split', { teams })),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
       ['GET', at(`${FEED}/board`), () => board(false, { extreme: true })],
     ]);
     const split = page.locator('.bc-screen .split.n8');
@@ -836,11 +839,9 @@ test.describe('program overlay', () => {
     const rows = board(false).rows;
     const offers = await serveRelay(page);
     const { unanswered } = await open(page, [
-      [
-        'GET',
-        at(SHOW),
-        () => show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
-      ],
+      studio('GET /show', () =>
+        show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
+      ),
     ]);
     const split = page.locator('.bc-screen .split.n4');
     const slots = split.locator('.feed');
@@ -870,12 +871,12 @@ test.describe('program overlay', () => {
     let down = false;
     const offers = await serveRelay(page);
     await open(page, [
-      [
-        'GET',
-        at(SHOW),
-        () => show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
-      ],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () =>
+        show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
+      ),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
       [
         'GET',
         at(`${FEED}/board`),
@@ -933,8 +934,10 @@ test.describe('program overlay', () => {
     });
     let scene = show('team', { team: team.user_id });
     await open(page, [
-      ['GET', at(SHOW), () => scene],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () => scene),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
     ]);
     await expect.poll(() => asked.length).toBe(1);
     // Given up on, then asked again.
@@ -968,8 +971,10 @@ test.describe('program overlay', () => {
       };
     });
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /show', () => show('team', { team: team.user_id })),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
     ]);
     await expect.poll(() => offers.length).toBeGreaterThanOrEqual(2);
     await page.evaluate(() =>
@@ -994,7 +999,7 @@ test.describe('program overlay', () => {
     const team = board(false).rows[0]!;
     await open(
       page,
-      [['GET', at(SHOW), () => show('team', { team: team.user_id })]],
+      [studio('GET /show', () => show('team', { team: team.user_id }))],
       PAGE,
       new Set([photoHash(0)!]),
     );
@@ -1010,7 +1015,7 @@ test.describe('program overlay', () => {
     const photos = new Set(Array.from({ length: 12 }, (_, i) => photoHash(i)!));
     const { pictures } = await open(
       page,
-      [['GET', at(SHOW), () => show('board')]],
+      [studio('GET /show', () => show('board'))],
       PAGE,
       photos,
     );
@@ -1040,7 +1045,7 @@ test.describe('program overlay', () => {
   test('a team the public board does not list keeps the board up', async ({
     page,
   }) => {
-    await open(page, [['GET', at(SHOW), () => show('team', { team: 99 })]]);
+    await open(page, [studio('GET /show', () => show('team', { team: 99 }))]);
     await expect(
       page.locator('.bc-screen .board .row:not([aria-hidden])'),
     ).toHaveCount(13);
@@ -1052,7 +1057,7 @@ test.describe('program overlay', () => {
   }) => {
     const frozen = board(true);
     await open(page, [
-      ['GET', at(SHOW), () => show('stats', { problem: 'C' })],
+      studio('GET /show', () => show('stats', { problem: 'C' })),
       ['GET', at(`${FEED}/board`), () => frozen],
     ]);
     const stats = page.locator('.bc-screen .stats');
@@ -1083,7 +1088,7 @@ test.describe('program overlay', () => {
     await open(
       page,
       [
-        ['GET', at(SHOW), () => show('stats', {})],
+        studio('GET /show', () => show('stats', {})),
         ['GET', at(`${FEED}/board`), () => served],
       ],
       PAGE,
@@ -1121,10 +1126,9 @@ test.describe('program overlay', () => {
       },
     });
     const { unanswered, leaked, artwork } = await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+      studio(
+        'GET /slates/{slate_id}',
         (url) => {
           asked.push({ version: url.searchParams.get('version') });
           return {
@@ -1171,7 +1175,8 @@ test.describe('program overlay', () => {
             },
           };
         },
-      ],
+        { slate_id: 7 },
+      ),
     ]);
     const slate = page.locator('.bc-screen .bc-slate');
     await expect(slate.locator('[data-block="logo"] img')).toBeVisible();
@@ -1231,22 +1236,17 @@ test.describe('program overlay', () => {
     const { leaked } = await open(
       page,
       [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-        [
-          'GET',
-          at(KIT),
-          () => ({
-            version: 3,
-            kit: {
-              logo: hash,
-              sponsors: [{ asset: hash, luma: 0.1 }],
-              tone: 'dark',
-            },
-          }),
-        ],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+        studio('GET /kit', () => ({
+          version: 3,
+          kit: {
+            logo: hash,
+            sponsors: [{ asset: hash, luma: 0.1 }],
+            tone: 'dark',
+          },
+        })),
+        studio(
+          'GET /slates/{slate_id}',
           () => ({
             id: 7,
             name: 'Sponsors',
@@ -1276,7 +1276,8 @@ test.describe('program overlay', () => {
               ],
             },
           }),
-        ],
+          { slate_id: 7 },
+        ),
       ],
       PAGE,
       new Set(),
@@ -1319,31 +1320,27 @@ test.describe('program overlay', () => {
           const slate = instantiate(template, words(locale));
           expect(slate).not.toBeNull();
           await open(page, [
-            ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-            [
-              'GET',
-              at(KIT),
-              () => ({
-                version: 1,
-                kit: withKit
-                  ? {
-                      // The fixture logo sits on a white square, as many
-                      // sponsors' files do.
-                      logo: hash,
-                      sponsors: Array.from({ length: 6 }, () => ({
-                        asset: hash,
-                        luma: 0.8,
-                      })),
-                      tone: 'dark',
-                    }
-                  : { sponsors: [], tone: 'dark' },
-              }),
-            ],
-            [
-              'GET',
-              at(SHOW.replace(/\/show$/, '/slates/7')),
-              () => ({ id: 7, name: template.id, version: 2, slate }),
-            ],
+            studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+            studio('GET /kit', () => ({
+              version: 1,
+              kit: withKit
+                ? {
+                    // The fixture logo sits on a white square, as many
+                    // sponsors' files do.
+                    logo: hash,
+                    sponsors: Array.from({ length: 6 }, () => ({
+                      asset: hash,
+                      luma: 0.8,
+                    })),
+                    tone: 'dark',
+                  }
+                : { sponsors: [], tone: 'dark' },
+            })),
+            studio(
+              'GET /slates/{slate_id}',
+              () => ({ id: 7, name: template.id, version: 2, slate: slate! }),
+              { slate_id: 7 },
+            ),
           ]);
           const frame = page.locator('.bc-screen .bc-slate');
           await expect(frame.locator('.bc-slate-block').first()).toBeVisible();
@@ -1382,13 +1379,13 @@ test.describe('program overlay', () => {
       const template = TEMPLATES.find((t) => t.id === 'so-far')!;
       const slate = instantiate(template, words(locale));
       await open(page, [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
         ['GET', at(`${FEED}/board`), () => frozen],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
-          () => ({ id: 7, name: 'so-far', version: 2, slate }),
-        ],
+        studio(
+          'GET /slates/{slate_id}',
+          () => ({ id: 7, name: 'so-far', version: 2, slate: slate! }),
+          { slate_id: 7 },
+        ),
       ]);
       const bars = page.locator('[data-chart="problems"]');
       const want = problemBars(frozen)!;
@@ -1429,14 +1426,14 @@ test.describe('program overlay', () => {
     const template = TEMPLATES.find((t) => t.id === 'floor')!;
     const slate = instantiate(template, words('en'));
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
       ['GET', at(`${FEED}/board`), () => level],
-      ['GET', at(FLOOR), () => floor(240)],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
-        () => ({ id: 7, name: 'floor', version: 2, slate }),
-      ],
+      studio('GET /floor', () => floor(240)),
+      studio(
+        'GET /slates/{slate_id}',
+        () => ({ id: 7, name: 'floor', version: 2, slate: slate! }),
+        { slate_id: 7 },
+      ),
     ]);
     const map = page.locator('.bc-floor');
     await expect(map.locator('.seat')).toHaveCount(240);
@@ -1463,14 +1460,14 @@ test.describe('program overlay', () => {
       const template = TEMPLATES.find((t) => t.id === 'floor')!;
       const slate = instantiate(template, words(locale));
       await open(page, [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
         ['GET', at(`${FEED}/board`), () => frozen],
-        ['GET', at(FLOOR), () => floor(240)],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
-          () => ({ id: 7, name: 'floor', version: 2, slate }),
-        ],
+        studio('GET /floor', () => floor(240)),
+        studio(
+          'GET /slates/{slate_id}',
+          () => ({ id: 7, name: 'floor', version: 2, slate: slate! }),
+          { slate_id: 7 },
+        ),
       ]);
       const map = page.locator('.bc-floor');
       await expect(map.locator('.seat')).toHaveCount(240);
@@ -1713,14 +1710,14 @@ test.describe('program overlay', () => {
       const { keyed } = await open(
         page,
         [
-          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
           ['GET', at(`${FEED}/board`), () => frozen],
-          ['GET', at(FLOOR), () => floor(240)],
-          [
-            'GET',
-            at(SHOW.replace(/\/show$/, '/slates/7')),
-            () => ({ id: 7, name: 'floor', version: 2, slate }),
-          ],
+          studio('GET /floor', () => floor(240)),
+          studio(
+            'GET /slates/{slate_id}',
+            () => ({ id: 7, name: 'floor', version: 2, slate: slate! }),
+            { slate_id: 7 },
+          ),
           ...deliveryRoutes((held) => {
             asked.push(held);
             return held === served.body.version
@@ -1887,7 +1884,7 @@ test.describe('program overlay', () => {
     await open(
       page,
       [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
         [
           'GET',
           at(`${FEED}/board`),
@@ -1896,12 +1893,12 @@ test.describe('program overlay', () => {
               ? live
               : new ErrorReply(503, { code: 'NOT_YET', message: '' }),
         ],
-        ['GET', at(FLOOR), () => floor(240)],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
+        studio('GET /floor', () => floor(240)),
+        studio(
+          'GET /slates/{slate_id}',
           () => ({ id: 7, name: 'floor', version: 2, slate }),
-        ],
+          { slate_id: 7 },
+        ),
         ...deliveryRoutes((held) => {
           asked += 1;
           return held === body.version ? { version: held } : body;
@@ -1951,14 +1948,14 @@ test.describe('program overlay', () => {
       await open(
         page,
         [
-          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
           ['GET', at(`${FEED}/board`), () => frozen],
-          ['GET', at(FLOOR), () => floor(240)],
-          [
-            'GET',
-            at(SHOW.replace(/\/show$/, '/slates/7')),
-            () => ({ id: 7, name: 'floor', version: 2, slate }),
-          ],
+          studio('GET /floor', () => floor(240)),
+          studio(
+            'GET /slates/{slate_id}',
+            () => ({ id: 7, name: 'floor', version: 2, slate: slate! }),
+            { slate_id: 7 },
+          ),
           ...deliveryRoutes(() =>
             refuse
               ? new ErrorReply(403, {
@@ -2030,13 +2027,13 @@ test.describe('program overlay', () => {
     await open(
       page,
       [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
         ['GET', at(`${FEED}/board`), () => served],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
-          () => ({ id: 7, name: 'standings', version: 2, slate }),
-        ],
+        studio(
+          'GET /slates/{slate_id}',
+          () => ({ id: 7, name: 'standings', version: 2, slate: slate! }),
+          { slate_id: 7 },
+        ),
       ],
       PAGE,
       new Set(),
@@ -2102,18 +2099,15 @@ test.describe('program overlay', () => {
       }
       const team = level.rows[0]!;
       await open(page, [
-        [
-          'GET',
-          at(SHOW),
-          () =>
-            scene === 'board'
-              ? show('board')
-              : scene === 'split'
-                ? show('split', {
-                    teams: level.rows.slice(0, 4).map((r) => r.user_id),
-                  })
-                : show('team', { team: team.user_id }),
-        ],
+        studio('GET /show', () =>
+          scene === 'board'
+            ? show('board')
+            : scene === 'split'
+              ? show('split', {
+                  teams: level.rows.slice(0, 4).map((r) => r.user_id),
+                })
+              : show('team', { team: team.user_id }),
+        ),
         ['GET', at(`${FEED}/board`), () => level],
       ]);
       const screen = page.locator('.bc-screen');
@@ -2301,7 +2295,7 @@ test.describe('program overlay', () => {
   test('a floor map of one room takes its rows, columns and aisles, or a pasted grid', async ({
     page,
   }, info) => {
-    const slateOf = (props: Record<string, unknown>) => ({
+    const slateOf = (props: Record<string, unknown>): Slate => ({
       theme: 'default',
       background: { source: 'theme', fit: 'cover' },
       blocks: [
@@ -2326,14 +2320,14 @@ test.describe('program overlay', () => {
     let slate = slateOf({ cols: 12, aisles: [4, 8] });
     let version = 2;
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
+      studio('GET /show', () => show('slate', { slate: 7, version })),
       ['GET', at(`${FEED}/board`), () => board(false, { teams: 240 })],
-      ['GET', at(FLOOR), () => floor(240)],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
+      studio('GET /floor', () => floor(240)),
+      studio(
+        'GET /slates/{slate_id}',
         () => ({ id: 7, name: 'floor', version, slate }),
-      ],
+        { slate_id: 7 },
+      ),
     ]);
     const map = page.locator('.bc-floor');
     await expect(map.locator('.room')).toHaveCount(1);
@@ -2379,13 +2373,13 @@ test.describe('program overlay', () => {
         max_score: 100,
       }));
       await open(page, [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
         ['GET', at(`${FEED}/board`), () => scoredBoard],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
-          () => ({ id: 7, name: 'so-far', version: 2, slate }),
-        ],
+        studio(
+          'GET /slates/{slate_id}',
+          () => ({ id: 7, name: 'so-far', version: 2, slate: slate! }),
+          { slate_id: 7 },
+        ),
       ]);
       await expect(page.locator('[data-chart="problems"]')).toBeVisible();
       // No solve line it cannot know: the teams by score stand in its place.
@@ -2434,7 +2428,7 @@ test.describe('program overlay', () => {
       }, locale);
       let pattern = 'grid';
       let version = 2;
-      const slate = () => ({
+      const slate = (): Slate => ({
         theme: 'default',
         background: { source: 'theme', fit: 'cover' },
         blocks: [
@@ -2462,12 +2456,12 @@ test.describe('program overlay', () => {
       await open(
         page,
         [
-          ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
-          [
-            'GET',
-            at(SHOW.replace(/\/show$/, '/slates/7')),
+          studio('GET /show', () => show('slate', { slate: 7, version })),
+          studio(
+            'GET /slates/{slate_id}',
             () => ({ id: 7, name: 'patterns', version, slate: slate() }),
-          ],
+            { slate_id: 7 },
+          ),
         ],
         PAGE,
         new Set(),
@@ -2566,12 +2560,12 @@ test.describe('program overlay', () => {
       await open(
         page,
         [
-          ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
-          [
-            'GET',
-            at(SHOW.replace(/\/show$/, '/slates/7')),
+          studio('GET /show', () => show('slate', { slate: 7, version })),
+          studio(
+            'GET /slates/{slate_id}',
             () => ({ id: 7, name: 'countdown', version, slate: slate() }),
-          ],
+            { slate_id: 7 },
+          ),
         ],
         PAGE,
         new Set(),
@@ -2698,13 +2692,13 @@ test.describe('program overlay', () => {
             ? 'The Exceptionally Long Named University of Science and Technology Programming Team'
             : '一支名字特别特别特别长的大学计算机科学与技术学院程序设计竞赛代表队伍';
         await open(page, [
-          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
           ['GET', at(`${FEED}/board`), () => feed],
-          [
-            'GET',
-            at(SHOW.replace(/\/show$/, '/slates/7')),
-            () => ({ id: 7, name: 'so-far', version: 2, slate }),
-          ],
+          studio(
+            'GET /slates/{slate_id}',
+            () => ({ id: 7, name: 'so-far', version: 2, slate: slate! }),
+            { slate_id: 7 },
+          ),
         ]);
         const want = leaderLines(feed, 4)!;
         if (withScores) {
@@ -2820,13 +2814,13 @@ test.describe('program overlay', () => {
       row.penalty_minutes = top.penalty_minutes;
     }
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
       ['GET', at(`${FEED}/board`), () => feed],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
-        () => ({ id: 7, name: 'so-far', version: 2, slate }),
-      ],
+      studio(
+        'GET /slates/{slate_id}',
+        () => ({ id: 7, name: 'so-far', version: 2, slate: slate! }),
+        { slate_id: 7 },
+      ),
     ]);
     const chart = page.locator('[data-chart="leaders"]');
     await expect(chart.locator('path[data-leader]')).toHaveCount(4);
@@ -2871,12 +2865,12 @@ test.describe('program overlay', () => {
     await open(
       page,
       [
-        ['GET', at(SHOW), () => shot],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
-          () => ({ id: 7, name: 'audio-check', version: 2, slate }),
-        ],
+        studio('GET /show', () => shot),
+        studio(
+          'GET /slates/{slate_id}',
+          () => ({ id: 7, name: 'audio-check', version: 2, slate: slate! }),
+          { slate_id: 7 },
+        ),
       ],
       PAGE,
       new Set(),
@@ -2930,29 +2924,25 @@ test.describe('program overlay', () => {
     await open(
       page,
       [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-        [
-          'GET',
-          at(KIT),
-          () => ({
-            version: 1,
-            kit: {
-              logo: cutOut,
-              sponsors: [
-                { asset: onWhite, luma: 0.8 },
-                { asset: cutOut, luma: 0.95 },
-                { asset: onNavy, luma: 0.3 },
-                { asset: 'd'.repeat(64), luma: 0.95 },
-              ],
-              tone: 'dark',
-            },
-          }),
-        ],
-        [
-          'GET',
-          at(SHOW.replace(/\/show$/, '/slates/7')),
-          () => ({ id: 7, name: 'sponsors', version: 2, slate }),
-        ],
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+        studio('GET /kit', () => ({
+          version: 1,
+          kit: {
+            logo: cutOut,
+            sponsors: [
+              { asset: onWhite, luma: 0.8 },
+              { asset: cutOut, luma: 0.95 },
+              { asset: onNavy, luma: 0.3 },
+              { asset: 'd'.repeat(64), luma: 0.95 },
+            ],
+            tone: 'dark',
+          },
+        })),
+        studio(
+          'GET /slates/{slate_id}',
+          () => ({ id: 7, name: 'sponsors', version: 2, slate: slate! }),
+          { slate_id: 7 },
+        ),
       ],
       PAGE,
       new Set(),
@@ -2982,20 +2972,20 @@ test.describe('program overlay', () => {
     page,
   }) => {
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+      studio(
+        'GET /slates/{slate_id}',
         () =>
           new ErrorReply(404, { code: 'studio.NO_SUCH_SLATE', message: '' }),
-      ],
+        { slate_id: 7 },
+      ),
     ]);
     await expect(page.locator('.bc-screen .hold')).toBeVisible();
     await expect(page.locator('.bc-screen .bc-slate')).toHaveCount(0);
   });
 
   /** A slate of one line of text and one picture. */
-  const pictured = () => ({
+  const pictured = (): StoredSlate => ({
     id: 7,
     name: 'Break',
     version: 2,
@@ -3043,17 +3033,17 @@ test.describe('program overlay', () => {
       }).observe(document, { childList: true, subtree: true });
     });
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+      studio(
+        'GET /slates/{slate_id}',
         () => {
           reads += 1;
           return reads === 1
             ? new ErrorReply(503, { code: 'UNAVAILABLE', message: '' })
             : pictured();
         },
-      ],
+        { slate_id: 7 },
+      ),
     ]);
     await page.clock.runFor(400);
     await expect(page.locator('.bc-screen .bc-slate')).toContainText(
@@ -3070,15 +3060,15 @@ test.describe('program overlay', () => {
   }) => {
     let up = false;
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+      studio(
+        'GET /slates/{slate_id}',
         () =>
           up
             ? pictured()
             : new ErrorReply(503, { code: 'UNAVAILABLE', message: '' }),
-      ],
+        { slate_id: 7 },
+      ),
     ]);
     await page.clock.runFor(500);
     await expect(page.locator('.bc-screen .hold')).toBeVisible();
@@ -3101,15 +3091,12 @@ test.describe('program overlay', () => {
     const held = new Promise<void>((resolve) => (answer = resolve));
     let scene = 'board';
     await open(page, [
-      [
-        'GET',
-        at(SHOW),
-        () =>
-          scene === 'board'
-            ? show('board')
-            : show('slate', { slate: 7, version: 2 }, 2),
-      ],
-      ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+      studio('GET /show', () =>
+        scene === 'board'
+          ? show('board')
+          : show('slate', { slate: 7, version: 2 }, 2),
+      ),
+      studio('GET /slates/{slate_id}', pictured, { slate_id: 7 }),
     ]);
     await page.route(/\/slates\/7\?version=2$/, async (route) => {
       await held;
@@ -3135,8 +3122,8 @@ test.describe('program overlay', () => {
     let take = () => {};
     const held = new Promise<void>((resolve) => (take = resolve));
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version }, version)],
-      ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+      studio('GET /show', () => show('slate', { slate: 7, version }, version)),
+      studio('GET /slates/{slate_id}', pictured, { slate_id: 7 }),
     ]);
     await page.route(/\/slates\/7\?version=3$/, async (route) => {
       await held;
@@ -3165,17 +3152,17 @@ test.describe('program overlay', () => {
   }) => {
     let reads = 0;
     await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+      studio(
+        'GET /slates/{slate_id}',
         () => {
           reads += 1;
           return reads === 1
             ? pictured()
             : new ErrorReply(503, { code: 'UNAVAILABLE', message: '' });
         },
-      ],
+        { slate_id: 7 },
+      ),
     ]);
     // Its picture arriving redraws the slate without reading it again.
     const slate = page.locator('.bc-screen .bc-slate');
@@ -3194,8 +3181,8 @@ test.describe('program overlay', () => {
     const { artwork } = await open(
       page,
       [
-        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-        ['GET', at(SHOW.replace(/\/show$/, '/slates/7')), pictured],
+        studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+        studio('GET /slates/{slate_id}', pictured, { slate_id: 7 }),
       ],
       PAGE,
       failing,
@@ -3214,7 +3201,7 @@ test.describe('program overlay', () => {
   }) => {
     let scene = 'board';
     await open(page, [
-      ['GET', at(SHOW), () => show(scene, {}, scene === 'board' ? 1 : 2)],
+      studio('GET /show', () => show(scene, {}, scene === 'board' ? 1 : 2)),
     ]);
     await expect(page.locator('.bc-screen .board')).toBeVisible();
     scene = 'bracket-from-the-future';
@@ -3233,7 +3220,7 @@ test.describe('program overlay', () => {
   }) => {
     let solved = false;
     await open(page, [
-      ['GET', at(SHOW), () => ({ ...show('board'), held: true })],
+      studio('GET /show', () => ({ ...show('board'), held: true })),
       [
         'GET',
         at(`${FEED}/board`),
@@ -3318,7 +3305,9 @@ test.describe('program overlay', () => {
       );
     const cut = degraded(true);
     await open(page, [
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      studio('GET /feeds', () =>
+        feeds({ relay_url: RELAY, tokens_enforced: true }),
+      ),
     ]);
     await expect(page.locator('.bc-screen .board')).toBeVisible();
     await page.clock.runFor(3_500);
@@ -3357,15 +3346,14 @@ test.describe('program overlay', () => {
     await open(
       page,
       [
-        [
-          'GET',
-          at(SHOW),
+        studio(
+          'GET /show',
           () =>
             new ErrorReply(403, {
               code: 'BROADCAST_KEY_REJECTED',
               message: '',
             }),
-        ],
+        ),
       ],
       `${PAGE}&check`,
     );
@@ -3381,7 +3369,7 @@ test.describe('program overlay', () => {
       '各位选手请注意：由于网络波动，第三机房的提交将延后评测，请勿重复提交，比赛时间将相应延长十五分钟，具体以裁判组公告为准';
     let shot = show('stats', { notice });
     await open(page, [
-      ['GET', at(SHOW), () => shot],
+      studio('GET /show', () => shot),
       ['GET', at(`${FEED}/board`), () => board(false, { extreme: true })],
       ['GET', at(`${FEED}/runs`), () => runs(false)],
     ]);
@@ -3426,7 +3414,7 @@ test.describe('program overlay', () => {
       focus: { user_id: team.user_id, moment: 'armed', problem },
     });
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => feed],
     ]);
     const frame = page.locator('.bc-screen[data-scene="ceremony"]');
@@ -3461,7 +3449,7 @@ test.describe('program overlay', () => {
       },
     };
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       [
         'GET',
         at(`${FEED}/ceremony`),
@@ -3482,7 +3470,7 @@ test.describe('program overlay', () => {
   test('before the presenter starts, the ceremony scene keeps the desk up', async ({
     page,
   }) => {
-    await open(page, [['GET', at(SHOW), () => show('ceremony')]]);
+    await open(page, [studio('GET /show', () => show('ceremony'))]);
     const frame = page.locator('.bc-screen[data-scene="ceremony"]');
     await expect(frame.locator('.board')).toBeVisible();
     await expect(frame.locator('.stage')).toHaveCount(0);
@@ -3674,7 +3662,7 @@ const ROW = 64;
 async function openBoard(page: Page, rows: () => unknown[], params = {}) {
   const live = board(false);
   await open(page, [
-    ['GET', at(SHOW), () => show('board', params)],
+    studio('GET /show', () => show('board', params)),
     ['GET', at(`${FEED}/board`), () => ({ ...live, rows: rows() })],
   ]);
   await expect(page.locator('.board .row').first()).toBeVisible();
@@ -3714,7 +3702,7 @@ test.describe('on-air motion', () => {
     const live = board(false);
     let shot = show('board');
     await open(page, [
-      ['GET', at(SHOW), () => shot],
+      studio('GET /show', () => shot),
       ['GET', at(`${FEED}/board`), () => live],
     ]);
     await expect(page.locator('.bc-screen .board')).toBeVisible();
@@ -3743,7 +3731,7 @@ test.describe('on-air motion', () => {
     const live = board(false);
     let shot = show('stats', {});
     await open(page, [
-      ['GET', at(SHOW), () => shot],
+      studio('GET /show', () => shot),
       ['GET', at(`${FEED}/board`), () => live],
     ]);
     await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
@@ -3779,7 +3767,7 @@ test.describe('on-air motion', () => {
     // Held from the first frame: the scene stays on its way in.
     await hold(page);
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => (ready ? live : null)],
     ]);
     await expect(page.locator('.bc-screen .scene.in')).toHaveCount(1);
@@ -3810,7 +3798,7 @@ test.describe('on-air motion', () => {
     let rows = live.rows;
     let shot = show('stats', {});
     await open(page, [
-      ['GET', at(SHOW), () => shot],
+      studio('GET /show', () => shot),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.bc-screen .scene.in .stats')).toBeVisible();
@@ -3850,7 +3838,7 @@ test.describe('on-air motion', () => {
     };
     let holds: number | undefined = undefined;
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team })],
+      studio('GET /show', () => show('team', { team })),
       [
         'GET',
         at(`${FEED}/board`),
@@ -3882,7 +3870,7 @@ test.describe('on-air motion', () => {
     const live = board(false);
     let around = live.rows[0]!.user_id;
     await open(page, [
-      ['GET', at(SHOW), () => show('board', { around }, around)],
+      studio('GET /show', () => show('board', { around }, around)),
       ['GET', at(`${FEED}/board`), () => live],
     ]);
     await expect(page.locator('.board .row.featured')).toBeVisible();
@@ -3917,7 +3905,7 @@ test.describe('on-air motion', () => {
     const team = latest.runs[2]!.user_id;
     let history = { held_back: false, runs: [] as typeof latest.runs };
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team })],
+      studio('GET /show', () => show('team', { team })),
       ['GET', at(`${FEED}/board`), () => board(false)],
       [
         'GET',
@@ -3954,7 +3942,7 @@ test.describe('on-air motion', () => {
     const team = latest.runs[2]!.user_id;
     let history = { held_back: false, runs: [] as typeof latest.runs };
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team })],
+      studio('GET /show', () => show('team', { team })),
       ['GET', at(`${FEED}/board`), () => board(false)],
       [
         'GET',
@@ -3990,7 +3978,7 @@ test.describe('on-air motion', () => {
     const live = board(false);
     let shot = show('board', { page: 0 });
     await open(page, [
-      ['GET', at(SHOW), () => shot],
+      studio('GET /show', () => shot),
       ['GET', at(`${FEED}/board`), () => live],
     ]);
     await expect(page.locator('.bc-screen .board .row').first()).toBeVisible();
@@ -4020,7 +4008,7 @@ test.describe('on-air motion', () => {
     const live = board(false);
     let rows = live.rows;
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     const penalty = page
@@ -4050,7 +4038,7 @@ test.describe('on-air motion', () => {
     const live = board(false);
     let rows = live.rows;
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     const penalty = page
@@ -4099,7 +4087,7 @@ test.describe('on-air motion', () => {
     const live = board(false);
     let rows = live.rows;
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     const row = page.locator('.bc-screen .board .row').first();
@@ -4131,7 +4119,7 @@ test.describe('on-air motion', () => {
     const j = rows[0]!.cells.findIndex((cell) => cell.status === 'untried');
     expect(j).toBeGreaterThanOrEqual(0);
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     const row = page.locator('.bc-screen .board .row').first();
@@ -4176,7 +4164,7 @@ test.describe('board motion', () => {
       focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
     };
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => feed],
     ]);
     await expect(page.locator('.row.featured')).toContainText(
@@ -4228,7 +4216,7 @@ test.describe('board motion', () => {
       focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
     };
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => feed],
     ]);
     await expect(page.locator('.row.featured')).toContainText(
@@ -4286,7 +4274,7 @@ test.describe('board motion', () => {
     const live = board(false);
     let rows = live.rows;
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     const row = page.locator('.bc-screen .board .row').first();
@@ -4392,7 +4380,7 @@ test.describe('board motion', () => {
       focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
     };
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => feed],
     ]);
     await expect(page.locator('.row.featured')).toContainText(
@@ -4446,7 +4434,7 @@ test.describe('board motion', () => {
       focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
     };
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => feed],
     ]);
     const row = page.locator('.board .row.featured');
@@ -4502,7 +4490,7 @@ test.describe('board motion', () => {
       focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
     };
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => feed],
     ]);
     await expect(page.locator('.row.featured')).toContainText(
@@ -4546,7 +4534,7 @@ test.describe('board motion', () => {
       focus: { user_id: team.user_id, moment: 'armed', problem: 0 },
     };
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => feed],
     ]);
     const row = page.locator('.board .row.featured');
@@ -4594,7 +4582,7 @@ test.describe('board motion', () => {
       return rest;
     });
     await open(page, [
-      ['GET', at(SHOW), () => show('ceremony')],
+      studio('GET /show', () => show('ceremony')),
       ['GET', at(`${FEED}/ceremony`), () => ({ ...base, rows })],
     ]);
     await expect(page.locator('.board .row').first()).toBeVisible();
@@ -4635,7 +4623,7 @@ test.describe('board motion', () => {
     let params = { page: 0 };
     const live = board(false);
     await open(page, [
-      ['GET', at(SHOW), () => show('board', params, params.page + 1)],
+      studio('GET /show', () => show('board', params, params.page + 1)),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.board .row').first()).toBeVisible();
@@ -4695,7 +4683,7 @@ test.describe('board motion', () => {
     let around = rows[1]!.user_id;
     const live = board(false);
     await open(page, [
-      ['GET', at(SHOW), () => show('board', { around }, around)],
+      studio('GET /show', () => show('board', { around }, around)),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.board .row.featured')).toBeVisible();
@@ -4725,7 +4713,7 @@ test.describe('board motion', () => {
     const around = rows.at(-1)!.user_id;
     const live = board(false);
     await open(page, [
-      ['GET', at(SHOW), () => show('board', { around })],
+      studio('GET /show', () => show('board', { around })),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.board .row.featured')).toBeVisible();
@@ -4779,7 +4767,7 @@ test.describe('board motion', () => {
     let params = { page: 0 };
     const live = board(false);
     await open(page, [
-      ['GET', at(SHOW), () => show('board', params, params.page + 1)],
+      studio('GET /show', () => show('board', params, params.page + 1)),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.board .row').first()).toBeVisible();
@@ -4819,7 +4807,7 @@ test.describe('board motion', () => {
     let rows = board(false).rows;
     const live = board(false);
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.board .row').first()).toBeVisible();
@@ -4878,7 +4866,7 @@ test.describe('board motion', () => {
     let rows = board(false).rows;
     const live = board(false);
     await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.board .row').first()).toBeVisible();
@@ -4930,7 +4918,7 @@ test.describe('board motion', () => {
     let rows = board(false, { teams: 8 }).rows;
     const live = board(false, { teams: 8 });
     await open(page, [
-      ['GET', at(SHOW), () => show('board', { page: 0 })],
+      studio('GET /show', () => show('board', { page: 0 })),
       ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
     ]);
     await expect(page.locator('.board .row')).toHaveCount(8);
@@ -4968,7 +4956,7 @@ test.describe('program overlay replay', () => {
   const iso = (ms: number) => new Date(ms).toISOString();
 
   /** A replay of `team` on air since `atMs`, its verdict at `verdictAtMs`. */
-  const replayShow = (verdictAtMs: number, atMs = NOW - 1_000) => ({
+  const replayShow = (verdictAtMs: number, atMs = NOW - 1_000): Show => ({
     ...show('replay', { team: team.user_id, verdict_at_ms: verdictAtMs }, 7),
     aired: {
       team: team.user_id,
@@ -5050,8 +5038,10 @@ test.describe('program overlay replay', () => {
     verdictAtMs: number,
     clip: string | null = null,
   ): MockRoute[] => [
-    ['GET', at(SHOW), () => replayShow(verdictAtMs)],
-    ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    studio('GET /show', () => replayShow(verdictAtMs)),
+    studio('GET /feeds', () =>
+      feeds({ relay_url: RELAY, tokens_enforced: true }),
+    ),
     [
       'GET',
       at(TOKEN),

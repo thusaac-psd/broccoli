@@ -11,19 +11,24 @@ use serde_json::Value;
 /// One team's place on the floor; a field the contest has not set is left
 /// out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Place {
     pub user_id: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub room: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub seat: Option<String>,
     /// The first, by name, of the machines enrolled for the team.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub hostname: Option<String>,
 }
 
 /// The floor as a broadcast reader reads it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Floor {
     pub places: Vec<Place>,
 }

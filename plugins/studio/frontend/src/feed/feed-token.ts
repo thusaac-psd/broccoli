@@ -1,11 +1,10 @@
 // The feed token a page shows the relay to watch team feeds: one at a time,
 // asked for with the page's broadcast key, used until it is near its end.
 
-/** What the token route answers. */
-export interface IssuedToken {
-  token: string;
-  expires_in_secs: number;
-}
+import type { FeedToken } from '../contract.gen.ts';
+
+/** What the token route answers, as far as it is used here. */
+export type IssuedToken = Pick<FeedToken, 'token' | 'expires_in_secs'>;
 
 /** The next token is asked for this long before the current one expires. */
 export const RENEW_BEFORE_MS = 120_000;
