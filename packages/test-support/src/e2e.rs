@@ -236,10 +236,6 @@ impl PluginSet {
         self.dirs.is_empty()
     }
 
-    pub fn dirs_ref(&self) -> &[PathBuf] {
-        &self.dirs
-    }
-
     /// A directory holding each plugin under its directory name, for the
     /// server's `plugins_dir`: its files hard-linked (copied where a link
     /// fails), since plugin discovery reads only real directories. Panics

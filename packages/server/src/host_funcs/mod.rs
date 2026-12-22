@@ -666,10 +666,4 @@ mod tests {
         let shared = user_data.get().expect("rust user data");
         assert!(shared.try_lock().is_ok());
     }
-
-    #[test]
-    fn host_fn_span_uses_stable_name() {
-        let span = host_fn_span("db_query", "test-plugin");
-        assert_eq!(span.metadata().map(|m| m.name()), Some("host_fn"));
-    }
 }

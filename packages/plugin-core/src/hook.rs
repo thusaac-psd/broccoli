@@ -2,7 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use broccoli_types::types::HookResponse;
 use common::event::GenericEvent;
-use common::hook::{GenericHook, GenericHookAction, HookAction};
+use common::hook::{GenericHook, HookAction};
 use std::sync::{Arc, Weak};
 
 pub use broccoli_types::manifest::{HookMode, HookScope};
@@ -15,7 +15,7 @@ pub const PLUGIN_RUNTIME_ERROR_CODE: &str = "__BROCCOLI_PLUGIN_RUNTIME_ERROR";
 /// Map a plugin's `HookResponse` onto the host's hook action. Free function
 /// (rather than an inherent impl) because `HookResponse` is the shared
 /// guest<->host contract type owned by `broccoli-types` (re-exported via `broccoli-server-sdk`).
-fn into_hook_action(response: HookResponse, original_topic: &str) -> GenericHookAction {
+fn into_hook_action(response: HookResponse, original_topic: &str) -> HookAction {
     match response {
         HookResponse::Pass => HookAction::Pass,
         HookResponse::Stop => HookAction::Stop,
@@ -52,13 +52,13 @@ fn into_hook_action(response: HookResponse, original_topic: &str) -> GenericHook
 /// The fail-closed rejection used whenever a hook cannot produce a trustworthy
 /// answer (payload serialization, WASM call failure, malformed output). One
 /// constructor so every fail-closed path carries the same code and status.
-fn runtime_error_reject(plugin_id: &str, function_name: &str, reason: &str) -> GenericHookAction {
+fn runtime_error_reject(plugin_id: &str, function_name: &str, reason: &str) -> HookAction {
     let detail = serde_json::json!({
         "code": PLUGIN_RUNTIME_ERROR_CODE,
         "message": format!("Plugin '{plugin_id}' hook '{function_name}' failed: {reason}"),
         "status_code": 500,
     });
-    GenericHookAction::Reject(detail.to_string())
+    HookAction::Reject(detail.to_string())
 }
 
 /// Interpret a hook guest's raw output bytes into a host action.
@@ -74,7 +74,7 @@ fn interpret_hook_output(
     topic: &str,
     plugin_id: &str,
     function_name: &str,
-) -> GenericHookAction {
+) -> HookAction {
     let value = match serde_json::from_slice::<serde_json::Value>(output_bytes) {
         Ok(value) => value,
         Err(e) => {
@@ -92,7 +92,7 @@ fn interpret_hook_output(
             function = %function_name,
             "Hook returned a response without an `action`, treating as pass",
         );
-        return GenericHookAction::Pass;
+        return HookAction::Pass;
     }
     match serde_json::from_value::<HookResponse>(value) {
         Ok(hook_response) => into_hook_action(hook_response, topic),
@@ -168,11 +168,7 @@ impl<M: PluginManager + Send + Sync + ?Sized + 'static> GenericHook for PluginHo
         &self.topics
     }
 
-    async fn on_event(
-        &self,
-        options: CallOptions,
-        event: &GenericEvent,
-    ) -> Result<GenericHookAction> {
+    async fn on_event(&self, options: CallOptions, event: &GenericEvent) -> Result<HookAction> {
         // A payload that does not serialize fails closed like any other
         // hook that cannot produce a trustworthy answer.
         let input_bytes = match serde_json::to_vec(&event.payload) {
@@ -238,13 +234,13 @@ mod tests {
         // The regression guard: a broken guest emitting garbage must REJECT so a
         // A blocking gate (a submission cooldown or limit) blocks, not silently passes.
         let action = interpret_hook_output(b"kaboom, not json", TOPIC, "p", "f");
-        assert!(matches!(action, GenericHookAction::Reject(_)));
+        assert!(matches!(action, HookAction::Reject(_)));
     }
 
     #[test]
     fn empty_output_fails_closed_reject() {
         let action = interpret_hook_output(b"", TOPIC, "p", "f");
-        assert!(matches!(action, GenericHookAction::Reject(_)));
+        assert!(matches!(action, HookAction::Reject(_)));
     }
 
     #[test]
@@ -252,14 +248,14 @@ mod tests {
         // Valid JSON with no `action` tag is not a HookResponse -> pass (a plugin
         // that does not implement this hook must not block the request).
         let action = interpret_hook_output(br#"{"unrelated":true}"#, TOPIC, "p", "f");
-        assert!(matches!(action, GenericHookAction::Pass));
+        assert!(matches!(action, HookAction::Pass));
     }
 
     #[test]
     fn valid_reject_response_rejects() {
         let action =
             interpret_hook_output(br#"{"action":"reject","status_code":429}"#, TOPIC, "p", "f");
-        let GenericHookAction::Reject(detail) = action else {
+        let HookAction::Reject(detail) = action else {
             panic!("expected reject");
         };
         assert!(detail.contains("429"));
@@ -268,7 +264,7 @@ mod tests {
     #[test]
     fn valid_pass_response_passes() {
         let action = interpret_hook_output(br#"{"action":"pass"}"#, TOPIC, "p", "f");
-        assert!(matches!(action, GenericHookAction::Pass));
+        assert!(matches!(action, HookAction::Pass));
     }
 
     // A response that names an action but
@@ -287,7 +283,7 @@ mod tests {
         for raw in MISTYPED_REJECTS {
             let action = interpret_hook_output(raw, TOPIC, "p", "f");
             assert!(
-                matches!(action, GenericHookAction::Reject(_)),
+                matches!(action, HookAction::Reject(_)),
                 "{} was not interpreted as Reject",
                 String::from_utf8_lossy(raw)
             );
@@ -297,7 +293,7 @@ mod tests {
     #[test]
     fn malformed_output_reject_carries_runtime_error_code() {
         let action = interpret_hook_output(MISTYPED_REJECTS[0], TOPIC, "p", "f");
-        let GenericHookAction::Reject(detail) = action else {
+        let HookAction::Reject(detail) = action else {
             panic!("expected reject");
         };
         let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();

@@ -126,7 +126,6 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 broccoli-server-sdk = { path = "packages/server-sdk" }
 broccoli-api-types = { path = "packages/api-types" }
 broccoli-types = { path = "packages/broccoli-types" }
-crossbeam = "0.8"
 dashmap = "6.1"
 flate2 = "1"
 flume = "0.11"

@@ -26,7 +26,6 @@ console = "0.15"
 rand.workspace = true
 http = "1"
 ratatui.workspace = true
-crossterm.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
