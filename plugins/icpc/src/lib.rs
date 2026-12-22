@@ -18,13 +18,13 @@ pub mod standings;
 fn must_hide_other_submission(
     public_standings: bool,
     freeze_minutes: i32,
-    phase: &str,
+    phase: ContestStage,
     revealed: bool,
     duration_ms: i64,
     now_elapsed_ms: i64,
     submission_elapsed_ms: i64,
 ) -> bool {
-    if (phase == "before" || phase == "during") && !public_standings {
+    if (phase == ContestStage::Before || phase == ContestStage::During) && !public_standings {
         return true;
     }
     crate::config::freeze_window_open(freeze_minutes, phase, revealed, duration_ms, now_elapsed_ms)
@@ -56,7 +56,7 @@ pub(crate) enum StandingsRestriction {
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn standings_restriction(
-    phase: &str,
+    phase: ContestStage,
     can_view_all: bool,
     public_standings: bool,
     viewer_id: Option<i32>,
@@ -65,8 +65,8 @@ pub(crate) fn standings_restriction(
     // and during it UNLESS the organizer opted into a public live scoreboard.
     // Before the start (for a contestant who starts late, their own start)
     // the board shows nobody else's results. Organizers always see all.
-    let is_restricted =
-        !can_view_all && (phase == "before" || (phase == "during" && !public_standings));
+    let is_restricted = !can_view_all
+        && (phase == ContestStage::Before || (phase == ContestStage::During && !public_standings));
     if !is_restricted {
         return StandingsRestriction::Unrestricted;
     }
@@ -153,20 +153,26 @@ mod filter_tests {
         assert!(must_hide_other_submission(
             false,
             0,
-            "during",
+            ContestStage::During,
             false,
             DUR,
             PRE_FREEZE_SUB,
             50 * 60_000
         ));
         assert!(must_hide_other_submission(
-            false, 0, "before", false, DUR, 0, 0
+            false,
+            0,
+            ContestStage::Before,
+            false,
+            DUR,
+            0,
+            0
         ));
         // after the contest the standings open up (no freeze configured).
         assert!(!must_hide_other_submission(
             false,
             0,
-            "after",
+            ContestStage::After,
             false,
             DUR,
             400 * 60_000,
@@ -179,7 +185,7 @@ mod filter_tests {
         assert!(!must_hide_other_submission(
             true,
             60,
-            "during",
+            ContestStage::During,
             false,
             DUR,
             NOW_IN_WINDOW,
@@ -193,7 +199,7 @@ mod filter_tests {
         assert!(must_hide_other_submission(
             true,
             60,
-            "during",
+            ContestStage::During,
             false,
             DUR,
             NOW_IN_WINDOW,
@@ -202,7 +208,7 @@ mod filter_tests {
         assert!(must_hide_other_submission(
             true,
             60,
-            "after",
+            ContestStage::After,
             false,
             DUR,
             400 * 60_000,
@@ -212,7 +218,7 @@ mod filter_tests {
         assert!(!must_hide_other_submission(
             true,
             60,
-            "after",
+            ContestStage::After,
             true,
             DUR,
             400 * 60_000,
@@ -222,7 +228,7 @@ mod filter_tests {
         assert!(!must_hide_other_submission(
             true,
             60,
-            "during",
+            ContestStage::During,
             false,
             DUR,
             100 * 60_000,
@@ -233,11 +239,11 @@ mod filter_tests {
     #[test]
     fn standings_restrict_contestant_to_own_row_when_private_and_during_contest() {
         assert_eq!(
-            standings_restriction("during", false, false, Some(42)),
+            standings_restriction(ContestStage::During, false, false, Some(42)),
             StandingsRestriction::RestrictedTo(42)
         );
         assert_eq!(
-            standings_restriction("before", false, false, Some(42)),
+            standings_restriction(ContestStage::Before, false, false, Some(42)),
             StandingsRestriction::RestrictedTo(42)
         );
     }
@@ -245,7 +251,7 @@ mod filter_tests {
     #[test]
     fn standings_restrict_anonymous_viewer_gets_no_row_rather_than_an_id() {
         assert_eq!(
-            standings_restriction("during", false, false, None),
+            standings_restriction(ContestStage::During, false, false, None),
             StandingsRestriction::RestrictedAnonymous
         );
     }
@@ -253,7 +259,7 @@ mod filter_tests {
     #[test]
     fn standings_public_standings_true_lifts_the_restriction_during_the_contest() {
         assert_eq!(
-            standings_restriction("during", false, true, Some(42)),
+            standings_restriction(ContestStage::During, false, true, Some(42)),
             StandingsRestriction::Unrestricted
         );
     }
@@ -261,7 +267,7 @@ mod filter_tests {
     #[test]
     fn standings_before_the_start_stay_restricted_with_public_standings() {
         assert_eq!(
-            standings_restriction("before", false, true, Some(42)),
+            standings_restriction(ContestStage::Before, false, true, Some(42)),
             StandingsRestriction::RestrictedTo(42)
         );
     }
@@ -269,7 +275,7 @@ mod filter_tests {
     #[test]
     fn standings_organizer_always_sees_everyone_even_when_private() {
         assert_eq!(
-            standings_restriction("during", true, false, Some(42)),
+            standings_restriction(ContestStage::During, true, false, Some(42)),
             StandingsRestriction::Unrestricted
         );
     }
@@ -277,7 +283,7 @@ mod filter_tests {
     #[test]
     fn standings_after_phase_is_unrestricted_regardless_of_public_standings() {
         assert_eq!(
-            standings_restriction("after", false, false, Some(42)),
+            standings_restriction(ContestStage::After, false, false, Some(42)),
             StandingsRestriction::Unrestricted
         );
     }
@@ -1121,7 +1127,7 @@ fn decide_visibility_decisions(
                 // a contest without one is a mismatch: fail hidden.
                 return hidden.clone();
             };
-            let shown = if config.show_test_details || phase.stage() == "after" {
+            let shown = if config.show_test_details || phase.stage() == ContestStage::After {
                 WireDecision::Allow {}
             } else {
                 hide_test_details()
@@ -2457,7 +2463,7 @@ struct BoardFreeze {
 fn board_freeze(
     host: &Host,
     contest_id: i32,
-    phase: &str,
+    phase: ContestStage,
     can_view_all: bool,
     config: &ContestConfig,
 ) -> Result<BoardFreeze, ApiError> {
@@ -2466,7 +2472,8 @@ fn board_freeze(
     // real board. Once an organizer reveals the current window after the contest
     // ends, the board unfreezes for everyone. A storage read error is swallowed
     // to "not revealed": fail frozen, never accidentally unfreeze.
-    let freeze_possible = config.freeze_minutes > 0 && (phase == "during" || phase == "after");
+    let freeze_possible = config.freeze_minutes > 0
+        && (phase == ContestStage::During || phase == ContestStage::After);
     //
     // The first board to see the window open records where it opened
     // (`FreezeCut`), so an end moved later while it is open keeps it open.
@@ -2640,7 +2647,7 @@ enum Standings {
 
 #[cfg(target_arch = "wasm32")]
 struct HiddenBoard {
-    phase: &'static str,
+    phase: ContestStage,
     live: bool,
     penalty_minutes: i32,
     problem_labels: Vec<String>,
@@ -2649,7 +2656,7 @@ struct HiddenBoard {
 
 #[cfg(target_arch = "wasm32")]
 struct Board {
-    phase: &'static str,
+    phase: ContestStage,
     live: bool,
     frozen: bool,
     revealed: bool,

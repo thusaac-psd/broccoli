@@ -1,66 +1,41 @@
-// HashMap is used by the per-contestant clocks, which tests build too; the
-// rest only by the wasm32-gated cell loaders below.
-#[cfg(target_arch = "wasm32")]
 use std::collections::BTreeSet;
-#[cfg(any(target_arch = "wasm32", test))]
 use std::collections::HashMap;
 
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::sealed::Sealed;
-#[cfg(target_arch = "wasm32")]
 use serde::Deserialize;
 
-// ContestConfig/ScoringMode/SubtaskDef are only used by the wasm32-gated cell
-// loaders below; ScoreboardTiebreaker/ScoreboardVisibility
-// are also used directly by the #[cfg(test)] unit tests, so gate the latter
-// two more broadly.
-#[cfg(target_arch = "wasm32")]
 use crate::case_ratios::{CaseRatios, JOIN_JUDGED_RATIOS, JUDGED_MAX_SCORE};
-#[cfg(target_arch = "wasm32")]
 use crate::config::{ContestConfig, ScoringMode, SubtaskDef};
-#[cfg(any(target_arch = "wasm32", test))]
 use crate::config::{ScoreboardTiebreaker, ScoreboardVisibility};
-#[cfg(target_arch = "wasm32")]
 use crate::scoring::score_best_tokened_or_last;
-#[cfg(target_arch = "wasm32")]
 use crate::subtasks::score_all_subtasks;
-#[cfg(target_arch = "wasm32")]
 use crate::{load_effective_subtasks, load_task_config};
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::contest::{instant_ms_sql, standing_result};
 
-// Used by `scoreboard_entries_tied` (wasm32+test) and the wasm32-only cell
-// loaders below; gate broadly enough to cover both.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const SCORE_EPSILON: f64 = 1e-9;
 
-// Called from the wasm32-gated `api.rs` scoreboard handler AND directly by
-// the #[cfg(test)] unit tests below; gate the same way.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn full_scoreboard_visible_for_phase(
-    phase: &str,
+    phase: ContestStage,
     can_view_all: bool,
     scoreboard_visibility: ScoreboardVisibility,
 ) -> bool {
     can_view_all
-        || phase == "after"
-        || (phase == "during" && scoreboard_visibility == ScoreboardVisibility::AllContestViewers)
+        || phase == ContestStage::After
+        || (phase == ContestStage::During
+            && scoreboard_visibility == ScoreboardVisibility::AllContestViewers)
 }
 
 /// What a viewer's scoreboard shows them: every participant's row or only
 /// their own (`full`), and the feedback level its scores are shown at
 /// (`level`). The one rule the board and the run feed read, so the feed never
 /// shows a score the board withholds from the same viewer.
-#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BoardView {
     pub(crate) full: bool,
     pub(crate) level: crate::config::ShownLevel,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 impl BoardView {
     /// The board a viewer reads in `phase`: staff read every row and every
     /// score; anyone else reads every row once the contest has ended, or
@@ -68,7 +43,7 @@ impl BoardView {
     /// ([`full_scoreboard_visible_for_phase`]), at the contest's feedback
     /// level until it ends (`FeedbackLevel::for_scores`).
     pub(crate) fn for_viewer(
-        phase: &str,
+        phase: ContestStage,
         staff: bool,
         scoreboard_visibility: ScoreboardVisibility,
         feedback_level: crate::config::FeedbackLevel,
@@ -90,7 +65,6 @@ impl BoardView {
 /// A problem's cell on the broadcast board: full marks solved, some marks
 /// partial, a tried problem with none rejected, an untried one untried, each
 /// tried cell with its score.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn board_cell(
     tried: bool,
     score: f64,
@@ -114,12 +88,6 @@ pub(crate) fn board_cell(
     }
 }
 
-// Called from the wasm32-gated `api.rs` scoreboard handler AND directly by the
-// #[cfg(test)] unit tests below; gate the same way. Gating this to wasm32 alone
-// would make the tiebreaker arithmetic structurally unreachable from any host
-// test - the same mistake that once hid `standings_restriction` behind a wasm32
-// gate on this branch.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn combined_score_time_seconds(tiebreaker: ScoreboardTiebreaker, times: &[i64]) -> i64 {
     match tiebreaker {
         ScoreboardTiebreaker::EqualRank => 0,
@@ -128,9 +96,6 @@ pub(crate) fn combined_score_time_seconds(tiebreaker: ScoreboardTiebreaker, time
     }
 }
 
-// Called from the wasm32-gated `api.rs` scoreboard handler AND directly by
-// the #[cfg(test)] unit tests below; gate the same way.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn compare_scoreboard_entries(
     a_score: f64,
     a_time: i64,
@@ -152,9 +117,6 @@ pub(crate) fn compare_scoreboard_entries(
         .then_with(|| a_username.cmp(b_username))
 }
 
-// Called from the wasm32-gated `api.rs` scoreboard handler AND directly by
-// the #[cfg(test)] unit tests below; gate the same way.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn scoreboard_entries_tied(
     a_score: f64,
     a_time: i64,
@@ -176,7 +138,6 @@ pub(crate) fn scoreboard_entries_tied(
 /// before it ([`scoreboard_entries_tied`]) shares its rank, and the next
 /// untied entry takes its position, so ranks skip past a tie (1, 1, 3), as
 /// the IOI ranks contestants with equal scores.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn competition_ranks(
     sorted: &[(f64, i64)],
     tiebreaker: ScoreboardTiebreaker,
@@ -198,13 +159,11 @@ pub(crate) fn competition_ranks(
 
 /// Every contestant's own clock in a contest: the contest's, and that of
 /// each contestant timed apart from it (a late start, a pause of their own).
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) struct OwnClocks {
     contest: broccoli_server_sdk::types::ContestClock,
     by_user: HashMap<i32, broccoli_server_sdk::types::ContestClock>,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 impl OwnClocks {
     pub(crate) fn new(
         contest: broccoli_server_sdk::types::ContestClock,
@@ -218,7 +177,6 @@ impl OwnClocks {
     }
 
     /// The contest's clock and its contestants' own, in two statements.
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn read(host: &Host, contest_id: i32) -> Result<Self, SdkError> {
         let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
         let times = broccoli_server_sdk::contest::participant_times(host, contest_id)?;
@@ -234,15 +192,11 @@ impl OwnClocks {
 /// `created_ms` (epoch ms) on the clock of contestant `user_id` with
 /// their own time: the elapsed milliseconds rounded half to
 /// even, as a `float8` to `bigint` cast in SQL rounds them.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn elapsed_seconds(clocks: &OwnClocks, user_id: i32, created_ms: i64) -> i64 {
     let clock = clocks.of(user_id);
     ((clock.elapsed_ms(created_ms) as f64 / 1000.0).round_ties_even() as i64).max(0)
 }
 
-// Only constructed by the wasm32-gated `load_max_submission_scoreboard_cells`
-// below.
-#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 struct MaxSubmissionScoreboardRow {
     user_id: i32,
@@ -252,8 +206,6 @@ struct MaxSubmissionScoreboardRow {
     max_score: Option<f64>,
 }
 
-// Only constructed by the wasm32-gated cell loaders below.
-#[cfg(target_arch = "wasm32")]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ScoreboardCell {
     pub(crate) score: f64,
@@ -265,9 +217,6 @@ pub(crate) struct ScoreboardCell {
     pub(crate) judged_max_score: Option<f64>,
 }
 
-// Only constructed by the wasm32-gated
-// `load_best_tokened_or_last_scoreboard_cells` below.
-#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 struct ScoreboardSubmissionRow {
     user_id: i32,
@@ -277,9 +226,6 @@ struct ScoreboardSubmissionRow {
     max_score: Option<f64>,
 }
 
-// Only constructed by the wasm32-gated `load_sum_best_subtask_scoreboard_cells`
-// below.
-#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 struct ScoreboardRatiosRow {
     user_id: i32,
@@ -302,7 +248,6 @@ struct ScoreboardRatiosRow {
 /// - Best tokened or last: judgements of the current epoch.
 /// - Sum of best subtasks: judgements whose attempt stored case ratios
 ///   (`JOIN_JUDGED_RATIOS`, keyed by the judgement's epoch).
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn counted_runs_sql(mode: ScoringMode) -> String {
     let standing = standing_result("s");
     match mode {
@@ -335,7 +280,6 @@ pub(crate) fn counted_runs_sql(mode: ScoringMode) -> String {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 fn load_max_submission_scoreboard_cells(
     host: &Host,
     contest_id: i32,
@@ -403,7 +347,6 @@ fn load_max_submission_scoreboard_cells(
 /// The submissions `user_ids` spent a token on in the contest, sorted, and
 /// the contestants whose token record does not decode (the plugin log names
 /// it): the board decides no cell of theirs.
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn load_tokened(
     host: &Host,
     contest_id: i32,
@@ -429,7 +372,6 @@ pub(crate) fn load_tokened(
     Ok((tokened_submission_ids, undecided))
 }
 
-#[cfg(target_arch = "wasm32")]
 fn load_best_tokened_or_last_scoreboard_cells(
     host: &Host,
     contest_id: i32,
@@ -556,10 +498,8 @@ fn load_best_tokened_or_last_scoreboard_cells(
 
 /// One submission's earliest elapsed seconds and its raw score per test case
 /// id, the unit `load_sum_best_subtask_scoreboard_cells` picks the best of.
-#[cfg(target_arch = "wasm32")]
 type SubmissionScores = (i64, CaseRatios);
 
-#[cfg(target_arch = "wasm32")]
 fn load_sum_best_subtask_scoreboard_cells(
     host: &Host,
     contest_id: i32,
@@ -680,14 +620,12 @@ fn load_sum_best_subtask_scoreboard_cells(
 /// A board's cells, and the contestants whose cells cannot be decided (their
 /// token record does not decode, which the plugin log names): their rows show
 /// no score rather than a wrong one.
-#[cfg(target_arch = "wasm32")]
 #[derive(Default)]
 pub(crate) struct ScoreboardCells {
     pub(crate) cells: HashMap<(i32, i32), ScoreboardCell>,
     pub(crate) undecided: BTreeSet<i32>,
 }
 
-#[cfg(target_arch = "wasm32")]
 impl From<HashMap<(i32, i32), ScoreboardCell>> for ScoreboardCells {
     fn from(cells: HashMap<(i32, i32), ScoreboardCell>) -> Self {
         Self {
@@ -699,7 +637,6 @@ impl From<HashMap<(i32, i32), ScoreboardCell>> for ScoreboardCells {
 
 /// Every cell of the board, sealed: the level a viewer reads the board at
 /// (`BoardView::level`) opens them.
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn load_scoreboard_cells(
     host: &Host,
     config: &ContestConfig,
@@ -794,7 +731,11 @@ mod tests {
 
     #[test]
     fn admins_can_view_full_scoreboard_in_any_phase() {
-        for phase in ["before", "during", "after"] {
+        for phase in [
+            ContestStage::Before,
+            ContestStage::During,
+            ContestStage::After,
+        ] {
             assert!(full_scoreboard_visible_for_phase(
                 phase,
                 true,
@@ -846,7 +787,7 @@ mod tests {
     #[test]
     fn phase_after_reveals_full_scoreboard_even_without_view_all_or_all_contest_viewers() {
         assert!(full_scoreboard_visible_for_phase(
-            "after",
+            ContestStage::After,
             false,
             ScoreboardVisibility::AdminsOnly,
         ));
@@ -854,7 +795,7 @@ mod tests {
 
     #[test]
     fn phase_before_and_during_stay_hidden_without_view_all_or_all_contest_viewers() {
-        for phase in ["before", "during"] {
+        for phase in [ContestStage::Before, ContestStage::During] {
             assert!(!full_scoreboard_visible_for_phase(
                 phase,
                 false,

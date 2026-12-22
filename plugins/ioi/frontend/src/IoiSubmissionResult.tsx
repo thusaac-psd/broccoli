@@ -40,7 +40,7 @@ interface IoiSubmissionResultProps {
 }
 
 type DisplaySubtaskResult = {
-  subtask: SubtaskInfo;
+  subtask: Omit<SubtaskInfo, 'depends_on'>;
   score: number;
   /** The subtasks it depends on, when one failed and it scored 0. */
   gatedBy?: string[] | null;
@@ -481,7 +481,7 @@ function SubtaskCard({
   feedbackLevel,
   index,
 }: {
-  subtask: SubtaskInfo;
+  subtask: Omit<SubtaskInfo, 'depends_on'>;
   score: number;
   gatedBy?: string[] | null;
   submission: Submission;

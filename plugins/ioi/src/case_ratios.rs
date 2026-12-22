@@ -33,7 +33,6 @@ pub fn judged_ratios(outcomes: &[CaseOutcome]) -> CaseRatios {
 }
 
 /// A row of `case_ratio` read back by a scoring query.
-#[cfg(target_arch = "wasm32")]
 #[derive(serde::Deserialize)]
 pub struct JudgedRatios {
     pub ratios: CaseRatios,
@@ -41,7 +40,6 @@ pub struct JudgedRatios {
 
 /// The subtask results of a `case_ratio` row, read back by the subtask-scores
 /// route.
-#[cfg(target_arch = "wasm32")]
 #[derive(serde::Deserialize)]
 pub struct JudgedSubtasks {
     pub subtasks: Vec<SubtaskScoreDetail>,
@@ -52,7 +50,6 @@ pub struct JudgedSubtasks {
 /// fenced out may have stored ratios the judgement's standing result was
 /// never scored with (a later attempt standing as a system error stores
 /// none), so the row is keyed by the judgement's epoch as well as its id.
-#[cfg(target_arch = "wasm32")]
 pub const JOIN_JUDGED_RATIOS: &str =
     "JOIN case_ratio cr ON cr.judgement_id = sj.id AND cr.judge_epoch = sj.judge_epoch";
 
@@ -61,14 +58,12 @@ pub const JOIN_JUDGED_RATIOS: &str =
 /// `JOIN_JUDGED_RATIOS`) stores. NULL when no row was stored. A view of one
 /// judged result shows it against this maximum, not the problem's current
 /// one, as the subtask-scores route does.
-#[cfg(target_arch = "wasm32")]
 pub const JUDGED_MAX_SCORE: &str = "(SELECT SUM((st->>'max_score')::float8) \
      FROM jsonb_array_elements(cr.subtasks) st)";
 
 /// The plugin-owned table: one row per judgement, its ratios as a JSON object
 /// keyed by test case id and its subtask results as a JSON array in the
 /// order of the subtasks it was scored by.
-#[cfg(target_arch = "wasm32")]
 const STATEMENTS: &[&str] = &[r#"
     CREATE TABLE IF NOT EXISTS case_ratio (
         judgement_id INTEGER PRIMARY KEY,
@@ -78,7 +73,6 @@ const STATEMENTS: &[&str] = &[r#"
     )
     "#];
 
-#[cfg(target_arch = "wasm32")]
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {
     host.db.ensure_schema("ioi", STATEMENTS)
 }

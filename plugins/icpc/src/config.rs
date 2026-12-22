@@ -1,4 +1,4 @@
-use broccoli_server_sdk::types::ResultsHold;
+use broccoli_server_sdk::types::{ContestStage, ResultsHold};
 use serde::{Deserialize, Serialize};
 
 use crate::standings::BoardGate;
@@ -201,12 +201,12 @@ pub fn is_revealed(record: Option<&str>, current: Option<FreezeWindow>) -> bool 
 /// 'during'/'after' phase, past the window start, and not yet revealed.
 pub fn freeze_window_open(
     freeze_minutes: i32,
-    phase: &str,
+    phase: ContestStage,
     revealed: bool,
     duration_ms: i64,
     now_elapsed_ms: i64,
 ) -> bool {
-    let in_window_phase = phase == "during" || phase == "after";
+    let in_window_phase = phase == ContestStage::During || phase == ContestStage::After;
     freeze_minutes > 0
         && !revealed
         && in_window_phase
@@ -220,7 +220,7 @@ pub fn freeze_window_open(
 /// `freeze_minutes == 0`, or once revealed.
 pub fn freeze_view(
     freeze_minutes: i32,
-    phase: &str,
+    phase: ContestStage,
     can_view_all: bool,
     revealed: bool,
     duration_ms: i64,
@@ -237,7 +237,7 @@ pub fn freeze_view(
             BoardGate::LIVE
         },
         frozen: window_open && !can_view_all,
-        can_reveal: window_open && can_view_all && phase == "after",
+        can_reveal: window_open && can_view_all && phase == ContestStage::After,
         live_over_freeze: window_open && can_view_all,
     }
 }
@@ -276,9 +276,9 @@ pub fn hold_rule(
     let revealed = is_revealed(reveal, window);
     // A contest that has started is running or over: either opens a window.
     let phase = if now_elapsed_ms >= 0 {
-        "during"
+        ContestStage::During
     } else {
-        "before"
+        ContestStage::Before
     };
     let open = freeze_window_open(
         freeze_minutes,
@@ -430,20 +430,20 @@ mod tests {
 
     #[test]
     fn freeze_off_before_contest_or_when_zero() {
-        let before = freeze_view(60, "before", false, false, DUR, 0);
+        let before = freeze_view(60, ContestStage::Before, false, false, DUR, 0);
         assert!(!before.frozen && !before.can_reveal && before.gate == BoardGate::LIVE);
-        let zero = freeze_view(0, "during", false, false, DUR, 290 * 60_000);
+        let zero = freeze_view(0, ContestStage::During, false, false, DUR, 290 * 60_000);
         assert!(!zero.frozen && !zero.can_reveal && zero.gate == BoardGate::LIVE);
     }
 
     #[test]
     fn contestant_frozen_only_inside_window() {
         // before the window opens: not frozen, and no split (freeze_start = MAX).
-        let before = freeze_view(60, "during", false, false, DUR, 200 * 60_000);
+        let before = freeze_view(60, ContestStage::During, false, false, DUR, 200 * 60_000);
         assert!(!before.frozen, "before the window: live");
         assert_eq!(before.gate, BoardGate::LIVE, "no split before the window");
         // inside the window: frozen, split at the window start.
-        let inside = freeze_view(60, "during", false, false, DUR, 250 * 60_000);
+        let inside = freeze_view(60, ContestStage::During, false, false, DUR, 250 * 60_000);
         assert!(inside.frozen, "inside the window: frozen");
         assert_eq!(inside.gate, BoardGate::frozen_from(FREEZE_START));
     }
@@ -451,16 +451,16 @@ mod tests {
     #[test]
     fn contestant_frozen_through_after_until_revealed() {
         let now = 400 * 60_000; // past end
-        let unrevealed = freeze_view(60, "after", false, false, DUR, now);
+        let unrevealed = freeze_view(60, ContestStage::After, false, false, DUR, now);
         assert!(unrevealed.frozen);
         assert_eq!(unrevealed.gate, BoardGate::frozen_from(FREEZE_START));
-        let revealed = freeze_view(60, "after", false, true, DUR, now);
+        let revealed = freeze_view(60, ContestStage::After, false, true, DUR, now);
         assert!(!revealed.frozen && revealed.gate == BoardGate::LIVE);
     }
 
     #[test]
     fn organizer_reveals_only_after_the_contest_ends() {
-        let before_window = freeze_view(60, "during", true, false, DUR, 100 * 60_000);
+        let before_window = freeze_view(60, ContestStage::During, true, false, DUR, 100 * 60_000);
         assert!(!before_window.frozen, "organizer never frozen");
         assert!(
             !before_window.can_reveal,
@@ -468,36 +468,75 @@ mod tests {
         );
         assert_eq!(before_window.gate, BoardGate::LIVE, "organizer never split");
         // Mid-contest, even inside the window, the board stays frozen.
-        assert!(!freeze_view(60, "during", true, false, DUR, 250 * 60_000).can_reveal);
-        assert!(freeze_view(60, "after", true, false, DUR, 400 * 60_000).can_reveal);
-        assert!(!freeze_view(60, "after", true, true, DUR, 400 * 60_000).can_reveal);
+        assert!(!freeze_view(60, ContestStage::During, true, false, DUR, 250 * 60_000).can_reveal);
+        assert!(freeze_view(60, ContestStage::After, true, false, DUR, 400 * 60_000).can_reveal);
+        assert!(!freeze_view(60, ContestStage::After, true, true, DUR, 400 * 60_000).can_reveal);
     }
 
     #[test]
     fn organizer_sees_live_results_over_a_board_contestants_see_frozen() {
-        let inside = freeze_view(60, "during", true, false, DUR, 250 * 60_000);
+        let inside = freeze_view(60, ContestStage::During, true, false, DUR, 250 * 60_000);
         assert!(!inside.frozen, "the organizer's board is live");
         assert!(inside.live_over_freeze, "contestants' board is frozen");
-        let after = freeze_view(60, "after", true, false, DUR, 400 * 60_000);
+        let after = freeze_view(60, ContestStage::After, true, false, DUR, 400 * 60_000);
         assert!(
             after.live_over_freeze,
             "frozen for contestants until revealed"
         );
-        assert!(!freeze_view(60, "during", true, false, DUR, 200 * 60_000).live_over_freeze);
-        assert!(!freeze_view(60, "after", true, true, DUR, 400 * 60_000).live_over_freeze);
-        assert!(!freeze_view(0, "during", true, false, DUR, 290 * 60_000).live_over_freeze);
+        assert!(
+            !freeze_view(60, ContestStage::During, true, false, DUR, 200 * 60_000).live_over_freeze
+        );
+        assert!(
+            !freeze_view(60, ContestStage::After, true, true, DUR, 400 * 60_000).live_over_freeze
+        );
+        assert!(
+            !freeze_view(0, ContestStage::During, true, false, DUR, 290 * 60_000).live_over_freeze
+        );
         // A contestant's own board is the frozen one, not a live view over it.
-        assert!(!freeze_view(60, "during", false, false, DUR, 250 * 60_000).live_over_freeze);
+        assert!(
+            !freeze_view(60, ContestStage::During, false, false, DUR, 250 * 60_000)
+                .live_over_freeze
+        );
     }
 
     #[test]
     fn freeze_window_open_helper_matrix() {
-        assert!(!freeze_window_open(60, "before", false, DUR, 0));
-        assert!(!freeze_window_open(60, "during", false, DUR, 200 * 60_000)); // pre-window
-        assert!(freeze_window_open(60, "during", false, DUR, 250 * 60_000)); // in window
-        assert!(freeze_window_open(60, "after", false, DUR, 400 * 60_000)); // after
-        assert!(!freeze_window_open(60, "after", true, DUR, 400 * 60_000)); // revealed
-        assert!(!freeze_window_open(0, "during", false, DUR, 290 * 60_000)); // disabled
+        assert!(!freeze_window_open(60, ContestStage::Before, false, DUR, 0));
+        assert!(!freeze_window_open(
+            60,
+            ContestStage::During,
+            false,
+            DUR,
+            200 * 60_000
+        )); // pre-window
+        assert!(freeze_window_open(
+            60,
+            ContestStage::During,
+            false,
+            DUR,
+            250 * 60_000
+        )); // in window
+        assert!(freeze_window_open(
+            60,
+            ContestStage::After,
+            false,
+            DUR,
+            400 * 60_000
+        )); // after
+        assert!(!freeze_window_open(
+            60,
+            ContestStage::After,
+            true,
+            DUR,
+            400 * 60_000
+        )); // revealed
+        assert!(!freeze_window_open(
+            0,
+            ContestStage::During,
+            false,
+            DUR,
+            290 * 60_000
+        )); // disabled
     }
 
     #[test]
@@ -529,7 +568,7 @@ mod tests {
         let length = freeze_duration_ms(60, START, DUR, None);
         assert!(freeze_window_open(
             60,
-            "during",
+            ContestStage::During,
             false,
             length,
             250 * 60_000
@@ -545,7 +584,7 @@ mod tests {
         // open at 270 and the board would read live at 250.
         assert!(!freeze_window_open(
             60,
-            "during",
+            ContestStage::During,
             false,
             EXTENDED,
             250 * 60_000
@@ -553,13 +592,13 @@ mod tests {
         let length = freeze_duration_ms(60, START, EXTENDED, Some(&record));
         assert!(freeze_window_open(
             60,
-            "during",
+            ContestStage::During,
             false,
             length,
             250 * 60_000
         ));
         assert_eq!(freeze_window_start_ms(60, length), FREEZE_START);
-        let view = freeze_view(60, "during", false, false, length, 250 * 60_000);
+        let view = freeze_view(60, ContestStage::During, false, false, length, 250 * 60_000);
         assert!(view.frozen);
         assert_eq!(view.gate, BoardGate::frozen_from(FREEZE_START));
     }
@@ -734,14 +773,14 @@ mod tests {
             let window = FreezeWindow::current(freeze, start, duration, length);
             let revealed = is_revealed(reveal.as_deref(), window);
             let phase = match minute {
-                m if m < 0 => "before",
-                m if m * MIN < duration => "during",
-                _ => "after",
+                m if m < 0 => ContestStage::Before,
+                m if m * MIN < duration => ContestStage::During,
+                _ => ContestStage::After,
             };
             let clock = broccoli_server_sdk::types::ContestClock::new(start, end, Vec::new());
             let holds = rule.holds_at(&clock, now);
             let context = format!("public {public}, freeze {freeze}, minute {minute}: {rule:?}");
-            if phase == "before" && public {
+            if phase == ContestStage::Before && public {
                 assert!(!holds, "{context}");
                 continue;
             }

@@ -1,57 +1,51 @@
-import { usePluginApi } from '@broccoli/web-sdk/api';
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
+import type { ScoreboardPageQuery } from '@broccoli/web-sdk/contest';
 import { useMemo } from 'react';
 
-import type {
-  ContestInfoResponse,
-  ScoreboardResponse,
-  SubmissionStatusResponse,
-  SubtaskScoresResponse,
-  TaskConfigResponse,
-  TokenStatusResponse,
-  UseTokenResponse,
-} from '../types';
+import type { Routes } from '../contract.gen';
 
-const ROUTES = '/api/plugins/ioi';
+const CONTEST = '/api/plugins/ioi/contests/{contest_id}';
 
 export function useIoiApi() {
-  const api = usePluginApi('ioi');
+  const routes = usePluginRoutes<Routes>('ioi');
 
   return useMemo(
     () => ({
       getContestInfo: (contestId: number) =>
-        api.get<ContestInfoResponse>(`${ROUTES}/contests/${contestId}/info`),
+        routes.get(`${CONTEST}/info`, { path: { contest_id: contestId } }),
 
-      /** A page of the scoreboard; `params` asks for it (`useScoreboardPaging`). */
-      getScoreboard: (contestId: number, params: string) =>
-        api.get<ScoreboardResponse>(
-          `${ROUTES}/contests/${contestId}/scoreboard?${params}`,
-        ),
+      /** The page of the scoreboard `query` asks for (`useScoreboardPaging`). */
+      getScoreboard: (contestId: number, query: ScoreboardPageQuery) =>
+        routes.get(`${CONTEST}/scoreboard`, {
+          path: { contest_id: contestId },
+          query,
+        }),
 
       getTaskConfig: (contestId: number, problemId: number) =>
-        api.get<TaskConfigResponse>(
-          `${ROUTES}/contests/${contestId}/problems/${problemId}/config`,
-        ),
+        routes.get(`${CONTEST}/problems/{problem_id}/config`, {
+          path: { contest_id: contestId, problem_id: problemId },
+        }),
 
       getTokenStatus: (contestId: number) =>
-        api.get<TokenStatusResponse>(
-          `${ROUTES}/contests/${contestId}/token-status`,
-        ),
+        routes.get(`${CONTEST}/token-status`, {
+          path: { contest_id: contestId },
+        }),
 
       useToken: (contestId: number, submissionId: number) =>
-        api.post<UseTokenResponse>(
-          `${ROUTES}/contests/${contestId}/submissions/${submissionId}/token`,
-        ),
+        routes.post(`${CONTEST}/submissions/{submission_id}/token`, {
+          path: { contest_id: contestId, submission_id: submissionId },
+        }),
 
       getSubmissionSubtaskScores: (contestId: number, submissionId: number) =>
-        api.get<SubtaskScoresResponse>(
-          `${ROUTES}/contests/${contestId}/submissions/${submissionId}/subtask-scores`,
-        ),
+        routes.get(`${CONTEST}/submissions/{submission_id}/subtask-scores`, {
+          path: { contest_id: contestId, submission_id: submissionId },
+        }),
 
       getSubmissionStatus: (contestId: number, problemId: number) =>
-        api.get<SubmissionStatusResponse>(
-          `${ROUTES}/contests/${contestId}/problems/${problemId}/submission-status`,
-        ),
+        routes.get(`${CONTEST}/problems/{problem_id}/submission-status`, {
+          path: { contest_id: contestId, problem_id: problemId },
+        }),
     }),
-    [api],
+    [routes],
   );
 }

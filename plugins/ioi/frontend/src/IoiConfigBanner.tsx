@@ -24,7 +24,7 @@ export function IoiConfigBanner({ scope }: IoiConfigBannerProps) {
     // Only the board's phase is read: one row is enough.
     queryKey: [...ioiKeys.scoreboard(contestId), 'phase'],
     enabled: !!contestId && isContestScope,
-    queryFn: () => api.getScoreboard(contestId!, 'per_page=1'),
+    queryFn: () => api.getScoreboard(contestId!, { page: 1, per_page: 1 }),
     staleTime: 60000,
     retry: false,
   });

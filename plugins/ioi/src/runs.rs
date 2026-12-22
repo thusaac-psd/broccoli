@@ -23,7 +23,6 @@ use crate::config::{ScoreDetail, SubtaskDef, round_score};
 use crate::scoreboard::{BoardView, SCORE_EPSILON};
 use crate::scoring::{score_best_tokened_or_last, score_max_submission};
 
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
 
 /// Whether a run's result has landed, which a board that holds scores back
@@ -51,7 +50,6 @@ pub(crate) struct LatestRun {
     pub(crate) who: UserIdentity,
     /// Its contestant's own time (`contest::participant_time_sql`), which
     /// the handler places the run on.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) participant_time: ParticipantTime,
 }
 
@@ -148,7 +146,6 @@ impl CellRule<'_> {
 
     /// Whether the cell's judged maximum may be missing, so the problem's
     /// current maximum is needed for `run`'s problem.
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn needs_problem_max(&self, run: &CountedRun) -> bool {
         matches!(self, CellRule::SumBestSubtask(_)) || run.max_score.is_none()
     }
@@ -250,7 +247,6 @@ pub(crate) fn run_feed(
 // -- API: GET /contests/{contest_id}/runs --------------------------------
 
 /// How many runs the feed holds.
-#[cfg(target_arch = "wasm32")]
 const RUN_FEED_LENGTH: i64 = 100;
 
 /// The contest's `RUN_FEED_LENGTH` latest runs on `problem_ids`, or
@@ -259,7 +255,6 @@ const RUN_FEED_LENGTH: i64 = 100;
 /// the page knows whether more follow. Each comes with its contestant's
 /// name and own time: one statement. A removed contestant's runs and
 /// staff's stay off, as off the board.
-#[cfg(target_arch = "wasm32")]
 fn load_latest_runs(
     host: &Host,
     contest_id: i32,
@@ -312,7 +307,6 @@ fn load_latest_runs(
 /// (`scoreboard::counted_runs_sql`): one statement, over those cells only.
 /// A cell's runs newer than the feed's latest run of it may be read too (a
 /// page stops before them); [`run_feed`] counts only those up to each run.
-#[cfg(target_arch = "wasm32")]
 fn load_counted_runs(
     host: &Host,
     contest_id: i32,
@@ -369,11 +363,7 @@ fn load_counted_runs(
 /// The contest's latest runs, latest first, for whoever reads the full
 /// scoreboard: each with its problem's score as that viewer's board shows
 /// it, or pending where the board holds scores back.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_runs(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<Answer<RunFeed>, ApiError> {
     use crate::config::{ContestConfig, ScoringMode};
     use crate::scoreboard::{OwnClocks, elapsed_seconds, load_tokened};
 
@@ -509,16 +499,10 @@ pub(crate) fn handle_runs(
         },
         |row| elapsed_seconds(&clocks, row.who.user_id, row.created_ms),
     );
-    let feed = match after {
+    Ok(Answer(match after {
         Some(after) => feed.page_after(after),
         None => feed,
-    };
-
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::to_value(&feed)?),
-        per_viewer: false,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -568,7 +552,7 @@ mod tests {
     }
 
     fn view(
-        phase: &str,
+        phase: ContestStage,
         staff: bool,
         visibility: ScoreboardVisibility,
         level: FeedbackLevel,
@@ -578,7 +562,7 @@ mod tests {
 
     fn open() -> BoardView {
         view(
-            "after",
+            ContestStage::After,
             false,
             ScoreboardVisibility::AdminsOnly,
             FeedbackLevel::Full,
@@ -630,12 +614,12 @@ mod tests {
         use ScoreboardVisibility::*;
         let full =
             |phase, staff, visibility| view(phase, staff, visibility, FeedbackLevel::Full).full;
-        assert!(!full("before", false, AllContestViewers));
-        assert!(!full("during", false, AdminsOnly));
-        assert!(full("during", false, AllContestViewers));
-        assert!(full("after", false, AdminsOnly));
-        assert!(full("during", true, AdminsOnly));
-        assert!(full("before", true, AdminsOnly));
+        assert!(!full(ContestStage::Before, false, AllContestViewers));
+        assert!(!full(ContestStage::During, false, AdminsOnly));
+        assert!(full(ContestStage::During, false, AllContestViewers));
+        assert!(full(ContestStage::After, false, AdminsOnly));
+        assert!(full(ContestStage::During, true, AdminsOnly));
+        assert!(full(ContestStage::Before, true, AdminsOnly));
     }
 
     /// A run shows its problem's board score after it counted, never its
@@ -657,7 +641,7 @@ mod tests {
             counted(4, 8, 10, 20.0),
         ];
         let during = view(
-            "during",
+            ContestStage::During,
             false,
             ScoreboardVisibility::AllContestViewers,
             FeedbackLevel::Full,
@@ -701,7 +685,7 @@ mod tests {
         let cells = vec![counted(1, 7, 10, 40.0)];
         for level in [FeedbackLevel::TotalOnly, FeedbackLevel::None] {
             let spectator = view(
-                "during",
+                ContestStage::During,
                 false,
                 ScoreboardVisibility::AllContestViewers,
                 level,
@@ -724,8 +708,18 @@ mod tests {
             );
             assert_eq!(times(&feed), vec![(2, 2_000, None), (1, 1_000, None)]);
             for open in [
-                view("after", false, ScoreboardVisibility::AdminsOnly, level),
-                view("during", true, ScoreboardVisibility::AdminsOnly, level),
+                view(
+                    ContestStage::After,
+                    false,
+                    ScoreboardVisibility::AdminsOnly,
+                    level,
+                ),
+                view(
+                    ContestStage::During,
+                    true,
+                    ScoreboardVisibility::AdminsOnly,
+                    level,
+                ),
             ] {
                 let feed = feed_of(
                     &rows,

@@ -19,7 +19,6 @@ impl TokenState {
 /// whose record does not decode. A broken record is named in the plugin log
 /// and left out, so it withholds only its own owner's token unlocks and
 /// scores, never a whole board's.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn load_token_states(
     host: &broccoli_server_sdk::Host,
     keys: &[String],

@@ -1,58 +1,158 @@
-#[cfg(target_arch = "wasm32")]
 use std::collections::HashMap;
 
-#[cfg(target_arch = "wasm32")]
+use broccoli_server_sdk::board_feed::{BoardCell, BoardFeed, BoardProblem, BoardRow};
 use broccoli_server_sdk::prelude::*;
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::sealed::{ResultsGate, Sealed};
-#[cfg(target_arch = "wasm32")]
 use serde::{Deserialize, Serialize};
 
-#[cfg(target_arch = "wasm32")]
-use crate::config::{ContestConfig, ScoreDetail, round_score};
-// Used by both the wasm32 handlers below and subtask_scores_access_decision,
-// which is deliberately reachable under `#[cfg(test)]` too (see its doc
-// comment) so `cargo test` can exercise the feedback-level access matrix.
-#[cfg(any(target_arch = "wasm32", test))]
-use crate::config::{FeedbackLevel, ShownLevel};
-#[cfg(target_arch = "wasm32")]
-use crate::feedback::viewer_has_token_feedback_for_submission;
-#[cfg(any(target_arch = "wasm32", test))]
-use crate::refusal::Refusal;
-#[cfg(target_arch = "wasm32")]
-use crate::score::load_current_judged_subtasks;
-#[cfg(target_arch = "wasm32")]
-use crate::scoreboard::{
-    BoardView, combined_score_time_seconds, compare_scoreboard_entries, competition_ranks,
+use crate::config::{
+    ContestConfig, FeedbackLevel, ScoreDetail, ScoreboardTiebreaker, ScoreboardVisibility,
+    ScoringMode, ShownLevel, SubtaskScoringMethod, TokenMode, round_score,
 };
-#[cfg(target_arch = "wasm32")]
+use crate::feedback::viewer_has_token_feedback_for_submission;
+use crate::refusal::Refusal;
+use crate::score::{SubtaskScoreDetail, load_current_judged_subtasks};
+use crate::scoreboard::{
+    BoardView, board_cell, combined_score_time_seconds, compare_scoreboard_entries,
+    competition_ranks,
+};
 use crate::scoreboard::{ScoreboardCells, load_scoreboard_cells};
-#[cfg(target_arch = "wasm32")]
 use crate::subtasks::{member_ids_and_weights, problem_max_score, shown_members};
-#[cfg(target_arch = "wasm32")]
 use crate::tokens::{TokenState, available_tokens, next_regen_elapsed_min};
-#[cfg(target_arch = "wasm32")]
 use crate::{load_effective_subtasks, load_task_config, load_token_state};
 
-// Only ever queried by the wasm32-gated token handlers below; gated the same
-// way so a native (test/clippy) build -- which never calls those handlers --
-// doesn't see these as dead code.
-#[cfg(target_arch = "wasm32")]
+/// What is left of the contestant's tokens once one is spent.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TokensLeft {
+    remaining_tokens: u32,
+}
+
+/// The contest's settings its pages explain.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ContestInfo {
+    scoring_mode: ScoringMode,
+    feedback_level: FeedbackLevel,
+    scoreboard_visibility: ScoreboardVisibility,
+    scoreboard_tiebreaker: ScoreboardTiebreaker,
+    token_mode: TokenMode,
+}
+
+/// How a problem scores, as far as the viewer's feedback level shows it.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TaskInfo {
+    scoring_mode: ScoringMode,
+    feedback_level: FeedbackLevel,
+    /// The problem's maximum, public at every level, as on the scoreboard.
+    max_score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    subtasks: Option<Vec<SubtaskInfo>>,
+    /// Each test case's id by its label, for a viewer who may see which test
+    /// cases a subtask holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    label_map: Option<HashMap<String, i32>>,
+    /// Each test case's maximum by its label, for the same viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    test_case_max_scores: Option<HashMap<String, f64>>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SubtaskInfo {
+    name: String,
+    scoring_method: SubtaskScoringMethod,
+    max_score: f64,
+    /// For a viewer who may see which test cases it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    test_cases: Option<Vec<String>>,
+    depends_on: Vec<String>,
+}
+
+/// The viewer's last judged submission to a problem; each is null where
+/// their feedback level withholds it.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SubmissionStatusView {
+    last_submission_verdict: Option<String>,
+    last_submission_score: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TokenStatus {
+    mode: TokenMode,
+    available: u32,
+    used: u32,
+    total: u32,
+    next_regen_at: Option<String>,
+    tokened_submission_ids: Vec<i32>,
+    /// The viewer's submissions a token can be spent on now, newest first:
+    /// judged and not yet tokened. A submission's own status cannot say so,
+    /// since feedback may withhold it from its owner.
+    usable_submissions: Vec<UsableSubmission>,
+}
+
+/// The scoreboard as the viewer reads it.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ScoreboardView {
+    phase: ContestStage,
+    /// Whether the board may still change: the contest runs or a submission
+    /// is still being judged. The board polls while it does.
+    live: bool,
+    scoring_mode: ScoringMode,
+    feedback_level: FeedbackLevel,
+    scoreboard_visibility: ScoreboardVisibility,
+    scoreboard_tiebreaker: ScoreboardTiebreaker,
+    /// Each problem's maximum under its current subtasks.
+    max_scores: HashMap<i32, f64>,
+    /// The contest's problems in its order, with its labels: the board's
+    /// columns.
+    problems: Vec<BoardColumn>,
+    /// Whether `rankings` holds every participant, rather than only the
+    /// viewer's own row (or nothing, for a viewer with none).
+    full_board: bool,
+    /// The rows, in board order.
+    rankings: Vec<RankEntry>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BoardColumn {
+    problem_id: i32,
+    label: String,
+}
+
+/// The subtask results a judgement was scored with.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SubtaskScores {
+    /// Null where the viewer reads no subtask's score.
+    subtasks: Option<Vec<SubtaskScoreDetail>>,
+    /// The maximum the judgement was scored against; null until it stands,
+    /// or where the viewer reads no total.
+    max_score: Option<f64>,
+}
+
 #[derive(Deserialize)]
 struct NextRegenAtRow {
     next_regen_at: Option<String>,
 }
 
-#[cfg(target_arch = "wasm32")]
 fn tokens_enabled(config: &ContestConfig) -> bool {
-    config.tokens.mode != crate::config::TokenMode::None
+    config.tokens.mode != TokenMode::None
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_use_token(
+pub fn handle_use_token(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<TokensLeft>, ApiError> {
     let user_id = req.require_user_id()?;
     let info = req.contest()?;
     let contest_id = info.id;
@@ -76,27 +176,30 @@ pub(crate) fn handle_use_token(
             PluginHttpResponse::refuse(404, Refusal::SubmissionNotFound, "Submission not found")
         })?;
     if sub_info.user_id != user_id {
-        return Ok(PluginHttpResponse::refuse(
+        return Err(PluginHttpResponse::refuse(
             403,
             Refusal::NotYourSubmission,
             "Submission does not belong to you",
-        ));
+        )
+        .into());
     }
     if sub_info.contest_id != Some(contest_id) {
-        return Ok(PluginHttpResponse::refuse(
+        return Err(PluginHttpResponse::refuse(
             400,
             Refusal::SubmissionNotInContest,
             "Submission does not belong to this contest",
-        ));
+        )
+        .into());
     }
     // A token reveals a judged result; spent on anything else it would buy
     // nothing.
     if sub_info.status != SubmissionStatus::Judged {
-        return Ok(PluginHttpResponse::refuse(
+        return Err(PluginHttpResponse::refuse(
             409,
             Refusal::SubmissionNotJudged,
             "Tokens can only be used on a judged submission",
-        ));
+        )
+        .into());
     }
 
     // Tokens may only be spent WHILE the contestant's own contest time runs.
@@ -112,21 +215,23 @@ pub(crate) fn handle_use_token(
     // theirs alone, as the host refuses a submission then.
     let time = contest::participant_clock(host, contest_id, user_id)?;
     if info.phase != ContestPhase::Running || !time.may_act() {
-        return Ok(PluginHttpResponse::refuse(
+        return Err(PluginHttpResponse::refuse(
             403,
             Refusal::ContestNotRunning,
             "Tokens can only be used during your contest time",
-        ));
+        )
+        .into());
     }
 
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
     if !tokens_enabled(&contest_config) {
-        return Ok(PluginHttpResponse::refuse(
+        return Err(PluginHttpResponse::refuse(
             400,
             Refusal::TokensDisabled,
             "Tokens are disabled for this contest",
-        ));
+        )
+        .into());
     }
 
     let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;
@@ -147,59 +252,49 @@ pub(crate) fn handle_use_token(
     let token_state = match token_state {
         Ok(state) => state,
         Err(SdkError::Other(ref msg)) if msg == "NO_TOKENS_AVAILABLE" => {
-            return Ok(PluginHttpResponse::refuse(
+            return Err(PluginHttpResponse::refuse(
                 400,
                 Refusal::NoTokensAvailable,
                 "No tokens available",
-            ));
+            )
+            .into());
         }
         Err(SdkError::Other(ref msg)) if msg == "ALREADY_TOKENED" => {
-            return Ok(PluginHttpResponse::refuse(
+            return Err(PluginHttpResponse::refuse(
                 400,
                 Refusal::AlreadyTokened,
                 "Submission already has a token",
-            ));
+            )
+            .into());
         }
         Err(e) => return Err(e.into()),
     };
 
-    let remaining = available_tokens(&contest_config.tokens, &token_state, elapsed_min);
-
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "remaining_tokens": remaining,
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(TokensLeft {
+        remaining_tokens: available_tokens(&contest_config.tokens, &token_state, elapsed_min),
+    }))
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_contest_info(
+pub fn handle_contest_info(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ContestInfo>, ApiError> {
     let contest_id = req.contest()?.id;
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "scoring_mode": contest_config.scoring_mode,
-            "feedback_level": contest_config.feedback_level,
-            "scoreboard_visibility": contest_config.scoreboard_visibility,
-            "scoreboard_tiebreaker": contest_config.scoreboard_tiebreaker,
-            "token_mode": contest_config.tokens.mode,
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(ContestInfo {
+        scoring_mode: contest_config.scoring_mode,
+        feedback_level: contest_config.feedback_level,
+        scoreboard_visibility: contest_config.scoreboard_visibility,
+        scoreboard_tiebreaker: contest_config.scoreboard_tiebreaker,
+        token_mode: contest_config.tokens.mode,
+    }))
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_task_config(
+pub fn handle_task_config(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<TaskInfo>, ApiError> {
     let contest_id = req.contest()?.id;
     let problem_id = req.problem_id()?;
 
@@ -213,74 +308,43 @@ pub(crate) fn handle_task_config(
         || (tokens_enabled(&contest_config) && req.user_id().is_some())
         || contest_config.feedback_level == FeedbackLevel::Full;
 
-    let subtasks = match (contest_config.feedback_level, expose_full_task_feedback) {
-        (_, true) => Some(
-            effective_subtasks
-                .iter()
-                .map(|s| {
-                    serde_json::json!({
-                        "name": s.name,
-                        "scoring_method": s.scoring_method,
-                        "max_score": s.max_score,
-                        "test_cases": shown_members(s, &test_cases_list, staff),
-                        "depends_on": s.depends_on,
-                    })
-                })
-                .collect::<Vec<_>>(),
-        ),
-        (FeedbackLevel::SubtaskScores, false) => Some(
-            effective_subtasks
-                .iter()
-                .map(|s| {
-                    serde_json::json!({
-                        "name": s.name,
-                        "scoring_method": s.scoring_method,
-                        "max_score": s.max_score,
-                        "depends_on": s.depends_on,
-                    })
-                })
-                .collect::<Vec<_>>(),
-        ),
-        (FeedbackLevel::None | FeedbackLevel::TotalOnly, false) => None,
-        (FeedbackLevel::Full, false) => unreachable!(),
-    };
-
-    let (label_map, test_case_max_scores) = if expose_full_task_feedback {
-        let (ids, weights) = member_ids_and_weights(&effective_subtasks, &test_cases_list);
-        (Some(ids), Some(weights))
-    } else {
-        (None, None)
-    };
-
-    // The problem's maximum is public at every level, as on the scoreboard.
-    let mut body = serde_json::json!({
-        "scoring_mode": contest_config.scoring_mode,
-        "feedback_level": contest_config.feedback_level,
-        "max_score": problem_max_score(&effective_subtasks, &test_cases_list),
+    let shows_subtasks =
+        expose_full_task_feedback || contest_config.feedback_level == FeedbackLevel::SubtaskScores;
+    let subtasks = shows_subtasks.then(|| {
+        effective_subtasks
+            .iter()
+            .map(|s| SubtaskInfo {
+                name: s.name.clone(),
+                scoring_method: s.scoring_method,
+                max_score: s.max_score,
+                test_cases: expose_full_task_feedback.then(|| {
+                    shown_members(s, &test_cases_list, staff)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                }),
+                depends_on: s.depends_on.clone(),
+            })
+            .collect()
     });
+    let (label_map, test_case_max_scores) = expose_full_task_feedback
+        .then(|| member_ids_and_weights(&effective_subtasks, &test_cases_list))
+        .unzip();
 
-    if let Some(subtasks) = subtasks {
-        body["subtasks"] = serde_json::json!(subtasks);
-    }
-    if let Some(label_map) = label_map {
-        body["label_map"] = serde_json::json!(label_map);
-    }
-    if let Some(test_case_max_scores) = test_case_max_scores {
-        body["test_case_max_scores"] = serde_json::json!(test_case_max_scores);
-    }
-
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(body),
-        per_viewer: false,
-    })
+    Ok(Answer(TaskInfo {
+        scoring_mode: contest_config.scoring_mode,
+        feedback_level: contest_config.feedback_level,
+        max_score: problem_max_score(&effective_subtasks, &test_cases_list),
+        subtasks,
+        label_map,
+        test_case_max_scores,
+    }))
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_submission_status(
+pub fn handle_submission_status(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<SubmissionStatusView>, ApiError> {
     let user_id = req.require_user_id()?;
     let info = req.contest()?;
     let contest_id = info.id;
@@ -321,7 +385,7 @@ pub(crate) fn handle_submission_status(
 
     let staff = req.is_staff();
     let tokened = match &last {
-        Some(last) if !staff && phase != "after" && tokens_enabled(&contest_config) => {
+        Some(last) if !staff && phase != ContestStage::After && tokens_enabled(&contest_config) => {
             viewer_has_token_feedback_for_submission(host, req, contest_id, last.id)?
         }
         _ => false,
@@ -333,21 +397,16 @@ pub(crate) fn handle_submission_status(
         .as_ref()
         .and_then(|last| last.result.open(&level, &ScoreDetail::Total));
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "last_submission_verdict": shown.and_then(|result| result.verdict.as_ref()),
-            "last_submission_score": shown.and_then(|result| result.score),
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(SubmissionStatusView {
+        last_submission_verdict: shown.and_then(|result| result.verdict.clone()),
+        last_submission_score: shown.and_then(|result| result.score),
+    }))
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_token_status(
+pub fn handle_token_status(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<TokenStatus>, ApiError> {
     let user_id = req.require_user_id()?;
     let info = req.contest()?;
     let contest_id = info.id;
@@ -374,7 +433,7 @@ pub(crate) fn handle_token_status(
     let avail = available_tokens(&contest_config.tokens, &token_state, elapsed_min);
     // Derive total from avail + used to guarantee available <= total
     let total = match contest_config.tokens.mode {
-        crate::config::TokenMode::None => 0,
+        TokenMode::None => 0,
         _ => avail + token_state.used(),
     };
     let next_regen_at = match next_regen_elapsed_min(&contest_config.tokens, elapsed_min) {
@@ -393,25 +452,25 @@ pub(crate) fn handle_token_status(
         None => None,
     };
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "mode": contest_config.tokens.mode,
-            "available": if contest_config.tokens.mode == crate::config::TokenMode::None { 0 } else { avail },
-            "used": token_state.used(),
-            "total": total,
-            "next_regen_at": next_regen_at,
-            "tokened_submission_ids": token_state.tokened_submission_ids,
-            "usable_submissions": usable_submissions,
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(TokenStatus {
+        mode: contest_config.tokens.mode,
+        available: if tokens_enabled(&contest_config) {
+            avail
+        } else {
+            0
+        },
+        used: token_state.used(),
+        total,
+        next_regen_at,
+        tokened_submission_ids: token_state.tokened_submission_ids,
+        usable_submissions,
+    }))
 }
 
 /// A submission a token can be spent on now, with its problem.
-#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize, Serialize)]
-struct UsableSubmission {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct UsableSubmission {
     submission_id: i32,
     problem_id: i32,
 }
@@ -420,7 +479,6 @@ struct UsableSubmission {
 /// first: judged (the rule `handle_use_token` applies) and not yet tokened.
 /// The panel offers a token from this list, never from the submission's
 /// status, which feedback may withhold from its owner.
-#[cfg(target_arch = "wasm32")]
 fn load_usable_submissions(
     host: &Host,
     contest_id: i32,
@@ -455,7 +513,6 @@ fn load_usable_submissions(
 /// The same query is in `plugins/icpc/src/lib.rs` (`load_participants`) and
 /// inline in `plugins/codelink-qualifier/src/api.rs` (`handle_standings`);
 /// `docs/plans/dedup-backlog.md` says when to extract it.
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn load_participants(
     host: &Host,
     contest_id: i32,
@@ -477,9 +534,9 @@ pub(crate) fn load_participants(
     Ok(host.db.query_with_args(&sql, &p.into_args())?)
 }
 
-#[cfg(target_arch = "wasm32")]
 #[derive(Serialize)]
-pub(crate) struct ProblemScore {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProblemScore {
     pub(crate) problem_id: i32,
     pub(crate) score: f64,
     /// The maximum this cell's score was judged against.
@@ -492,32 +549,38 @@ pub(crate) struct ProblemScore {
 
 /// A row's score. Absent when the viewer's feedback level shows no
 /// total, which withholds the row's place on the board as well.
-#[cfg(target_arch = "wasm32")]
-#[derive(Serialize)]
-pub(crate) struct RankScore {
-    pub(crate) total_score: f64,
-    pub(crate) total_time_seconds: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) problems: Option<Vec<ProblemScore>>,
+struct RankScore {
+    total_score: f64,
+    total_time_seconds: i64,
+    problems: Option<Vec<ProblemScore>>,
 }
 
-#[cfg(target_arch = "wasm32")]
 #[derive(Serialize)]
-pub(crate) struct RankEntry {
-    /// `None` on a board restricted to the viewer's own row, which cannot
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RankEntry {
+    /// Null on a board restricted to the viewer's own row, which cannot
     /// place that row among the others, and on a board without scores.
     pub(crate) rank: Option<usize>,
     pub(crate) user_id: i32,
     pub(crate) username: String,
     pub(crate) display_name: String,
-    #[serde(flatten)]
-    pub(crate) score: Option<RankScore>,
+    /// Absent, with the time, when the viewer's feedback level shows no
+    /// total, and for a contestant whose score cannot be decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub(crate) total_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub(crate) total_time_seconds: Option<i64>,
+    /// Absent when the viewer's feedback level shows no problem's score.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub(crate) problems: Option<Vec<ProblemScore>>,
 }
 
 /// The board a viewer reads, as `/scoreboard` and `/board` both serve it.
-#[cfg(target_arch = "wasm32")]
 pub(crate) struct Scoreboard {
-    pub(crate) phase: &'static str,
+    pub(crate) phase: ContestStage,
     pub(crate) live: bool,
     pub(crate) config: ContestConfig,
     pub(crate) max_scores: HashMap<i32, f64>,
@@ -528,7 +591,6 @@ pub(crate) struct Scoreboard {
     pub(crate) entries: Vec<RankEntry>,
 }
 
-#[cfg(target_arch = "wasm32")]
 fn compute_scoreboard(
     host: &Host,
     req: &PluginHttpRequest,
@@ -549,12 +611,14 @@ fn compute_scoreboard(
         max_scores.insert(pid, problem_max_score(&subtasks, &test_cases));
     }
 
-    let entry = |participant: &UserIdentity, rank, score| RankEntry {
+    let entry = |participant: &UserIdentity, rank, score: Option<RankScore>| RankEntry {
         rank,
         user_id: participant.user_id,
         username: participant.username.clone(),
         display_name: participant.display_label().to_owned(),
-        score,
+        total_score: score.as_ref().map(|s| s.total_score),
+        total_time_seconds: score.as_ref().map(|s| s.total_time_seconds),
+        problems: score.and_then(|s| s.problems),
     };
 
     // Before the contest ends, full scoreboard visibility is controlled by
@@ -700,53 +764,36 @@ fn compute_scoreboard(
     }))
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_scoreboard(
+pub fn handle_scoreboard(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<SharedAnswer<ScoreboardView>, ApiError> {
     let Some(board) = compute_scoreboard(host, req)? else {
-        return Ok(PluginHttpResponse::per_viewer());
+        return Ok(SharedAnswer::PerViewer);
     };
-    let Scoreboard {
-        phase,
-        live,
-        config: contest_config,
-        max_scores,
-        problems,
-        full: full_scoreboard_visible,
-        entries,
-    } = board;
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "phase": phase,
-            // Whether the board may still change: the contest runs or a
-            // submission is still being judged. The board polls while it does.
-            "live": live,
-            "scoring_mode": contest_config.scoring_mode,
-            "feedback_level": contest_config.feedback_level,
-            "scoreboard_visibility": contest_config.scoreboard_visibility,
-            "scoreboard_tiebreaker": contest_config.scoreboard_tiebreaker,
-            "max_scores": max_scores,
-            // The contest's problems in its order, with its labels: the
-            // board's columns.
-            "problems": problems
-                .iter()
-                .map(|p| serde_json::json!({ "problem_id": p.problem_id, "label": p.label }))
-                .collect::<Vec<_>>(),
-            // Whether `rankings` holds every participant, rather than only
-            // the viewer's own row (or nothing, for a viewer with none).
-            "full_board": full_scoreboard_visible,
-            "rankings": entries,
-        })),
-        per_viewer: false,
-    })
+    Ok(SharedAnswer::Everyone(ScoreboardView {
+        phase: board.phase,
+        live: board.live,
+        scoring_mode: board.config.scoring_mode,
+        feedback_level: board.config.feedback_level,
+        scoreboard_visibility: board.config.scoreboard_visibility,
+        scoreboard_tiebreaker: board.config.scoreboard_tiebreaker,
+        max_scores: board.max_scores,
+        problems: board
+            .problems
+            .into_iter()
+            .map(|p| BoardColumn {
+                problem_id: p.problem_id,
+                label: p.label,
+            })
+            .collect(),
+        full_board: board.full,
+        rankings: board.entries,
+    }))
 }
 
 /// A team's roster details a board row carries: who it stands for and where
 /// it comes from.
-#[cfg(target_arch = "wasm32")]
 #[derive(Default, Deserialize)]
 struct TeamProfile {
     user_id: i32,
@@ -758,7 +805,6 @@ struct TeamProfile {
 }
 
 /// Every participant's [`TeamProfile`], by user id.
-#[cfg(target_arch = "wasm32")]
 fn load_team_profiles(host: &Host, contest_id: i32) -> Result<HashMap<i32, TeamProfile>, ApiError> {
     let mut p = Params::new();
     let sql = format!(
@@ -776,17 +822,12 @@ fn load_team_profiles(host: &Host, contest_id: i32) -> Result<HashMap<i32, TeamP
 /// board holds nothing back for a later reveal; a board this viewer may not
 /// read whole is `full: false` with no rows, and a feedback level that shows
 /// no problem's score leaves every cell untried.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_board(
+pub fn handle_board(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    use broccoli_server_sdk::board_feed::{BoardCell, BoardFeed, BoardProblem, BoardRow};
-
-    use crate::scoreboard::board_cell;
-
+) -> Result<SharedAnswer<BoardFeed>, ApiError> {
     let Some(board) = compute_scoreboard(host, req)? else {
-        return Ok(PluginHttpResponse::per_viewer());
+        return Ok(SharedAnswer::PerViewer);
     };
     let columns = board.problems.len();
     // Titled for a reader who may read the problem list
@@ -798,7 +839,7 @@ pub(crate) fn handle_board(
             .entries
             .into_iter()
             .map(|entry| {
-                let cells = match entry.score.as_ref().and_then(|s| s.problems.as_ref()) {
+                let cells = match &entry.problems {
                     Some(problems) => problems
                         .iter()
                         .map(|p| board_cell(p.tried, p.score, p.max_score))
@@ -818,7 +859,7 @@ pub(crate) fn handle_board(
                     photo_hash: team.photo_hash,
                     solved: None,
                     penalty_minutes: None,
-                    score: entry.score.as_ref().map(|s| s.total_score),
+                    score: entry.total_score,
                     disqualified: false,
                     cells,
                 }
@@ -849,17 +890,12 @@ pub(crate) fn handle_board(
         rows,
         penalty: None,
     };
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::to_value(&feed)?),
-        per_viewer: false,
-    })
+    Ok(SharedAnswer::Everyone(feed))
 }
 
 /// Result of `subtask_scores_access_decision`: either the request must be
 /// rejected before any subtask data is computed, or it may proceed at the
 /// level that opens the submission's scores for this viewer.
-#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SubtaskScoresAccess {
     Denied {
@@ -872,8 +908,7 @@ pub(crate) enum SubtaskScoresAccess {
     },
 }
 
-/// Pure access-control core of `handle_submission_subtask_scores`, kept out
-/// from behind `#[cfg(target_arch = "wasm32")]` so `cargo test` reaches it.
+/// Pure access-control core of `handle_submission_subtask_scores`.
 ///
 /// Per `feedback.rs`'s `mask_for_level` doc comment, the
 /// level this returns is the ONLY place
@@ -886,10 +921,9 @@ pub(crate) enum SubtaskScoresAccess {
 /// answer to "does a spent token unlock full feedback for this submission
 /// right now", so the wasm shell can skip that storage read entirely when it
 /// cannot affect the outcome (the short-circuit of
-/// `can_view_all_submissions || phase == "after" || (... token check)`).
-#[cfg(any(target_arch = "wasm32", test))]
+/// `can_view_all_submissions || phase == ContestStage::After || (... token check)`).
 pub(crate) fn subtask_scores_access_decision(
-    phase: &str,
+    phase: ContestStage,
     viewer_id: Option<i32>,
     submission_owner_id: i32,
     can_view_all_submissions: bool,
@@ -902,7 +936,7 @@ pub(crate) fn subtask_scores_access_decision(
     // (`peer_may_view`: a participant of a contest whose submissions are
     // visible). Scores never reach further than the submission does.
     let owner = viewer_id == Some(submission_owner_id);
-    if !owner && !can_view_all_submissions && !(phase == "after" && peer_may_view) {
+    if !owner && !can_view_all_submissions && !(phase == ContestStage::After && peer_may_view) {
         return match viewer_id {
             Some(_) => SubtaskScoresAccess::Denied {
                 status: 403,
@@ -926,11 +960,10 @@ pub(crate) fn subtask_scores_access_decision(
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_submission_subtask_scores(
+pub fn handle_submission_subtask_scores(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<SubtaskScores>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let phase = info.phase.stage();
@@ -961,7 +994,7 @@ pub(crate) fn handle_submission_subtask_scores(
 
     // Only spend the storage read on a token lookup when it could actually
     // change the outcome for `subtask_scores_access_decision` below.
-    let tokened_feedback = if !can_view_all_submissions && phase != "after" {
+    let tokened_feedback = if !can_view_all_submissions && phase != ContestStage::After {
         tokens_enabled(&contest_config)
             && viewer_has_token_feedback_for_submission(host, req, contest_id, submission_id)?
     } else {
@@ -984,7 +1017,7 @@ pub(crate) fn handle_submission_subtask_scores(
             code,
             message,
         } => {
-            return Ok(PluginHttpResponse::refuse(status, code, message));
+            return Err(PluginHttpResponse::refuse(status, code, message).into());
         }
         SubtaskScoresAccess::Allowed { level } => level,
     };
@@ -1001,14 +1034,10 @@ pub(crate) fn handle_submission_subtask_scores(
         .open(&level, &ScoreDetail::Parts)
         .and_then(Option::as_ref);
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "subtasks": subtasks,
-            "max_score": max_score,
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(SubtaskScores {
+        subtasks: subtasks.cloned(),
+        max_score,
+    }))
 }
 
 #[cfg(test)]
@@ -1034,7 +1063,7 @@ mod subtask_scores_access_tests {
     #[test]
     fn subtask_scores_are_visible_at_subtask_scores_level_but_not_total_only() {
         let subtask_scores = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             Some(2),
             2,
             false,
@@ -1049,7 +1078,7 @@ mod subtask_scores_access_tests {
         );
 
         let total_only = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             Some(2),
             2,
             false,
@@ -1067,7 +1096,7 @@ mod subtask_scores_access_tests {
     #[test]
     fn full_feedback_level_always_shows_subtask_scores() {
         let decision = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             Some(2),
             2,
             false,
@@ -1081,7 +1110,7 @@ mod subtask_scores_access_tests {
     #[test]
     fn none_feedback_level_never_shows_subtask_scores_for_the_plain_owner() {
         let decision = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             Some(2),
             2,
             false,
@@ -1098,7 +1127,7 @@ mod subtask_scores_access_tests {
         // configured level, even TotalOnly, and even for someone else's
         // submission.
         let decision = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             Some(99),
             2,
             true,
@@ -1112,7 +1141,7 @@ mod subtask_scores_access_tests {
     #[test]
     fn a_spent_token_bypasses_the_feedback_level_for_the_owner() {
         let decision = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             Some(2),
             2,
             false,
@@ -1128,7 +1157,7 @@ mod subtask_scores_access_tests {
         // Once the contest is over, feedback opens up for every viewer the
         // host shows the submission to, whatever the level.
         let decision = subtask_scores_access_decision(
-            "after",
+            ContestStage::After,
             Some(99),
             2,
             false,
@@ -1145,7 +1174,7 @@ mod subtask_scores_access_tests {
         // take part: the scores stay as hidden as the submission.
         for viewer in [Some(99), None] {
             let decision = subtask_scores_access_decision(
-                "after",
+                ContestStage::After,
                 viewer,
                 2,
                 false,
@@ -1163,7 +1192,7 @@ mod subtask_scores_access_tests {
     #[test]
     fn phase_after_shows_the_owner_their_own_scores() {
         let decision = subtask_scores_access_decision(
-            "after",
+            ContestStage::After,
             Some(2),
             2,
             false,
@@ -1177,7 +1206,7 @@ mod subtask_scores_access_tests {
     #[test]
     fn a_peer_is_denied_before_the_contest_ends() {
         let decision = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             Some(99),
             2,
             false,
@@ -1198,7 +1227,7 @@ mod subtask_scores_access_tests {
     #[test]
     fn an_unauthenticated_viewer_is_denied_before_the_contest_ends() {
         let decision = subtask_scores_access_decision(
-            "during",
+            ContestStage::During,
             None,
             2,
             false,
@@ -1214,5 +1243,28 @@ mod subtask_scores_access_tests {
                 message: "Sign in to see subtask scores",
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    #[test]
+    fn the_frontend_contract_is_current() {
+        broccoli_server_sdk::testing::Contract::new()
+            .route("api_use_token", handle_use_token)
+            .route("api_scoreboard", handle_scoreboard)
+            .not_for_the_frontend("api_board")
+            .not_for_the_frontend("api_runs")
+            .route("api_contest_info", handle_contest_info)
+            .route("api_task_config", handle_task_config)
+            .route("api_submission_status", handle_submission_status)
+            .route("api_token_status", handle_token_status)
+            .route(
+                "api_submission_subtask_scores",
+                handle_submission_subtask_scores,
+            )
+            .check();
     }
 }

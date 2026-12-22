@@ -1,4 +1,5 @@
 import { API_LIMITS } from '../api/limits.ts';
+import type { ScoreboardPageQuery } from './scoreboard-paging.ts';
 
 /** Times an export reads a board again that changed while it was read. */
 const EXPORT_ATTEMPTS = 3;
@@ -15,7 +16,7 @@ export async function allScoreboardRows<
   B extends { pagination: { total_pages: number }; list_version: string },
   T,
 >(
-  fetchPage: (params: string) => Promise<B>,
+  fetchPage: (query: ScoreboardPageQuery) => Promise<B>,
   rowsOf: (body: B) => readonly T[],
 ): Promise<{ body: B; rows: T[] }> {
   for (let attempt = 0; attempt < EXPORT_ATTEMPTS; attempt++) {
@@ -29,18 +30,16 @@ async function readOnce<
   B extends { pagination: { total_pages: number }; list_version: string },
   T,
 >(
-  fetchPage: (params: string) => Promise<B>,
+  fetchPage: (query: ScoreboardPageQuery) => Promise<B>,
   rowsOf: (body: B) => readonly T[],
 ): Promise<{ body: B; rows: T[] } | null> {
   const rows: T[] = [];
   let version: string | undefined;
   for (let page = 1; ; page++) {
-    const body = await fetchPage(
-      new URLSearchParams({
-        page: String(page),
-        per_page: String(API_LIMITS.scoreboardPageMax),
-      }).toString(),
-    );
+    const body = await fetchPage({
+      page,
+      per_page: API_LIMITS.scoreboardPageMax,
+    });
     version ??= body.list_version;
     if (body.list_version !== version) return null;
     rows.push(...rowsOf(body));
