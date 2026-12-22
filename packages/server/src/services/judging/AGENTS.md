@@ -109,8 +109,8 @@ real sandbox (`broccoli-isolate-suites`).
   for it.
 - A system error the retry may still take back is not shown: the submission and
   its judgement history show the attempt in flight until the retry decides.
-- A system error someone applies (`apply_judgement`) stands: they chose it as the
-  result, so it shows at once and the retry leaves it alone.
+- A system error someone applies (`apply_judgement`) stands: they chose it as
+  the result, so it shows at once and the retry leaves it alone.
 
 ### Retired plugin instances
 
