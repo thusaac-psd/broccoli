@@ -1797,29 +1797,25 @@ mod tests {
     }
 
     /// What one submission may turn out as, by status and verdict.
-    fn every_outcome() -> Vec<(&'static str, Option<Verdict>)> {
+    fn every_outcome() -> Vec<(SubmissionLifecycle, Option<Verdict>)> {
         vec![
-            ("Judged", Some(Verdict::Accepted)),
-            ("Judged", Some(Verdict::WrongAnswer)),
-            ("CompilationError", None),
-            ("SystemError", None),
-            ("Running", None),
+            (SubmissionLifecycle::Judged, Some(Verdict::Accepted)),
+            (SubmissionLifecycle::Judged, Some(Verdict::WrongAnswer)),
+            (SubmissionLifecycle::CompilationError, None),
+            (SubmissionLifecycle::SystemError, None),
+            (SubmissionLifecycle::Running, None),
         ]
     }
 
     /// Everything a board split at minute 240 shows of `subs`, as the
     /// `/standings`, `/cell` and `/runs` routes compute it.
-    fn shown_on_the_frozen_board(subs: &[StandingsSubmission]) -> String {
-        let freeze = 240 * 60_000;
-        let (live, frozen): (Vec<_>, Vec<_>) = subs
-            .iter()
-            .cloned()
-            .partition(|s| counts_as_live(s, freeze));
-        let states = compute_problem_states(&live, false);
-        let pending = compute_pending(&live, &frozen, &states);
-        let first = compute_first_solvers(subs, freeze, i64::MAX, false, false);
-        let ranks = shared_board_ranks(subs, &[1, 2], freeze, false, 20);
-        let mut shown = format!("{first:?} {:?}", feed_of(subs, freeze, &first, 10));
+    fn shown_on_the_frozen_board(subs: &[SealedSubmission]) -> String {
+        let subs = &frozen_board(subs, 240 * 60_000);
+        let states = compute_problem_states(subs, false);
+        let pending = compute_pending(subs, &states);
+        let first = compute_first_solvers(subs, i64::MAX, false, false);
+        let ranks = shared_board_ranks(subs, &[1, 2], false, 20);
+        let mut shown = format!("{first:?} {:?}", feed_of(subs, &first, 10));
         for team in [1, 2] {
             let own: Vec<_> = subs.iter().filter(|s| s.user_id == team).cloned().collect();
             let key = (team, 10);
@@ -1829,11 +1825,7 @@ mod tests {
                 first.get(&10) == Some(&team),
                 20,
             );
-            shown += &format!(
-                "{cell:?} {} {:?}",
-                ranks[&team],
-                cell_attempts(&own, freeze, false)
-            );
+            shown += &format!("{cell:?} {} {:?}", ranks[&team], cell_attempts(&own, false));
         }
         shown
     }
@@ -1843,23 +1835,27 @@ mod tests {
     #[test]
     fn a_shown_try_names_the_verdict_it_ended_with() {
         for (status, verdict, shown) in [
-            ("CompilationError", None, Some(Verdict::CompileError)),
-            ("SystemError", None, Some(Verdict::SystemError)),
             (
-                "Judged",
+                SubmissionLifecycle::CompilationError,
+                None,
+                Some(Verdict::CompileError),
+            ),
+            (
+                SubmissionLifecycle::SystemError,
+                None,
+                Some(Verdict::SystemError),
+            ),
+            (
+                SubmissionLifecycle::Judged,
                 Some(Verdict::WrongAnswer),
                 Some(Verdict::WrongAnswer),
             ),
-            ("Judged", None, None),
+            (SubmissionLifecycle::Judged, None, None),
         ] {
-            let row = StandingsSubmission {
-                status: status.into(),
-                verdict,
-                ..tried(1, 10, Verdict::Accepted)
-            };
-            let attempts = cell_attempts(&[row], i64::MAX, false);
-            assert_eq!(attempts[0].result, AttemptResult::Rejected, "{status}");
-            assert_eq!(attempts[0].verdict, shown, "{status}");
+            let row = with_result(tried(1, 10, Verdict::Accepted), status, verdict, None);
+            let attempts = cell_attempts(&live(&[row]), false);
+            assert_eq!(attempts[0].result, AttemptResult::Rejected, "{status:?}");
+            assert_eq!(attempts[0].verdict, shown, "{status:?}");
         }
     }
 
@@ -1868,18 +1864,19 @@ mod tests {
     #[test]
     fn no_result_inside_the_freeze_shows_on_the_frozen_board() {
         let outcomes = every_outcome();
-        let at = |id: i32, team: i32, minute: i64, outcome: &(&str, Option<Verdict>)| {
-            StandingsSubmission {
-                submission_id: id,
-                user_id: team,
-                problem_id: 10,
-                status: outcome.0.into(),
-                verdict: outcome.1.clone(),
-                elapsed_ms: minute * 60_000,
-                submitted_at_ms: 0,
-                judged_at_ms: (outcome.0 != "Running").then_some(i64::from(id)),
-            }
-        };
+        let at =
+            |id: i32, team: i32, minute: i64, outcome: &(SubmissionLifecycle, Option<Verdict>)| {
+                let sealed = SealedSubmission {
+                    user_id: team,
+                    ..tried(id, minute, Verdict::Accepted)
+                };
+                with_result(
+                    sealed,
+                    outcome.0,
+                    outcome.1.clone(),
+                    (outcome.0 != SubmissionLifecycle::Running).then_some(i64::from(id)),
+                )
+            };
         for a in &outcomes {
             for b in &outcomes {
                 let boards: Vec<String> = outcomes

@@ -481,7 +481,7 @@ mod tests {
         let teams = teams(3);
         let user_ids = [1, 2, 3];
         for board in 0..TRIES.len().pow(6) {
-            let subs = |frozen_solves: bool| -> Vec<StandingsSubmission> {
+            let subs = |frozen_solves: bool| -> Vec<SealedSubmission> {
                 let mut left = board;
                 let mut subs = Vec::new();
                 for user_id in user_ids {
@@ -501,8 +501,9 @@ mod tests {
                 }
                 subs
             };
-            let results = subs(true);
-            let resolution = run(&teams, &[10, 11], &results);
+            let sealed = subs(true);
+            let resolution = run(&teams, &[10, 11], &sealed);
+            let results = open_all(&sealed, BoardGate::LIVE);
             assert_eq!(
                 resolution.initial,
                 run(&teams, &[10, 11], &subs(false)).initial,
@@ -514,7 +515,7 @@ mod tests {
             let mut expected = vec![0, 1, 2];
             expected.sort_by_key(|&t: &usize| (Score::of(&states, user_ids[t], 20), t));
             assert_eq!(order, expected, "board {board}");
-            let ranks = shared_board_ranks(&results, &user_ids, i64::MAX, false, 20);
+            let ranks = shared_board_ranks(&results, &user_ids, false, 20);
             let expected: Vec<_> = (0..3)
                 .rev()
                 .map(|at| (order[at], at, ranks[&user_ids[order[at]]]))
@@ -523,7 +524,7 @@ mod tests {
 
             // Once every cell is opened they are the final board's, first
             // solves included.
-            let first = compute_first_solvers(&results, i64::MAX, i64::MAX, false, false);
+            let first = compute_first_solvers(&results, i64::MAX, false, false);
             let mut cells = resolution.initial.clone();
             cells.sort_by_key(|row| row.team);
             for step in &resolution.steps {
