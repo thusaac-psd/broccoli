@@ -100,3 +100,23 @@ at the top of its editor.
 
 Each item names what to fix. Judging finds the same faults only when the
 first submission arrives, so clear the list before the contest starts.
+
+## Run a contest again
+
+**Copy contest**, in a contest's actions, makes a new contest from it. Pick a
+title and a start time: the end, activation and deactivation keep their
+distance from the start. It takes the right to create contests as well as the
+right to manage them.
+
+| Copied | Left behind |
+| --- | --- |
+| Description, contest type and options | Contestants, their seats and extra time |
+| Problems, their labels and their order | Submissions, rulings and results |
+| Plugin settings of the contest and of its problems there | Questions, announcements and judge assignments |
+| Which plugins are switched off | Attachments |
+
+The copy is private, even when the original is public. Its problems are the
+same problems, so an edit to one shows in both contests.
+
+Passwords and tokens in plugin settings, such as a print station's token, are
+never copied. The dialog names the plugins that need theirs set again.

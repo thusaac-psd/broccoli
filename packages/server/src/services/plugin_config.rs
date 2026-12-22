@@ -12,7 +12,7 @@ use broccoli_server_sdk::types::{
 use plugin_core::config_schema::{self, FieldError, FieldErrorKind};
 pub(crate) use plugin_core::manifest::ConfigScope;
 use plugin_core::manifest::{
-    ConfigNamespace, PluginManifest, SecretRef, SecretRefusal, StoredSecrets,
+    ConfigNamespace, PluginManifest, SecretRef, SecretRefusal, StoredSecrets, keep_withheld,
 };
 use plugin_core::registry::PluginRegistry;
 use plugin_core::traits::PluginManager;
@@ -24,7 +24,7 @@ use common::db::{DatabaseConnection, DatabaseTransaction};
 
 use crate::entity::{contest, contest_problem, plugin_config, plugin_enablement, problem};
 use crate::error::AppError;
-use crate::host_funcs::config::{resolve_namespace, strip_namespace_prefix};
+use crate::host_funcs::config::{extract_plugin_id, resolve_namespace, strip_namespace_prefix};
 use crate::host_funcs::sql::ReadThrough;
 use crate::models::plugin_config::{
     CascadeLevelsView, ConfigCascadeView, PluginConfigResponse, config_key,
@@ -1123,6 +1123,142 @@ pub(crate) async fn delete_configs_of_contest_problems<C: ConnectionTrait>(
             .await?;
     }
     Ok(ConfigChange::left(problem_ids.iter().copied()))
+}
+
+/// The settings a copied contest starts with.
+pub(crate) struct CopiedConfigs {
+    /// The plugins whose secrets were left unset in the copy.
+    pub(crate) secrets_unset: BTreeSet<String>,
+    /// The plugins some of whose settings were left out: this replica has no
+    /// schema for them, so it cannot say which of their fields are secret.
+    pub(crate) left_out: BTreeSet<String>,
+    pub(crate) change: ConfigChange,
+}
+
+/// Gives contest `to`, new and with no settings, those of contest `from`:
+/// its own configs and switches, and those of its problems that `to` has
+/// too. A secret is never copied: one key opening two contests would tell
+/// neither apart. The configs were checked when they were stored, and `to`
+/// has the problems and the type they were checked for.
+pub(crate) async fn copy_configs_of_contest<C: ConnectionTrait>(
+    db: &C,
+    schemas: SchemaSource<'_>,
+    from: i32,
+    to: i32,
+) -> Result<CopiedConfigs, AppError> {
+    lock_reached(db, &ConfigTarget::contest(to)).await?;
+    let problems = problems_of_contest(db, Some(to)).await?;
+    // The target of a row of `from` in the copy, for a row that goes there.
+    let copied = |scope: &str, ref_id: &str| {
+        let target = ConfigTarget::of_row(scope, ref_id)?;
+        match target.problem_id {
+            None => Some(ConfigTarget::contest(to)),
+            Some(id) => problems
+                .contains(&id)
+                .then(|| ConfigTarget::contest_problem(to, id)),
+        }
+    };
+    let own = ConfigTarget::contest(from);
+    let of_problems = ConfigTargetPattern::contest_problem_by_contest(from);
+
+    let stored = plugin_config::Entity::find()
+        .filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(plugin_config::Column::Scope.eq(own.scope().as_str()))
+                        .add(plugin_config::Column::RefId.eq(own.ref_id())),
+                )
+                .add(
+                    Condition::all()
+                        .add(plugin_config::Column::Scope.eq(of_problems.scope().as_str()))
+                        .add(plugin_config::Column::RefId.like(of_problems.ref_id_pattern())),
+                ),
+        )
+        .all(db)
+        .await?;
+    let mut secrets_unset = BTreeSet::new();
+    let mut left_out = BTreeSet::new();
+    let mut configs = Vec::with_capacity(stored.len());
+    for row in stored {
+        let Some(target) = copied(&row.scope, &row.ref_id) else {
+            continue;
+        };
+        let plugin_id = extract_plugin_id(&row.namespace);
+        let Some(ns) = schemas.namespace(plugin_id, strip_namespace_prefix(&row.namespace)) else {
+            left_out.insert(plugin_id.to_string());
+            continue;
+        };
+        let mut config = row.config;
+        let withheld: Vec<_> = ns
+            .withhold_secrets(&mut config)
+            .into_iter()
+            .map(|secret| secret.identity)
+            .collect();
+        if !withheld.is_empty() {
+            keep_withheld(
+                &mut config,
+                &mut Vec::new(),
+                StoredSecrets {
+                    config: None,
+                    refs: &[],
+                },
+                &withheld,
+            );
+            secrets_unset.insert(plugin_id.to_string());
+        }
+        configs.push(plugin_config::ActiveModel {
+            scope: Set(row.scope),
+            ref_id: Set(target.ref_id().to_string()),
+            namespace: Set(row.namespace),
+            config: Set(config),
+            secret_refs: Set(serde_json::json!([])),
+            position: Set(row.position),
+            updated_at: sea_orm::NotSet,
+        });
+    }
+    if !configs.is_empty() {
+        plugin_config::Entity::insert_many(configs).exec(db).await?;
+    }
+
+    let switches: Vec<_> = plugin_enablement::Entity::find()
+        .filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(plugin_enablement::Column::Scope.eq(own.scope().as_str()))
+                        .add(plugin_enablement::Column::RefId.eq(own.ref_id())),
+                )
+                .add(
+                    Condition::all()
+                        .add(plugin_enablement::Column::Scope.eq(of_problems.scope().as_str()))
+                        .add(plugin_enablement::Column::RefId.like(of_problems.ref_id_pattern())),
+                ),
+        )
+        .all(db)
+        .await?
+        .into_iter()
+        .filter_map(|row| {
+            let target = copied(&row.scope, &row.ref_id)?;
+            Some(plugin_enablement::ActiveModel {
+                scope: Set(row.scope),
+                ref_id: Set(target.ref_id().to_string()),
+                plugin_id: Set(row.plugin_id),
+                enabled: Set(row.enabled),
+                updated_at: sea_orm::NotSet,
+            })
+        })
+        .collect();
+    if !switches.is_empty() {
+        plugin_enablement::Entity::insert_many(switches)
+            .exec(db)
+            .await?;
+    }
+    Ok(CopiedConfigs {
+        secrets_unset,
+        left_out,
+        change: ConfigChange::of_contest(db, to).await?,
+    })
 }
 
 async fn delete_configs_at<C: ConnectionTrait>(

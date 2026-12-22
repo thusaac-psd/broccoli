@@ -1,7 +1,9 @@
+import { useAuth } from '@broccoli/web-sdk/auth';
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_CREATE } from '@broccoli/web-sdk/permissions';
 import { useQueryClient } from '@tanstack/react-query';
-import { Flame, List, Settings, Trash2, Users } from 'lucide-react';
+import { Copy, Flame, List, Settings, Trash2, Users } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import { ResourceConfigDialog } from '@/components/config';
@@ -15,6 +17,7 @@ import {
   type ParticipantsTab,
 } from '@/features/admin/components/ManageParticipantsDialog';
 import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
+import { CopyContestDialog } from '@/features/contest/components/CopyContestDialog';
 import { PrewarmDialog } from '@/features/contest/components/PrewarmDialog';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
@@ -24,6 +27,7 @@ export type ContestActionId =
   | 'participants'
   | 'settings'
   | 'warm'
+  | 'copy'
   | 'delete';
 
 export interface ContestAction {
@@ -43,6 +47,7 @@ const ACTIONS: {
   { id: 'participants', label: 'admin.bulkParticipantsAction', icon: Users },
   { id: 'settings', label: 'sidebar.contestSettings', icon: Settings },
   { id: 'warm', label: 'admin.warmCaches', icon: Flame },
+  { id: 'copy', label: 'admin.copyContest', icon: Copy },
   { id: 'delete', label: 'admin.delete', icon: Trash2 },
 ];
 
@@ -73,11 +78,15 @@ export function useContestActions({
   dialogs: ReactNode;
 } {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const canCreate = user?.permissions?.includes(CONTEST_CREATE) ?? false;
   const queryClient = useQueryClient();
   const [confirmDelete, deleteDialog] = useDeleteContestConfirm();
   const [opened, setOpened] = useState<Open>(null);
   // A dialog keeps its contest while it animates closed.
   const [last, setLast] = useState<Open>(null);
+  // Each copy starts from a fresh form.
+  const [copies, setCopies] = useState(0);
   const [participantsTab, setParticipantsTab] =
     useState<ParticipantsTab>('enrolled');
 
@@ -91,6 +100,7 @@ export function useContestActions({
       confirmDelete(contest, onDeleted);
       return;
     }
+    if (id === 'copy') setCopies((n) => n + 1);
     setOpened({ id, contest });
     setLast({ id, contest });
   };
@@ -105,7 +115,7 @@ export function useContestActions({
 
   return {
     actionsFor: (c) =>
-      ACTIONS.map((a) => ({
+      ACTIONS.filter((a) => a.id !== 'copy' || canCreate).map((a) => ({
         id: a.id,
         label: t(a.label),
         icon: a.icon,
@@ -135,6 +145,14 @@ export function useContestActions({
           <PrewarmDialog
             contestId={contest.id}
             open={isOpen('warm')}
+            onOpenChange={onOpenChange}
+          />
+        )}
+        {contest && shown.id === 'copy' && (
+          <CopyContestDialog
+            key={copies}
+            contest={contest}
+            open={isOpen('copy')}
             onOpenChange={onOpenChange}
           />
         )}
