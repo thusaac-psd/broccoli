@@ -526,9 +526,8 @@ async fn clics_command(command: ClicsCommand) -> anyhow::Result<()> {
             let exe = std::env::current_exe()
                 .and_then(std::fs::canonicalize)
                 .context("finding this program")?;
-            install::install_clics(&exe, &target.server, target.contest, &key, &bind)?;
-            let (accounts, _) =
-                clics::accounts::Accounts::load_or_make(&install::clics_dir(target.contest))?;
+            let accounts =
+                install::install_clics(&exe, &target.server, target.contest, &key, &bind)?;
             println!(
                 "The CLICS bridge for contest {contest} runs as the service {service} and \
                  starts at boot, serving http://{bind}/api.\nIts log: journalctl -u {service} -f\n\
@@ -573,7 +572,8 @@ async fn clics_command(command: ClicsCommand) -> anyhow::Result<()> {
             .await
             .context("signing in")??;
             println!(
-                "Signed in as {name}. The bridge reads the full view as {name} from its next read,                  and keeps the sign-in fresh itself."
+                "Signed in as {name}. The bridge reads the full view as {name} from its next read, \
+                 and keeps the sign-in fresh itself."
             );
             Ok(())
         }

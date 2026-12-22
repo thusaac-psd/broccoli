@@ -10,6 +10,7 @@ use std::process::Command;
 
 use anyhow::{Context, bail};
 
+use crate::clics::accounts::Accounts;
 use crate::relay::{REFUSED_EXIT, REPLACED_EXIT};
 
 /// Where the installed relays keep their keys.
@@ -29,31 +30,100 @@ pub fn key_file(contest: i32) -> PathBuf {
     Path::new(KEY_DIR).join(format!("c{contest}.key"))
 }
 
+/// One of this program's commands as a systemd service.
+struct Unit<'a> {
+    description: String,
+    exe: &'a Path,
+    args: Vec<String>,
+    restart_secs: u32,
+    /// The exit codes a restart would not change.
+    gives_up_on: &'a [u8],
+}
+
+impl Unit<'_> {
+    /// The unit file. systemd by itself gives up on a service that starts
+    /// five times in ten seconds, for good: here only an exit in
+    /// `gives_up_on` ends it.
+    fn text(&self) -> String {
+        let command: Vec<String> = std::iter::once(quoted(&self.exe.to_string_lossy()))
+            .chain(self.args.iter().map(|arg| quoted(arg).replace('$', "$$")))
+            .collect();
+        let gives_up = if self.gives_up_on.is_empty() {
+            String::new()
+        } else {
+            let codes: Vec<String> = self.gives_up_on.iter().map(u8::to_string).collect();
+            format!("RestartPreventExitStatus={}\n", codes.join(" "))
+        };
+        format!(
+            "[Unit]\n\
+             Description={description}\n\
+             Wants=network-online.target\n\
+             After=network-online.target\n\
+             StartLimitIntervalSec=0\n\
+             \n\
+             [Service]\n\
+             ExecStart={command}\n\
+             Restart=always\n\
+             RestartSec={secs}\n\
+             {gives_up}\
+             \n\
+             [Install]\n\
+             WantedBy=multi-user.target\n",
+            description = self.description,
+            command = command.join(" "),
+            secs = self.restart_secs,
+        )
+    }
+}
+
+/// `word` as one word of a unit's command line, whatever it holds: the
+/// program runs from where staff unpacked it, which may be a path with a
+/// space.
+fn quoted(word: &str) -> String {
+    let word = word.replace('%', "%%");
+    if !word.is_empty() && !word.contains([' ', '\t', '"', '\'', '\\', ';']) {
+        return word;
+    }
+    format!("\"{}\"", word.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// `command`'s words, then each option with its value.
+fn args(command: &[&str], options: &[(&str, String)]) -> Vec<String> {
+    command
+        .iter()
+        .map(|word| (*word).to_string())
+        .chain(
+            options
+                .iter()
+                .flat_map(|(name, value)| [(*name).to_string(), value.clone()]),
+        )
+        .collect()
+}
+
 /// The systemd unit that runs `exe relay run` for `contest` against
 /// `server`, with MediaMTX at `mediamtx`.
 pub fn unit(exe: &Path, mediamtx: &Path, server: &str, contest: i32) -> String {
-    format!(
-        "[Unit]\n\
-         Description=Broccoli media relay for contest {contest}\n\
-         Wants=network-online.target\n\
-         After=network-online.target\n\
-         \n\
-         [Service]\n\
-         ExecStart={exe} relay run --server {server} --contest {contest} \
-         --key-file {key} --director-key-file {director} --mediamtx {mediamtx} \
-         --dir {state}/c{contest}\n\
-         Restart=always\n\
-         RestartSec=2\n\
-         RestartPreventExitStatus={REPLACED_EXIT} {REFUSED_EXIT}\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n",
-        exe = exe.display(),
-        key = key_file(contest).display(),
-        director = director_key_file(contest).display(),
-        mediamtx = mediamtx.display(),
-        state = STATE_DIR,
-    )
+    Unit {
+        description: format!("Broccoli media relay for contest {contest}"),
+        exe,
+        args: args(
+            &["relay", "run"],
+            &[
+                ("--server", server.to_string()),
+                ("--contest", contest.to_string()),
+                ("--key-file", key_file(contest).display().to_string()),
+                (
+                    "--director-key-file",
+                    director_key_file(contest).display().to_string(),
+                ),
+                ("--mediamtx", mediamtx.display().to_string()),
+                ("--dir", format!("{STATE_DIR}/c{contest}")),
+            ],
+        ),
+        restart_secs: 2,
+        gives_up_on: &[REPLACED_EXIT, REFUSED_EXIT],
+    }
+    .text()
 }
 
 /// Writes `key` to `path`, readable by its owner only.
@@ -80,6 +150,24 @@ fn systemctl(args: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The `systemctl` calls that put `service`'s unit file, just written, to
+/// work, whether it is new or was running already: a running service reads
+/// its keys and its command line only when it starts.
+fn start_calls(service: &str) -> [Vec<&str>; 3] {
+    [
+        vec!["daemon-reload"],
+        vec!["enable", service],
+        vec!["restart", service],
+    ]
+}
+
+/// Starts `service` from its unit file, now and at every boot.
+fn start(service: &str) -> anyhow::Result<()> {
+    start_calls(service)
+        .iter()
+        .try_for_each(|call| systemctl(call))
+}
+
 /// Contest `contest`'s director key file. The relay runs the director
 /// while this file holds a key; the director's own service reads it too.
 pub fn director_key_file(contest: i32) -> PathBuf {
@@ -103,24 +191,24 @@ pub fn relay_installed(contest: i32) -> bool {
 /// The systemd unit that runs `exe director run` for `contest` against
 /// `server`.
 pub fn director_unit(exe: &Path, server: &str, contest: i32) -> String {
-    format!(
-        "[Unit]\n\
-         Description=Broccoli director for contest {contest}\n\
-         Wants=network-online.target\n\
-         After=network-online.target\n\
-         \n\
-         [Service]\n\
-         ExecStart={exe} director run --server {server} --contest {contest} \
-         --key-file {key}\n\
-         Restart=always\n\
-         RestartSec=2\n\
-         RestartPreventExitStatus={REFUSED_EXIT}\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n",
-        exe = exe.display(),
-        key = director_key_file(contest).display(),
-    )
+    Unit {
+        description: format!("Broccoli director for contest {contest}"),
+        exe,
+        args: args(
+            &["director", "run"],
+            &[
+                ("--server", server.to_string()),
+                ("--contest", contest.to_string()),
+                (
+                    "--key-file",
+                    director_key_file(contest).display().to_string(),
+                ),
+            ],
+        ),
+        restart_secs: 2,
+        gives_up_on: &[REFUSED_EXIT],
+    }
+    .text()
 }
 
 /// Where contest `contest`'s director runs once installed.
@@ -150,10 +238,7 @@ pub fn install_director(
     let name = director_service(contest);
     fs::write(unit_file(&name), director_unit(exe, server, contest))
         .with_context(|| format!("writing {}", unit_file(&name).display()))?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", &name])?;
-    // A service already running reads the new key only when it starts.
-    systemctl(&["restart", &name])?;
+    start(&name)?;
     Ok(DirectorHome::Service)
 }
 
@@ -196,44 +281,44 @@ pub fn clics_dir(contest: i32) -> PathBuf {
 /// The systemd unit that runs `exe clics run` for `contest` against
 /// `server`, listening on `bind`.
 pub fn clics_unit(exe: &Path, server: &str, contest: i32, bind: &str) -> String {
-    format!(
-        "[Unit]\n\
-         Description=Broccoli CLICS bridge for contest {contest}\n\
-         Wants=network-online.target\n\
-         After=network-online.target\n\
-         \n\
-         [Service]\n\
-         ExecStart={exe} clics run --server {server} --contest {contest} \
-         --key-file {key} --dir {dir} --bind {bind}\n\
-         Restart=always\n\
-         RestartSec=2\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n",
-        exe = exe.display(),
-        key = clics_key_file(contest).display(),
-        dir = clics_dir(contest).display(),
-    )
+    Unit {
+        description: format!("Broccoli CLICS bridge for contest {contest}"),
+        exe,
+        args: args(
+            &["clics", "run"],
+            &[
+                ("--server", server.to_string()),
+                ("--contest", contest.to_string()),
+                ("--key-file", clics_key_file(contest).display().to_string()),
+                ("--dir", clics_dir(contest).display().to_string()),
+                ("--bind", bind.to_string()),
+            ],
+        ),
+        restart_secs: 2,
+        gives_up_on: &[],
+    }
+    .text()
 }
 
 /// Installs and starts contest `contest`'s CLICS bridge as a service,
-/// reading with `key`.
+/// reading with `key`, and answers the accounts it serves. They are made
+/// before it starts: the bridge makes its own where it finds none.
 pub fn install_clics(
     exe: &Path,
     server: &str,
     contest: i32,
     key: &str,
     bind: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Accounts> {
     fs::create_dir_all(KEY_DIR)
         .with_context(|| format!("creating {KEY_DIR}; run the install with sudo"))?;
     write_key(&clics_key_file(contest), key)?;
+    let (accounts, _) = Accounts::load_or_make(&clics_dir(contest))?;
     let unit_file = Path::new(UNIT_DIR).join(format!("{}.service", clics_service(contest)));
     fs::write(&unit_file, clics_unit(exe, server, contest, bind))
         .with_context(|| format!("writing {}", unit_file.display()))?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", &clics_service(contest)])?;
-    Ok(())
+    start(&clics_service(contest))?;
+    Ok(accounts)
 }
 
 /// Stops contest `contest`'s CLICS bridge and removes its service and key.
@@ -272,24 +357,25 @@ pub fn danmaku_dir(contest: i32) -> PathBuf {
 /// The systemd unit that runs `exe danmaku run` for `contest` against
 /// `server`.
 pub fn danmaku_unit(exe: &Path, server: &str, contest: i32) -> String {
-    format!(
-        "[Unit]\n\
-         Description=Broccoli Bilibili danmaku for contest {contest}\n\
-         Wants=network-online.target\n\
-         After=network-online.target\n\
-         \n\
-         [Service]\n\
-         ExecStart={exe} danmaku run --server {server} --contest {contest} \
-         --secrets {secrets} --dir {dir}\n\
-         Restart=always\n\
-         RestartSec=5\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n",
-        exe = exe.display(),
-        secrets = danmaku_secrets_file(contest).display(),
-        dir = danmaku_dir(contest).display(),
-    )
+    Unit {
+        description: format!("Broccoli Bilibili danmaku for contest {contest}"),
+        exe,
+        args: args(
+            &["danmaku", "run"],
+            &[
+                ("--server", server.to_string()),
+                ("--contest", contest.to_string()),
+                (
+                    "--secrets",
+                    danmaku_secrets_file(contest).display().to_string(),
+                ),
+                ("--dir", danmaku_dir(contest).display().to_string()),
+            ],
+        ),
+        restart_secs: 5,
+        gives_up_on: &[],
+    }
+    .text()
 }
 
 /// Installs and starts contest `contest`'s danmaku agent as a service. Its
@@ -305,8 +391,7 @@ pub fn install_danmaku(exe: &Path, server: &str, contest: i32) -> anyhow::Result
     let unit_file = Path::new(UNIT_DIR).join(format!("{}.service", danmaku_service(contest)));
     fs::write(&unit_file, danmaku_unit(exe, server, contest))
         .with_context(|| format!("writing {}; run the install with sudo", unit_file.display()))?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", &danmaku_service(contest)])?;
+    start(&danmaku_service(contest))?;
     Ok(())
 }
 
@@ -349,8 +434,7 @@ pub fn install(
     let unit_file = Path::new(UNIT_DIR).join(format!("{}.service", service(contest)));
     fs::write(&unit_file, unit(exe, mediamtx, server, contest))
         .with_context(|| format!("writing {}", unit_file.display()))?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", &service(contest)])?;
+    start(&service(contest))?;
     Ok(())
 }
 
@@ -444,24 +528,21 @@ pub const FFMPEG_LICENSE_FILE: &str = "FFMPEG-LICENSE.txt";
 /// `state`, sending feeds with `ffmpeg`. A machine staff forgot stops for
 /// good ([`REFUSED_EXIT`]).
 pub fn capture_unit(exe: &Path, state: &Path, ffmpeg: &Path) -> String {
-    format!(
-        "[Unit]\n\
-         Description=Broccoli capture agent: this machine's screen and webcam for the broadcast\n\
-         Wants=network-online.target\n\
-         After=network-online.target\n\
-         \n\
-         [Service]\n\
-         ExecStart={exe} capture run --dir {state} --ffmpeg {ffmpeg}\n\
-         Restart=always\n\
-         RestartSec=5\n\
-         RestartPreventExitStatus={REFUSED_EXIT}\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n",
-        exe = exe.display(),
-        state = state.display(),
-        ffmpeg = ffmpeg.display(),
-    )
+    Unit {
+        description: "Broccoli capture agent: this machine's screen and webcam for the broadcast"
+            .to_string(),
+        exe,
+        args: args(
+            &["capture", "run"],
+            &[
+                ("--dir", state.display().to_string()),
+                ("--ffmpeg", ffmpeg.display().to_string()),
+            ],
+        ),
+        restart_secs: 5,
+        gives_up_on: &[REFUSED_EXIT],
+    }
+    .text()
 }
 
 /// Copies `from` to `to`, beside it first and then renamed over, so a
@@ -522,10 +603,7 @@ pub fn install_capture(layout: &CaptureLayout, exe: &Path, ffmpeg: &Path) -> any
     fs::write(&unit_file, capture_unit(&own, &layout.state_dir(), &ffmpeg))
         .with_context(|| format!("writing {}; run the install with sudo", unit_file.display()))?;
     if layout.is_system() {
-        systemctl(&["daemon-reload"])?;
-        systemctl(&["enable", "--now", CAPTURE_SERVICE])?;
-        // A reinstall enrols again: the running agent restarts on the new one.
-        systemctl(&["restart", CAPTURE_SERVICE])?;
+        start(CAPTURE_SERVICE)?;
     }
     Ok(())
 }
@@ -585,6 +663,30 @@ mod tests {
         assert!(unit.contains("WantedBy=multi-user.target\n"));
         assert!(!unit.contains("bk_"), "the key stays in its file");
         assert_eq!(service(7), "broccoli-feeds-c7");
+    }
+
+    #[test]
+    fn a_service_outlives_any_number_of_exits_and_a_path_with_a_space() {
+        let unit = danmaku_unit(
+            Path::new("/home/crew/My Downloads/100%/broccoli-feeds"),
+            "http://10.0.0.2:3000",
+            7,
+        );
+        // Without it, five quick exits stop the service for good.
+        assert!(unit.contains("[Unit]\n") && unit.contains("\nStartLimitIntervalSec=0\n"));
+        assert!(unit.contains(
+            "ExecStart=\"/home/crew/My Downloads/100%%/broccoli-feeds\" danmaku run --server "
+        ));
+        assert!(!unit.contains("RestartPreventExitStatus"));
+        assert_eq!(quoted(r#"a "b" \c"#), r#""a \"b\" \\c""#);
+    }
+
+    #[test]
+    fn installing_again_restarts_the_running_service_on_its_new_settings() {
+        let calls = start_calls("broccoli-danmaku-c7");
+        assert_eq!(calls[0], ["daemon-reload"]);
+        assert_eq!(calls[1], ["enable", "broccoli-danmaku-c7"]);
+        assert_eq!(calls[2], ["restart", "broccoli-danmaku-c7"]);
     }
 
     #[test]
