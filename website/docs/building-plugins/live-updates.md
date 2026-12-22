@@ -170,3 +170,15 @@ state to a view that draws its own.
 For a side effect that is not a query, `useLiveTopic(channel, topics,
 onChange, options)` runs `onChange` for every event, spread and throttled the
 same way, and returns whether the channel is live.
+
+## Tell the page what you changed
+
+When your plugin changes something the web app shows, such as revealing a
+contest's next problem, announce it with `useAnnounceChange` from
+`@broccoli/web-sdk/live`. Every query that shows it is read again. Never name
+the web app's own query keys.
+
+```tsx
+const announceChange = useAnnounceChange();
+void announceChange('contest-problems', { contest: contestId });
+```

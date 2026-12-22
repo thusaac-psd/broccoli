@@ -120,3 +120,12 @@ const standings = useLiveQuery({
 `LiveIndicator` 显示频道状态：“实时”“连接中”“重新连接中”，或页面的刷新频率，悬停可查看原因。页面凡是显示更新状态的地方都应使用它。需要自行绘制的视图可用 `useLiveStatus(channel)` 获取同样的状态。
 
 不属于查询的副作用可使用 `useLiveTopic(channel, topics, onChange, options)`：它在每个事件到达时运行 `onChange`，以同样方式分散和节流，并返回该频道当前是否实时。
+
+## 告诉页面你改变了什么
+
+当你的插件改变了 Web 应用显示的内容（例如揭示比赛的下一道题）时，用 `@broccoli/web-sdk/live` 的 `useAnnounceChange` 声明这一变更，所有显示它的查询都会重新读取。不要直接写 Web 应用自己的查询键。
+
+```tsx
+const announceChange = useAnnounceChange();
+void announceChange('contest-problems', { contest: contestId });
+```

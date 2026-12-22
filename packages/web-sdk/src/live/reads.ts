@@ -142,7 +142,13 @@ const SDK_READS = {
 /** The query keys of the SDK's own reads, which every app's cache holds. */
 export type SdkReadKey = ReadKey<typeof SDK_READS>;
 
-const registered = new WeakMap<QueryClient, Set<Reads>>();
+/**
+ * Where a client keeps its reads: on itself, so a plugin that bundled its own
+ * copy of this module still reaches the app's.
+ */
+const REGISTERED = Symbol.for('broccoli.web-sdk.reads');
+
+type WithReads = QueryClient & { [REGISTERED]?: Set<Reads> };
 
 /**
  * Tell `queryClient` what changes `reads`. The app registers its own once;
@@ -150,12 +156,12 @@ const registered = new WeakMap<QueryClient, Set<Reads>>();
  * name the host's changes as well as its own.
  */
 export function registerReads(queryClient: QueryClient, reads: Reads): void {
-  const all = registered.get(queryClient) ?? new Set<Reads>([SDK_READS]);
-  registered.set(queryClient, all.add(reads));
+  const client: WithReads = queryClient;
+  (client[REGISTERED] ??= new Set<Reads>([SDK_READS])).add(reads);
 }
 
 function readsOf(queryClient: QueryClient): Iterable<Reads> {
-  return registered.get(queryClient) ?? [SDK_READS];
+  return (queryClient as WithReads)[REGISTERED] ?? [SDK_READS];
 }
 
 interface FoundRead {
