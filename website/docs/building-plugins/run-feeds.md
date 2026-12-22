@@ -117,6 +117,28 @@ shows a new run, pending, as it arrives. Keep the feed's cost bounded by its
 length rather than the contest's size: read the latest runs first, then only
 what those runs need. A broadcast key may read it four times a second.
 
+## Holding results back
+
+Load the results your board may hold back as `broccoli_server_sdk::sealed::Sealed`.
+A sealed result does not serialize, and the only way to read it is
+`open`, which asks the viewer's `ResultsGate`. A route that forgets the freeze
+then does not compile, rather than leaking on air:
+
+```rust
+struct Row {
+    id: i32,
+    created_ms: i64,
+    verdict: Sealed<Verdict>,
+}
+
+// `gate` implements `ResultsGate<i64>`: it shows runs made before the freeze.
+let shown: Option<&Verdict> = row.verdict.open(&gate, &row.created_ms);
+```
+
+Build the gate in one place, from the contest's phase, the viewer and the
+freeze, and pass it to every route that reads results. The ICPC plugin's
+`BoardGate` is an example.
+
 ## Pages
 
 A reader that needs every run, such as an export, pages the feed with

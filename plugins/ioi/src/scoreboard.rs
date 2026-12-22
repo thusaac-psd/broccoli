@@ -8,6 +8,8 @@ use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
 #[cfg(target_arch = "wasm32")]
+use broccoli_server_sdk::sealed::Sealed;
+#[cfg(target_arch = "wasm32")]
 use serde::Deserialize;
 
 // ContestConfig/ScoringMode/SubtaskDef are only used by the wasm32-gated cell
@@ -55,7 +57,7 @@ pub(crate) fn full_scoreboard_visible_for_phase(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BoardView {
     pub(crate) full: bool,
-    pub(crate) level: crate::config::FeedbackLevel,
+    pub(crate) level: crate::config::ShownLevel,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -80,7 +82,8 @@ impl BoardView {
     /// Whether the board shows each problem's score: a row's total alone
     /// (`total_only`), or none (`none`), tells no problem's.
     pub(crate) fn shows_problem_scores(self) -> bool {
-        self.level.shows_subtask_scores()
+        use broccoli_server_sdk::sealed::ResultsGate;
+        self.level.shows(&crate::config::ScoreDetail::Parts)
     }
 }
 
@@ -694,6 +697,8 @@ impl From<HashMap<(i32, i32), ScoreboardCell>> for ScoreboardCells {
     }
 }
 
+/// Every cell of the board, sealed: the level a viewer reads the board at
+/// (`BoardView::level`) opens them.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn load_scoreboard_cells(
     host: &Host,
@@ -701,8 +706,8 @@ pub(crate) fn load_scoreboard_cells(
     contest_id: i32,
     user_ids: &[i32],
     problem_ids: &[i32],
-) -> Result<ScoreboardCells, SdkError> {
-    match config.scoring_mode {
+) -> Result<Sealed<ScoreboardCells>, SdkError> {
+    let cells = match config.scoring_mode {
         ScoringMode::MaxSubmission => {
             load_max_submission_scoreboard_cells(host, contest_id, user_ids, problem_ids)
                 .map(Into::into)
@@ -714,7 +719,8 @@ pub(crate) fn load_scoreboard_cells(
         ScoringMode::BestTokenedOrLast => {
             load_best_tokened_or_last_scoreboard_cells(host, contest_id, user_ids, problem_ids)
         }
-    }
+    };
+    cells.map(Sealed::new)
 }
 
 #[cfg(test)]

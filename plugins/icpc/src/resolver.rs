@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::ProblemState;
 use crate::standings::{
-    ProblemCell, Score, StandingsSubmission, compute_first_solvers, compute_pending,
-    compute_problem_states, problem_cell, shared_board_ranks,
+    BoardGate, ProblemCell, Score, SealedSubmission, StandingsSubmission, compute_first_solvers,
+    compute_pending, compute_problem_states, problem_cell, shared_board_ranks,
 };
 
 /// A team on the board, as the ceremony orders ties: by username.
@@ -75,8 +75,8 @@ pub struct ResolverInput<'a> {
     pub teams: &'a [ResolverTeam],
     pub problem_ids: &'a [i32],
     /// Every contest submission, frozen or not. One still being judged is
-    /// left out (`StandingsSubmission::awaits_result`): it is no try yet.
-    pub submissions: &'a [StandingsSubmission],
+    /// left out: it is no try yet.
+    pub submissions: &'a [SealedSubmission],
     /// Elapsed time at which the freeze window opened.
     pub freeze_start_ms: i64,
     pub count_compile_error: bool,
@@ -93,33 +93,24 @@ pub fn resolve(input: &ResolverInput<'_>) -> Resolution {
         count_compile_error,
         penalty_minutes,
     } = *input;
-    let submissions: &[StandingsSubmission] = &submissions
+    // The board as contestants read it, and the one the ceremony ends on.
+    let gate = BoardGate::frozen_from(freeze_start_ms);
+    let (frozen, revealed): (Vec<StandingsSubmission>, Vec<StandingsSubmission>) = submissions
         .iter()
-        .filter(|s| !s.awaits_result())
-        .cloned()
-        .collect::<Vec<_>>();
-
-    let (before, during): (Vec<StandingsSubmission>, Vec<StandingsSubmission>) = submissions
-        .iter()
-        .cloned()
-        .partition(|s| s.elapsed_ms < freeze_start_ms);
-    let frozen_states = compute_problem_states(&before, count_compile_error);
-    let pending = compute_pending(&[], &during, &frozen_states);
-    let final_states = compute_problem_states(submissions, count_compile_error);
+        .map(|s| (s.open(gate), s.open(BoardGate::LIVE)))
+        .filter(|(_, revealed)| revealed.result.is_some())
+        .unzip();
+    let frozen_states = compute_problem_states(&frozen, count_compile_error);
+    let pending = compute_pending(&frozen, &frozen_states);
+    let final_states = compute_problem_states(&revealed, count_compile_error);
     // The first solver of the final board: no solve inside the freeze can be
     // earlier than one before it, so the frozen board's balloons stay put.
     // The ceremony runs after the contest ended, which waits for its latest
     // starter, so every contestant's clock has passed every solve.
-    let first_solvers =
-        compute_first_solvers(submissions, i64::MAX, i64::MAX, count_compile_error, false);
+    let first_solvers = compute_first_solvers(&revealed, i64::MAX, count_compile_error, false);
     let user_ids: Vec<i32> = teams.iter().map(|t| t.user_id).collect();
-    let final_ranks = shared_board_ranks(
-        submissions,
-        &user_ids,
-        i64::MAX,
-        count_compile_error,
-        penalty_minutes,
-    );
+    let final_ranks =
+        shared_board_ranks(&revealed, &user_ids, count_compile_error, penalty_minutes);
 
     struct Live {
         states: Vec<ProblemState>,
@@ -239,9 +230,10 @@ pub fn resolve(input: &ResolverInput<'_>) -> Resolution {
 
 #[cfg(test)]
 mod tests {
-    use broccoli_server_sdk::prelude::Verdict;
+    use broccoli_server_sdk::prelude::{SubmissionLifecycle, Verdict};
 
     use super::*;
+    use crate::standings::open_all;
 
     const FREEZE: i64 = 240 * 60_000;
 
@@ -251,17 +243,15 @@ mod tests {
         problem_id: i32,
         minute: i64,
         verdict: Verdict,
-    ) -> StandingsSubmission {
-        StandingsSubmission {
-            submission_id: id,
+    ) -> SealedSubmission {
+        SealedSubmission::judged_as(
+            id,
             user_id,
             problem_id,
-            verdict: Some(verdict),
-            status: "Judged".into(),
-            elapsed_ms: minute * 60_000,
-            submitted_at_ms: 0,
-            judged_at_ms: None,
-        }
+            minute * 60_000,
+            SubmissionLifecycle::Judged,
+            Some(verdict),
+        )
     }
 
     fn teams(n: i32) -> Vec<ResolverTeam> {
@@ -273,7 +263,7 @@ mod tests {
             .collect()
     }
 
-    fn run(teams: &[ResolverTeam], problems: &[i32], subs: &[StandingsSubmission]) -> Resolution {
+    fn run(teams: &[ResolverTeam], problems: &[i32], subs: &[SealedSubmission]) -> Resolution {
         resolve(&ResolverInput {
             teams,
             problem_ids: problems,
@@ -414,8 +404,9 @@ mod tests {
         let (order, finals) = replay(&resolution);
 
         let user_ids: Vec<i32> = teams.iter().map(|t| t.user_id).collect();
-        let final_ranks = shared_board_ranks(&subs, &user_ids, i64::MAX, false, 20);
-        let final_states = compute_problem_states(&subs, false);
+        let final_board = open_all(&subs, BoardGate::LIVE);
+        let final_ranks = shared_board_ranks(&final_board, &user_ids, false, 20);
+        let final_states = compute_problem_states(&final_board, false);
         let mut expected: Vec<usize> = (0..teams.len()).collect();
         expected.sort_by_key(|&t| {
             (
@@ -490,7 +481,7 @@ mod tests {
         let teams = teams(3);
         let user_ids = [1, 2, 3];
         for board in 0..TRIES.len().pow(6) {
-            let subs = |frozen_solves: bool| -> Vec<StandingsSubmission> {
+            let subs = |frozen_solves: bool| -> Vec<SealedSubmission> {
                 let mut left = board;
                 let mut subs = Vec::new();
                 for user_id in user_ids {
@@ -510,8 +501,9 @@ mod tests {
                 }
                 subs
             };
-            let results = subs(true);
-            let resolution = run(&teams, &[10, 11], &results);
+            let sealed = subs(true);
+            let resolution = run(&teams, &[10, 11], &sealed);
+            let results = open_all(&sealed, BoardGate::LIVE);
             assert_eq!(
                 resolution.initial,
                 run(&teams, &[10, 11], &subs(false)).initial,
@@ -523,7 +515,7 @@ mod tests {
             let mut expected = vec![0, 1, 2];
             expected.sort_by_key(|&t: &usize| (Score::of(&states, user_ids[t], 20), t));
             assert_eq!(order, expected, "board {board}");
-            let ranks = shared_board_ranks(&results, &user_ids, i64::MAX, false, 20);
+            let ranks = shared_board_ranks(&results, &user_ids, false, 20);
             let expected: Vec<_> = (0..3)
                 .rev()
                 .map(|at| (order[at], at, ranks[&user_ids[order[at]]]))
@@ -532,7 +524,7 @@ mod tests {
 
             // Once every cell is opened they are the final board's, first
             // solves included.
-            let first = compute_first_solvers(&results, i64::MAX, i64::MAX, false, false);
+            let first = compute_first_solvers(&results, i64::MAX, false, false);
             let mut cells = resolution.initial.clone();
             cells.sort_by_key(|row| row.team);
             for step in &resolution.steps {

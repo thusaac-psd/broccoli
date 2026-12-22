@@ -1,3 +1,4 @@
+use broccoli_server_sdk::sealed::ResultsGate;
 use broccoli_server_sdk::types::{ResultsHold, TestCaseRow};
 use serde::{Deserialize, Serialize};
 
@@ -23,11 +24,11 @@ impl FeedbackLevel {
     /// (its subtask scores, the scoreboard): staff see every score, and so
     /// does everyone once the contest has ended (`phase` is the contest's
     /// stage); before that the configured level holds.
-    pub fn for_scores(self, staff: bool, phase: &str) -> Self {
+    pub fn for_scores(self, staff: bool, phase: &str) -> ShownLevel {
         if staff || phase == "after" {
-            Self::Full
+            ShownLevel(Self::Full)
         } else {
-            self
+            ShownLevel(self)
         }
     }
 
@@ -35,23 +36,50 @@ impl FeedbackLevel {
     /// show (its subtask scores, its problem's last-submission status): a
     /// token the viewer spent on it unlocks full feedback on that one
     /// submission, otherwise [`Self::for_scores`] holds.
-    pub fn for_submission_scores(self, staff: bool, phase: &str, tokened: bool) -> Self {
+    pub fn for_submission_scores(self, staff: bool, phase: &str, tokened: bool) -> ShownLevel {
         if tokened {
-            Self::Full
+            ShownLevel(Self::Full)
         } else {
             self.for_scores(staff, phase)
         }
     }
+}
 
-    /// Whether this level shows a total score.
-    pub fn shows_total(self) -> bool {
-        self != Self::None
+/// The level one viewer reads results at now, the only thing that opens a
+/// sealed one. It comes from [`FeedbackLevel::for_scores`] or
+/// [`FeedbackLevel::for_submission_scores`], so a contest's configured level
+/// alone, which staff, a token and the contest's end all change, shows nobody
+/// anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownLevel(FeedbackLevel);
+
+impl ShownLevel {
+    /// No result shows.
+    pub const NOTHING: Self = Self(FeedbackLevel::None);
+
+    pub fn level(self) -> FeedbackLevel {
+        self.0
     }
+}
 
-    /// Whether this level shows scores below the total: each subtask's, and
-    /// each problem's on the scoreboard.
-    pub fn shows_subtask_scores(self) -> bool {
-        matches!(self, Self::Full | Self::SubtaskScores)
+/// How fine a score is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScoreDetail {
+    /// A total: a submission's score, or a board row's.
+    Total,
+    /// The scores below it: each subtask's, and each problem's on the
+    /// scoreboard.
+    Parts,
+}
+
+impl ResultsGate<ScoreDetail> for ShownLevel {
+    fn shows(&self, detail: &ScoreDetail) -> bool {
+        match detail {
+            ScoreDetail::Total => self.0 != FeedbackLevel::None,
+            ScoreDetail::Parts => {
+                matches!(self.0, FeedbackLevel::Full | FeedbackLevel::SubtaskScores)
+            }
+        }
     }
 }
 
@@ -188,7 +216,10 @@ impl ContestConfig {
     /// and never otherwise.
     pub fn results_hold(&self) -> ResultsHold {
         if self.scoreboard_visibility == ScoreboardVisibility::AllContestViewers
-            && self.feedback_level.shows_subtask_scores()
+            && self
+                .feedback_level
+                .for_scores(false, "during")
+                .shows(&ScoreDetail::Parts)
         {
             ResultsHold::Never
         } else {
@@ -287,7 +318,7 @@ mod tests {
                 for (phase, now) in [("during", 100 * MIN), ("after", 310 * MIN)] {
                     let readable = crate::scoreboard::full_scoreboard_visible_for_phase(
                         phase, false, visibility,
-                    ) && level.for_scores(false, phase).shows_subtask_scores();
+                    ) && level.for_scores(false, phase).shows(&ScoreDetail::Parts);
                     assert_eq!(
                         rule.holds_at(&clock, now),
                         !readable,

@@ -20,7 +20,7 @@ use serde::de::IgnoredAny;
 // #[cfg(test)] unit tests below; gate the same way so a native (test/clippy)
 // build doesn't see this as unused.
 #[cfg(any(target_arch = "wasm32", test))]
-use crate::config::{ContestConfig, FeedbackLevel};
+use crate::config::{ContestConfig, FeedbackLevel, ShownLevel};
 #[cfg(target_arch = "wasm32")]
 use crate::load_token_state;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -73,15 +73,15 @@ fn per_test_case_mask_fields() -> Vec<String> {
     broccoli_server_sdk::visibility::per_test_mask_fields()
 }
 
-/// The mask for a given `FeedbackLevel`. `Full` blanks nothing, so it is
+/// The mask for the level a viewer reads results at. `Full` blanks nothing, so it is
 /// `Allow` -- the identity decision, not a `Redact` with an empty field list.
 /// `SubtaskScores` and `TotalOnly` are byte-identical: the distinction between the two levels is
 /// enforced by IOI's own `/subtask-scores` route (`api::
 /// handle_submission_subtask_scores`), not by this generic submission-DTO
 /// mask.
 #[cfg(any(target_arch = "wasm32", test))]
-fn mask_for_level(level: FeedbackLevel) -> WireDecision {
-    match level {
+fn mask_for_level(shown: ShownLevel) -> WireDecision {
+    match shown.level() {
         FeedbackLevel::Full => WireDecision::Allow {},
         FeedbackLevel::SubtaskScores | FeedbackLevel::TotalOnly => WireDecision::Redact {
             fields: per_test_case_mask_fields(),
@@ -111,7 +111,7 @@ pub(crate) fn decide_visibility_decisions(
         req,
         "ioi",
         "",
-        &mask_for_level(FeedbackLevel::None),
+        &mask_for_level(ShownLevel::NOTHING),
         |contest_ids| {
             let mut configs: HashMap<i32, ContestConfig> = HashMap::new();
             for contest_id in contest_ids {
@@ -143,7 +143,7 @@ pub(crate) fn decide_visibility_decisions(
             let Some(config) = configs.get(&submission.contest_id) else {
                 // Every IOI contest of the batch has its config loaded above;
                 // a contest without one is a mismatch: fail hidden.
-                return mask_for_level(FeedbackLevel::None);
+                return mask_for_level(ShownLevel::NOTHING);
             };
 
             if viewer_id == Some(submission.user_id) {
@@ -162,7 +162,7 @@ pub(crate) fn decide_visibility_decisions(
                 // (`FeedbackLevel::for_scores`).
                 let level = match submission.resource.contest_phase {
                     Some(phase) => config.feedback_level.for_scores(false, phase.stage()),
-                    None => config.feedback_level,
+                    None => config.feedback_level.for_scores(false, "during"),
                 };
                 return mask_for_level(level);
             }
@@ -177,14 +177,14 @@ pub(crate) fn decide_visibility_decisions(
             // The host stamps the phase of every contest it resolved; one it
             // did not resolve fails hidden.
             let Some(phase) = submission.resource.contest_phase else {
-                return mask_for_level(FeedbackLevel::None);
+                return mask_for_level(ShownLevel::NOTHING);
             };
             if !full_scoreboard_visible_for_phase(
                 phase.stage(),
                 false,
                 config.scoreboard_visibility,
             ) {
-                return mask_for_level(FeedbackLevel::None);
+                return mask_for_level(ShownLevel::NOTHING);
             }
             mask_for_level(config.feedback_level.for_scores(false, phase.stage()))
         },
@@ -195,6 +195,11 @@ pub(crate) fn decide_visibility_decisions(
 mod visibility_tests {
     use super::*;
     use broccoli_server_sdk::visibility::SUBMISSION_STATUS_PATH;
+
+    /// The level a contestant reads at while the contest runs.
+    fn during(level: FeedbackLevel) -> ShownLevel {
+        level.for_scores(false, "during")
+    }
 
     #[test]
     fn per_test_case_mask_covers_every_withheld_per_test_case_field() {
@@ -218,7 +223,7 @@ mod visibility_tests {
     #[test]
     fn mask_for_full_is_allow_not_an_empty_redact() {
         assert!(matches!(
-            mask_for_level(FeedbackLevel::Full),
+            mask_for_level(during(FeedbackLevel::Full)),
             WireDecision::Allow {}
         ));
     }
@@ -228,8 +233,8 @@ mod visibility_tests {
         // The two levels produce exactly the same submission-DTO redaction;
         // the difference between them lives entirely in the plugin's own
         // `/subtask-scores` route.
-        let a = mask_for_level(FeedbackLevel::SubtaskScores);
-        let b = mask_for_level(FeedbackLevel::TotalOnly);
+        let a = mask_for_level(during(FeedbackLevel::SubtaskScores));
+        let b = mask_for_level(during(FeedbackLevel::TotalOnly));
         match (a, b) {
             (WireDecision::Redact { fields: fa }, WireDecision::Redact { fields: fb }) => {
                 let mut fa = fa;
@@ -246,7 +251,7 @@ mod visibility_tests {
     /// reads it as withheld (and the CLI says hidden), never as judged.
     #[test]
     fn the_none_level_withholds_the_whole_outcome() {
-        assert_eq!(mask_for_level(FeedbackLevel::None), hide_outcome());
+        assert_eq!(mask_for_level(during(FeedbackLevel::None)), hide_outcome());
     }
 
     fn subject(user_id: Option<i32>) -> QuerySubject {

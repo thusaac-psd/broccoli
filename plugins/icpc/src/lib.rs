@@ -92,12 +92,11 @@ pub(crate) fn tries_shown(staff: bool, participant: bool, publishes_results: boo
 /// result that may still change at a status that is not terminal (see
 /// `SubmissionLifecycle::result_may_change`). Submissions still being judged
 /// are read too: they are no try yet, but a board counts them as pending
-/// and a first solve waits for them
-/// (`StandingsSubmission::awaits_result`). Each submission's instant is read
-/// raw, in epoch ms, and placed on its contestant's own clock in Rust
-/// (`ContestClock::for_participant`, with the contestants timed apart read
-/// once by `contest::participant_times`), so the query costs the same however
-/// often the contest or a contestant paused.
+/// and a first solve waits for them (`StandingsSubmission::result`). Each
+/// submission's instant is read raw, in epoch ms, and placed on its
+/// contestant's own clock in Rust (`ContestClock::for_participant`, with the
+/// contestants timed apart read once by `contest::participant_times`), so the
+/// query costs the same however often the contest or a contestant paused.
 ///
 /// Only a participant's submissions count: staff may submit to a contest they
 /// manage without being registered (`require_participant_window`), and a
@@ -108,7 +107,7 @@ fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> Str
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
-                {created} AS created_ms, {judged} AS judged_ms \
+                {created} AS created_ms, {judged} AS judged_at_ms \
          FROM submission s \
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
@@ -899,6 +898,8 @@ use std::collections::HashMap;
 
 #[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use broccoli_server_sdk::sealed::Sealed;
 #[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::visibility::{
     ContestSubmission, decide_contest_submissions, hide_test_details,
@@ -924,9 +925,9 @@ use crate::evaluate::{
 use crate::resolver::{ResolverInput, ResolverTeam, resolve};
 #[cfg(target_arch = "wasm32")]
 use crate::standings::{
-    ProblemCell, ProblemStat, Score, StandingsSubmission, board_cell, cell_attempts,
-    compute_first_solvers, compute_pending, compute_problem_states, counts_as_live, problem_cell,
-    problem_stats, run_feed, shared_board_ranks,
+    ProblemCell, ProblemStat, RunResult, Score, SealedSubmission, StandingsSubmission, board_cell,
+    cell_attempts, compute_first_solvers, compute_pending, compute_problem_states, open_all,
+    problem_cell, problem_stats, run_feed, shared_board_ranks,
 };
 
 // -- Plugin entry points -------------------------------------------------
@@ -1523,7 +1524,8 @@ fn load_participants(
 /// Every contest submission, or only `only_user`'s, including those still
 /// being judged (`board_submissions_sql`), each placed on its contestant's
 /// own clock: `clock`, the contest's clock read once by the caller, with the
-/// contestant's own time.
+/// contestant's own time. Each result comes sealed: a viewer's
+/// [`BoardGate`](crate::standings::BoardGate) opens it.
 #[cfg(target_arch = "wasm32")]
 fn load_submissions(
     host: &Host,
@@ -1531,16 +1533,15 @@ fn load_submissions(
     only_user: Option<i32>,
     only_problem: Option<i32>,
     clock: &broccoli_server_sdk::types::ContestClock,
-) -> Result<Vec<StandingsSubmission>, ApiError> {
+) -> Result<Vec<SealedSubmission>, ApiError> {
     #[derive(Deserialize)]
     struct CurrentSubmission {
         submission_id: i32,
         user_id: i32,
         problem_id: i32,
-        status: SubmissionLifecycle,
-        verdict: Option<Verdict>,
         created_ms: i64,
-        judged_ms: Option<i64>,
+        #[serde(flatten)]
+        result: Sealed<RunResult>,
     }
     let mut p = Params::new();
     let contest_id_placeholder = p.bind(contest_id);
@@ -1561,19 +1562,17 @@ fn load_submissions(
             .collect();
     Ok(rows
         .into_iter()
-        .map(|row| StandingsSubmission {
+        .map(|row| SealedSubmission {
             submission_id: row.submission_id,
             user_id: row.user_id,
             problem_id: row.problem_id,
-            verdict: row.verdict,
-            status: row.status.as_str().to_owned(),
             elapsed_ms: own_clocks
                 .get(&row.user_id)
                 .unwrap_or(clock)
                 .elapsed_ms(row.created_ms)
                 .max(0),
             submitted_at_ms: row.created_ms,
-            judged_at_ms: row.judged_ms,
+            result: row.result,
         })
         .collect())
 }
@@ -1746,7 +1745,10 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         Some(time) => time,
         None => contest::clock(host, contest_id)?,
     };
-    let submissions = load_submissions(host, contest_id, None, None, &time.clock)?;
+    let submissions = open_all(
+        &load_submissions(host, contest_id, None, None, &time.clock)?,
+        fview.gate,
+    );
     // The board's balloons: from the runs every viewer of it may see, a
     // disqualified team's left out (`handle_standings`).
     let disqualified: std::collections::HashSet<i32> = participants
@@ -1756,12 +1758,11 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         .collect();
     let ranked: Vec<StandingsSubmission> = submissions
         .iter()
-        .filter(|s| counts_as_live(s, fview.freeze_start_ms) && !disqualified.contains(&s.user_id))
+        .filter(|s| !disqualified.contains(&s.user_id))
         .cloned()
         .collect();
     let first_solvers = compute_first_solvers(
         &ranked,
-        fview.freeze_start_ms,
         time.settled_elapsed_ms(),
         config.count_compile_error,
         false,
@@ -1785,14 +1786,7 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
     };
     // A page is cut from every run, so the feed is built over them all.
     let length = if after.is_some() { usize::MAX } else { length };
-    let mut feed = run_feed(
-        &shown,
-        fview.freeze_start_ms,
-        &first_solvers,
-        &teams,
-        &labels,
-        length,
-    );
+    let mut feed = run_feed(&shown, &first_solvers, &teams, &labels, length);
     if let Some(after) = after {
         feed = feed.page_after(after);
     }
@@ -1982,7 +1976,7 @@ fn compute_resolution(host: &Host, req: &PluginHttpRequest) -> Result<Computed, 
         .collect();
     let ranked: std::collections::HashSet<i32> =
         participants.iter().map(|p| p.identity.user_id).collect();
-    let submissions: Vec<StandingsSubmission> =
+    let submissions: Vec<SealedSubmission> =
         load_submissions(host, contest_id, None, None, &times.time.clock)?
             .into_iter()
             .filter(|s| ranked.contains(&s.user_id))
@@ -2720,7 +2714,6 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
         freeze_duration,
         view: fview,
     } = board_freeze(host, contest_id, phase, can_view_all, &config)?;
-    let freeze_start_ms = fview.freeze_start_ms;
     let frozen = fview.frozen;
     let participants = load_participants(host, contest_id, restricted_user_id)?;
     // One read of the contest's clock places every submission on it.
@@ -2728,12 +2721,13 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
         Some(time) => time,
         None => contest::clock(host, contest_id)?,
     };
-    let standings_submissions =
-        load_submissions(host, contest_id, restricted_user_id, None, &time.clock)?;
-    // Freeze split: rank, solved and penalty come from the submissions made
-    // before the freeze only, and every team's frozen-window submissions,
-    // the viewer's own too, become pending markers (`counts_as_live`). When
-    // not frozen, freeze_start_ms = i64::MAX, so everything is live.
+    // Rank, solved and penalty come only from the results this viewer's board
+    // shows; every submission the freeze holds back, the viewer's own too,
+    // becomes a pending marker (`BoardGate`).
+    let submissions = open_all(
+        &load_submissions(host, contest_id, restricted_user_id, None, &time.clock)?,
+        fview.gate,
+    );
     // Ranks come from the board every viewer shares, and only a board of
     // every team can place a team among the others: a view restricted to the
     // viewer's own row carries no rank.
@@ -2752,29 +2746,23 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
             .map(|p| p.identity.user_id)
             .collect();
         shared_board_ranks(
-            &standings_submissions,
+            &submissions,
             &user_ids,
-            freeze_start_ms,
             config.count_compile_error,
             config.penalty_minutes,
         )
     });
-    let (pre_freeze, during_freeze): (Vec<StandingsSubmission>, Vec<StandingsSubmission>) =
-        standings_submissions
-            .into_iter()
-            .partition(|s| counts_as_live(s, freeze_start_ms));
-    let all_states = compute_problem_states(&pre_freeze, config.count_compile_error);
-    let pending_map = compute_pending(&pre_freeze, &during_freeze, &all_states);
+    let all_states = compute_problem_states(&submissions, config.count_compile_error);
+    let pending_map = compute_pending(&submissions, &all_states);
     // A late starter can still beat a solve their own clock has not reached,
     // so a first solve stands only once every contestant's clock passed it.
-    let ranked_pre_freeze: Vec<StandingsSubmission> = pre_freeze
+    let ranked: Vec<StandingsSubmission> = submissions
         .iter()
         .filter(|s| !disqualified.contains(&s.user_id))
         .cloned()
         .collect();
     let first_solvers = compute_first_solvers(
-        &ranked_pre_freeze,
-        freeze_start_ms,
+        &ranked,
         time.settled_elapsed_ms(),
         config.count_compile_error,
         restricted_user_id.is_some(),
@@ -2962,28 +2950,27 @@ fn handle_attempts(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         Some(time) => time,
         None => contest::clock(host, contest_id)?,
     };
-    let submissions = load_submissions(
-        host,
-        contest_id,
-        Some(user_id),
-        Some(problem.problem_id),
-        &time.clock,
-    )?;
-    let attempts: Vec<serde_json::Value> = cell_attempts(
-        &submissions,
-        fview.freeze_start_ms,
-        config.count_compile_error,
-    )
-    .into_iter()
-    .map(|attempt| {
-        let mut value = serde_json::to_value(&attempt)?;
-        // A submission's page is staff's to open; the list names it for them only.
-        if !can_view_all && let Some(object) = value.as_object_mut() {
-            object.remove("submission_id");
-        }
-        Ok(value)
-    })
-    .collect::<Result<_, serde_json::Error>>()?;
+    let submissions = open_all(
+        &load_submissions(
+            host,
+            contest_id,
+            Some(user_id),
+            Some(problem.problem_id),
+            &time.clock,
+        )?,
+        fview.gate,
+    );
+    let attempts: Vec<serde_json::Value> = cell_attempts(&submissions, config.count_compile_error)
+        .into_iter()
+        .map(|attempt| {
+            let mut value = serde_json::to_value(&attempt)?;
+            // A submission's page is staff's to open; the list names it for them only.
+            if !can_view_all && let Some(object) = value.as_object_mut() {
+                object.remove("submission_id");
+            }
+            Ok(value)
+        })
+        .collect::<Result<_, serde_json::Error>>()?;
 
     Ok(PluginHttpResponse {
         status: 200,
