@@ -1,7 +1,8 @@
 //! The desk's presets: lower thirds (a name and a role) and notices for the
 //! bottom bar, saved once before the show so the director picks them with a
 //! click instead of typing them on air. One list per contest, read and
-//! replaced whole by the contest's staff.
+//! replaced whole by the contest's staff; a save names the version it read,
+//! so two consoles never drop each other's presets.
 
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::error::SdkError;
@@ -91,32 +92,66 @@ impl Presets {
     }
 }
 
-#[derive(Deserialize)]
-struct Row {
-    presets: Presets,
+/// The presets at a version, which grows by one with every save: what a
+/// console reads, and what it sends back to save over that version.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Versioned {
+    /// 0 while the contest never saved any.
+    pub version: i64,
+    #[serde(flatten)]
+    pub presets: Presets,
 }
 
-/// `contest_id`'s presets; none while nothing was saved.
-pub fn read(host: &Host, contest_id: i32) -> Result<Presets, SdkError> {
+/// `contest_id`'s presets; none, at version 0, while nothing was saved.
+pub fn read(host: &Host, contest_id: i32) -> Result<Versioned, SdkError> {
+    #[derive(Deserialize)]
+    struct Row {
+        version: i64,
+        presets: Presets,
+    }
     let row: Option<Row> = host.db.query_one_with_args(
-        "SELECT presets FROM studio_preset WHERE contest_id = $1",
+        "SELECT version, presets FROM studio_preset WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
-    Ok(row.map(|r| r.presets).unwrap_or_default())
+    Ok(row.map_or_else(
+        || Versioned {
+            version: 0,
+            presets: Presets::default(),
+        },
+        |r| Versioned {
+            version: r.version,
+            presets: r.presets,
+        },
+    ))
 }
 
-/// Replaces `contest_id`'s presets with `presets`, already checked.
-pub fn write(host: &Host, contest_id: i32, presets: &Presets, by: &str) -> Result<(), SdkError> {
-    let value = serde_json::to_value(presets)?;
-    host.db.execute_with_args(
-        "INSERT INTO studio_preset (contest_id, presets, changed_at, changed_by) \
-         VALUES ($1, $2, now(), $3) \
+/// Saves `presets` (already checked) over the ones read at `expected`; None
+/// when someone saved since.
+pub fn save(
+    host: &Host,
+    contest_id: i32,
+    expected: i64,
+    presets: Presets,
+    by: &str,
+) -> Result<Option<Versioned>, SdkError> {
+    let saved = host.db.execute_with_args(
+        "INSERT INTO studio_preset (contest_id, version, presets, changed_at, changed_by) \
+         VALUES ($1, $2::bigint + 1, $3, now(), $4) \
          ON CONFLICT (contest_id) DO UPDATE \
-           SET presets = EXCLUDED.presets, changed_at = EXCLUDED.changed_at, \
-               changed_by = EXCLUDED.changed_by",
-        &[Value::from(contest_id), value, Value::from(by)],
+           SET version = EXCLUDED.version, presets = EXCLUDED.presets, \
+               changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by \
+           WHERE studio_preset.version = $2::bigint",
+        &[
+            Value::from(contest_id),
+            Value::from(expected),
+            serde_json::to_value(&presets)?,
+            Value::from(by),
+        ],
     )?;
-    Ok(())
+    Ok((saved > 0).then(|| Versioned {
+        version: expected + 1,
+        presets,
+    }))
 }
 
 #[cfg(test)]

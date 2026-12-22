@@ -14,7 +14,7 @@ use crate::danmaku;
 use crate::feeds::{self, Feeds};
 use crate::kit::Kit;
 use crate::kits;
-use crate::presets::{self, Invalid, Presets};
+use crate::presets::{self, Invalid};
 use crate::recording::{self, Setting};
 use crate::refusal::Refusal;
 use crate::relay;
@@ -287,18 +287,18 @@ pub fn handle_presets(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    let presets = presets::read(host, contest_id(req)?)?;
-    ok(serde_json::to_value(&presets).map_err(|e| ApiError::internal(e.to_string()))?)
+    json(&presets::read(host, contest_id(req)?)?)
 }
 
-/// Replaces the desk's presets and answers them as saved.
+/// Replaces the desk's presets, over the version the console read, and
+/// answers them as saved.
 pub fn handle_save_presets(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = contest_id(req)?;
-    let body: Presets = parse_body(req)?;
-    let checked = body.checked().map_err(|invalid| {
+    let body: presets::Versioned = parse_body(req)?;
+    let checked = body.presets.checked().map_err(|invalid| {
         let refusal = match invalid {
             Invalid::TooMany => PluginHttpResponse::refuse(
                 400,
@@ -320,9 +320,17 @@ pub fn handle_save_presets(
         };
         ApiError::from(refusal)
     })?;
-    let name = req.auth.as_ref().map_or("", |a| a.username.as_str());
-    presets::write(host, contest_id, &checked, name)?;
-    ok(serde_json::to_value(&checked).map_err(|e| ApiError::internal(e.to_string()))?)
+    let saved = presets::save(host, contest_id, body.version, checked, by(req))?.ok_or_else(
+        || -> ApiError {
+            PluginHttpResponse::refuse(
+                409,
+                Refusal::PresetsChanged,
+                "The presets were saved since this console read them",
+            )
+            .into()
+        },
+    )?;
+    json(&saved)
 }
 
 #[derive(Deserialize)]

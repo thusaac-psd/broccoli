@@ -148,15 +148,29 @@ export function useStudioApi(contestId: number) {
       /** The contest's slates, as the console lists them. */
       slates: () =>
         api.get<{ slates: SlateSummary[]; max: number }>(`${base}/slates`),
-      /** Replaces the desk's presets; answers them as saved. */
-      savePresets: async (presets: Presets): Promise<Presets> => {
-        const response = await api.fetch(`${base}/presets`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(presets),
-        });
-        if (!response.ok) throw await toRequestError(response);
-        return (await response.json()) as Presets;
+      /**
+       * Makes one change to the desk's presets, read as `from`, and answers
+       * them as saved. When another console saved since, the change is made
+       * to its list, so neither drops what the other added.
+       */
+      editPresets: async (
+        from: Presets,
+        edit: PresetsEdit,
+      ): Promise<Presets> => {
+        let presets = from;
+        for (let tries = 1; ; tries += 1) {
+          const response = await api.fetch(`${base}/presets`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(edit(presets)),
+          });
+          if (response.ok) return (await response.json()) as Presets;
+          const error = await toRequestError(response);
+          const changed =
+            error.status === 409 && error.code.endsWith('PRESETS_CHANGED');
+          if (!changed || tries === PRESET_TRIES) throw error;
+          presets = await api.get<Presets>(`${base}/presets`);
+        }
       },
       feeds: () => api.get<FeedSettings>(`${base}/feeds`),
       /** The relay and every team's feeds. */
@@ -267,8 +281,16 @@ export interface LowerThirdPreset {
   role: string;
 }
 
+/** One change to the desk's presets, made to the list as it is. */
+export type PresetsEdit = (presets: Presets) => Presets;
+
+/** How often a change is made again to a list someone just saved. */
+const PRESET_TRIES = 5;
+
 /** The desk's presets, saved before the show and picked with a click. */
 export interface Presets {
+  /** Grows with every save; a save names the one it read. */
+  version: number;
   lower_thirds: LowerThirdPreset[];
   notices: string[];
 }

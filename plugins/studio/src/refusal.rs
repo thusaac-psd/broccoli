@@ -22,6 +22,9 @@ broccoli_server_sdk::refusal_codes! {
         /// A preset has an empty name or notice, or a field longer than it
         /// may be, or there are too many of a kind.
         InvalidPresets = "INVALID_PRESETS",
+        /// The presets were saved since the console read them. The console
+        /// reads them again and makes its one change to those.
+        PresetsChanged = "PRESETS_CHANGED",
         /// The relay address is not a plain `http` or `https` address.
         InvalidRelay = "INVALID_RELAY",
         /// A relay key asked for what only overlays, the desk and staff
