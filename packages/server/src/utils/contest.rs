@@ -170,6 +170,12 @@ pub fn end_sql(row: &str, now: &str) -> String {
     format!("({row}.end_time + {})", pause_shift_sql(row, now))
 }
 
+/// [`closes_at`] as a SQL expression over the `contest` row aliased `row` at
+/// the SQL instant `now`: its end moved by its pauses and its overtime.
+pub fn closes_sql(row: &str, now: &str) -> String {
+    format!("({} + {})", end_sql(row, now), overtime_sql(row, now))
+}
+
 /// The SQL expression, as an interval, of the [`Overtime`] of the `contest`
 /// row aliased `row` at the SQL instant `now`.
 fn overtime_sql(row: &str, now: &str) -> String {

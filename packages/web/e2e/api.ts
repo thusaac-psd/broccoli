@@ -507,6 +507,7 @@ const REPORT_ROUTES: MockRoute[] = [
       id: 7,
       contests: [{ id: 1, title: 'Weekly Round' }],
       requested_by: null,
+      includes_activity: false,
       status: 'queued',
       progress: { done: 0, total: 0 },
       file_name: null,

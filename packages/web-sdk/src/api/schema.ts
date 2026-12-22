@@ -712,7 +712,7 @@ export interface paths {
     put?: never;
     /**
      * Export contests to an archive
-     * @description Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`.
+     * @description Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`, and `contest:review_activity` with `include_activity`.
      */
     post: operations['createArchive'];
     delete?: never;
@@ -752,7 +752,7 @@ export interface paths {
     put?: never;
     /**
      * Get a download ticket for an archive
-     * @description A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, checked against the account as it is now.
+     * @description A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, and `contest:review_activity` for an archive with sign-in activity, checked against the account as it is now.
      */
     post: operations['createArchiveDownload'];
     delete?: never;
@@ -770,7 +770,7 @@ export interface paths {
     };
     /**
      * Download an archive
-     * @description The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`.
+     * @description The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`, and `contest:review_activity` for an archive with sign-in activity.
      */
     get: operations['downloadArchive'];
     put?: never;
@@ -4438,6 +4438,11 @@ export interface components {
       finished_at?: string | null;
       /** Format: int32 */
       id: number;
+      /**
+       * @description Whether the archive holds sign-in activity; downloading it then also
+       *     needs `contest:review_activity`.
+       */
+      includes_activity: boolean;
       progress: components['schemas']['ArchiveProgress'];
       requested_by?: components['schemas']['ArchiveRequester'] | null;
       /** Format: int64 */
@@ -6241,6 +6246,12 @@ export interface components {
        *     ]
        */
       contest_ids: number[];
+      /**
+       * @description Also hold the contests' sign-in activity: every participant's account
+       *     events around the contest and each submission's address and session.
+       *     Needs `contest:review_activity`, as does downloading the archive.
+       */
+      include_activity?: boolean;
     };
     CreateBroadcastKeyRequest: {
       /**
