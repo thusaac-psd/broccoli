@@ -258,10 +258,8 @@ const STATEMENTS: &[&str] = &[
     CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_agent_secret
         ON studio_capture_agent (secret_hash)
     "#,
-    r#"
-    CREATE INDEX IF NOT EXISTS studio_capture_agent_publish
-        ON studio_capture_agent (publish_hash) WHERE publish_hash IS NOT NULL
-    "#,
+    // The publish token before the last beat's (`capture::may_publish`).
+    "ALTER TABLE studio_capture_agent ADD COLUMN IF NOT EXISTS publish_hash_before TEXT",
     // Slates (`slate::Slate`): full frames laid out by staff. `version`
     // grows by one with every save, and a save names the version it read.
     r#"

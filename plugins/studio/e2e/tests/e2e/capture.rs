@@ -248,11 +248,21 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     );
     assert_eq!(check("read", alpha_cam.clone(), t1.clone()).await, 403);
     assert_eq!(check("playback", alpha_cam.clone(), t1.clone()).await, 403);
-    // The next beat spends the token before it: one read off the machine's
-    // process list stops working within a beat.
+    // A feed that warms while the next token is on its way, or after that
+    // answer was lost, still publishes with the token the machine holds. One
+    // read off the machine's process list stops working within two beats.
     let t1_next = token(&beat(one.clone()).await);
     assert_ne!(t1_next, t1);
-    assert_eq!(check("publish", alpha_cam.clone(), t1.clone()).await, 403);
+    assert_eq!(check("publish", alpha_cam.clone(), t1.clone()).await, 200);
+    assert_eq!(check("publish", beta_cam.clone(), t1.clone()).await, 403);
+    let t1_spent = t1;
+    let t1_before = t1_next;
+    let t1_next = token(&beat(one.clone()).await);
+    assert_eq!(check("publish", alpha_cam.clone(), t1_spent).await, 403);
+    assert_eq!(
+        check("publish", alpha_cam.clone(), t1_before.clone()).await,
+        200
+    );
     assert_eq!(
         check("publish", alpha_cam.clone(), t1_next.clone()).await,
         200
@@ -295,6 +305,7 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     let res = assign(lab1, json!(alpha), true).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(check("publish", alpha_cam.clone(), t1.clone()).await, 403);
+    assert_eq!(check("publish", alpha_cam.clone(), t1_before).await, 403);
     let orders = beat(one.clone()).await;
     assert_eq!(orders["idle"], "stopped");
     assert_eq!(token(&orders), "");
