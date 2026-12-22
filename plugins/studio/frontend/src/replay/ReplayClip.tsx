@@ -1,10 +1,9 @@
-import { serverNow } from '@broccoli/web-sdk/api';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { StudioCall } from '../feed/use-screen-feed.ts';
 import type { Slot } from '../split.ts';
 import {
-  clipIn,
+  holdsClip,
   readyInMs,
   type Recorded,
   REPLAY_LENGTH_MS,
@@ -17,6 +16,9 @@ interface ReplayToken {
   /** The clip the team's own machine sent the relay, when the relay's
       recording does not hold it. */
   clip: string | null;
+  /** Where the clip starts in the relay's recording, epoch milliseconds on
+      the relay's clock; null before the relay reported. */
+  recorded_from_ms: number | null;
   /** The relay's playback server. */
   base: string;
   /** The team's webcam path on the relay. */
@@ -49,14 +51,14 @@ function within(outer: AbortSignal, ms: number): AbortSignal {
   return inner.signal;
 }
 
-/** Where the relay's recording plays the clip of the verdict at
-    `verdictAtMs`; null when it does not hold all of it. */
+/** Where the relay's recording plays the clip; null when it does not hold
+    all of it. */
 async function recorded(
-  { base, path }: ReplayToken,
+  { base, path, recorded_from_ms: from }: ReplayToken,
   headers: HeadersInit,
-  verdictAtMs: number,
   signal: AbortSignal,
 ): Promise<string | null> {
+  if (from === null) return null;
   const query = new URLSearchParams({ path });
   const listed = await fetch(`${base}/list?${query}`, {
     headers,
@@ -64,12 +66,8 @@ async function recorded(
     cache: 'no-store',
   });
   if (!listed.ok) return null;
-  const start = clipIn(
-    (await listed.json()) as Recorded[],
-    serverNow() - verdictAtMs,
-  );
-  if (start === null) return null;
-  query.set('start', rfc3339(start));
+  if (!holdsClip((await listed.json()) as Recorded[], from)) return null;
+  query.set('start', rfc3339(from));
   query.set('duration', String(REPLAY_LENGTH_MS / 1000));
   query.set('format', 'fmp4');
   return `${base}/get?${query}`;
@@ -145,8 +143,7 @@ export function ReplayClip({
       const reply = (await issued.json()) as ReplayToken;
       const headers = { Authorization: `Bearer ${reply.token}` };
       const address =
-        reply.clip ??
-        (await recorded(reply, headers, verdictAtMs, abort.signal));
+        reply.clip ?? (await recorded(reply, headers, abort.signal));
       if (address === null) return fail();
       // The clip's own signal also bounds reading its body.
       const clip = await fetch(address, {

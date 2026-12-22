@@ -106,7 +106,7 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
             .unwrap()
     };
     let (a, b, c) = (id_of("warm_a"), id_of("warm_b"), id_of("warm_c"));
-    let mut secrets = Vec::new();
+    let (mut secrets, mut machines) = (Vec::new(), Vec::new());
     for (i, user) in [a, b, c].into_iter().enumerate() {
         let res = app
             .post_without_token(
@@ -136,6 +136,7 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
         secrets.push(secret);
+        machines.push(agent);
     }
     let beat = |secret: String, extra: Value| {
         let app = &app;
@@ -354,7 +355,7 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     let relay_reports = |clips: Value| {
         let (app, route) = (&app, report_path.clone());
         async move {
-            let body = json!({ "feeds": [], "addresses": [], "clips": clips });
+            let body = json!({ "now_ms": 0, "feeds": [], "addresses": [], "clips": clips });
             let res = app.post_without_token(&route, &body).await;
             assert_eq!(res.status, 200, "{}", res.text);
             res.body
@@ -416,7 +417,9 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     // Heard at full rate through the clip, the relay's recording plays it.
     let cam = json!({ "path": format!("c{contest}/u{b}/cam"), "ready": true,
                       "readers": 0, "bytes_received": 1000, "ready_secs": 60.0 });
-    let body = json!({ "feeds": [cam], "addresses": [], "clips": came(true) });
+    // Its clock runs a minute and a half ahead, and the clip is placed on it.
+    let ahead = chrono::Utc::now().timestamp_millis() + 90_000;
+    let body = json!({ "now_ms": ahead, "feeds": [cam], "addresses": [], "clips": came(true) });
     let res = app.post_without_token(&report_path, &body).await;
     assert_eq!(res.status, 200, "{}", res.text);
     let res = app
@@ -424,10 +427,66 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["clip"], Value::Null, "{}", res.text);
+    let off = res.body["recorded_from_ms"].as_i64().unwrap() - (verdict - 3_000 + 90_000);
+    assert!(off.abs() < 5_000, "{}", res.text);
+
+    // The relay's disk fills: it records nothing, and the machines are still
+    // asked for clips, which never touch that disk.
+    let full_disk = json!({ "free_bytes": 1, "total_bytes": 100, "recorded_bytes": 0 });
+    let body = json!({ "now_ms": 0, "feeds": [], "addresses": [], "disk": full_disk });
+    let res = app.post_without_token(&report_path, &body).await;
+    assert_eq!(res.body["record"]["webcams"], false, "{}", res.text);
+    let set = read().await;
+    assert_eq!(set["clips"], clip, "{set}");
+    assert_eq!(set["unkept"], Value::Null, "{set}");
+    let res = show().await;
+    assert_eq!(res.body["replay_offer"]["team"], b, "{}", res.text);
+    let room = json!({ "free_bytes": 50, "total_bytes": 100, "recorded_bytes": 0 });
+    let thumb = json!({ "path": format!("c{contest}/u{c}/cam-thumb"), "ready": true,
+                        "readers": 0, "bytes_received": 1000, "ready_secs": 60.0 });
+    let body = json!({ "now_ms": 0, "feeds": [thumb], "addresses": [], "disk": room });
+    let res = app.post_without_token(&report_path, &body).await;
+    assert_eq!(res.body["record"]["webcams"], true, "{}", res.text);
+
+    // A machine stopped a while and let on again is ordered full anew: its
+    // webcam reads as warming, not as down since the first order.
+    assert_eq!(full(&read().await, c).0, true);
+    as_owner(
+        &app,
+        &format!(
+            "UPDATE plugin_studio.studio_warm_full SET cam_since = now() - interval '1 minute' \
+             WHERE contest_id = {contest} AND user_id = {c};"
+        ),
+    )
+    .await;
+    for stopped in [true, false] {
+        let res = app
+            .put_with_token(
+                &studio(contest, &format!("capture/agents/{}", machines[2])),
+                &json!({ "user_id": c, "stopped": stopped }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        read().await;
+    }
+    let res = app
+        .get_with_token(&studio(contest, "relay/feeds"), &admin)
+        .await;
+    let team = res.body["teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["user_id"] == c)
+        .unwrap();
+    assert_eq!(team["cam"]["state"], "cold", "{team}");
 
     // The relay's report carries the same set.
     let res = app
-        .post_without_token(&report_path, &json!({ "feeds": [], "addresses": [] }))
+        .post_without_token(
+            &report_path,
+            &json!({ "now_ms": 0, "feeds": [], "addresses": [] }),
+        )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["warm"]["on"], true, "{}", res.text);
@@ -438,7 +497,10 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     // fails.
     as_owner(&app, "DROP TABLE plugin_studio.studio_warm_full;").await;
     let res = app
-        .post_without_token(&report_path, &json!({ "feeds": [], "addresses": [] }))
+        .post_without_token(
+            &report_path,
+            &json!({ "now_ms": 0, "feeds": [], "addresses": [] }),
+        )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert!(res.body["warm"].is_null(), "{}", res.text);
@@ -458,7 +520,10 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     // Turned off, the warm path is not read at all: everything is sent.
     switch(false).await;
     let res = app
-        .post_without_token(&report_path, &json!({ "feeds": [], "addresses": [] }))
+        .post_without_token(
+            &report_path,
+            &json!({ "now_ms": 0, "feeds": [], "addresses": [] }),
+        )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["warm"]["on"], false, "{}", res.text);
@@ -675,7 +740,7 @@ async fn many_refreshes_at_once_for_one_contest_all_answer_a_set() {
                         let res = app
                             .post_without_token(
                                 &report_path,
-                                &json!({ "feeds": [], "addresses": [] }),
+                                &json!({ "now_ms": 0, "feeds": [], "addresses": [] }),
                             )
                             .await;
                         assert_eq!(res.status, 200, "{}", res.text);

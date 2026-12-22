@@ -393,6 +393,10 @@ pub struct FeedReport {
 /// What the relay reports every 2 seconds.
 #[derive(Debug, Deserialize)]
 pub struct RelayReport {
+    /// The relay's clock as it sent the report, epoch milliseconds. Only its
+    /// distance from the server's is kept, which places a moment the server
+    /// timed in what the relay recorded.
+    pub now_ms: i64,
     pub feeds: Vec<FeedReport>,
     /// The relay machine's own IPv4 addresses on the lab network, which
     /// the setup page offers as the relay's address.
@@ -542,6 +546,7 @@ pub fn record_report(
     let recorded = host.db.execute_with_args(
         &format!(
             "UPDATE studio_feed f SET relay_seen_at = now(), relay_addresses = $3::jsonb, \
+             relay_ahead_ms = $5::bigint - (extract(epoch FROM now()) * 1000)::bigint, \
              relay_feeds = COALESCE(( \
                SELECT jsonb_agg(feed) FROM ( \
                  SELECT n.v || jsonb_build_object('kbps', \
@@ -575,6 +580,7 @@ pub fn record_report(
             Value::from(feeds.to_string()),
             Value::from(addresses),
             Value::from(REPORT_FEEDS_MAX as i64),
+            Value::from(report.now_ms),
         ],
     )?;
     if recorded == 0 {

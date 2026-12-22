@@ -722,6 +722,7 @@ async fn report_feeds(
     match client
         .post(url)
         .json(&json!({
+            "now_ms": chrono::Utc::now().timestamp_millis(),
             "feeds": feeds,
             "addresses": own_addresses(),
             "disk": disk,

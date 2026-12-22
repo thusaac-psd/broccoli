@@ -343,7 +343,7 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         json!({ "path": format!("c{contest}/u{team}/{kind}"), "ready": ready,
                 "readers": 0, "bytes_received": 1000 })
     };
-    let feeds = json!({ "feeds": [
+    let feeds = json!({ "now_ms": 0, "feeds": [
         feed(t1, "cam", true), feed(t1, "screen", true),
         feed(t2, "cam", true), feed(t2, "screen", false),
     ] });
@@ -510,7 +510,7 @@ async fn auto_cuts_on_the_server_as_suggestions_are_posted_by_its_own_reading_of
             json!({ "path": format!("c{contest}/u{team}/{kind}"), "ready": ready,
                     "readers": 0, "bytes_received": 1000 })
         };
-        let feeds = json!({ "feeds": [
+        let feeds = json!({ "now_ms": 0, "feeds": [
             feed(t1, "cam", true), feed(t1, "screen", true),
             feed(t2, "cam", true), feed(t2, "screen", false),
         ] });

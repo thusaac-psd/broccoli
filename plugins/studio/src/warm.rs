@@ -14,7 +14,7 @@
 //! each machine over its order hub. The set is versioned, and a change is
 //! announced as `studio.warm` so the relay reads it at once.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::error::SdkError;
@@ -97,6 +97,14 @@ impl Reasons {
             (Why::Hovered, &self.hovered),
         ]
     }
+
+    /// Every team with a reason, once each, in team order.
+    fn named(&self) -> BTreeSet<i32> {
+        self.by_why()
+            .iter()
+            .flat_map(|(_, teams)| teams.iter().copied())
+            .collect()
+    }
 }
 
 /// A warm team and its strongest reason.
@@ -150,6 +158,9 @@ pub struct Recorded {
     /// Webcams are recorded for replays alone, which a machine that keeps
     /// its own webcam can also serve.
     pub replays_only: bool,
+    /// Machines are asked for replay clips now ([`recording::asks_machines`]),
+    /// whether or not the relay records.
+    pub clips_asked: bool,
 }
 
 /// How far back, in seconds, a machine's own webcam must reach before the
@@ -452,14 +463,10 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
     let now_ms = stored.now_ms;
     let (reasons, screens_on) = reasons(host, contest_id, &teams, &stored.show)?;
     // Every team with a reason now is marked, so it lingers once the
-    // reason ends; marks past the linger are dropped.
-    let marked: Vec<i32> = reasons
-        .by_why()
-        .iter()
-        .flat_map(|(_, teams)| teams.iter().copied())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    // reason ends; marks past the linger are dropped. Refreshes run at once,
+    // so every write locks its rows in team order: none waits on another
+    // that waits on it.
+    let marked = reasons.named();
     host.db.execute_with_args(
         "INSERT INTO studio_warm (contest_id, user_id, last_at) \
          SELECT $1, t::int, now() FROM jsonb_array_elements_text($2::jsonb) AS j(t) \
@@ -467,8 +474,10 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
         &[Value::from(contest_id), Value::from(json_text(&marked)?)],
     )?;
     host.db.execute_with_args(
-        "DELETE FROM studio_warm WHERE contest_id = $1 \
-           AND last_at < now() - make_interval(secs => $2::float8)",
+        "DELETE FROM studio_warm WHERE contest_id = $1 AND user_id IN ( \
+           SELECT user_id FROM studio_warm WHERE contest_id = $1 \
+             AND last_at < now() - make_interval(secs => $2::float8) \
+           ORDER BY user_id FOR UPDATE)",
         &[
             Value::from(contest_id),
             Value::from(LINGER_MS as f64 / 1000.0),
@@ -487,9 +496,8 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
     let recorded = recording::recorded_now(host, contest_id)?;
     let warm_ids: HashSet<i32> = warm.iter().map(|team| team.user_id).collect();
     // A clip is asked only of a machine that keeps its webcam.
-    let from_machines = recorded.webcams && recorded.replays_only;
     let kept = |row: &MachineRow| row.replay_secs.is_some_and(|secs| secs >= KEPT_ENOUGH_SECS);
-    let clips: Vec<Clip> = if from_machines {
+    let clips: Vec<Clip> = if recorded.clips_asked {
         clips(&stored.show, now_ms)
             .into_iter()
             .filter(|clip| {
@@ -501,7 +509,8 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
     } else {
         Vec::new()
     };
-    let unkept = from_machines.then(|| machines.iter().filter(|row| !kept(row)).count());
+    let unkept = (recorded.webcams && recorded.clips_asked)
+        .then(|| machines.iter().filter(|row| !kept(row)).count());
     let machines: Vec<Machine> = machines
         .into_iter()
         .map(|row| Machine {
@@ -532,24 +541,34 @@ fn json_text(value: &impl Serialize) -> Result<String, SdkError> {
 }
 
 /// Notes, per team and feed, since when it has been ordered full: kept
-/// while it stays full, cleared once it is not.
+/// while it stays full, cleared once it is not, or once the set orders no
+/// machine of the team's.
 fn note_ordered(host: &Host, contest_id: i32, machines: &[Machine]) -> Result<(), SdkError> {
     let orders: Vec<Value> = machines
         .iter()
         .map(|m| serde_json::json!({ "u": m.user_id, "cam": m.full.cam, "screen": m.full.screen }))
         .collect();
+    let orders = json_text(&orders)?;
     host.db.execute_with_args(
         "INSERT INTO studio_warm_full (contest_id, user_id, cam_since, screen_since) \
          SELECT $1, (m->>'u')::int, \
                 CASE WHEN (m->>'cam')::boolean THEN now() END, \
                 CASE WHEN (m->>'screen')::boolean THEN now() END \
          FROM jsonb_array_elements($2::jsonb) AS m \
+         ORDER BY 2 \
          ON CONFLICT (contest_id, user_id) DO UPDATE SET \
            cam_since = CASE WHEN EXCLUDED.cam_since IS NULL THEN NULL \
                             ELSE COALESCE(studio_warm_full.cam_since, EXCLUDED.cam_since) END, \
            screen_since = CASE WHEN EXCLUDED.screen_since IS NULL THEN NULL \
                                ELSE COALESCE(studio_warm_full.screen_since, EXCLUDED.screen_since) END",
-        &[Value::from(contest_id), Value::from(json_text(&orders)?)],
+        &[Value::from(contest_id), Value::from(orders.as_str())],
+    )?;
+    host.db.execute_with_args(
+        "DELETE FROM studio_warm_full WHERE contest_id = $1 AND user_id IN ( \
+           SELECT user_id FROM studio_warm_full WHERE contest_id = $1 \
+             AND user_id NOT IN (SELECT (m->>'u')::int FROM jsonb_array_elements($2::jsonb) AS m) \
+           ORDER BY user_id FOR UPDATE)",
+        &[Value::from(contest_id), Value::from(orders)],
     )?;
     Ok(())
 }
@@ -869,7 +888,19 @@ mod tests {
             webcams,
             screens,
             replays_only: false,
+            clips_asked: false,
         }
+    }
+
+    #[test]
+    fn teams_are_marked_in_one_order_whatever_named_them() {
+        let r = Reasons {
+            program: vec![9],
+            preview: vec![2, 9],
+            hovered: vec![7, 4],
+            ..Reasons::default()
+        };
+        assert_eq!(r.named().into_iter().collect::<Vec<_>>(), [2, 4, 7, 9]);
     }
 
     #[test]

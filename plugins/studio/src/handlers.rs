@@ -110,6 +110,7 @@ fn replay_needs(
         cam_up_since_ms: Option<i64>,
         kept_since_ms: Option<i64>,
         clip: Option<bool>,
+        relay_ahead_ms: Option<i64>,
     }
     let row: Option<Row> = host.db.query_one_with_args(
         "SELECT (SELECT (extract(epoch FROM s.results_held_at) * 1000)::bigint \
@@ -131,7 +132,9 @@ fn replay_needs(
                 (SELECT (e.v->>'ready')::boolean \
                  FROM studio_feed f, jsonb_array_elements(COALESCE(f.relay_clips, '[]'::jsonb)) e(v) \
                  WHERE f.contest_id = $1 AND (e.v->>'user_id')::bigint = $3 \
-                   AND (e.v->>'verdict_at_ms')::bigint = $5 LIMIT 1) AS clip",
+                   AND (e.v->>'verdict_at_ms')::bigint = $5 LIMIT 1) AS clip, \
+                (SELECT f.relay_ahead_ms FROM studio_feed f \
+                 WHERE f.contest_id = $1) AS relay_ahead_ms",
         &[
             serde_json::Value::from(contest_id),
             serde_json::Value::from(format!("c{contest_id}/u{team}/cam")),
@@ -151,9 +154,11 @@ fn replay_needs(
             .and_then(|row| row.results_unknown)
             .unwrap_or(false),
         webcams_recorded: recording.recording_webcams && heard,
+        clips_asked: recording::asks_machines(recording.mode, recording.in_window) && heard,
         cam_up_since_ms: row.as_ref().and_then(|row| row.cam_up_since_ms),
         kept_since_ms: row.as_ref().and_then(|row| row.kept_since_ms),
-        clip: row.and_then(|row| row.clip),
+        clip: row.as_ref().and_then(|row| row.clip),
+        relay_ahead_ms: row.and_then(|row| row.relay_ahead_ms),
     })
 }
 
@@ -1293,7 +1298,8 @@ pub fn handle_playback(
 
 /// A replay token for the team of the replay on air, or else in preview,
 /// for an overlay key or the contest's staff, and where to play it from: the
-/// team's own clip on the relay (`clip`), or else the relay's recording.
+/// team's own clip on the relay (`clip`), or else the relay's recording, from
+/// `recorded_from_ms` on the relay's clock.
 /// Logged among who opened which team's recordings.
 pub fn handle_replay_token(
     host: &Host,
@@ -1327,6 +1333,9 @@ pub fn handle_replay_token(
     let token = relay::issue_replay_token(host, info.id, team)?;
     ok(serde_json::json!({
         "clip": clip,
+        "recorded_from_ms": needs
+            .relay_ahead_ms
+            .map(|ahead| verdict_at_ms - show::REPLAY_BEFORE_MS + ahead),
         "token": token,
         "expires_in_secs": relay::REPLAY_TOKEN_SECS,
         "base": base,

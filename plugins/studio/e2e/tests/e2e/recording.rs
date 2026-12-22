@@ -27,7 +27,7 @@ async fn report(app: &E2eTestApp, route: &str, disk: Value, deleted: Value) -> V
     let res = app
         .post_without_token(
             route,
-            &json!({ "feeds": [], "addresses": [], "disk": disk, "deleted": deleted }),
+            &json!({ "now_ms": 0, "feeds": [], "addresses": [], "disk": disk, "deleted": deleted }),
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
@@ -42,7 +42,7 @@ async fn report(app: &E2eTestApp, route: &str, disk: Value, deleted: Value) -> V
 /// The seconds the relay is told are left in the window.
 async fn left_in_window(app: &E2eTestApp, route: &str) -> i64 {
     let res = app
-        .post_without_token(route, &json!({ "feeds": [], "addresses": [] }))
+        .post_without_token(route, &json!({ "now_ms": 0, "feeds": [], "addresses": [] }))
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     res.body["record"]["stop_in_secs"].as_i64().unwrap()
