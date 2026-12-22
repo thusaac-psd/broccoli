@@ -65,7 +65,7 @@ pub(crate) const PACKET: usize = 188;
 
 /// The most kept of one group of pictures: past it the group is dropped
 /// and the next keyframe starts a new one.
-const KEPT_MAX: usize = 8 * 1024 * 1024 / PACKET;
+pub(crate) const KEPT_MAX: usize = 8 * 1024 * 1024 / PACKET;
 
 /// How many bytes may wait for a publisher that has not taken them, 1 MiB:
 /// about 5 s of a 1.5 Mbps full feed. Past it the publisher is behind, and

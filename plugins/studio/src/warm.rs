@@ -256,8 +256,9 @@ pub struct WarmSet {
     pub machines: Vec<Machine>,
     /// The replay clips the relay asks the machines for ([`clips`]).
     pub clips: Vec<Clip>,
-    /// How many machines send their webcam full because they keep too
-    /// little of it for replays; none while they are not asked to keep it.
+    /// How many machines on the hub send their webcam full because they
+    /// keep too little of it for replays; none while they are not asked to
+    /// keep it. A machine off the hub never keeps it, and is counted as off.
     pub unkept: Option<usize>,
 }
 
@@ -333,6 +334,8 @@ struct MachineRow {
     secret_hash: String,
     user_id: i32,
     replay_secs: Option<f64>,
+    /// It hears the relay's order hub, so it can keep its webcam.
+    hub: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -449,7 +452,8 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
     let teams: HashSet<i32> = roster.teams.iter().copied().collect();
     let machines: Vec<MachineRow> = host.db.query_with_args(
         &format!(
-            "SELECT a.secret_hash, a.user_id, (a.report->>'replay_secs')::float8 AS replay_secs \
+            "SELECT a.secret_hash, a.user_id, (a.report->>'replay_secs')::float8 AS replay_secs, \
+                    (a.report->>'hub')::boolean AS hub \
              FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
@@ -509,8 +513,12 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
     } else {
         Vec::new()
     };
-    let unkept = (recorded.webcams && recorded.clips_asked)
-        .then(|| machines.iter().filter(|row| !kept(row)).count());
+    let unkept = (recorded.webcams && recorded.clips_asked).then(|| {
+        machines
+            .iter()
+            .filter(|row| row.hub == Some(true) && !kept(row))
+            .count()
+    });
     let machines: Vec<Machine> = machines
         .into_iter()
         .map(|row| Machine {

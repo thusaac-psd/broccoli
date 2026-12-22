@@ -161,6 +161,13 @@ async fn a_replays_clip_is_the_seconds_around_the_verdict_by_the_servers_clock()
         },
         stop.clone(),
     ));
+    // The relay is up first, so the small copy is never lost: getting it back
+    // restarts the feed, which breaks the kept footage.
+    until("the relay serves WebRTC", || async {
+        let addr = WEBRTC.trim_start_matches("http://");
+        tokio::net::TcpStream::connect(addr).await.is_ok()
+    })
+    .await;
     let agent = tokio::spawn(capture::run(
         CaptureOptions {
             dir: dir.join("agent"),

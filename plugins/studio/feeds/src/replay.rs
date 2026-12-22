@@ -28,7 +28,7 @@ use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::gate::{Heard, PACKET, Tables, random_access, unit_start};
+use crate::gate::{Heard, KEPT_MAX, PACKET, Tables, random_access, unit_start};
 use crate::hub::ClipOrder;
 
 /// How much webcam the agent keeps: a replay is offered for two minutes
@@ -215,6 +215,11 @@ impl Buffer {
             self.pushed = Some(now);
             if key {
                 let arrived = now.saturating_duration_since(self.made).as_micros() as i64;
+                // A finished group holds what it needs and no more, so the
+                // bytes counted are the memory taken.
+                if let Some(done) = self.groups.back_mut() {
+                    done.packets.shrink_to_fit();
+                }
                 self.groups.push_back(Group {
                     run: self.run,
                     first_us: time,
@@ -233,6 +238,15 @@ impl Buffer {
         if let Some(group) = self.groups.back_mut()
             && group.run == self.run
         {
+            if group.packets.len() / PACKET >= KEPT_MAX {
+                // No keyframe for this long: the group is dropped, and the
+                // footage breaks until the next one.
+                self.bytes -= group.packets.len();
+                self.groups.pop_back();
+                self.run += 1;
+                self.last = None;
+                return;
+            }
             group.packets.extend_from_slice(packet);
             self.bytes += packet.len();
         }
@@ -268,8 +282,7 @@ impl Buffer {
     pub fn reaches_back(&self, now: Instant) -> Option<Duration> {
         self.pushed
             .filter(|at| now.saturating_duration_since(*at) <= FRESH)?;
-        let run = self.groups.back()?.run;
-        let first = self.groups.iter().find(|g| g.run == run)?;
+        let first = self.groups.iter().find(|g| g.run == self.run)?;
         Some(now.saturating_duration_since(self.arrived(first)?))
     }
 
@@ -643,6 +656,33 @@ mod tests {
         };
         let start_ms = frames(&ts).0 / 90 + skip.as_millis() as i64;
         assert!((start_ms - 12_500).abs() <= 100, "{start_ms}");
+    }
+
+    #[test]
+    fn footage_without_keyframes_stays_under_the_cap_and_is_not_claimed() {
+        let t0 = Instant::now();
+        let mut buffer = Buffer::new(t0);
+        film(&mut buffer, t0, 0, 0..5, none);
+        let at = t0 + 5 * SECOND;
+        assert_eq!(buffer.reaches_back(at), Some(5 * SECOND));
+        // The webcam's next keyframe never comes.
+        let rest = [0x47, 0x01, 0x00, 0x10];
+        let mut packet = vec![0xff; PACKET];
+        packet[..4].copy_from_slice(&rest);
+        for _ in 0..2 * KEEP_BYTES / PACKET {
+            buffer.push(&packet, at);
+        }
+        buffer.push(&frame(50 * 9_000, false), at);
+        let held: usize = buffer.groups.iter().map(|g| g.packets.capacity()).sum();
+        assert!(held <= KEEP_BYTES, "{held} bytes held");
+        assert_eq!(buffer.reaches_back(at), None);
+        assert!(matches!(
+            buffer.cut(t0 + SECOND, t0 + 3 * SECOND),
+            Cut::Ready { .. }
+        ));
+        // It plays again from the next keyframe on.
+        film(&mut buffer, t0, 0, 6..9, none);
+        assert_eq!(buffer.reaches_back(t0 + 9 * SECOND), Some(3 * SECOND));
     }
 
     #[test]

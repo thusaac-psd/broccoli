@@ -326,7 +326,8 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     let set = read().await;
     assert!(!warm(&set).iter().any(|(team, _)| *team == b), "{set}");
     assert_eq!(full(&set, b), (true, false), "{set}");
-    assert_eq!(set["unkept"], 3, "{set}");
+    // None of them is on the hub yet, so none is said to be filling up.
+    assert_eq!(set["unkept"], 0, "{set}");
     let orders = beat(
         secrets[1].clone(),
         json!({ "hub": true, "replay_secs": 60.0 }),
@@ -335,11 +336,9 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     assert_eq!(orders["replays"], true, "{orders}");
     let apart = orders["now_ms"].as_i64().unwrap() - chrono::Utc::now().timestamp_millis();
     assert!(apart.abs() < 5_000, "{orders}");
-    assert_eq!(
-        full(&read().await, b),
-        (true, false),
-        "a minute is too little"
-    );
+    let set = read().await;
+    assert_eq!(full(&set, b), (true, false), "a minute is too little");
+    assert_eq!(set["unkept"], 1, "{set}");
     beat(
         secrets[1].clone(),
         json!({ "hub": true, "replay_secs": 130.0 }),
@@ -347,7 +346,7 @@ async fn a_feed_goes_full_only_while_it_is_recorded_or_may_be_shown_soon() {
     .await;
     let set = read().await;
     assert_eq!(full(&set, b), (false, false), "{set}");
-    assert_eq!(set["unkept"], 2, "{set}");
+    assert_eq!(set["unkept"], 0, "{set}");
     assert_eq!(set["clips"], json!([]), "{set}");
 
     // That team's story goes on air: its machine is asked for the clip, and
