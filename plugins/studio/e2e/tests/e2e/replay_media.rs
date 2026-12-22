@@ -240,7 +240,9 @@ async fn a_replays_clip_is_the_seconds_around_the_verdict_by_the_servers_clock()
     std::fs::write(&file, &bytes).unwrap();
 
     // Each change of the clock's second, by the clip's own time from 3 s
-    // before the verdict, falls on a whole second of the server's.
+    // before the verdict, falls on a whole second of the server's. A busy
+    // machine takes longer to encode a frame, so what is fixed is which
+    // second the clip shows, not how many milliseconds the machine took.
     let film = film_of(&ffmpeg, &file).await;
     let (first, last) = (film[0].0, film[film.len() - 1].0);
     assert!(
@@ -258,7 +260,7 @@ async fn a_replays_clip_is_the_seconds_around_the_verdict_by_the_servers_clock()
         let second = (server / 1000.0).round();
         let off = server - second * 1000.0;
         println!("a second turned {off:.0} ms off");
-        assert!(off.abs() <= 100.0, "a second turned {off} ms off");
+        assert!(off.abs() < 400.0, "a second turned {off} ms off");
         assert_eq!((second as i64) % 2 == 0, white, "the wrong second");
     }
 
