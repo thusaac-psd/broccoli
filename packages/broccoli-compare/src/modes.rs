@@ -759,6 +759,8 @@ mod tests {
     #[test]
     fn float_nan_vs_nan() {
         assert_eq!(float_default(b"NaN", b"NaN"), Verdict::Accepted);
+        assert_eq!(float_default(b"nan", b"1"), Verdict::WrongAnswer);
+        assert_eq!(float_default(b"1", b"nan"), Verdict::WrongAnswer);
     }
 
     #[test]
@@ -1199,5 +1201,164 @@ mod tests {
             compare_tokens(&mut out, "42 \u{FEFF}7".as_bytes(), TokenMode::Exact).unwrap(),
             Verdict::WrongAnswer
         );
+    }
+
+    /// Hands out at most `step` bytes per read, as a pipe may.
+    struct Chunks<'a> {
+        bytes: &'a [u8],
+        step: usize,
+    }
+
+    impl Read for Chunks<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.step.min(self.bytes.len()).min(buf.len());
+            let (now, later) = self.bytes.split_at(n);
+            buf[..n].copy_from_slice(now);
+            self.bytes = later;
+            Ok(n)
+        }
+    }
+
+    /// A read a signal interrupts is tried again, and any other failure is
+    /// reported, never taken for the end of the output.
+    #[test]
+    fn an_interrupted_read_is_retried_and_a_failed_one_is_an_error() {
+        struct Failing(Option<std::io::ErrorKind>);
+        impl Read for Failing {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                match self.0.take() {
+                    Some(kind) => Err(kind.into()),
+                    None => std::io::Read::read(&mut std::io::empty(), buf),
+                }
+            }
+        }
+        let verdict = |kind| compare_exact(&mut Failing(Some(kind)), b"".as_slice());
+        assert_eq!(
+            verdict(std::io::ErrorKind::Interrupted).unwrap(),
+            Verdict::Accepted
+        );
+        assert!(verdict(std::io::ErrorKind::BrokenPipe).is_err());
+    }
+
+    /// Every stream of up to `max` pieces, the pieces being what the modes
+    /// treat apart: text, a space, both halves of a line ending, a byte order
+    /// mark, and the two bytes of U+0085, which is whitespace when whole and
+    /// binary when split.
+    fn streams(max: usize) -> Vec<Vec<u8>> {
+        let pieces: [&[u8]; 7] = [b"a", b" ", b"\n", b"\r", b"\xC2", b"\x85", b"\xEF\xBB\xBF"];
+        let mut all = vec![Vec::new()];
+        let mut longest = all.clone();
+        for _ in 0..max {
+            longest = longest
+                .iter()
+                .flat_map(|s: &Vec<u8>| pieces.map(|p| [s, p].concat()))
+                .collect();
+            all.extend(longest.iter().cloned());
+        }
+        all
+    }
+
+    /// `bytes` read whole: each character, or byte that is part of none, and
+    /// whether it is whitespace, without a byte order mark that opens it.
+    fn units(bytes: &[u8]) -> Vec<(Vec<u8>, bool)> {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        let mut units = Vec::new();
+        for chunk in bytes.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                units.push((c.to_string().into_bytes(), c.is_whitespace()));
+            }
+            units.extend(chunk.invalid().iter().map(|&b| (vec![b], false)));
+        }
+        units
+    }
+
+    fn joined(units: &[(Vec<u8>, bool)]) -> Vec<u8> {
+        units.iter().flat_map(|(bytes, _)| bytes.clone()).collect()
+    }
+
+    fn expected_tokens(bytes: &[u8]) -> Vec<Vec<u8>> {
+        units(bytes)
+            .split(|(_, space)| *space)
+            .filter(|token| !token.is_empty())
+            .map(joined)
+            .collect()
+    }
+
+    fn expected_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
+        let mut lines: Vec<Vec<u8>> = units(bytes)
+            .split(|(unit, _)| unit == b"\n")
+            .map(|line| {
+                let end = line.iter().rposition(|(_, space)| !space);
+                joined(&line[..end.map_or(0, |i| i + 1)])
+            })
+            .collect();
+        while lines.last().is_some_and(Vec::is_empty) {
+            lines.pop();
+        }
+        lines
+    }
+
+    /// The streaming readers, on every short stream and however its bytes
+    /// arrive, split it as reading it whole does.
+    #[test]
+    fn every_short_stream_splits_as_it_does_read_whole() {
+        for bytes in streams(4) {
+            for step in [1, 2, usize::MAX] {
+                let reader = || Chunks {
+                    bytes: &bytes,
+                    step,
+                };
+                let mut tokens = TokenStream::new(reader());
+                let tokens: Vec<_> = std::iter::from_fn(|| tokens.next_token().unwrap()).collect();
+                assert_eq!(tokens, expected_tokens(&bytes), "{bytes:?} by {step}");
+                let mut lines = LineStream::new(reader());
+                let lines: Vec<_> = std::iter::from_fn(|| lines.next_line().unwrap()).collect();
+                assert_eq!(lines, expected_lines(&bytes), "{bytes:?} by {step}");
+            }
+        }
+    }
+
+    /// Every pair of short streams gets the verdict its whole contents call
+    /// for, however the bytes of each side arrive.
+    #[test]
+    fn every_pair_of_short_streams_gets_the_verdict_of_its_contents() {
+        let verdict = |same: bool| match same {
+            true => Verdict::Accepted,
+            false => Verdict::WrongAnswer,
+        };
+        let all = streams(2);
+        for output in &all {
+            for answer in &all {
+                for (out_step, ans_step) in [(1, 1), (1, 2), (3, 2), (usize::MAX, 1)] {
+                    let out = || Chunks {
+                        bytes: output,
+                        step: out_step,
+                    };
+                    let ans = || Chunks {
+                        bytes: answer,
+                        step: ans_step,
+                    };
+                    let context = || format!("{output:?} by {out_step}, {answer:?} by {ans_step}");
+                    assert_eq!(
+                        compare_exact(&mut out(), ans()).unwrap(),
+                        verdict(output == answer),
+                        "exact: {}",
+                        context()
+                    );
+                    assert_eq!(
+                        compare_tokens(&mut out(), ans(), TokenMode::Exact).unwrap(),
+                        verdict(expected_tokens(output) == expected_tokens(answer)),
+                        "tokens: {}",
+                        context()
+                    );
+                    assert_eq!(
+                        compare_lines(&mut out(), ans()).unwrap(),
+                        verdict(expected_lines(output) == expected_lines(answer)),
+                        "lines: {}",
+                        context()
+                    );
+                }
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ import {
   runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
+import { HOVER_DWELL_MS } from '../src/console/looking';
 import {
   board,
   CAPTURE,
@@ -479,6 +480,39 @@ test.describe('director console', () => {
     await expect(
       pane(page, 'program').locator('.scene.in .board'),
     ).toBeVisible();
+  });
+
+  test('a preview the server is slow to answer is sent once, never again after the Take', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    // The server holds its answers until let go.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    let asked = 0;
+    await page.route(/\/contests\/1\/preview$/, async (route) => {
+      asked += 1;
+      await held;
+      await route.fallback();
+    });
+    await page.clock.pauseAt(NOW + 60_000);
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await page.getByTestId('take').click();
+    await expect.poll(() => asked).toBe(1);
+    // Well past the pause after which an edit is sent.
+    await page.clock.runFor(2_000);
+    await page.clock.resume();
+    letGo();
+    await expect.poll(() => state.program.scene).toBe('blank');
+    // Moves go one at a time in the order made, so Undo lands after any
+    // preview sent a second time.
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect.poll(() => state.moves.at(-1)?.action).toBe('undo');
+    expect(state.moves.map((m) => m.action)).toEqual([
+      'preview',
+      'take',
+      'undo',
+    ]);
   });
 
   test('a team’s row readies its card, and the filter finds it by school', async ({
@@ -2268,12 +2302,18 @@ test.describe('feed wall', () => {
       tile(page, 1010).getByRole('img', { name: /^Warm/ }),
     ).toBeVisible();
     // A pointer passing over a tile warms nothing; one resting on it does.
-    // The rest is told only after the pass would have been, had it counted.
+    // The page's timers hold between the hovers, so the pass stays a pass
+    // however slow the machine. The rest is told only after the pass would
+    // have been, had it counted.
+    await page.clock.pauseAt(NOW + 60_000);
     await tile(page, 1012).hover();
+    await page.clock.runFor(HOVER_DWELL_MS - 1);
     await tile(page, 1013).hover();
+    await page.clock.runFor(HOVER_DWELL_MS);
     await expect
       .poll(() => looks.some((look) => look.hovered === 1013))
       .toBe(true);
+    await page.clock.resume();
     expect(looks.some((look) => look.hovered === 1012)).toBe(false);
     // A team picked to preview stays warm after the pointer leaves.
     await tile(page, 1013)

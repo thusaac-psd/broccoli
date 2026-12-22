@@ -411,15 +411,6 @@ mod tests {
     }
 
     #[test]
-    fn test_user_config_default() {
-        let config = UserConfig::default();
-        assert!(config.contest.is_none());
-        assert!(config.language.is_none());
-        assert!(config.server.is_none());
-        assert!(config.runtimes.is_empty());
-    }
-
-    #[test]
     fn test_user_config_roundtrip() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
 

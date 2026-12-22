@@ -472,4 +472,108 @@ mod tests {
             "team1 was not: {balloons:?}"
         );
     }
+
+    /// Every board of three teams and two problems where each team did one of
+    /// five things on each problem, before and inside the freeze: the
+    /// ceremony starts from a board that gives no freeze-window result away,
+    /// opens each pending cell once, never moves a team down, and ends on the
+    /// final board with every place it finalized.
+    #[test]
+    fn every_small_ceremony_ends_on_the_final_board() {
+        const TRIES: [&[(i64, bool)]; 5] = [
+            &[],
+            &[(100, true)],
+            &[(100, false), (240, true)],
+            &[(240, true)],
+            &[(250, false), (260, true)],
+        ];
+        let teams = teams(3);
+        let user_ids = [1, 2, 3];
+        for board in 0..TRIES.len().pow(6) {
+            let subs = |frozen_solves: bool| -> Vec<StandingsSubmission> {
+                let mut left = board;
+                let mut subs = Vec::new();
+                for user_id in user_ids {
+                    for problem_id in [10, 11] {
+                        for &(minute, solves) in TRIES[left % TRIES.len()] {
+                            let id = subs.len() as i32 + 1;
+                            let hidden = minute * 60_000 >= FREEZE && !frozen_solves;
+                            let verdict = if solves && !hidden {
+                                Verdict::Accepted
+                            } else {
+                                Verdict::WrongAnswer
+                            };
+                            subs.push(sub(id, user_id, problem_id, minute, verdict));
+                        }
+                        left /= TRIES.len();
+                    }
+                }
+                subs
+            };
+            let results = subs(true);
+            let resolution = run(&teams, &[10, 11], &results);
+            assert_eq!(
+                resolution.initial,
+                run(&teams, &[10, 11], &subs(false)).initial,
+                "board {board}"
+            );
+
+            let (order, finals) = replay(&resolution);
+            let states = compute_problem_states(&results, false);
+            let mut expected = vec![0, 1, 2];
+            expected.sort_by_key(|&t: &usize| (Score::of(&states, user_ids[t], 20), t));
+            assert_eq!(order, expected, "board {board}");
+            let ranks = shared_board_ranks(&results, &user_ids, i64::MAX, false, 20);
+            let expected: Vec<_> = (0..3)
+                .rev()
+                .map(|at| (order[at], at, ranks[&user_ids[order[at]]]))
+                .collect();
+            assert_eq!(finals, expected, "board {board}");
+
+            // Once every cell is opened they are the final board's, first
+            // solves included.
+            let first = compute_first_solvers(&results, i64::MAX, i64::MAX, false, false);
+            let mut cells = resolution.initial.clone();
+            cells.sort_by_key(|row| row.team);
+            for step in &resolution.steps {
+                if let Step::Reveal {
+                    team,
+                    problem,
+                    cell,
+                    ..
+                } = step
+                {
+                    cells[*team].cells[*problem] = cell.clone();
+                }
+            }
+            for (user_id, row) in user_ids.iter().zip(&cells) {
+                for (pid, cell) in [10, 11].iter().zip(&row.cells) {
+                    let state = states.get(&(*user_id, *pid)).cloned().unwrap_or_default();
+                    let solved_first = first.get(pid) == Some(user_id);
+                    let expected = problem_cell(&state, None, solved_first, 20);
+                    assert_eq!(*cell, expected, "board {board}");
+                }
+            }
+
+            let mut opened: Vec<(usize, usize)> = resolution
+                .steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Reveal { team, problem, .. } => Some((*team, *problem)),
+                    Step::Finalize { .. } => None,
+                })
+                .collect();
+            opened.sort_unstable();
+            let mut pending = Vec::new();
+            for row in &resolution.initial {
+                for (problem, cell) in row.cells.iter().enumerate() {
+                    if cell.as_ref().is_some_and(|c| c.pending.is_some()) {
+                        pending.push((row.team, problem));
+                    }
+                }
+            }
+            pending.sort_unstable();
+            assert_eq!(opened, pending, "board {board}");
+        }
+    }
 }

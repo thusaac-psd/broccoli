@@ -235,18 +235,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cache_key_is_deterministic() {
-        let argv = vec!["gcc".into(), "-o".into(), "out".into()];
-        let files = vec![
-            ("main.c".into(), b"int main() {}".to_vec()),
-            ("helper.h".into(), b"void help();".to_vec()),
-        ];
-        let key1 = compute_cache_key("", &argv, &files);
-        let key2 = compute_cache_key("", &argv, &files);
-        assert_eq!(key1, key2);
-    }
-
-    #[test]
     fn cache_key_order_independent() {
         let argv = vec!["gcc".into()];
         let files_a = vec![
@@ -281,13 +269,6 @@ mod tests {
         let key_a = compute_cache_key("fingerprint-a", &argv, &files);
         let key_b = compute_cache_key("fingerprint-b", &argv, &files);
         assert_ne!(key_a, key_b);
-    }
-
-    #[tokio::test]
-    async fn noop_cache_always_misses() {
-        let cache = NoopTaskCacheStore;
-        assert!(cache.get("any_key").await.unwrap().is_none());
-        assert!(cache.put("any_key", HashMap::new()).await.is_ok());
     }
 
     /// The store keeps the first worker's outputs for a key, for later

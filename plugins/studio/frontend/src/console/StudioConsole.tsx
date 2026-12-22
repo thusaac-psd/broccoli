@@ -354,8 +354,11 @@ function Desk({
   // Previews sent and not yet answered: until they are, the show's preview
   // is about to change, so a draft matching it now is not yet in step.
   const [sending, setSending] = useState(0);
+  /** The last edit sent to preview. */
+  const sentUpTo = useRef(0);
   const sendPreview = useCallback(
     (shot: Shot, upTo: number) => {
+      sentUpTo.current = upTo;
       setSending((n) => n + 1);
       return send({ kind: 'preview', shot })
         .then((answered) => {
@@ -373,6 +376,9 @@ function Desk({
       if (sending === 0) ack(edits.made);
       return;
     }
+    // On its way already: sent again it could land after a Take. An edit the
+    // server refused goes again once nothing is on its way.
+    if (sending > 0 && edits.made <= sentUpTo.current) return;
     // A slate scene goes to preview once a slate is picked; until then the
     // draft stays the console's own.
     if (!complete(cleanDraft)) return;

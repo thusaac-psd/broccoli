@@ -1716,4 +1716,109 @@ mod tests {
         let revealed = compute_first_solvers(&all, i64::MAX, i64::MAX, false, false);
         assert_eq!(revealed.get(&100), Some(&8));
     }
+
+    /// What one submission may turn out as, by status and verdict.
+    fn every_outcome() -> Vec<(&'static str, Option<Verdict>)> {
+        vec![
+            ("Judged", Some(Verdict::Accepted)),
+            ("Judged", Some(Verdict::WrongAnswer)),
+            ("CompilationError", None),
+            ("SystemError", None),
+            ("Running", None),
+        ]
+    }
+
+    /// Everything a board split at minute 240 shows of `subs`, as the
+    /// `/standings`, `/cell` and `/runs` routes compute it.
+    fn shown_on_the_frozen_board(subs: &[StandingsSubmission]) -> String {
+        let freeze = 240 * 60_000;
+        let (live, frozen): (Vec<_>, Vec<_>) = subs
+            .iter()
+            .cloned()
+            .partition(|s| counts_as_live(s, freeze));
+        let states = compute_problem_states(&live, false);
+        let pending = compute_pending(&live, &frozen, &states);
+        let first = compute_first_solvers(subs, freeze, i64::MAX, false, false);
+        let ranks = shared_board_ranks(subs, &[1, 2], freeze, false, 20);
+        let mut shown = format!("{first:?} {:?}", feed_of(subs, freeze, &first, 10));
+        for team in [1, 2] {
+            let own: Vec<_> = subs.iter().filter(|s| s.user_id == team).cloned().collect();
+            let key = (team, 10);
+            let cell = problem_cell(
+                &states.get(&key).cloned().unwrap_or_default(),
+                pending.get(&key).copied(),
+                first.get(&10) == Some(&team),
+                20,
+            );
+            shown += &format!(
+                "{cell:?} {} {:?}",
+                ranks[&team],
+                cell_attempts(&own, freeze, false)
+            );
+        }
+        shown
+    }
+
+    /// A try that ended without a verdict says why it was rejected, and one
+    /// that was judged gives its own verdict.
+    #[test]
+    fn a_shown_try_names_the_verdict_it_ended_with() {
+        for (status, verdict, shown) in [
+            ("CompilationError", None, Some(Verdict::CompileError)),
+            ("SystemError", None, Some(Verdict::SystemError)),
+            (
+                "Judged",
+                Some(Verdict::WrongAnswer),
+                Some(Verdict::WrongAnswer),
+            ),
+            ("Judged", None, None),
+        ] {
+            let row = StandingsSubmission {
+                status: status.into(),
+                verdict,
+                ..tried(1, 10, Verdict::Accepted)
+            };
+            let attempts = cell_attempts(&[row], i64::MAX, false);
+            assert_eq!(attempts[0].result, AttemptResult::Rejected, "{status}");
+            assert_eq!(attempts[0].verdict, shown, "{status}");
+        }
+    }
+
+    /// Whatever a team's tries before the freeze came to, the result of a try
+    /// inside it changes nothing any viewer of the frozen board is shown.
+    #[test]
+    fn no_result_inside_the_freeze_shows_on_the_frozen_board() {
+        let outcomes = every_outcome();
+        let at = |id: i32, team: i32, minute: i64, outcome: &(&str, Option<Verdict>)| {
+            StandingsSubmission {
+                submission_id: id,
+                user_id: team,
+                problem_id: 10,
+                status: outcome.0.into(),
+                verdict: outcome.1.clone(),
+                elapsed_ms: minute * 60_000,
+                submitted_at_ms: 0,
+                judged_at_ms: (outcome.0 != "Running").then_some(i64::from(id)),
+            }
+        };
+        for a in &outcomes {
+            for b in &outcomes {
+                let boards: Vec<String> = outcomes
+                    .iter()
+                    .flat_map(|c| outcomes.iter().map(move |d| (c, d)))
+                    .map(|(c, d)| {
+                        shown_on_the_frozen_board(&[
+                            at(1, 1, 100, a),
+                            at(2, 2, 200, b),
+                            at(3, 1, 240, c),
+                            at(4, 2, 250, d),
+                        ])
+                    })
+                    .collect();
+                for board in &boards {
+                    assert_eq!(board, &boards[0], "after {a:?} and {b:?}");
+                }
+            }
+        }
+    }
 }
