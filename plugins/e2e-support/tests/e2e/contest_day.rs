@@ -13,7 +13,12 @@ const SMOKE_PLUGINS: &[&str] = &["ioi"];
 
 /// The arrivals a cut keeps: every solution of the day once, then more by
 /// weight. A cut checks verdicts; the load test checks load.
-const CUT_ARRIVALS: u64 = 150;
+const CUT_ARRIVALS: u64 = 75;
+
+/// The seeds of the day's two cuts. Each draws its own arrivals by weight,
+/// and CI judges them on two runners at once.
+const FIRST_CUT: u64 = 20261201;
+const SECOND_CUT: u64 = 20261202;
 
 /// In-process workers judging at once.
 const WORKERS: usize = 4;
@@ -173,7 +178,7 @@ fn unreliable() -> Vec<String> {
     }
 }
 
-async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
+async fn run(scenario: &str, plugins: &[&str], seed: Option<u64>, limits: Limits) -> Summary {
     let app = E2eTestApp::start(
         stack_with(plugins)
             .workers(vec![E2eTestApp::platform_tools_dir(); WORKERS])
@@ -192,7 +197,7 @@ async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
         },
         scenario: scenario_dir(scenario),
         time_scale: 0.0,
-        seed: None,
+        seed,
         concurrency: 16,
         per_job_timeout: 300,
         keep_fixtures: false,
@@ -215,18 +220,17 @@ async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
     summary
 }
 
-/// A cut of the day on any sandbox: a few contestants per contest and
-/// `CUT_ARRIVALS` of the arrivals, tolerating the verdicts the sandbox does
-/// not give reliably.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_cut_of_the_day_gets_every_expected_verdict() {
+/// A cut of the day: a few contestants per contest and [`CUT_ARRIVALS`] of
+/// the arrivals, drawn with `seed`.
+async fn cut_of_the_day(seed: u64, unreliable: Vec<String>) {
     let summary = run(
         "contest-day",
         DAY_PLUGINS,
+        Some(seed),
         Limits {
             max_contestants: Some(20),
             max_arrivals: Some(CUT_ARRIVALS),
-            unreliable: unreliable(),
+            unreliable,
         },
     )
     .await;
@@ -235,12 +239,24 @@ async fn a_cut_of_the_day_gets_every_expected_verdict() {
     assert!(summary.clarifications_posted > 0);
 }
 
+/// On any sandbox, tolerating the verdicts it does not give reliably.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_cut_of_the_day_gets_every_expected_verdict() {
+    cut_of_the_day(FIRST_CUT, unreliable()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_second_cut_of_the_day_gets_every_expected_verdict() {
+    cut_of_the_day(SECOND_CUT, unreliable()).await;
+}
+
 /// The whole smoke day.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_smoke_day_gets_every_expected_verdict() {
     let summary = run(
         "smoke",
         SMOKE_PLUGINS,
+        None,
         Limits {
             max_contestants: None,
             max_arrivals: None,
@@ -251,20 +267,17 @@ async fn the_smoke_day_gets_every_expected_verdict() {
     assert!(summary.submitted > 0);
 }
 
-/// The same cut with every solution, time limits included, on isolate.
+/// The same cuts with every solution, time limits included, on isolate.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "judges on isolate; the sandbox CI job runs it"]
-async fn a_cut_of_the_day_gets_every_expected_verdict_on_isolate() {
+async fn the_first_cut_of_the_day_gets_every_expected_verdict_on_isolate() {
     require_real_sandbox();
-    let summary = run(
-        "contest-day",
-        DAY_PLUGINS,
-        Limits {
-            max_contestants: Some(20),
-            max_arrivals: Some(CUT_ARRIVALS),
-            unreliable: Vec::new(),
-        },
-    )
-    .await;
-    assert!(summary.submitted > 0 && summary.submitted <= CUT_ARRIVALS);
+    cut_of_the_day(FIRST_CUT, Vec::new()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "judges on isolate; the sandbox CI job runs it"]
+async fn the_second_cut_of_the_day_gets_every_expected_verdict_on_isolate() {
+    require_real_sandbox();
+    cut_of_the_day(SECOND_CUT, Vec::new()).await;
 }

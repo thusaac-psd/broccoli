@@ -14,8 +14,15 @@
 //! answered, every balloon reached its team exactly once, and nothing is
 //! left over.
 //!
-//! Run with `cargo test -p balloons-e2e --test e2e rush -- --ignored
+//! Runs come in at a contest's own pace, so a run takes minutes whatever the
+//! machine. That makes this a test target of its own, which the load tests
+//! workflow runs, and not one of the suites every pull request waits for.
+//! Run with `cargo test -p balloons-e2e --test rush -- --ignored
 //! --nocapture`. `BALLOONS_RUSH_RUNNERS` (20) sets the number of runners.
+
+// Tests are clients: they read the wall clock the way a contestant's machine
+// does. The server itself keeps time by the platform clock.
+#![allow(clippy::disallowed_methods)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -26,7 +33,7 @@ use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::common::E2eTestApp;
+use plugin_e2e_support::{E2eOptions, E2eTestApp, TestResponse, stack_with};
 
 const BALLOONS: &str = "/api/v1/p/balloons/api/plugins/balloons/contests";
 
@@ -39,6 +46,11 @@ const PAGE_EVERY: Duration = Duration::from_secs(4);
 const WALK: Duration = Duration::from_secs(5);
 /// A request still unanswered after this long counts as failed.
 const NO_ANSWER: Duration = Duration::from_secs(60);
+
+/// The plugins the rush boots the server with.
+fn stack() -> E2eOptions {
+    stack_with(&["balloons"])
+}
 
 fn runners() -> usize {
     std::env::var("BALLOONS_RUSH_RUNNERS")
@@ -344,7 +356,7 @@ impl Client {
         route: &'static str,
         url: &str,
         body: Option<&Value>,
-    ) -> Option<crate::common::TestResponse> {
+    ) -> Option<TestResponse> {
         let token = self.token.lock().await.clone();
         let request = async {
             match body {
@@ -607,7 +619,7 @@ async fn rush(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement of minutes; run with --ignored --nocapture"]
 async fn the_opening_rush_reaches_every_team() {
-    let app = Arc::new(E2eTestApp::start(crate::common::stack().db_pool(20)).await);
+    let app = Arc::new(E2eTestApp::start(stack().db_pool(20)).await);
     let c = Arc::new(contest(&app, "open", 0, 300, 60, TEAMS).await);
     let mut rng = Rng(2027);
     let runs = runs(&mut rng, &c, &mut HashSet::new(), 510, 390);
@@ -621,7 +633,7 @@ async fn the_opening_rush_reaches_every_team() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement of minutes; run with --ignored --nocapture"]
 async fn the_freeze_hour_released_at_the_end_reaches_every_team() {
-    let app = Arc::new(E2eTestApp::start(crate::common::stack().db_pool(20)).await);
+    let app = Arc::new(E2eTestApp::start(stack().db_pool(20)).await);
     let c = Arc::new(contest(&app, "freeze", 240, 300, 60, TEAMS).await);
     let mut rng = Rng(2028);
     let mut solved = HashSet::new();
@@ -688,7 +700,7 @@ async fn the_freeze_hour_released_at_the_end_reaches_every_team() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement; run with --ignored --nocapture"]
 async fn a_floor_map_reads_a_whole_contests_deliveries() {
-    let app = E2eTestApp::start(crate::common::stack()).await;
+    let app = E2eTestApp::start(stack()).await;
     // Minute 200 of 300: the board's hour of freeze is still ahead.
     let c = contest(&app, "floor", 200, 300, 60, 240).await;
     let mut rng = Rng(2029);

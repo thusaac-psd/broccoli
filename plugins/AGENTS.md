@@ -61,3 +61,6 @@
   `stack_with(..)`) those crates boot with. A plugin's own fixture plugins live
   under `plugins/<plugin>/e2e/fixtures`.
 - `just clippy-plugins` lints each plugin for the target it ships as.
+- The sandbox CI job runs every `#[ignore]`d test of an `e2e` target on isolate.
+  A load measurement that needs no isolate goes in a test target of its own
+  (`plugins/balloons/e2e/tests/rush.rs`), which `load-tests.yml` runs nightly.

@@ -153,6 +153,45 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# Compiling a plugin's WASM runs at release speed in dev and test builds too.
+# Every test process that boots plugins waits for that compile first, and an
+# unoptimized compiler takes over a minute for a stack's modules.
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.cranelift-bitset]
+opt-level = 3
+
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-control]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
 # Keep line tables in release builds so perf-based flame graphs resolve symbols.
 # Cost: ~20% binary size, no runtime impact. Drop for size-sensitive production builds.
 [profile.release]
