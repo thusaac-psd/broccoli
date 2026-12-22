@@ -53,7 +53,10 @@ export function ProblemProgressMark({
   const { icon: Icon, tone, label } = MARKS[progress];
   return (
     <span
-      className={cn('inline-flex shrink-0 items-center gap-1.5', tone)}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 align-middle',
+        tone,
+      )}
       title={t(label)}
     >
       <Icon className="size-4" aria-hidden />
