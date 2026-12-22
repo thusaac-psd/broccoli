@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { makeMatch } from './fixtures.test-util.ts';
+import { makeGame, makeMatch } from './fixtures.test-util.ts';
 import { gameLabel, matchSteps, playerStage, sideOf } from './stage.ts';
 
 const match = makeMatch;
@@ -73,16 +73,8 @@ test('waiting on the judge is its own stage, not "play"', () => {
 });
 
 test('the stepper marks exactly one current step while a game runs', () => {
-  const game = (index: number, decided: boolean) => ({
-    index,
-    tiebreak: false,
-    problem_a: null,
-    problem_b: null,
-    opened_at_ms: 0,
-    deadline_ms: 1,
-    winner: null,
-    decided,
-  });
+  const game = (index: number, decided: boolean) =>
+    makeGame({ index, decided });
   const m = match({
     state: 'in_progress',
     order_a: [103, 101, 102],
@@ -153,16 +145,9 @@ test('a two-zero FT win shows only the played games and the final result', () =>
     state: 'decided',
     winner: 10,
     score_a: 2,
-    games: [0, 1].map((index) => ({
-      index,
-      tiebreak: false,
-      problem_a: null,
-      problem_b: null,
-      opened_at_ms: 0,
-      deadline_ms: 1,
-      winner: 10,
-      decided: true,
-    })),
+    games: [0, 1].map((index) =>
+      makeGame({ index, winner: 10, decided: true }),
+    ),
   });
   const steps = matchSteps(m, 'a');
   assert.deepEqual(

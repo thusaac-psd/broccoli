@@ -413,8 +413,9 @@ fn the_frontend_contract_is_current() {
 }
 ```
 
-`Created<T>` answers 201 instead. A handler that reads a body takes it, parsed, as
-a third argument. A route your
+`Created<T>` answers 201 instead. A handler that reads a body takes it as a third
+argument, which its export parses with `parse_body(req, code)`: a missing or
+malformed body is refused with 400 and your own refusal code. A route your
 frontend does not call is named with `not_for_the_frontend`, and `query_value`
 adds a type that only a query parameter takes. The test fails when a route is
 missing or the file is out of date. Write the file by running the test with

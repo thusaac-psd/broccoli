@@ -60,17 +60,7 @@ fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
 }
 
 fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
-    let value = req.body.clone().ok_or_else(|| {
-        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
-    })?;
-    serde_json::from_value(value).map_err(|e| {
-        PluginHttpResponse::refuse(
-            400,
-            Refusal::InvalidRequestBody,
-            format!("Invalid request body: {e}"),
-        )
-        .into()
-    })
+    broccoli_server_sdk::prelude::parse_body(req, Refusal::InvalidRequestBody)
 }
 
 fn contest_id(req: &PluginHttpRequest) -> Result<i32, ApiError> {

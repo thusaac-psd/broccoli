@@ -21,17 +21,7 @@ const MAX_FILENAME_LEN: usize = 200;
 
 /// The request's body, for a handler that takes one parsed.
 pub fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
-    let value = req.body.clone().ok_or_else(|| {
-        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
-    })?;
-    serde_json::from_value(value).map_err(|e| {
-        PluginHttpResponse::refuse(
-            400,
-            Refusal::InvalidRequestBody,
-            format!("Invalid request body: {e}"),
-        )
-        .into()
-    })
+    broccoli_server_sdk::prelude::parse_body(req, Refusal::InvalidRequestBody)
 }
 
 fn path_i32(req: &PluginHttpRequest, name: &str) -> Result<i32, ApiError> {

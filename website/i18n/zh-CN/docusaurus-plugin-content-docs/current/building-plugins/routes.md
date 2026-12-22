@@ -253,7 +253,7 @@ fn the_frontend_contract_is_current() {
 }
 ```
 
-`Created<T>` 则以 201 状态返回。读取请求体的处理函数，第三个参数是解析后的请求体。前端不调用的路由用 `not_for_the_frontend` 列出；只用于查询参数的类型用 `query_value` 添加。缺少路由或文件过期时，测试会失败。设置 `WRITE_PLUGIN_CONTRACT=1` 运行该测试即可写入文件，然后提交它。
+`Created<T>` 则以 201 状态返回。读取请求体的处理函数，第三个参数是请求体，由导出函数用 `parse_body(req, code)` 解析：缺少或格式错误的请求体会以 400 状态和你自己的拒绝代码拒绝。前端不调用的路由用 `not_for_the_frontend` 列出；只用于查询参数的类型用 `query_value` 添加。缺少路由或文件过期时，测试会失败。设置 `WRITE_PLUGIN_CONTRACT=1` 运行该测试即可写入文件，然后提交它。
 
 声明了 `shared` 的路由可以返回 `SharedAnswer<T>`：`Everyone(answer)`，或用 `PerViewer` 代替 `PluginHttpResponse::per_viewer()`。如果 `shared` 还声明了 `list`，生成的返回类型会包含服务器添加的分页字段。
 

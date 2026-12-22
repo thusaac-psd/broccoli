@@ -43,8 +43,14 @@ fn drive_error(error: DriveError) -> ApiError {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Started {
+    state: PhaseName,
+}
+
 /// Handle `POST /matches/{match_id}/start`. Staff only (`contest:manage`).
-pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Started>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let match_id: u8 = req.param("match_id")?;
@@ -109,20 +115,26 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         Event::Start
     };
     let updated = executor::drive(host, contest_id, match_id, event).map_err(drive_error)?;
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({ "state": updated.phase_name() })),
-        per_viewer: false,
-    })
+    Ok(Answer(Started {
+        state: updated.phase_name(),
+    }))
 }
 
 /// Wire body for `POST /matches/{match_id}/force-decide`. `winner` absent
 /// or `null` means "force expiry" (re-evaluate the match at the current
 /// time); present means "award the match", which also resolves
 /// adjudication.
-#[derive(Debug, Default, Deserialize)]
-struct ForceDecideRequest {
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ForceDecideRequest {
     #[serde(default)]
+    winner: Option<i32>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ForceDecided {
+    state: PhaseName,
     winner: Option<i32>,
 }
 
@@ -131,43 +143,33 @@ struct ForceDecideRequest {
 pub fn handle_force_decide(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: ForceDecideRequest,
+) -> Result<Answer<ForceDecided>, ApiError> {
     let contest_id = req.contest()?.id;
     let match_id: u8 = req.param("match_id")?;
 
-    let body: ForceDecideRequest = match req.body.clone() {
-        Some(v) => serde_json::from_value(v).map_err(|e| {
-            PluginHttpResponse::refuse(
-                400,
-                Refusal::InvalidRequestBody,
-                format!("Invalid request body: {e}"),
-            )
-        })?,
-        None => ForceDecideRequest::default(),
-    };
     let event = match body.winner {
         None => Event::Tick,
         Some(winner) => Event::Award { winner },
     };
     let updated = executor::drive(host, contest_id, match_id, event).map_err(drive_error)?;
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "state": updated.phase_name(),
-            "winner": updated.winner(),
-        })),
-        per_viewer: false,
-    })
+    Ok(Answer(ForceDecided {
+        state: updated.phase_name(),
+        winner: updated.winner(),
+    }))
 }
 
 /// One match, as returned by `GET /bracket` and `GET /matches/{id}` --
 /// every problem-id-bearing field has already been masked for the
-/// requesting viewer (see [`mask_problem`]). Structural fields (who is
+/// requesting viewer (see `mask_problem`). Structural fields (who is
 /// playing whom, the round, scores, phase, winner) are never masked: the
 /// visibility rules are about PROBLEMS, not about bracket shape.
 #[derive(Debug, Serialize)]
-struct MatchView {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct MatchView {
+    /// Set only on the viewer's own match while they have a problem to solve.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     own_feedback: Option<crate::feedback::PlayerFeedback>,
     id: u8,
     round: u8,
@@ -255,7 +257,8 @@ struct MatchView {
 /// each player their own problem from the opponent-chosen order; subsequent
 /// tiebreak games give both players the same problem.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-struct GameView {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct GameView {
     index: u8,
     tiebreak: bool,
     problem_a: Option<i32>,
@@ -266,6 +269,19 @@ struct GameView {
     extra_time_used_ms: i64,
     winner: Option<i32>,
     decided: bool,
+}
+
+/// The whole bracket. Before it is set up it has no player, stage or match.
+#[derive(Debug, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BracketView {
+    player_count: u8,
+    third_place_enabled: bool,
+    total_matches: usize,
+    stages: Vec<crate::stages::StageView>,
+    matches: Vec<MatchView>,
+    /// `None` if the server could not read the contest's times.
+    contest_end_ms: Option<i64>,
 }
 
 /// Whether `viewer` may see `problem_id` in `ctx`, per
@@ -494,18 +510,14 @@ fn attach_player_names(host: &Host, views: &mut [MatchView]) {
 pub fn handle_get_bracket(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<BracketView>, ApiError> {
     let contest_id = req.contest()?.id;
 
     let Some(setup) = storage::load_setup(host, contest_id)? else {
         // Before /setup has run there is nothing to show yet -- an empty
         // bracket, not an error: a spectator polling before staff has
         // configured the contest should see "nothing yet", not a 404.
-        return Ok(PluginHttpResponse {
-            status: 200,
-            body: Some(serde_json::json!({ "matches": [], "player_count": 0 })),
-            per_viewer: false,
-        });
+        return Ok(Answer(BracketView::default()));
     };
     let matches = storage::load_all_matches(host, contest_id)?;
 
@@ -524,13 +536,14 @@ pub fn handle_get_bracket(
     let server_now_ms = crate::clock::now_ms(host).ok();
     let stages = crate::stages::views(&setup, &matches, server_now_ms.unwrap_or(0));
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(
-            serde_json::json!({ "matches": views, "contest_end_ms": contest_end_ms, "player_count": setup.player_count(), "third_place_enabled": setup.third_place.is_some(), "total_matches": setup.total_matches(), "stages": stages }),
-        ),
-        per_viewer: false,
-    })
+    Ok(Answer(BracketView {
+        player_count: setup.player_count(),
+        third_place_enabled: setup.third_place.is_some(),
+        total_matches: setup.total_matches(),
+        stages,
+        matches: views,
+        contest_end_ms,
+    }))
 }
 
 /// Handle `GET /matches/{match_id}`: one match, visibility-filtered for the
@@ -539,7 +552,7 @@ pub fn handle_get_bracket(
 pub fn handle_get_match(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<MatchView>, ApiError> {
     let contest_id = req.contest()?.id;
     let match_id: u8 = req.param("match_id")?;
 
@@ -575,11 +588,7 @@ pub fn handle_get_match(
     }
     let [view] = view;
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::to_value(view)?),
-        per_viewer: false,
-    })
+    Ok(Answer(view))
 }
 
 fn attach_own_feedback(
@@ -625,7 +634,28 @@ mod tests {
 
     use super::*;
     use crate::model::XiaojuState;
+    use broccoli_server_sdk::api::RouteAnswer;
     use broccoli_server_sdk::permissions as perm;
+
+    // The routes as their exports serve them.
+    type Response = Result<PluginHttpResponse, ApiError>;
+
+    fn handle_start(host: &Host, req: &PluginHttpRequest) -> Response {
+        super::handle_start(host, req)?.into_response()
+    }
+
+    fn handle_force_decide(host: &Host, req: &PluginHttpRequest) -> Response {
+        super::handle_force_decide(host, req, parse_body(req, Refusal::InvalidRequestBody)?)?
+            .into_response()
+    }
+
+    fn handle_get_bracket(host: &Host, req: &PluginHttpRequest) -> Response {
+        super::handle_get_bracket(host, req)?.into_response()
+    }
+
+    fn handle_get_match(host: &Host, req: &PluginHttpRequest) -> Response {
+        super::handle_get_match(host, req)?.into_response()
+    }
 
     fn match_in_ordering() -> MatchState {
         MatchState {
@@ -826,7 +856,9 @@ mod tests {
         queue_now(&host, 1_000_000);
         host.db.queue_query_result(serde_json::Value::Array(vec![])); // no subs
 
-        let resp = handle_force_decide(&host, &request(7, 0, Some(staff_auth()))).unwrap();
+        let mut req = request(7, 0, Some(staff_auth()));
+        req.body = Some(serde_json::json!({}));
+        let resp = handle_force_decide(&host, &req).unwrap();
         assert_eq!(resp.status, 200);
 
         let reloaded = storage::load_match(&host, 7, 0).unwrap().unwrap();

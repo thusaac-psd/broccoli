@@ -1,65 +1,62 @@
-import { usePluginApi } from '@broccoli/web-sdk/api';
+import { usePluginRoutes } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
-import type {
-  BracketResponse,
-  ForceDecideRequest,
-  ForceDecideResponse,
-  MatchView,
-  OrderRequest,
-  OrderResponse,
-  SetupRequest,
-  SetupResponse,
-  StartResponse,
-} from '../types.ts';
+import type { Routes } from '../contract.gen';
+import type { OrderRequest, SetupRequest } from '../types.ts';
 
 export const PLUGIN_ID = 'codelink-bracket';
-export const ROUTES = '/api/plugins/codelink-bracket';
+
+const CONTEST = '/api/plugins/codelink-bracket/contests/{contest_id}';
+const MATCH = `${CONTEST}/matches/{match_id}` as const;
 
 export function useBracketApi() {
-  const api = usePluginApi(PLUGIN_ID);
+  const routes = usePluginRoutes<Routes>(PLUGIN_ID);
 
   return useMemo(
     () => ({
       getBracket: (contestId: number) =>
-        api.get<BracketResponse>(`${ROUTES}/contests/${contestId}/bracket`),
+        routes.get(`${CONTEST}/bracket`, { path: { contest_id: contestId } }),
 
       getMatch: (contestId: number, matchId: number) =>
-        api.get<MatchView>(
-          `${ROUTES}/contests/${contestId}/matches/${matchId}`,
-        ),
+        routes.get(MATCH, {
+          path: { contest_id: contestId, match_id: matchId },
+        }),
 
       submitOrder: (
         contestId: number,
         matchId: number,
         order: OrderRequest['order'],
       ) =>
-        api.post<OrderResponse>(
-          `${ROUTES}/contests/${contestId}/matches/${matchId}/order`,
-          { order } satisfies OrderRequest,
-        ),
+        routes.post(`${MATCH}/order`, {
+          path: { contest_id: contestId, match_id: matchId },
+          body: { order },
+        }),
 
       startMatch: (contestId: number, matchId: number) =>
-        api.post<StartResponse>(
-          `${ROUTES}/contests/${contestId}/matches/${matchId}/start`,
-        ),
+        routes.post(`${MATCH}/start`, {
+          path: { contest_id: contestId, match_id: matchId },
+        }),
 
+      /** Awards the match to `winner`, or re-evaluates it now for `null`. */
       forceDecide: (
         contestId: number,
         matchId: number,
         winner: number | null,
       ) =>
-        api.post<ForceDecideResponse>(
-          `${ROUTES}/contests/${contestId}/matches/${matchId}/force-decide`,
-          { winner } satisfies ForceDecideRequest,
-        ),
+        routes.post(`${MATCH}/force-decide`, {
+          path: { contest_id: contestId, match_id: matchId },
+          body: { winner },
+        }),
 
       getSetup: (contestId: number) =>
-        api.get<SetupResponse>(`${ROUTES}/contests/${contestId}/setup`),
+        routes.get(`${CONTEST}/setup`, { path: { contest_id: contestId } }),
 
       setup: (contestId: number, body: SetupRequest) =>
-        api.post<unknown>(`${ROUTES}/contests/${contestId}/setup`, body),
+        routes.post(`${CONTEST}/setup`, {
+          path: { contest_id: contestId },
+          body,
+        }),
     }),
-    [api],
+    [routes],
   );
 }

@@ -19,6 +19,7 @@ pub fn default_penalty_seconds() -> i64 {
 /// Bracket seeding and stage rules, stored under [`crate::storage::setup_key`].
 /// Unopened stages remain editable after the bracket begins.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Setup {
     pub rounds: Vec<RoundDef>,
     pub seeds: Vec<i32>,
@@ -56,6 +57,7 @@ impl Default for Setup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ThirdPlaceProblems {
     pub group_a: Vec<i32>,
     pub group_b: Vec<i32>,
@@ -63,6 +65,7 @@ pub struct ThirdPlaceProblems {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ThirdPlaceConfig {
     Shared,
@@ -70,6 +73,7 @@ pub enum ThirdPlaceConfig {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MatchKind {
     Elimination,
@@ -86,6 +90,7 @@ pub enum MatchKind {
 /// about a scoreless outcome, and the design decision taken is to advance to
 /// the next tiebreak problem in this list rather than replay the same one.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RoundDef {
     pub group_a: Vec<i32>,
     pub group_b: Vec<i32>,
@@ -112,6 +117,7 @@ pub struct RoundDef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct StageClock {
     pub start_at_ms: i64,
     pub ordering_deadline_ms: i64,
@@ -346,6 +352,7 @@ impl Adjudication {
 
 /// The wire name of an [`Adjudication`], as the HTTP views report it.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AdjudicationReason {
     StuckJudge,
@@ -357,6 +364,7 @@ pub enum AdjudicationReason {
 /// The wire name of a match's phase, as the HTTP views report it. A playing
 /// match is reported as `in_progress` or `tiebreak` by its open game.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PhaseName {
     Ordering,

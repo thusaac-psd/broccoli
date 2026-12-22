@@ -38,6 +38,7 @@ pub fn game_scope(contest: i32, match_id: u8, index: u8) -> String {
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Clone)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PlayerFeedback {
     pub penalty_count: i64,
     #[serde(default)]

@@ -2,23 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { GameView, MatchView } from '../types.ts';
-import { makeMatch } from './fixtures.test-util.ts';
+import { makeGame, makeMatch } from './fixtures.test-util.ts';
 import { gamePips, seedsFrom } from './pips.ts';
 
-const game = (
-  index: number,
-  winner: number | null,
-  decided = true,
-): GameView => ({
-  index,
-  tiebreak: index >= 3,
-  problem_a: null,
-  problem_b: null,
-  opened_at_ms: 0,
-  deadline_ms: 0,
-  winner,
-  decided,
-});
+const game = (index: number, winner: number | null, decided = true): GameView =>
+  makeGame({ index, tiebreak: index >= 3, winner, decided });
 
 const match = (overrides: Partial<MatchView>): MatchView =>
   makeMatch({ state: 'in_progress', ...overrides });

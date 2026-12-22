@@ -85,7 +85,7 @@ pub struct Fingerprint {
 
 /// A matched region: one-based, inclusive line ranges on each side, the
 /// exact spans they cover, and its length in fingerprints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Fragment {
     pub left: [u32; 2],
     pub right: [u32; 2],

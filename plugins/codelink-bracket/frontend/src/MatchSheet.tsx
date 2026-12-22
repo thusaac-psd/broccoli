@@ -574,6 +574,8 @@ function GamesTable({
             problem_b: match.order_b?.[index] ?? null,
             opened_at_ms: 0,
             deadline_ms: 0,
+            base_deadline_ms: 0,
+            extra_time_used_ms: 0,
             winner: null,
             decided: false,
           }));

@@ -11,7 +11,7 @@ import {
   readStorage,
   writeStorage,
 } from '../lib/notifications';
-import { PLUGIN_ID, ROUTES } from './useBracketApi';
+import { PLUGIN_ID } from './useBracketApi';
 
 export function useGameNotifications(
   contestId: number | undefined,
@@ -38,7 +38,7 @@ export function useGameNotifications(
     const streamKey = liveStreamKey(contestId, viewerKey);
     void runGameStream({
       open: (signal) =>
-        api.fetch(`${ROUTES}/contests/${contestId}/bracket`, {
+        api.fetch(`/api/plugins/${PLUGIN_ID}/contests/${contestId}/bracket`, {
           signal,
           headers: { Accept: 'text/event-stream' },
         }),

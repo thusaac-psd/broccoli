@@ -3,10 +3,71 @@
 //! calculated for the visible page after filtering and numbering attempts.
 
 use broccoli_server_sdk::prelude::*;
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
-use crate::handlers::{ok, pair_query};
+use crate::habits::FlagKind;
+use crate::handlers::{Data, Page, Pagination, data, pair_query};
 use crate::{jobs, refusal::Refusal, store};
+
+/// A submitted version, in the order the contestant sent them.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Attempt {
+    id: i32,
+    user_id: i32,
+    username: String,
+    display_name: Option<String>,
+    problem_id: i32,
+    label: String,
+    title: String,
+    language: String,
+    #[cfg_attr(
+        test,
+        ts(type = "import('@broccoli/web-sdk/submission').Verdict | null")
+    )]
+    verdict: Option<String>,
+    #[cfg_attr(
+        test,
+        ts(type = "import('@broccoli/web-sdk/submission').SubmissionStatus")
+    )]
+    status: String,
+    score: Option<f64>,
+    created_at: String,
+    attempt: i64,
+    previous_id: Option<i32>,
+    elapsed_ms: i64,
+    bytes: i64,
+    match_id: Option<i64>,
+    match_similarity: Option<f64>,
+    /// What the AI signals list flags this version for.
+    #[serde(default)]
+    ai_flags: Vec<FlagKind>,
+}
+
+/// Code many contestants share, which the checks leave out, by an example.
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Passage {
+    id: i64,
+    submission_id: i32,
+    language: String,
+    problem_id: i32,
+    label: String,
+    title: String,
+    first_line: i32,
+    last_line: i32,
+    holders: i32,
+    length: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SharedUser {
+    user_id: i32,
+    username: String,
+    display_name: Option<String>,
+}
 
 pub(crate) fn missing() -> ApiError {
     PluginHttpResponse::refuse(404, Refusal::RecordNotFound, "This record is unavailable").into()
@@ -18,14 +79,14 @@ enum List {
     Users(i64),
 }
 
-fn page(
+fn page<T: DeserializeOwned>(
     host: &Host,
     req: &PluginHttpRequest,
     rows: &str,
     order: &str,
     search: &str,
     list: List,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Page<T>, ApiError> {
     let contest = req.contest()?.id;
     let q = pair_query(req)?;
     let mut p = Params::new();
@@ -78,46 +139,24 @@ fn page(
             COALESCE((SELECT json_agg({row}) FROM (SELECT * FROM results ORDER BY {order}
                 LIMIT {limit} OFFSET {offset}) m),'[]'::json) AS data"
     );
-    #[derive(serde::Deserialize)]
-    struct Page {
+    #[derive(Deserialize)]
+    struct Rows<T> {
         total: i64,
-        data: Vec<Value>,
+        data: Vec<T>,
     }
-    let mut result: Page = host
+    let rows: Rows<T> = host
         .db
         .query_one_with_args(&sql, &p.into_args())?
         .ok_or_else(missing)?;
-    if matches!(list, List::History) {
-        // Each version says what the AI signals list flags it for.
-        let ids: Vec<i32> = result
-            .data
-            .iter()
-            .filter_map(|row| row["id"].as_i64().and_then(|id| i32::try_from(id).ok()))
-            .collect();
-        let cfg = crate::config::load(host, contest)?;
-        let flags =
-            crate::habits::flags_of(host, contest, cfg.habit_flag_one_in, &cfg.markers(), &ids)?;
-        for row in &mut result.data {
-            let kinds = flags
-                .iter()
-                .find(|f| row["id"].as_i64() == Some(i64::from(f.submission_id)))
-                .map_or(&[][..], |f| &f.kinds[..]);
-            row["ai_flags"] = json!(kinds);
-        }
-    }
-    ok(json!({
-        "data": result.data,
-        "pagination": {
-            "page": q.page,
-            "per_page": q.per_page,
-            "total": result.total,
-            "total_pages": ((result.total + q.per_page - 1) / q.per_page).max(1)
-        }
-    }))
+    Ok(Page {
+        data: rows.data,
+        pagination: Pagination::of(rows.total, q.page, q.per_page),
+    })
 }
 
-pub fn history(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    page(
+/// Each version, with what the AI signals list flags it for.
+pub fn history(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Page<Attempt>>, ApiError> {
+    let mut versions: Page<Attempt> = page(
         host,
         req,
         "SELECT s.id,s.user_id,u.username,u.display_name,s.problem_id,cp.label,p.title,s.language,
@@ -129,14 +168,28 @@ pub fn history(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         "username, user_id, label, problem_id, attempt",
         "u.username,u.display_name",
         List::History,
-    )
+    )?;
+    let ids: Vec<i32> = versions.data.iter().map(|row| row.id).collect();
+    let contest = req.contest()?.id;
+    let cfg = crate::config::load(host, contest)?;
+    let flags =
+        crate::habits::flags_of(host, contest, cfg.habit_flag_one_in, &cfg.markers(), &ids)?;
+    for row in &mut versions.data {
+        if let Some(flagged) = flags.iter().find(|f| f.submission_id == row.id) {
+            row.ai_flags = flagged.kinds.clone();
+        }
+    }
+    Ok(Answer(versions))
 }
 
 /// Only the lines of an example in the contest's current check.
-pub fn common_detail(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    #[derive(serde::Deserialize)]
+pub fn common_detail(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<Data<Vec<String>>>, ApiError> {
+    #[derive(Deserialize)]
     struct Example {
-        files: Value,
+        files: serde_json::Value,
         first_line: usize,
         last_line: usize,
     }
@@ -153,15 +206,16 @@ pub fn common_detail(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpR
         )?
         .ok_or_else(missing)?;
     let source = jobs::joined_source(&sample.files)?;
-    let lines: Vec<_> = source
+    let lines = source
         .split('\n')
         .take(sample.last_line)
         .skip(sample.first_line.saturating_sub(1))
+        .map(str::to_owned)
         .collect();
-    ok(json!({"data": lines}))
+    data(lines)
 }
 
-pub fn common(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn common(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Page<Passage>>, ApiError> {
     page(
         host,
         req,
@@ -176,11 +230,15 @@ pub fn common(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse
         "s.language",
         List::Common,
     )
+    .map(Answer)
 }
 
 /// A contestant appears once if any selected version shares a fingerprint
 /// with this example. Different parts can have different holders.
-pub fn shared_by(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn shared_by(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<Page<SharedUser>>, ApiError> {
     page(
         host,
         req,
@@ -195,4 +253,5 @@ pub fn shared_by(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
         "u.username,u.display_name",
         List::Users(req.param("sample_id")?),
     )
+    .map(Answer)
 }

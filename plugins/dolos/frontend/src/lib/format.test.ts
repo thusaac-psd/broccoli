@@ -15,7 +15,7 @@ import {
   tone,
 } from './format.ts';
 import { keys } from './keys.ts';
-import { pairQueryString } from './query.ts';
+import { pairQuery } from './query.ts';
 
 const frag = (
   left: [number, number],
@@ -82,21 +82,31 @@ test('fragment lines past the end of the source are ignored', () => {
 });
 
 test('the pair query carries only the filters set', () => {
-  assert.equal(
-    pairQueryString(
+  const sent = (...args: Parameters<typeof pairQuery>) =>
+    Object.fromEntries(
+      Object.entries(pairQuery(...args)).filter(([, v]) => v !== undefined),
+    );
+  assert.deepEqual(
+    sent(
       { review: 'unreviewed', minSimilarity: 75 },
       { page: 2, per_page: 25, search: ' ali ' },
     ),
-    'page=2&per_page=25&search=ali&review=unreviewed&min_similarity=75',
+    {
+      page: 2,
+      per_page: 25,
+      search: 'ali',
+      review: 'unreviewed',
+      min_similarity: 75,
+    },
   );
-  assert.equal(
-    pairQueryString({}, { page: 1, per_page: 10, search: '  ' }),
-    'page=1&per_page=10',
-  );
-  assert.equal(
-    pairQueryString({ flagged: true, problemId: 4 }, {}),
-    'problem_id=4&flagged=true',
-  );
+  assert.deepEqual(sent({}, { page: 1, per_page: 10, search: '  ' }), {
+    page: 1,
+    per_page: 10,
+  });
+  assert.deepEqual(sent({ flagged: true, problemId: 4 }, {}), {
+    problem_id: 4,
+    flagged: true,
+  });
 });
 
 test('long unmatched runs fold, keeping context next to matches', () => {

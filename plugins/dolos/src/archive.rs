@@ -6,7 +6,6 @@ use std::io::{Cursor, Read};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use broccoli_server_sdk::prelude::*;
-use serde_json::{Value, json};
 
 use crate::references::{MAX_ADD, MAX_SOURCE_BYTES, NewReference};
 use crate::refusal::Refusal;
@@ -24,12 +23,40 @@ const LANGUAGES: &[(&str, &str, &[&str])] = &[
     ("go", "Go", &["go"]),
 ];
 
-pub fn options() -> Value {
-    json!({"zip_bytes":ZIP_BYTES,"source_bytes":MAX_SOURCE_BYTES,
-        "expanded_bytes":EXPANDED_BYTES,"max_files":MAX_ADD,
-        "languages": LANGUAGES.iter().map(|(id,name,extensions)|json!({
-            "id":id,"name":name,"extensions":extensions
-        })).collect::<Vec<_>>()})
+/// What an import takes.
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ImportOptions {
+    pub zip_bytes: usize,
+    pub source_bytes: usize,
+    pub expanded_bytes: usize,
+    pub max_files: usize,
+    pub languages: Vec<ImportLanguage>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ImportLanguage {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub extensions: &'static [&'static str],
+}
+
+pub fn options() -> ImportOptions {
+    ImportOptions {
+        zip_bytes: ZIP_BYTES,
+        source_bytes: MAX_SOURCE_BYTES,
+        expanded_bytes: EXPANDED_BYTES,
+        max_files: MAX_ADD,
+        languages: LANGUAGES
+            .iter()
+            .map(|(id, name, extensions)| ImportLanguage {
+                id,
+                name,
+                extensions,
+            })
+            .collect(),
+    }
 }
 
 pub fn supported(id: &str) -> bool {
@@ -149,6 +176,7 @@ fn archive(encoded: &str, labels: &HashMap<String, i32>) -> Result<Vec<NewRefere
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::io::Write;
     fn encoded(paths: &[&str], text: &str) -> String {
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -201,7 +229,7 @@ mod tests {
     fn maximum_archive_fits_proxy_including_json_and_base64() {
         let body = json!({"zip":STANDARD.encode(vec![0;ZIP_BYTES])});
         assert!(body.to_string().len() < 2 * 1024 * 1024);
-        assert_eq!(options()["zip_bytes"], ZIP_BYTES);
+        assert_eq!(options().zip_bytes, ZIP_BYTES);
         assert!(archive(&STANDARD.encode(vec![0; ZIP_BYTES + 1]), &HashMap::new()).is_err());
     }
 }

@@ -16,7 +16,7 @@
 // fields becoming absent (they are not guaranteed to, once the match ends;
 // see that function's doc comment).
 
-import type { GameView, MatchPhase } from '../types.ts';
+import type { MatchView } from '../types.ts';
 
 export interface XiaojuTiming {
   deadlineMs: number;
@@ -47,23 +47,16 @@ export interface XiaojuTiming {
  * returns `waiting-for-server` -- exactly what `AwaitingJudge` means --
  * without this function needing a special case for it.
  */
-export function xiaojuTimingFromMatch(match: {
-  current_xiaoju_deadline_ms: number | null;
-  state: MatchPhase;
-  current_game_base_deadline_ms?: number | null;
-  match_extra_time_seconds?: number;
-  current_xiaoju_index?: number | null;
-  games?: Pick<GameView, 'index' | 'tiebreak'>[];
-}): XiaojuTiming | null {
+export function xiaojuTimingFromMatch(match: MatchView): XiaojuTiming | null {
   if (match.current_xiaoju_deadline_ms === null) {
     return null;
   }
   return {
     deadlineMs: match.current_xiaoju_deadline_ms,
     decided: match.state === 'decided' || match.state === 'needs_adjudication',
-    ...((match.match_extra_time_seconds ?? 0) > 0 &&
-    match.current_game_base_deadline_ms != null &&
-    match.games?.some(
+    ...(match.match_extra_time_seconds > 0 &&
+    match.current_game_base_deadline_ms !== null &&
+    match.games.some(
       (game) => game.index === match.current_xiaoju_index && !game.tiebreak,
     )
       ? { baseDeadlineMs: match.current_game_base_deadline_ms }
