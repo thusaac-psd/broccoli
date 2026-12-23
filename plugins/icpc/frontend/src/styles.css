@@ -5,6 +5,12 @@
   @tailwind utilities;
 }
 
+/* The viewer's own row, pinned above the page: a heavier line parts it from
+   the rows below. Outside any layer, over the cells' own line. */
+.icpc-pinned > td {
+  border-bottom: 2px solid hsl(var(--primary) / 0.3);
+}
+
 /* The results presentation's motion. Each respects reduced motion. */
 @keyframes icpc-armed {
   0%,
