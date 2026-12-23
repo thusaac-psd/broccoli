@@ -19,6 +19,9 @@ pub struct Stored {
     /// milliseconds: Auto turns off a minute after the last.
     #[serde(skip)]
     pub heard_at_ms: Option<i64>,
+    /// The teams Auto is likely to cut to next, as of that post.
+    #[serde(skip)]
+    pub auto_next: Vec<i32>,
     /// The server's clock at the read, epoch milliseconds.
     #[serde(skip)]
     pub now_ms: i64,
@@ -40,6 +43,7 @@ struct Row {
     changed_at_ms: i64,
     changed_by: String,
     heard_at_ms: Option<i64>,
+    auto_next: Option<Vec<i32>>,
     now_ms: i64,
 }
 
@@ -62,6 +66,7 @@ impl From<Row> for Stored {
             changed_at_ms: Some(row.changed_at_ms),
             changed_by: Some(row.changed_by),
             heard_at_ms: row.heard_at_ms,
+            auto_next: row.auto_next.unwrap_or_default(),
             now_ms: row.now_ms,
         }
     }
@@ -72,6 +77,8 @@ const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, au
      (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by, \
      (SELECT (extract(epoch FROM g.received_at) * 1000)::bigint FROM studio_suggestion g \
        WHERE g.contest_id = studio_show.contest_id) AS heard_at_ms, \
+     (SELECT g.next_teams FROM studio_suggestion g \
+       WHERE g.contest_id = studio_show.contest_id) AS auto_next, \
      (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms";
 
 /// `contest_id`'s show as it stands now, and whether reading it found the
@@ -90,6 +97,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<(Stored, bool), SdkError> {
             changed_at_ms: None,
             changed_by: None,
             heard_at_ms: None,
+            auto_next: Vec::new(),
             now_ms: 0,
         };
         return Ok((blank, false));
@@ -194,6 +202,7 @@ pub fn make_move<R>(
         changed_at_ms: None,
         changed_by: Some(by.name.to_owned()),
         heard_at_ms,
+        auto_next: Vec::new(),
         now_ms,
     })))
 }

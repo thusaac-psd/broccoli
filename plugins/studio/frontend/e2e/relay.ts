@@ -10,6 +10,8 @@ export async function serveRelay(
   relay: string,
   key: string,
   refuse: number | ((path: string) => boolean) = Number.POSITIVE_INFINITY,
+  /** The offer as it reaches the relay, for what the network does to it. */
+  arrives: (offer: string) => string = (offer) => offer,
 ) {
   const offers: { path: string; keyed: boolean; bearer: string | null }[] = [];
   const cors = {
@@ -75,16 +77,19 @@ export async function serveRelay(
         peers.set(session, peer);
         for (const track of stream.getTracks()) peer.addTrack(track, stream);
         await peer.setRemoteDescription({ type: 'offer', sdp: offer });
-        await peer.setLocalDescription(await peer.createAnswer());
-        await new Promise<void>((done) => {
-          if (peer.iceGatheringState === 'complete') return done();
-          peer.onicegatheringstatechange = () => {
-            if (peer.iceGatheringState === 'complete') done();
-          };
+        const found = new Promise<void>((done) => {
+          peer.onicecandidate = () => done();
         });
+        await peer.setLocalDescription(await peer.createAnswer());
+        // Answered with its first address: a browser may not say it has
+        // them all until it is connected, which waits for this answer.
+        await found;
         return peer.localDescription!.sdp;
       },
-      { offer: request.postData() ?? '', session },
+      {
+        offer: arrives(request.postData() ?? ''),
+        session,
+      },
     );
     return route.fulfill({
       status: 201,

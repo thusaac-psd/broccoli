@@ -188,12 +188,12 @@ fn team_id(value: &Value) -> Option<i32> {
     }
 }
 
-/// The teams of `teams` whose live feeds `shot` plays: a team shot's
+/// The teams whose live feeds `shot` plays, once each: a team shot's
 /// `team`, and a split's `teams`. No other scene plays a live feed (a
 /// replay plays a recording), and only these keys name teams, so a page,
-/// a count or a problem never warms a team. A rotating split cycles
-/// through the whole board and names no team here.
-pub fn shot_teams(shot: &Shot, teams: &HashSet<i32>) -> Vec<i32> {
+/// a count or a problem never names one. A rotating split cycles through
+/// the whole board and names no team here.
+pub fn named_teams(shot: &Shot) -> Vec<i32> {
     let named: Vec<i32> = match shot.scene.as_str() {
         "team" => shot
             .params
@@ -209,11 +209,41 @@ pub fn shot_teams(shot: &Shot, teams: &HashSet<i32>) -> Vec<i32> {
     };
     let mut out = Vec::new();
     for id in named {
-        if teams.contains(&id) && !out.contains(&id) {
+        if !out.contains(&id) {
             out.push(id);
         }
     }
     out
+}
+
+/// The teams of `teams` whose live feeds `shot` plays ([`named_teams`]).
+pub fn shot_teams(shot: &Shot, teams: &HashSet<i32>) -> Vec<i32> {
+    let mut named = named_teams(shot);
+    named.retain(|id| teams.contains(id));
+    named
+}
+
+/// The most teams a shot plays at once: a split's.
+pub const SHOT_TEAMS_MAX: usize = 8;
+
+/// The teams whose feeds go on air next, as far as the show tells: Auto's
+/// next cut (`auto_next`, [`crate::auto::next_cut`]) while Auto drives, else
+/// the shot in preview. None when that is what is on air already. An
+/// overlay connects to them early; it reads their ids and nothing else of
+/// what the director readies.
+pub fn next_teams(show: &Show, auto_next: &[i32]) -> Vec<i32> {
+    let on_air = named_teams(&show.program);
+    let coming = |mut teams: Vec<i32>| {
+        teams.truncate(SHOT_TEAMS_MAX);
+        (!teams.is_empty() && teams != on_air).then_some(teams)
+    };
+    let auto = &show.auto;
+    let driving = auto.driver.is_some() && !auto.paused && !show.held;
+    driving
+        .then(|| coming(auto_next.to_vec()))
+        .flatten()
+        .or_else(|| coming(named_teams(&show.preview)))
+        .unwrap_or_default()
 }
 
 /// The teams on Auto's list that warm: the first [`AUTO_WARM`] not expired
@@ -1012,6 +1042,36 @@ mod tests {
             shot_teams(&shot("split", json!({"teams": [7, "5", 7, 99]})), &teams),
             [7, 5]
         );
+    }
+
+    #[test]
+    fn next_is_autos_cut_while_it_drives_else_preview_and_never_what_is_on_air() {
+        let team = |id: i32| shot("team", json!({ "team": id }));
+        let mut show = Show {
+            program: team(5),
+            preview: team(6),
+            ..Show::default()
+        };
+        assert_eq!(next_teams(&show, &[7]), [6], "Auto is off");
+        show.auto.driver = Some(show::Driver {
+            by: "dana".into(),
+            on_at_ms: 0,
+        });
+        assert_eq!(next_teams(&show, &[7]), [7]);
+        assert_eq!(next_teams(&show, &[]), [6], "Auto waits");
+        assert_eq!(next_teams(&show, &[5]), [6], "Auto's cut is on air");
+        show.held = true;
+        assert_eq!(next_teams(&show, &[7]), [6], "the show is held");
+        show.held = false;
+        show.auto.paused = true;
+        assert_eq!(next_teams(&show, &[7]), [6], "the shot is pinned");
+        // A take leaves its shot in preview too.
+        show.preview = team(5);
+        assert!(next_teams(&show, &[7]).is_empty());
+        show.preview = shot("split", json!({ "teams": [1, 2, 3, 4, 5, 6, 7, 8, 9] }));
+        assert_eq!(next_teams(&show, &[]), [1, 2, 3, 4, 5, 6, 7, 8]);
+        show.preview = shot("board", json!({ "around": 6 }));
+        assert!(next_teams(&show, &[]).is_empty());
     }
 
     #[test]

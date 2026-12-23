@@ -551,6 +551,14 @@ async fn auto_cuts_on_the_server_as_suggestions_are_posted_by_its_own_reading_of
     let res = send(&app, "POST", &route, &director, &list).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["auto"], Value::Null, "{}", res.text);
+    // The overlay reads which team Auto cuts to then, by its id alone.
+    let overlay = make_key(&app, &admin, contest, "overlay").await;
+    let next = || async {
+        let res = send(&app, "GET", &show_route, &overlay, &Value::Null).await;
+        assert!(res.body.get("auto").is_none(), "{}", res.text);
+        res.body["next"].clone()
+    };
+    assert_eq!(next().await, json!([t1]));
 
     // After it, the post cuts. The list names team 2 first, but studio's
     // own reading has team 2's screen down: Auto cuts to team 1, whatever
@@ -566,6 +574,8 @@ async fn auto_cuts_on_the_server_as_suggestions_are_posted_by_its_own_reading_of
         res.text
     );
     assert_eq!(res.body["auto"]["own_stakes"], "high", "{}", res.text);
+    // On air, it is not next any more, and team 2's screen is still down.
+    assert_eq!(next().await, json!([]));
     let res = app
         .get_with_token(&studio(contest, "log?limit=1"), &admin)
         .await;

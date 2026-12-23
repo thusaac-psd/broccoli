@@ -25,12 +25,44 @@ export const STALL_MS = 5_000;
 export const ANSWER_MS = 10_000;
 /** The longest an offer waits for its ICE candidates. */
 const GATHER_MS = 1_000;
+/** Once it has one, it waits this much longer for the rest: a machine's own
+    addresses come together, and a browser may take seconds to say there are
+    no more. An offer with an address missing, or with none the relay can
+    reach, still connects: the browser tries each of its addresses against
+    the relay's, and the relay answers the one it hears from. */
+const GATHER_REST_MS = 50;
 
 /** With on-demand feeds a cold full feed comes up within a second or so of
     being asked for: an on-air player asks again this often for its first
     `FAST_FOR_MS`, then on the waits above. */
 export const FAST_RETRY_MS = 250;
 export const FAST_FOR_MS = 3_000;
+
+/**
+ * Waits for the addresses `peer`'s offer carries: until the browser says it
+ * has them all, `GATHER_REST_MS` past the first, or `GATHER_MS` in all.
+ * With `whole`, the first does not cut the wait short.
+ */
+function gathered(peer: RTCPeerConnection, whole: boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (peer.iceGatheringState === 'complete') return resolve();
+    let timer = setTimeout(resolve, GATHER_MS);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    peer.onicecandidate = ({ candidate }) => {
+      if (!candidate) return done();
+      if (whole) return;
+      peer.onicecandidate = null;
+      clearTimeout(timer);
+      timer = setTimeout(resolve, GATHER_REST_MS);
+    };
+    peer.onicegatheringstatechange = () => {
+      if (peer.iceGatheringState === 'complete') done();
+    };
+  });
+}
 
 /** The wait before try `attempt` (0 for the first retry). */
 export function retryDelay(attempt: number): number {
@@ -82,6 +114,11 @@ export function playWhep(
   let pc: RTCPeerConnection | null = null;
   let session: string | null = null;
   let bearer: string | null = null;
+  // The relay answered this try, and it has not played.
+  let answered = false;
+  // A try the relay answered never played: from then on each offer waits
+  // for all of this machine's addresses.
+  let whole = false;
   const authorised = (headers: Record<string, string> = {}) =>
     bearer ? { ...headers, Authorization: `Bearer ${bearer}` } : headers;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -103,6 +140,7 @@ export function playWhep(
   };
   const again = () => {
     if (stopped) return;
+    if (answered) whole = true;
     onLeave?.();
     close();
     onState('down');
@@ -145,6 +183,7 @@ export function playWhep(
   async function connect() {
     if (stopped) return;
     onState('connecting');
+    answered = false;
     const peer = new RTCPeerConnection();
     pc = peer;
     peer.addTransceiver('video', { direction: 'recvonly' });
@@ -162,21 +201,13 @@ export function playWhep(
     video.onplaying = () => {
       if (pc !== peer) return;
       attempt = 0;
+      answered = false;
       onState('playing');
       alive();
     };
     try {
       await peer.setLocalDescription(await peer.createOffer());
-      await new Promise<void>((done) => {
-        if (peer.iceGatheringState === 'complete') return done();
-        const timer = setTimeout(done, GATHER_MS);
-        peer.onicegatheringstatechange = () => {
-          if (peer.iceGatheringState === 'complete') {
-            clearTimeout(timer);
-            done();
-          }
-        };
-      });
+      await gathered(peer, whole);
       bearer = await token();
       if (pc !== peer) return;
       // The page hid while the offer was readied: it asks nothing until it
@@ -211,6 +242,7 @@ export function playWhep(
         clearTimeout(timer);
       }
       if (pc !== peer) return;
+      answered = true;
       await peer.setRemoteDescription({ type: 'answer', sdp: answer });
       watchFrames(peer);
       // A feed that never plays is asked for again too.

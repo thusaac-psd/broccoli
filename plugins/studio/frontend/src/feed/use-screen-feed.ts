@@ -181,6 +181,7 @@ export function useScreenFeed(
     staffShow = false,
     withDeliveryFeeds = false,
     withActivity = false,
+    withNext = false,
     onVenue,
   }: {
     withPictures?: boolean;
@@ -197,6 +198,9 @@ export function useScreenFeed(
     /** Reads which teams are at work on their screens, for the mark on
         team cards and split tiles. */
     withActivity?: boolean;
+    /** Reads the show again when preview changes too: for a page that
+        draws, or readies, what goes on air next. */
+    withNext?: boolean;
     /** Called when the venue's screens or groups change: a venue screen
         listens on the same stream to learn what to show. */
     onVenue?: () => void;
@@ -506,6 +510,9 @@ export function useScreenFeed(
     const channel = contestChannel(contestId) ?? 'site';
     const stops = [
       connection.subscribe(channel, 'studio.show', () => heard('show')),
+      ...(withNext
+        ? [connection.subscribe(channel, 'studio.preview', () => heard('show'))]
+        : []),
       connection.subscribe(channel, 'studio.feeds', () => heard('feeds')),
       connection.subscribe(channel, 'studio.kit', () => heard('kit')),
       ...(withCrib
@@ -572,6 +579,7 @@ export function useScreenFeed(
     staffShow,
     withActivity,
     withCrib,
+    withNext,
     withSuggestions,
     withVenue,
   ]);

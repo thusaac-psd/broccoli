@@ -730,6 +730,18 @@ pub fn read(
     ))
 }
 
+/// Keeps `teams` as the ones Auto is likely to cut to next; true when they
+/// changed.
+pub fn note_next(host: &Host, contest_id: i32, teams: &[i32]) -> Result<bool, SdkError> {
+    let teams = serde_json::to_string(teams).map_err(|e| SdkError::Other(e.to_string()))?;
+    let changed = host.db.execute_with_args(
+        "UPDATE studio_suggestion SET next_teams = $2::jsonb \
+         WHERE contest_id = $1 AND next_teams IS DISTINCT FROM $2::jsonb",
+        &[Value::from(contest_id), Value::from(teams)],
+    )?;
+    Ok(changed > 0)
+}
+
 /// The ids in `list` whose shot went on air, taken by hand or by Auto,
 /// since the story was first shown: the director has told it, so it is not
 /// offered again. A shot taken with more params (a view of the team) counts.

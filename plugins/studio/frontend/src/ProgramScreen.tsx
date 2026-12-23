@@ -3,6 +3,8 @@ import { screenKey, screenParams } from '@broccoli/web-sdk/screen';
 import { useMemo, useRef } from 'react';
 import { useLocation } from 'react-router';
 
+import { earlyUrls } from './feed/early.ts';
+import { EarlyFeedsContext, useEarlyFeeds } from './feed/use-early-feeds.ts';
 import {
   dataAgeMs,
   screensOnAir,
@@ -33,7 +35,10 @@ export function ProgramScreen() {
   const contestId = Number(/\/contests\/(\d+)\//.exec(pathname)?.[1]);
   const params = useMemo(() => screenParams(), []);
   const key = screenKey(params);
-  const feed = useScreenFeed(contestId, key, { withActivity: true });
+  const feed = useScreenFeed(contestId, key, {
+    withActivity: true,
+    withNext: true,
+  });
   const working = useWorkingMarks(feed.activity);
   const now = useServerNow(250);
   const fontsReady = useFontsReady();
@@ -87,6 +92,21 @@ export function ProgramScreen() {
   });
   useIssueReports({ contestId, key, source, feed, standing });
 
+  // The feeds likely to go on air next play early, hidden. A team's screen
+  // does only while screens may go on air, as one on air does.
+  const screens = screensOnAir(feed, now, performance.now(), 'stream');
+  const early = useEarlyFeeds(
+    checking
+      ? []
+      : earlyUrls(
+          feed.feeds.data?.relay_url ?? null,
+          contestId,
+          feed.show.data?.next ?? [],
+          screens,
+        ),
+    feed.feedToken,
+  );
+
   if (checking) {
     return (
       <div className="bc-screen">
@@ -102,26 +122,30 @@ export function ProgramScreen() {
   if (!fontsReady || !feed.contest.data) return <div className="bc-screen" />;
 
   return (
-    <ShotFrame
-      shot={shot}
-      contest={feed.contest.data}
-      board={board}
-      runs={runs}
-      ceremony={ceremony}
-      pictures={feed.pictures}
-      now={now}
-      held={held}
-      pinnedRun={feed.show.data?.pinned_run ?? null}
-      teamRuns={feed.teamRuns}
-      feeds={feed.feeds.data}
-      screens={screensOnAir(feed, now, performance.now(), 'stream')}
-      audible
-      feedToken={feed.feedToken}
-      slates={feed.slates}
-      chatSince={feed.show.data?.on_air_at_ms ?? null}
-      replay={replayAt === null ? null : { atMs: replayAt, call: feed.studio }}
-      aired={feed.show.data?.aired ?? null}
-      working={working}
-    />
+    <EarlyFeedsContext value={early}>
+      <ShotFrame
+        shot={shot}
+        contest={feed.contest.data}
+        board={board}
+        runs={runs}
+        ceremony={ceremony}
+        pictures={feed.pictures}
+        now={now}
+        held={held}
+        pinnedRun={feed.show.data?.pinned_run ?? null}
+        teamRuns={feed.teamRuns}
+        feeds={feed.feeds.data}
+        screens={screens}
+        audible
+        feedToken={feed.feedToken}
+        slates={feed.slates}
+        chatSince={feed.show.data?.on_air_at_ms ?? null}
+        replay={
+          replayAt === null ? null : { atMs: replayAt, call: feed.studio }
+        }
+        aired={feed.show.data?.aired ?? null}
+        working={working}
+      />
+    </EarlyFeedsContext>
   );
 }

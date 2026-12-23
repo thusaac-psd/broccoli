@@ -28,9 +28,12 @@ export interface Shot {
 export interface Show {
   version: number;
   program: Shot;
-  /** What the director has ready to take. */
-  preview: Shot;
-  /** What undo puts back on air. */
+  /** What the director has ready to take: read by staff and the desk. */
+  preview?: Shot;
+  /** The teams whose feeds are likely to go on air next: read by an
+      overlay. */
+  next?: number[];
+  /** What undo puts back on air: read by staff and the desk. */
   previous?: Shot | null;
   held: boolean;
   /** The run the director keeps on the ticker, past its time. */

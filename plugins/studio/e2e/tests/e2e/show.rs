@@ -48,11 +48,15 @@ fn route(contest: i32, name: &str) -> String {
 }
 
 async fn on_air(s: &Setup) -> Value {
+    read_show(s, &s.key).await
+}
+
+async fn read_show(s: &Setup, key: &str) -> Value {
     let res = s
         .app
         .client
         .get(format!("{}{}", s.app.base_url, route(s.contest, "show")))
-        .header("X-Broadcast-Key", &s.key)
+        .header("X-Broadcast-Key", key)
         .send()
         .await
         .unwrap();
@@ -109,31 +113,56 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
     // The key reads what is on air, never who put it there.
     assert!(show.get("changed_by").is_none(), "{show}");
 
+    // What the director readies stays theirs: the overlay's key reads the
+    // ids of its teams, to connect to their feeds early, and nothing more.
+    // The desk's key reads it whole.
+    assert_eq!(show["next"], json!([]), "{show}");
+    let split = json!({ "scene": "split", "params": { "teams": [7, 9], "note": "gold" } });
+    let res = director(&s, "preview", json!({ "version": 2, "shot": split })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let show = on_air(&s).await;
+    assert_eq!(show["next"], json!([7, 9]), "{show}");
+    assert!(show.get("preview").is_none(), "{show}");
+    assert!(show.get("previous").is_none(), "{show}");
+    assert!(!show.to_string().contains("gold"), "{show}");
+    let res = s
+        .app
+        .post_with_token(
+            &format!("/api/v1/contests/{}/broadcast-keys", s.contest),
+            &json!({ "label": "MC", "scope": "desk" }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let desk = read_show(&s, res.body["key"].as_str().unwrap()).await;
+    assert_eq!(desk["preview"], split, "{desk}");
+    assert!(desk.get("next").is_none(), "{desk}");
+
     // A second console on the old version is told the show changed.
     let res = director(&s, "take", json!({ "version": 1 })).await;
     assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(res.body["code"], "studio.SHOW_CHANGED", "{}", res.text);
 
-    let res = director(&s, "undo", json!({ "version": 2 })).await;
+    let res = director(&s, "undo", json!({ "version": 3 })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["program"]["scene"], "blank", "{}", res.text);
-    let res = director(&s, "hold", json!({ "version": 3, "held": true })).await;
+    let res = director(&s, "hold", json!({ "version": 4, "held": true })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(on_air(&s).await["held"], true);
 
     // A pinned run is the key's to read, so the ticker keeps it; a take
     // leaves it, and a pin of nothing lets it go.
-    let res = director(&s, "pin", json!({ "version": 4, "run": 77 })).await;
+    let res = director(&s, "pin", json!({ "version": 5, "run": 77 })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(on_air(&s).await["pinned_run"], 77);
-    let res = director(&s, "pin", json!({ "version": 5, "run": null })).await;
+    let res = director(&s, "pin", json!({ "version": 6, "run": null })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert!(on_air(&s).await["pinned_run"].is_null());
 
     let res = director(
         &s,
         "preview",
-        json!({ "version": 6, "shot": { "scene": "Board" } }),
+        json!({ "version": 7, "shot": { "scene": "Board" } }),
     )
     .await;
     assert_eq!(res.status, 400, "{}", res.text);
@@ -151,9 +180,12 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
         .iter()
         .map(|e| e["action"].as_str().unwrap())
         .collect();
-    assert_eq!(actions, ["unpin", "pin", "hold", "undo", "take", "preview"]);
-    assert_eq!(res.body["entries"][4]["shot"], team);
-    assert_eq!(res.body["entries"][4]["by"], "show_admin");
+    assert_eq!(
+        actions,
+        ["unpin", "pin", "hold", "undo", "preview", "take", "preview"]
+    );
+    assert_eq!(res.body["entries"][5]["shot"], team);
+    assert_eq!(res.body["entries"][5]["by"], "show_admin");
 }
 
 #[tokio::test(flavor = "multi_thread")]

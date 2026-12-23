@@ -65,7 +65,8 @@ const settled = (page: Page) =>
 const serveRelay = (
   page: Page,
   refuse?: number | ((path: string) => boolean),
-) => serveFakeRelay(page, RELAY, KEY, refuse);
+  arrives?: (offer: string) => string,
+) => serveFakeRelay(page, RELAY, KEY, refuse, arrives);
 
 async function open(
   page: Page,
@@ -510,6 +511,238 @@ test.describe('program overlay', () => {
           .evaluate((v: HTMLVideoElement) => v.srcObject === null),
       )
       .toBe(true);
+  });
+
+  test('the team likely to be next plays early and hidden, and the cut to it starts on that picture, moving, with no fade', async ({
+    page,
+  }) => {
+    const team = board(false).rows[3]!;
+    let shot: Record<string, unknown> = {
+      ...show('board'),
+      next: [team.user_id],
+    };
+    const offers = await serveRelay(page, () => false);
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      [
+        'GET',
+        at(FEEDS),
+        () => ({ relay_url: RELAY, tokens_enforced: true, small_copies: true }),
+      ],
+    ]);
+    const early = page.locator('video.bc-early');
+    await expect(early).toHaveCount(2);
+    const drew = () =>
+      early.evaluateAll((all) =>
+        all.every((v) => (v as HTMLVideoElement).videoWidth > 0),
+      );
+    await expect.poll(drew).toBe(true);
+    for (const video of await early.all()) {
+      await expect(video).toHaveCSS('opacity', '0');
+      expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true);
+    }
+    const asked = () =>
+      offers.map(({ path }) => path.split(`/u${team.user_id}/`)[1]).sort();
+    expect(asked()).toEqual(['cam/whep', 'screen/whep']);
+    // Every state each slot is in from here on, from its first.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      const host = window as unknown as {
+        __seen: string[];
+        __early: Element[];
+      };
+      host.__seen = seen;
+      host.__early = Array.from(document.querySelectorAll('video.bc-early'));
+      new MutationObserver(() => {
+        for (const slot of document.querySelectorAll('.bc-screen .feed')) {
+          const full = slot.querySelector('video.full');
+          seen.push(
+            `${slot.getAttribute('data-state')} ${full && getComputedStyle(full).opacity} ${slot.querySelector('.fallback') !== null}`,
+          );
+        }
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
+    });
+    shot = { ...show('team', { team: team.user_id }, 2), next: [] };
+    const slots = page.locator('.bc-screen .feed');
+    await expect(slots).toHaveCount(2);
+    await expect(early).toHaveCount(0);
+    // The videos on air are the ones that played early, still playing.
+    expect(
+      await slots.locator('video.full').evaluateAll((on) => {
+        const { __early } = window as unknown as { __early: Element[] };
+        return on.every(
+          (v) => __early.includes(v) && !(v as HTMLVideoElement).paused,
+        );
+      }),
+    ).toBe(true);
+    const time = () =>
+      slots
+        .locator('video.full')
+        .first()
+        .evaluate((v: HTMLVideoElement) => v.currentTime);
+    const then = await time();
+    await expect.poll(time).toBeGreaterThan(then);
+    // From its first frame each slot plays in full, over no photo.
+    const seen = await page.evaluate(
+      () => (window as unknown as { __seen: string[] }).__seen,
+    );
+    expect(new Set(seen)).toEqual(new Set(['playing 1 false']));
+    // Nothing more was asked of the relay: no second connection and no
+    // small copy.
+    expect(asked()).toEqual(['cam/whep', 'screen/whep']);
+  });
+
+  test('an early feed that fails leaves the cut to start as it does without one', async ({
+    page,
+  }) => {
+    const team = board(false).rows[3]!;
+    let shot: Record<string, unknown> = {
+      ...show('board'),
+      next: [team.user_id],
+    };
+    let refusing = true;
+    const offers = await serveRelay(page, () => refusing);
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    ]);
+    await expect.poll(() => offers.length).toBeGreaterThanOrEqual(4);
+    refusing = false;
+    shot = { ...show('team', { team: team.user_id }, 2), next: [] };
+    const focus = page.locator('.bc-screen .feed').first();
+    await expect(focus).toHaveAttribute('data-state', 'playing');
+    await expect(focus.locator('video.full')).toHaveCSS('opacity', '1');
+    await expect(page.locator('video.bc-early')).toHaveCount(0);
+  });
+
+  test('a feed plays when the only address its offer carries is one the relay cannot reach', async ({
+    page,
+  }) => {
+    // Each offer reaches the relay with one address, in a network nobody
+    // is on: the relay learns the overlay's own from the overlay's checks.
+    const team = board(false).rows[3]!;
+    const carried: string[][] = [];
+    const offers = await serveRelay(
+      page,
+      () => false,
+      (offer) => {
+        const lines = offer
+          .split('\r\n')
+          .filter((line) => !/^a=(candidate|end-of-candidates)/.test(line));
+        const mid = lines.findIndex((line) => line.startsWith('a=mid:'));
+        lines.splice(
+          mid + 1,
+          0,
+          'a=candidate:1 1 udp 2113937151 203.0.113.9 50000 typ host',
+        );
+        carried.push(lines.filter((line) => line.startsWith('a=candidate:')));
+        return lines.join('\r\n');
+      },
+    );
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    ]);
+    const slots = page.locator('.bc-screen .feed');
+    await expect(slots).toHaveCount(2);
+    for (const slot of await slots.all()) {
+      await expect(slot).toHaveAttribute('data-state', 'playing');
+    }
+    // At its first ask, with that address alone.
+    expect(offers).toHaveLength(2);
+    for (const addresses of carried) {
+      expect(addresses).toHaveLength(1);
+      expect(addresses[0]).toContain('203.0.113.9');
+    }
+  });
+
+  test('a cut to a team other than the one played early shows that team, never the early one', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const [a, b, c] = [rows[3]!.user_id, rows[5]!.user_id, rows[7]!.user_id];
+    let shot: Record<string, unknown> = { ...show('board'), next: [a] };
+    const offers = await serveRelay(page, () => false);
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    ]);
+    const early = page.locator('video.bc-early');
+    const slots = page.locator('.bc-screen .feed video.full');
+    const drew = () =>
+      early.evaluateAll(
+        (all) =>
+          all.length === 2 &&
+          all.every((v) => (v as HTMLVideoElement).videoWidth > 0),
+      );
+    // Notes the videos played early so far, by the team they are of.
+    const note = (team: number) =>
+      early.evaluateAll((all, team) => {
+        const host = window as unknown as { __of?: Map<Element, number> };
+        host.__of ??= new Map();
+        for (const video of all) host.__of.set(video, team);
+      }, team);
+    const onAir = () =>
+      slots.evaluateAll((all) => {
+        const { __of } = window as unknown as { __of: Map<Element, number> };
+        return all.map((video) => __of.get(video) ?? null);
+      });
+    const asks = (team: number) =>
+      offers.filter(({ path }) => path.includes(`/u${team}/`)).length;
+
+    // Team a plays early; the cut is to b.
+    await expect.poll(drew).toBe(true);
+    await note(a);
+    shot = { ...show('team', { team: b }, 2), next: [] };
+    await expect(slots).toHaveCount(2);
+    expect(await onAir()).toEqual([null, null]);
+    await expect.poll(() => asks(b)).toBe(2);
+    await expect(early).toHaveCount(0);
+
+    // Preview changes from a to c and c is cut to in one move, before the
+    // overlay heard c was next: c is asked for afresh.
+    shot = { ...show('board', {}, 3), next: [a] };
+    await expect.poll(drew).toBe(true);
+    await note(a);
+    shot = { ...show('team', { team: c }, 4), next: [] };
+    await expect.poll(() => asks(c)).toBe(2);
+    await expect(early).toHaveCount(0);
+    expect(await onAir()).not.toContain(a);
+  });
+
+  test('a team no longer next is closed, and no screen plays early once results are held', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const [a, b] = [rows[3]!.user_id, rows[5]!.user_id];
+    let next = [a];
+    let held = false;
+    const offers = await serveRelay(page, () => false);
+    await open(page, [
+      ['GET', at(SHOW), () => ({ ...show('board'), next })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      ['GET', at(`${FEED}/board`), () => board(held)],
+    ]);
+    const early = page.locator('video.bc-early');
+    const asked = (team: number) =>
+      offers
+        .filter(({ path }) => path.includes(`/u${team}/`))
+        .map(({ path }) => path.split('/').at(-2));
+    await expect.poll(() => asked(a).sort()).toEqual(['cam', 'screen']);
+    await expect(early).toHaveCount(2);
+    // Results are held: the screen goes at once, the webcam stays.
+    held = true;
+    await expect(early).toHaveCount(1);
+    next = [b];
+    await expect.poll(() => asked(b)).toEqual(['cam']);
+    await expect(early).toHaveCount(1);
+    next = [];
+    await expect(early).toHaveCount(0);
+    expect(asked(b)).toEqual(['cam']);
   });
 
   test('a full feed that drops on air holds its last picture, which fades over the small copy or the photo, never a cut', async ({
