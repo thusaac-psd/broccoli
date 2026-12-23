@@ -89,17 +89,29 @@ const teamsShown = (page: Page) =>
 /** Moves every row's move on to `ms` after it started. */
 const moveTo = (page: Page, ms: number) =>
   page.evaluate((time) => {
-    for (const el of document.querySelectorAll('tr[data-team]')) {
+    document.querySelectorAll('tr[data-team]').forEach((el) => {
       for (const animation of el.getAnimations()) animation.currentTime = time;
-    }
+    });
   }, ms);
+
+/** The teams whose rows are in motion, in the table's order. */
+const teamsMoving = (page: Page) =>
+  page
+    .locator('tr[data-team]')
+    .evaluateAll((all) =>
+      all
+        .filter((el) =>
+          el.getAnimations().some((a) => !(a instanceof CSSTransition)),
+        )
+        .map((el) => Number((el as HTMLElement).dataset.team) - 100),
+    );
 
 /** How long the longest move takes; 0 when no row moves. */
 const movesMs = (page: Page) =>
   page.evaluate(() =>
     Math.max(
       0,
-      ...[...document.querySelectorAll('tr[data-team]')].flatMap((el) =>
+      ...Array.from(document.querySelectorAll('tr[data-team]')).flatMap((el) =>
         el
           .getAnimations()
           .map((animation) =>
@@ -175,6 +187,26 @@ test('a refresh in the middle of a move carries on from where rows show', async 
   const end = await placesShown(page);
   expect(end[11]).toBeCloseTo(0, 1);
   expect(end[12]).toBeCloseTo(1, 1);
+});
+
+test('rows that grew since the last refresh stay put when others move', async ({
+  page,
+}) => {
+  const refresh = await openBoard(page, teams(12));
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        document.documentElement.style.fontSize = '20px';
+        // Observers hear of a size in the order they were made: the page's
+        // own has by the time this one does.
+        new ResizeObserver((_, observer) => {
+          observer.disconnect();
+          done();
+        }).observe(document.querySelector('table')!);
+      }),
+  );
+  await refresh([...teams(10), 12, 11], 12);
+  expect(await teamsMoving(page)).toEqual([12, 11]);
 });
 
 test('a team climbing onto the page comes in from below it', async ({

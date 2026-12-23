@@ -4,7 +4,7 @@ import {
   type Move,
   plan,
 } from '@broccoli/web-sdk/motion';
-import { type RefObject, useLayoutEffect, useRef } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { placesBefore } from '../board-places';
 import type { StandingsEntry } from '../types';
@@ -57,30 +57,11 @@ export function useRankMotion(
 
   useLayoutEffect(() => {
     if (loading) return;
-    const els = new Map(
-      [
-        ...(body.current?.querySelectorAll<HTMLElement>('tr[data-team]') ?? []),
-      ].map((el) => [Number(el.dataset.team), el]),
-    );
+    const els = rowsOf(body.current);
     const prior = drawn.current;
     const order = rows.map((row) => row.user_id);
-    // Places are read in fractions of a pixel, as rows are laid out: one
-    // rounded would cover its neighbour's line.
-    const origin = body.current?.closest('table')?.getBoundingClientRect().top;
-    const displaced = new Map(
-      [...running.current.keys()].map((id) => {
-        const el = els.get(id);
-        return [id, el ? displacement(el) : 0];
-      }),
-    );
-    const tops = new Map(
-      [...els].map(([id, el]) => [
-        id,
-        el.getBoundingClientRect().top -
-          (origin ?? 0) -
-          (displaced.get(id) ?? 0),
-      ]),
-    );
+    const displaced = displacements(running.current, els);
+    const tops = topsOf(body.current, els, displaced);
     drawn.current = { view, order, tops };
 
     const moves =
@@ -162,6 +143,67 @@ export function useRankMotion(
       };
     }
   }, [body, rows, view, firstPage, loading, reduced]);
+
+  // Rows change height between refreshes too (the browser's text size, a
+  // font that loads late): the next move starts from where they stand then.
+  // Runs again with `rows`, as the table is gone while the board is empty.
+  useEffect(() => {
+    const table = body.current?.closest('table');
+    if (!table) return;
+    const observer = new ResizeObserver(() => {
+      if (!drawn.current) return;
+      const els = rowsOf(body.current);
+      drawn.current.tops = topsOf(
+        body.current,
+        els,
+        displacements(running.current, els),
+      );
+    });
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, [body, rows]);
+}
+
+/** The rows of the page that move, by team. */
+function rowsOf(body: HTMLElement | null): Map<number, HTMLElement> {
+  return new Map(
+    Array.from(
+      body?.querySelectorAll<HTMLElement>('tr[data-team]') ?? [],
+      (el) => [Number(el.dataset.team), el],
+    ),
+  );
+}
+
+/** How far from its place each row in motion shows, in px. */
+function displacements(
+  running: Map<number, Animation>,
+  els: Map<number, HTMLElement>,
+): Map<number, number> {
+  return new Map(
+    [...running.keys()].map((id) => {
+      const el = els.get(id);
+      return [id, el ? displacement(el) : 0];
+    }),
+  );
+}
+
+/**
+ * Each row's top in the table, whatever move it is in. Read in fractions of
+ * a pixel, as rows are laid out: one rounded would cover its neighbour's
+ * line.
+ */
+function topsOf(
+  body: HTMLElement | null,
+  els: Map<number, HTMLElement>,
+  displaced: Map<number, number>,
+): Map<number, number> {
+  const origin = body?.closest('table')?.getBoundingClientRect().top ?? 0;
+  return new Map(
+    [...els].map(([id, el]) => [
+      id,
+      el.getBoundingClientRect().top - origin - (displaced.get(id) ?? 0),
+    ]),
+  );
 }
 
 /** The places in the browser's window: the first and past-the-last. */
