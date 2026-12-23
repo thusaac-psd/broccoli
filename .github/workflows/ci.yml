@@ -3,8 +3,12 @@ name: CI
 on:
   push:
     branches: [master]
+  # A draft skips the plugin e2e and sandbox jobs, which take over 40% of the
+  # runner time, so that ready pull requests wait less for a free runner.
+  # Marking one ready starts a run with every job.
   pull_request:
     branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
   # release.yml runs this same workflow on the tagged commit before it
   # publishes anything.
   workflow_call:
@@ -366,6 +370,7 @@ jobs:
   # joins a shard without a workflow edit.
   plugin-e2e-crates:
     name: Plugin e2e crates
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
       shards: ${{ steps.list.outputs.shards }}
@@ -383,6 +388,7 @@ jobs:
   # mock sandbox; the sandbox job runs their isolate tests.
   plugin-e2e:
     name: Plugin e2e (shard ${{ matrix.shard.shard }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: [plugins, plugin-e2e-crates]
     runs-on: ubuntu-latest
     strategy:
@@ -456,6 +462,7 @@ jobs:
   # second's runs, so every other test of the crate is in it.
   sandbox:
     name: Sandbox (isolate, ${{ matrix.part.name }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: plugins
     runs-on: ubuntu-latest
     strategy:
@@ -782,7 +789,9 @@ jobs:
   # job above passed or was skipped, so the rules need no edit when a job or
   # a matrix entry changes. A job missing from `needs` fails it.
   passed:
-    name: CI passed
+    # A draft's result has a name of its own: its run leaves jobs out, so it
+    # must not stand for the full run once the pull request is ready.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Draft checks passed' || 'CI passed' }}
     needs:
       [
         plugins,
