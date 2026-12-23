@@ -142,7 +142,7 @@ printf '%s\0' "${plugins[@]}" |
 # compiles to other metadata in each directory under the same file name, so a
 # merge pairs a crate with a dependency it was not compiled against, which
 # Cargo calls fresh and rustc cannot load.
-kept="$(du -s "${copies}"/* | sort -rn | head -n 1 | cut -f 2)"
+kept="$(du -s "${copies}"/* | sort -n | tail -n 1 | cut -f 2)"
 for part in "${PARTS[@]}"; do
   if [[ -d "${kept}/${part}" ]]; then
     rm -rf "${CARGO_TARGET_DIR:?}/${part}"
