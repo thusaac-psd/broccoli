@@ -18,9 +18,9 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import type { ProblemCell } from '../types';
 import {
   appliedAt,
@@ -477,21 +477,6 @@ export interface StageViewProps {
   state: ShowState;
   /** Overlays above the board: controls, dialogs. */
   children?: ReactNode;
-}
-
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
-
-/** Whether the viewer asks for less motion: the board then cuts, not glides. */
-function useReducedMotion(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia(REDUCED_MOTION);
-      query.addEventListener('change', onChange);
-      return () => query.removeEventListener('change', onChange);
-    },
-    () => window.matchMedia(REDUCED_MOTION).matches,
-    () => false,
-  );
 }
 
 /**

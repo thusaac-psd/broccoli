@@ -19,11 +19,12 @@ import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Button, Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { keepPreviousData } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { exportLabel, standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
+import { useRankMotion } from './hooks/useRankMotion';
 import { useRevealFinalBoard } from './hooks/useRevealFinalBoard';
 import { presentationPath } from './results/links';
 import { AttemptsDialog, type OpenCell, TeamDialog } from './TeamDialogs';
@@ -418,6 +419,12 @@ function Standings({
   const [openCell, setOpenCell] = useState<OpenCell | null>(null);
   const onOpenCell =
     tries_shown && contestId !== undefined ? setOpenCell : undefined;
+  const body = useRef<HTMLTableSectionElement>(null);
+  useRankMotion(body, rows, {
+    view: JSON.stringify([contestId, paging.params]),
+    firstPage: standings.pagination.page === 1,
+    loading,
+  });
 
   // The board never widens its container: a narrow screen scrolls the
   // table inside its border instead of clipping its last columns.
@@ -508,13 +515,16 @@ function Standings({
       >
         {(page) => (
           <div
-            className="overflow-x-auto rounded-lg border border-border"
+            // Clipped below, where a team climbing onto the page comes from.
+            className="overflow-x-auto overflow-y-hidden rounded-lg border border-border"
             // Scrolls sideways on a narrow screen: reachable by keyboard.
             tabIndex={0}
             role="region"
             aria-label={t('icpc.scoreboard.table')}
           >
-            <table className="w-full border-collapse min-w-[500px]">
+            {/* Its lines are the cells' own, so a moving row takes its line
+                along. */}
+            <table className="relative w-full border-separate border-spacing-0 min-w-[500px]">
               <thead>
                 <tr>
                   <th
@@ -554,7 +564,7 @@ function Standings({
                   />
                 )}
               </thead>
-              <tbody>
+              <tbody ref={body}>
                 {page.pinned && (
                   <RankRow
                     key={`pinned-${page.pinned.user_id}`}
@@ -660,12 +670,21 @@ function RankRow({
   return (
     <tr
       aria-describedby={viewer}
+      data-team={pinned ? undefined : entry.user_id}
       className={cn(
-        'group/row transition-colors duration-150 hover:bg-muted/50',
-        viewer && 'bg-primary/5',
-        pinned && 'border-b-2 border-primary/30',
+        // Its tint is opaque: rows pass over each other as places change,
+        // and the team stays in view over the problems a narrow screen
+        // scrolls.
+        'relative bg-(--icpc-row) transition-colors duration-150',
+        disqualified
+          ? '[--icpc-row:color-mix(in_oklab,hsl(var(--muted))_40%,hsl(var(--background)))]'
+          : viewer
+            ? '[--icpc-row:color-mix(in_oklab,hsl(var(--primary))_5%,hsl(var(--background)))]'
+            : '[--icpc-row:hsl(var(--background))]',
+        'hover:[--icpc-row:color-mix(in_oklab,hsl(var(--muted))_50%,hsl(var(--background)))]',
+        pinned && 'icpc-pinned',
         // Shown but set apart: its results count for nothing.
-        disqualified && 'bg-muted/40 text-muted-foreground',
+        disqualified && 'text-muted-foreground',
       )}
     >
       <td
@@ -680,15 +699,8 @@ function RankRow({
       </td>
       <td
         className={cn(
-          // Stays in view while a narrow screen scrolls the problems, in the
-          // row's own tint made opaque.
-          'sticky left-0 z-[1] max-w-0 py-1.5 px-3 border-b border-border text-sm font-medium transition-colors duration-150',
-          disqualified
-            ? 'bg-[color-mix(in_oklab,hsl(var(--muted))_40%,hsl(var(--background)))] line-through decoration-muted-foreground/60'
-            : viewer
-              ? 'bg-[color-mix(in_oklab,hsl(var(--primary))_5%,hsl(var(--background)))]'
-              : 'bg-background',
-          'group-hover/row:bg-[color-mix(in_oklab,hsl(var(--muted))_50%,hsl(var(--background)))]',
+          'sticky left-0 z-[1] max-w-0 py-1.5 px-3 border-b border-border bg-(--icpc-row) text-sm font-medium transition-colors duration-150',
+          disqualified && 'line-through decoration-muted-foreground/60',
         )}
         title={`${name} (${entry.username})`}
       >
