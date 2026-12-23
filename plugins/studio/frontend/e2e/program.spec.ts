@@ -554,7 +554,9 @@ test.describe('program overlay', () => {
       host.__seen = seen;
       host.__early = Array.from(document.querySelectorAll('video.bc-early'));
       new MutationObserver(() => {
-        for (const slot of document.querySelectorAll('.bc-screen .feed')) {
+        for (const slot of Array.from(
+          document.querySelectorAll('.bc-screen .feed'),
+        )) {
           const full = slot.querySelector('video.full');
           seen.push(
             `${slot.getAttribute('data-state')} ${full && getComputedStyle(full).opacity} ${slot.querySelector('.fallback') !== null}`,
