@@ -101,7 +101,7 @@ export function ProgramScreen() {
       : earlyUrls(
           feed.feeds.data?.relay_url ?? null,
           contestId,
-          feed.show.data?.next ?? [],
+          feed.show.data?.next ?? null,
           screens,
         ),
     feed.feedToken,

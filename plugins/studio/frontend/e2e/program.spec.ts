@@ -68,6 +68,9 @@ const serveRelay = (
   arrives?: (offer: string) => string,
 ) => serveFakeRelay(page, RELAY, KEY, refuse, arrives);
 
+/** `team`'s shot as the overlay is told it goes on air next. */
+const nextTeam = (team: number) => ({ scene: 'team', teams: [team] });
+
 async function open(
   page: Page,
   routes: MockRoute[] = [],
@@ -519,7 +522,7 @@ test.describe('program overlay', () => {
     const team = board(false).rows[3]!;
     let shot: Record<string, unknown> = {
       ...show('board'),
-      next: [team.user_id],
+      next: nextTeam(team.user_id),
     };
     const offers = await serveRelay(page, () => false);
     await open(page, [
@@ -568,7 +571,7 @@ test.describe('program overlay', () => {
         attributes: true,
       });
     });
-    shot = { ...show('team', { team: team.user_id }, 2), next: [] };
+    shot = { ...show('team', { team: team.user_id }, 2), next: null };
     const slots = page.locator('.bc-screen .feed');
     await expect(slots).toHaveCount(2);
     await expect(early).toHaveCount(0);
@@ -598,13 +601,61 @@ test.describe('program overlay', () => {
     expect(asked()).toEqual(['cam/whep', 'screen/whep']);
   });
 
+  test('each view of a split and of a team plays early just the feeds its cut plays', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const teams = [rows[3]!.user_id, rows[5]!.user_id];
+    const team = teams[0]!;
+    let shot: Record<string, unknown> = { ...show('board'), next: null };
+    let version = 1;
+    const offers = await serveRelay(page, () => false);
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    ]);
+    const early = page.locator('video.bc-early');
+    const slots = page.locator('.bc-screen .feed');
+    for (const { scene, params, feeds } of [
+      { scene: 'team', params: { team, view: 'cam' }, feeds: 1 },
+      { scene: 'split', params: { teams }, feeds: 2 },
+      { scene: 'split', params: { teams, view: 'cam' }, feeds: 2 },
+      { scene: 'split', params: { teams, view: 'both' }, feeds: 4 },
+    ]) {
+      const { view } = params as { view?: string };
+      const next = { scene, teams: scene === 'team' ? [team] : teams, view };
+      const before = offers.length;
+      shot = { ...show('board', {}, ++version), next };
+      await expect(early).toHaveCount(feeds);
+      await expect
+        .poll(() =>
+          early.evaluateAll((all) =>
+            all.every((v) => (v as HTMLVideoElement).videoWidth > 0),
+          ),
+        )
+        .toBe(true);
+      // The scene before has left the frame, its feeds with it.
+      await expect(slots).toHaveCount(0);
+      shot = { ...show(scene, params, ++version), next: null };
+      await expect(page.locator('.bc-screen .feed video.full')).toHaveCount(
+        feeds,
+      );
+      for (const slot of await slots
+        .filter({ has: page.locator('video') })
+        .all())
+        await expect(slot).toHaveAttribute('data-state', 'playing');
+      await expect(early).toHaveCount(0);
+      expect(offers.length - before, JSON.stringify(next)).toBe(feeds);
+    }
+  });
+
   test('an early feed that fails leaves the cut to start as it does without one', async ({
     page,
   }) => {
     const team = board(false).rows[3]!;
     let shot: Record<string, unknown> = {
       ...show('board'),
-      next: [team.user_id],
+      next: nextTeam(team.user_id),
     };
     let refusing = true;
     const offers = await serveRelay(page, () => refusing);
@@ -614,7 +665,7 @@ test.describe('program overlay', () => {
     ]);
     await expect.poll(() => offers.length).toBeGreaterThanOrEqual(4);
     refusing = false;
-    shot = { ...show('team', { team: team.user_id }, 2), next: [] };
+    shot = { ...show('team', { team: team.user_id }, 2), next: null };
     const focus = page.locator('.bc-screen .feed').first();
     await expect(focus).toHaveAttribute('data-state', 'playing');
     await expect(focus.locator('video.full')).toHaveCSS('opacity', '1');
@@ -667,7 +718,7 @@ test.describe('program overlay', () => {
   }) => {
     const rows = board(false).rows;
     const [a, b, c] = [rows[3]!.user_id, rows[5]!.user_id, rows[7]!.user_id];
-    let shot: Record<string, unknown> = { ...show('board'), next: [a] };
+    let shot: Record<string, unknown> = { ...show('board'), next: nextTeam(a) };
     const offers = await serveRelay(page, () => false);
     await open(page, [
       ['GET', at(SHOW), () => shot],
@@ -699,7 +750,7 @@ test.describe('program overlay', () => {
     // Team a plays early; the cut is to b.
     await expect.poll(drew).toBe(true);
     await note(a);
-    shot = { ...show('team', { team: b }, 2), next: [] };
+    shot = { ...show('team', { team: b }, 2), next: null };
     await expect(slots).toHaveCount(2);
     expect(await onAir()).toEqual([null, null]);
     await expect.poll(() => asks(b)).toBe(2);
@@ -707,10 +758,10 @@ test.describe('program overlay', () => {
 
     // Preview changes from a to c and c is cut to in one move, before the
     // overlay heard c was next: c is asked for afresh.
-    shot = { ...show('board', {}, 3), next: [a] };
+    shot = { ...show('board', {}, 3), next: nextTeam(a) };
     await expect.poll(drew).toBe(true);
     await note(a);
-    shot = { ...show('team', { team: c }, 4), next: [] };
+    shot = { ...show('team', { team: c }, 4), next: null };
     await expect.poll(() => asks(c)).toBe(2);
     await expect(early).toHaveCount(0);
     expect(await onAir()).not.toContain(a);
@@ -721,7 +772,7 @@ test.describe('program overlay', () => {
   }) => {
     const rows = board(false).rows;
     const [a, b] = [rows[3]!.user_id, rows[5]!.user_id];
-    let next = [a];
+    let next: object | null = nextTeam(a);
     let held = false;
     const offers = await serveRelay(page, () => false);
     await open(page, [
@@ -739,10 +790,10 @@ test.describe('program overlay', () => {
     // Results are held: the screen goes at once, the webcam stays.
     held = true;
     await expect(early).toHaveCount(1);
-    next = [b];
+    next = nextTeam(b);
     await expect.poll(() => asked(b)).toEqual(['cam']);
     await expect(early).toHaveCount(1);
-    next = [];
+    next = null;
     await expect(early).toHaveCount(0);
     expect(asked(b)).toEqual(['cam']);
   });

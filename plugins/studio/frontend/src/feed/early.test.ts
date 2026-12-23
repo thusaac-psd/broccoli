@@ -7,6 +7,7 @@ import {
   type EarlyHost,
   earlyUrls,
 } from './early.ts';
+import type { NextFeeds } from './types.ts';
 import type { FeedState } from './whep.ts';
 
 /** A page whose clock, frames and relay the test drives. */
@@ -70,23 +71,58 @@ function page() {
 
 const HEARS = { onState: () => {}, onLeave: () => {} };
 
-test('a team shot plays the screen and the webcam early, a split one feed a team', () => {
-  const at = (teams: number[], screens: boolean) =>
-    earlyUrls('http://relay', 3, teams, screens).map((url) =>
-      url.replace('http://relay/c3/', '').replace('/whep', ''),
-    );
-  assert.deepEqual(at([7], true), ['u7/screen', 'u7/cam']);
-  assert.deepEqual(at([7, 8], true), ['u7/screen', 'u8/screen']);
-  assert.deepEqual(at([], true), []);
-  assert.deepEqual(earlyUrls(null, 3, [7], true), []);
+/** What plays early of `next`, as `u7/cam`. */
+const plays = (next: NextFeeds | null, screens: boolean) =>
+  earlyUrls('http://relay', 3, next, screens).map((url) =>
+    url.replace('http://relay/c3/', '').replace('/whep', ''),
+  );
+
+test('each shot plays early the feeds it plays on air, screens allowed or not', () => {
+  const team = (view?: NextFeeds['view']): NextFeeds => ({
+    scene: 'team',
+    teams: [7],
+    view,
+  });
+  const split = (view?: NextFeeds['view']): NextFeeds => ({
+    scene: 'split',
+    teams: [7, 8],
+    view,
+  });
+  for (const [next, open, held] of [
+    [team(), ['u7/screen', 'u7/cam'], ['u7/cam']],
+    [team('cam'), ['u7/cam'], ['u7/cam']],
+    // A team shot has no such view: it plays as if it asked for none.
+    [team('both'), ['u7/screen', 'u7/cam'], ['u7/cam']],
+    [split(), ['u7/screen', 'u8/screen'], ['u7/cam', 'u8/cam']],
+    [split('cam'), ['u7/cam', 'u8/cam'], ['u7/cam', 'u8/cam']],
+    [
+      split('both'),
+      ['u7/screen', 'u7/cam', 'u8/screen', 'u8/cam'],
+      ['u7/cam', 'u8/cam'],
+    ],
+    // A split of one team is a split still.
+    [{ scene: 'split', teams: [7] }, ['u7/screen'], ['u7/cam']],
+    [null, [], []],
+  ] satisfies [NextFeeds | null, string[], string[]][]) {
+    assert.deepEqual(plays(next, true), open, JSON.stringify(next));
+    assert.deepEqual(plays(next, false), held, JSON.stringify(next));
+  }
+  assert.deepEqual(earlyUrls(null, 3, team(), true), []);
 });
 
-test('no screen plays early while screens may not go on air', () => {
-  for (const teams of [[7], [7, 8]]) {
-    for (const url of earlyUrls('http://relay', 3, teams, false)) {
-      assert.match(url, /\/cam\/whep$/);
-    }
-  }
+test('the same teams seen another way open and close only the feeds that differ', () => {
+  const { feeds, at, asked } = page();
+  const teams = [7, 8];
+  feeds.want(plays({ scene: 'split', teams, view: 'both' }, true));
+  feeds.want(plays({ scene: 'split', teams, view: 'cam' }, true));
+  assert.equal(asked().length, 4);
+  assert.deepEqual(
+    asked().filter((url) => at(url).stopped),
+    ['u7/screen', 'u8/screen'],
+  );
+  feeds.want(plays({ scene: 'split', teams }, true));
+  assert.equal(at('u7/cam').stopped && at('u8/cam').stopped, true);
+  assert.equal(at('u7/screen').stopped || at('u8/screen').stopped, false);
 });
 
 test('only the feeds wanted now play: each other is closed at once', () => {

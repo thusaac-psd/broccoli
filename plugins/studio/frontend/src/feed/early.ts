@@ -4,30 +4,26 @@
 // while it plays; any other is closed and the cut connects as it would have
 // without it, so an early feed that fails never delays one.
 
-import { type FeedKind, type FeedState, feedUrl, playWhep } from './whep.ts';
+import type { NextFeeds } from './types.ts';
+import { type FeedState, feedUrl, playWhep, shotFeeds } from './whep.ts';
 
 /** An early feed that drew no frame for this long is not taken on air. */
 export const EARLY_FRESH_MS = 1_000;
 
-/**
- * The feeds the shot of `teams` plays: one team's webcam, and its screen
- * while `screens` may go on air; or one feed of each of several teams, as a
- * split plays them.
- */
+/** The addresses of the feeds the shot `next` plays, those `ShotFrame`
+    plays of it (`shotFeeds`), while team screens may go on air or not. */
 export function earlyUrls(
   relay: string | null,
   contestId: number,
-  teams: readonly number[],
+  next: NextFeeds | null,
   screens: boolean,
 ): string[] {
-  if (!relay) return [];
-  const kinds: FeedKind[] = !screens
-    ? ['cam']
-    : teams.length > 1
-      ? ['screen']
-      : ['screen', 'cam'];
-  return teams.flatMap((team) =>
-    kinds.map((kind) => feedUrl(relay, contestId, team, kind)),
+  if (!relay || !next) return [];
+  const { main, cam } = shotFeeds(next.scene, next.view, screens);
+  return next.teams.flatMap((team) =>
+    (cam ? ([main, 'cam'] as const) : [main]).map((kind) =>
+      feedUrl(relay, contestId, team, kind),
+    ),
   );
 }
 

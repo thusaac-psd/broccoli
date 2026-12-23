@@ -69,15 +69,15 @@ fn contest_id(req: &PluginHttpRequest) -> Result<i32, ApiError> {
 
 /// The show as a viewer reads it: whole for staff, and for a key only what
 /// its page draws. What the director readies, and what undo would put back,
-/// go to the desk alone; an overlay reads the ids of the teams likely to be
-/// on air next, and nothing else of it.
+/// go to the desk alone; an overlay reads which feeds are likely to go on
+/// air next, and nothing else of it.
 fn show_body(
     stored: Stored,
     staff: bool,
     key: Option<BroadcastScope>,
 ) -> Result<serde_json::Value, ApiError> {
     let next = (key == Some(BroadcastScope::Overlay))
-        .then(|| warm::next_teams(&stored.show, &stored.auto_next));
+        .then(|| warm::next_feeds(&stored.show, stored.auto_next.as_ref()));
     let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
     // When each team was last on air is Auto's own, one entry a team: no
     // reader needs it, and every read would carry it.
@@ -2224,7 +2224,7 @@ pub fn handle_post_suggestions(
 /// still at the version it read. Answers the move's log name, if it made
 /// one. The list is served to Auto as to every reader: what has expired,
 /// what studio's own reading says cannot go on air and what was told are
-/// gone before Auto sees it. It also keeps the teams Auto is likely to cut
+/// gone before Auto sees it. It also keeps the feeds Auto is likely to cut
 /// to after that, and tells the overlays when they change.
 fn run_auto(
     host: &Host,
@@ -2235,7 +2235,7 @@ fn run_auto(
 ) -> Result<Option<&'static str>, ApiError> {
     let (stored, _) = store::read(host, contest_id)?;
     let Some(driver) = stored.show.auto.driver.clone() else {
-        suggestions::note_next(host, contest_id, &[])?;
+        suggestions::note_next(host, contest_id, None)?;
         return Ok(None);
     };
     // Auto never cuts to a cold feed: its team waits on the list, warm
@@ -2248,8 +2248,8 @@ fn run_auto(
     let pages = auto::pages(teams);
     let next = |show: &show::Show, now_ms: i64| {
         let shot = auto::next_cut(show, &served.list, pages, now_ms);
-        let teams = shot.as_ref().map(warm::named_teams).unwrap_or_default();
-        suggestions::note_next(host, contest_id, &teams)
+        let feeds = shot.as_ref().and_then(warm::NextFeeds::of);
+        suggestions::note_next(host, contest_id, feeds.as_ref())
     };
     let now_ms = stored.now_ms;
     let Some(mut mv) = auto::step(&stored.show, &served.list, pages, now_ms) else {
@@ -2328,7 +2328,7 @@ mod tests {
             changed_at_ms: None,
             changed_by: Some("dana".into()),
             heard_at_ms: None,
-            auto_next: Vec::new(),
+            auto_next: None,
             now_ms: 0,
         };
         let staff = show_body(stored.clone(), true, None).unwrap();
@@ -2340,7 +2340,7 @@ mod tests {
     }
 
     /// What the director readies goes to staff and the desk. An overlay
-    /// reads the ids of its teams alone, never the shot or its words, and a
+    /// reads which feeds it plays, never the shot or its words, and a
     /// screen in public view not even those.
     #[test]
     fn a_key_reads_no_more_of_preview_than_its_page_needs() {
@@ -2357,7 +2357,7 @@ mod tests {
             changed_at_ms: None,
             changed_by: None,
             heard_at_ms: None,
-            auto_next: Vec::new(),
+            auto_next: None,
             now_ms: 0,
         };
         let read = |staff, key| show_body(stored.clone(), staff, key).unwrap();
@@ -2378,7 +2378,10 @@ mod tests {
             assert!(!body.to_string().contains("gold"), "{key:?}: {body}");
             let next = body.get("next");
             if key == BroadcastScope::Overlay {
-                assert_eq!(next, Some(&serde_json::json!([7])));
+                assert_eq!(
+                    next,
+                    Some(&serde_json::json!({ "scene": "team", "teams": [7] }))
+                );
             } else {
                 assert_eq!(next, None, "{key:?}");
             }

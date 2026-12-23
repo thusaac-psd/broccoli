@@ -394,7 +394,7 @@ export function Split({
             >
               <WorkingMark />
             </Faces>
-            {withCam && kind === 'screen' ? (
+            {withCam ? (
               <Feed
                 key="cam"
                 url={address(row, 'cam')}

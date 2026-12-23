@@ -226,24 +226,65 @@ pub fn shot_teams(shot: &Shot, teams: &HashSet<i32>) -> Vec<i32> {
 /// The most teams a shot plays at once: a split's.
 pub const SHOT_TEAMS_MAX: usize = 8;
 
-/// The teams whose feeds go on air next, as far as the show tells: Auto's
-/// next cut (`auto_next`, [`crate::auto::next_cut`]) while Auto drives, else
-/// the shot in preview. None when that is what is on air already. An
-/// overlay connects to them early; it reads their ids and nothing else of
-/// what the director readies.
-pub fn next_teams(show: &Show, auto_next: &[i32]) -> Vec<i32> {
-    let on_air = named_teams(&show.program);
-    let coming = |mut teams: Vec<i32>| {
+/// The scenes that play teams' live feeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedScene {
+    Team,
+    Split,
+}
+
+/// Which of a team's feeds a shot asks for, where it asks: its webcam
+/// alone, or its webcam over its screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedView {
+    Cam,
+    Both,
+}
+
+/// A shot told by the feeds it plays and nothing else of it: enough for an
+/// overlay to connect to them early, and no word the director typed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextFeeds {
+    pub scene: FeedScene,
+    pub teams: Vec<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<FeedView>,
+}
+
+impl NextFeeds {
+    /// The feeds `shot` plays; none for a shot that plays none, or a split
+    /// that rotates, whose teams the board and the clock decide.
+    pub fn of(shot: &Shot) -> Option<Self> {
+        let scene = match shot.scene.as_str() {
+            "team" => FeedScene::Team,
+            "split" if shot.params.get("rotate").is_none_or(Value::is_null) => FeedScene::Split,
+            _ => return None,
+        };
+        let mut teams = named_teams(shot);
         teams.truncate(SHOT_TEAMS_MAX);
-        (!teams.is_empty() && teams != on_air).then_some(teams)
-    };
+        let view = match shot.params.get("view").and_then(Value::as_str) {
+            Some("cam") => Some(FeedView::Cam),
+            Some("both") => Some(FeedView::Both),
+            _ => None,
+        };
+        (!teams.is_empty()).then_some(Self { scene, teams, view })
+    }
+}
+
+/// The feeds that go on air next, as far as the show tells: those of Auto's
+/// next cut (`auto_next`, [`crate::auto::next_cut`]) while Auto drives, else
+/// of the shot in preview. None when they are on air already.
+pub fn next_feeds(show: &Show, auto_next: Option<&NextFeeds>) -> Option<NextFeeds> {
+    let on_air = NextFeeds::of(&show.program);
     let auto = &show.auto;
     let driving = auto.driver.is_some() && !auto.paused && !show.held;
-    driving
-        .then(|| coming(auto_next.to_vec()))
-        .flatten()
-        .or_else(|| coming(named_teams(&show.preview)))
-        .unwrap_or_default()
+    auto_next
+        .cloned()
+        .filter(|_| driving)
+        .filter(|next| on_air.as_ref() != Some(next))
+        .or_else(|| NextFeeds::of(&show.preview).filter(|next| on_air.as_ref() != Some(next)))
 }
 
 /// The teams on Auto's list that warm: the first [`AUTO_WARM`] not expired
@@ -1047,31 +1088,77 @@ mod tests {
     #[test]
     fn next_is_autos_cut_while_it_drives_else_preview_and_never_what_is_on_air() {
         let team = |id: i32| shot("team", json!({ "team": id }));
+        let auto = |id: i32| NextFeeds::of(&team(id));
+        let next = |show: &Show, auto_next: Option<NextFeeds>| {
+            next_feeds(show, auto_next.as_ref()).map(|next| next.teams)
+        };
         let mut show = Show {
             program: team(5),
             preview: team(6),
             ..Show::default()
         };
-        assert_eq!(next_teams(&show, &[7]), [6], "Auto is off");
+        assert_eq!(next(&show, auto(7)), Some(vec![6]), "Auto is off");
         show.auto.driver = Some(show::Driver {
             by: "dana".into(),
             on_at_ms: 0,
         });
-        assert_eq!(next_teams(&show, &[7]), [7]);
-        assert_eq!(next_teams(&show, &[]), [6], "Auto waits");
-        assert_eq!(next_teams(&show, &[5]), [6], "Auto's cut is on air");
+        assert_eq!(next(&show, auto(7)), Some(vec![7]));
+        assert_eq!(next(&show, None), Some(vec![6]), "Auto waits");
+        assert_eq!(next(&show, auto(5)), Some(vec![6]), "Auto's cut is on air");
         show.held = true;
-        assert_eq!(next_teams(&show, &[7]), [6], "the show is held");
+        assert_eq!(next(&show, auto(7)), Some(vec![6]), "the show is held");
         show.held = false;
         show.auto.paused = true;
-        assert_eq!(next_teams(&show, &[7]), [6], "the shot is pinned");
+        assert_eq!(next(&show, auto(7)), Some(vec![6]), "the shot is pinned");
         // A take leaves its shot in preview too.
         show.preview = team(5);
-        assert!(next_teams(&show, &[7]).is_empty());
-        show.preview = shot("split", json!({ "teams": [1, 2, 3, 4, 5, 6, 7, 8, 9] }));
-        assert_eq!(next_teams(&show, &[]), [1, 2, 3, 4, 5, 6, 7, 8]);
-        show.preview = shot("board", json!({ "around": 6 }));
-        assert!(next_teams(&show, &[]).is_empty());
+        assert_eq!(next(&show, auto(7)), None);
+        // The same team seen another way is another cut.
+        show.preview = shot("team", json!({ "team": 5, "view": "cam" }));
+        assert_eq!(next(&show, auto(7)), Some(vec![5]));
+    }
+
+    #[test]
+    fn a_shot_is_told_by_its_feeds_and_nothing_typed_into_it() {
+        let told = |scene: &str, params: Value| {
+            serde_json::to_value(NextFeeds::of(&shot(scene, params))).unwrap()
+        };
+        assert_eq!(
+            told(
+                "team",
+                json!({ "team": "6", "view": "cam", "note": "gold" })
+            ),
+            json!({ "scene": "team", "teams": [6], "view": "cam" })
+        );
+        assert_eq!(
+            told("split", json!({ "teams": [7, 5, 7], "view": "both" })),
+            json!({ "scene": "split", "teams": [7, 5], "view": "both" })
+        );
+        for view in [
+            json!("gold"),
+            json!("screen"),
+            json!(7),
+            json!(["cam"]),
+            Value::Null,
+        ] {
+            assert_eq!(
+                told("split", json!({ "teams": [7], "view": view })),
+                json!({ "scene": "split", "teams": [7] }),
+                "{view}"
+            );
+        }
+        assert_eq!(
+            told("split", json!({ "teams": [1, 2, 3, 4, 5, 6, 7, 8, 9] }))["teams"],
+            json!([1, 2, 3, 4, 5, 6, 7, 8])
+        );
+        for (scene, params) in [
+            ("board", json!({ "around": 6 })),
+            ("replay", json!({ "team": 6 })),
+            ("team", json!({})),
+            ("split", json!({ "teams": [6], "rotate": 4 })),
+        ] {
+            assert_eq!(told(scene, params), Value::Null, "{scene}");
+        }
     }
 
     #[test]

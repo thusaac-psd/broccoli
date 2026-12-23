@@ -8,6 +8,20 @@
 /** Which of a team's feeds. */
 export type FeedKind = 'cam' | 'screen';
 
+/**
+ * Which feeds a shot plays of each of its teams: `main` in the team's big
+ * slot, and with `cam` its webcam in a small one. A team's screen plays only
+ * while `screens` may go on air, and a webcam is never beside itself.
+ */
+export function shotFeeds(
+  scene: 'team' | 'split',
+  view: 'cam' | 'both' | undefined,
+  screens: boolean,
+): { main: FeedKind; cam: boolean } {
+  if (!screens || view === 'cam') return { main: 'cam', cam: false };
+  return { main: 'screen', cam: scene === 'team' || view === 'both' };
+}
+
 /** The small copy of a feed that the console's feed wall plays. */
 export type ThumbKind = 'cam-thumb' | 'screen-thumb';
 

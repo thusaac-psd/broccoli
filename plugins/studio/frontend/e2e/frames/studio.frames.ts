@@ -1316,21 +1316,25 @@ for (const control of [false, true]) {
   });
 }
 
-// The cut to a warm team, by what the page played early. The team cut to:
-// its screen and webcam are on, moving, from the scene's first frame, with
-// no photo and no fade of their own. Nothing, another team, or another team
-// until a moment before the cut: the cut starts on the photo as ever, and
-// the other team is never seen.
+// The cut to a warm team, by what the page played early: that team, whose
+// screen and webcam are on from the scene's first frame; nothing; another
+// team; or another team until a moment before the cut. No frame shows
+// another team or a jump. The still relay answers between two frames, so a
+// feed asked for at the cut is on almost at once: these reels say nothing
+// of how much sooner an early feed is.
 for (const { name, plays, turnsTo } of [
-  { name: 'early', plays: [1003], turnsTo: null },
-  { name: 'not-early', plays: [], turnsTo: null },
-  { name: 'other-early', plays: [1005], turnsTo: null },
-  { name: 'just-turned', plays: [1005], turnsTo: [1003] },
+  { name: 'early', plays: 1003, turnsTo: null },
+  { name: 'not-early', plays: null, turnsTo: null },
+  { name: 'other-early', plays: 1005, turnsTo: null },
+  { name: 'just-turned', plays: 1005, turnsTo: 1003 },
 ]) {
   test(`feed: warm cut, ${name}`, async ({ page }) => {
     test.setTimeout(1_800_000);
     const w = new World('en');
-    const board = (next: number[]) => ({ ...show('board'), next });
+    const board = (team: number | null) => ({
+      ...show('board'),
+      next: team && { scene: 'team', teams: [team] },
+    });
     w.shot = board(plays);
     await keepPeers(page);
     await open(page, w, serveStill({ refuse: () => false }));
@@ -1346,7 +1350,7 @@ for (const { name, plays, turnsTo } of [
               all.filter((v) => (v as HTMLVideoElement).videoWidth > 0).length,
           ),
       )
-      .toBe(plays.length * 2);
+      .toBe(plays ? 2 : 0);
     if (turnsTo) {
       reel.mark('preview turns to the team');
       await land(page, w, 'show', () => (w.shot = board(turnsTo)));

@@ -114,14 +114,19 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
     assert!(show.get("changed_by").is_none(), "{show}");
 
     // What the director readies stays theirs: the overlay's key reads the
-    // ids of its teams, to connect to their feeds early, and nothing more.
+    // feeds it plays, to connect to them early, and nothing more.
     // The desk's key reads it whole.
-    assert_eq!(show["next"], json!([]), "{show}");
-    let split = json!({ "scene": "split", "params": { "teams": [7, 9], "note": "gold" } });
+    assert_eq!(show["next"], json!(null), "{show}");
+    let split =
+        json!({ "scene": "split", "params": { "teams": [7, 9], "view": "both", "note": "gold" } });
     let res = director(&s, "preview", json!({ "version": 2, "shot": split })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     let show = on_air(&s).await;
-    assert_eq!(show["next"], json!([7, 9]), "{show}");
+    assert_eq!(
+        show["next"],
+        json!({ "scene": "split", "teams": [7, 9], "view": "both" }),
+        "{show}"
+    );
     assert!(show.get("preview").is_none(), "{show}");
     assert!(show.get("previous").is_none(), "{show}");
     assert!(!show.to_string().contains("gold"), "{show}");
