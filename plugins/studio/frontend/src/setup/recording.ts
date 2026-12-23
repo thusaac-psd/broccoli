@@ -1,3 +1,4 @@
+import { LIMITS } from '../contract.gen.ts';
 import type { Recording, RecordingMode } from '../feed/types.ts';
 
 /** Bytes as a person reads a disk's size: `1.3 TB`, `640 GB`, `12 MB`. */
@@ -31,7 +32,7 @@ export function recordingState(view: Recording): RecordingState {
 }
 
 /** How long replays keep webcams, in minutes. */
-export const REPLAY_KEEP_MINUTES = 10;
+export const { REPLAY_KEEP_MINUTES } = LIMITS;
 
 /** What `mode` takes over the window; replays, at any one time. */
 export function estimateOf(view: Recording, mode: RecordingMode): number {

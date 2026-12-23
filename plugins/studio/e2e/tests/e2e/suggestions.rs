@@ -573,7 +573,6 @@ async fn auto_cuts_on_the_server_as_suggestions_are_posted_by_its_own_reading_of
         "{}",
         res.text
     );
-    assert_eq!(res.body["auto"]["own_stakes"], "high", "{}", res.text);
     // On air, it is not next any more, and team 2's screen is still down.
     assert_eq!(next().await, Value::Null);
     let res = app

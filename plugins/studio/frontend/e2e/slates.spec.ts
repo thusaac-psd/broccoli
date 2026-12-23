@@ -4,22 +4,15 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import {
-  board,
-  broadcastKey,
-  FEED,
-  FLOOR,
-  floor,
-  png,
-  SHOW,
-  show,
-} from './data';
+import type { Floor } from '../src/contract.gen';
+import { board, broadcastKey, FEED, floor, png, show } from './data';
+import { keyOf, studio } from './studio';
 
 // The slate editor: blocks dragged on the real renderer, snapping to each
 // other with guides, undone and redone, and a refused save that keeps the
 // editor's copy.
 
-const KEY = 'bk_slates_e2e';
+const KEY = keyOf('overlay', 'console');
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const BASE = '/api/v1/p/studio/api/plugins/studio/contests/1/slates';
 
@@ -101,7 +94,7 @@ class FakeSlates {
   };
   kitSaves: Record<string, unknown>[] = [];
   /** Where the teams sit. */
-  floor: unknown = { places: [] };
+  floor: Floor = { places: [] };
   /** The contest's delivery feeds, as the feed lookup lists them. */
   feeds: unknown[] = [];
   /** The scene on program. */
@@ -154,9 +147,9 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
     plugins: ['studio'],
     translations: { en: { [desk]: 'Balloons' }, 'zh-CN': { [desk]: '气球' } },
     pluginRoutes: [
-      ['GET', at(SHOW), () => show(state.program, { slate: 3 })],
+      studio('GET /show', () => show(state.program, { slate: 3 })),
       ['GET', at(`${FEED}/board`), () => board(false)],
-      ['GET', at(FLOOR), () => state.floor],
+      studio('GET /floor', () => state.floor),
       ['GET', /^\/contests\/1\/feeds$/, () => state.feeds],
       [
         'GET',

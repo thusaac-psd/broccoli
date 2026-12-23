@@ -5,6 +5,19 @@ import { crc32, deflateSync } from 'node:zlib';
 
 import { CONTEST_TYPE, NOW, type Page } from '../../../../packages/web/e2e/api';
 import type { BroadcastScope } from '../src/console/api';
+import type {
+  AgentReport,
+  AgentView,
+  CaptureView,
+  Danmaku,
+  FeedSettings,
+  FeedStatus,
+  Floor,
+  RecordingView,
+  RelayStatus,
+  Show,
+} from '../src/contract.gen';
+import { showOf } from '../src/feed/show-fixture';
 
 export const FEED = `/p/${CONTEST_TYPE}/api/plugins/${CONTEST_TYPE}/contests/1`;
 export const SHOW = '/p/studio/api/plugins/studio/contests/1/show';
@@ -162,7 +175,7 @@ export function board(
  * the last one short, each seat labelled by its room's letter and a number,
  * and every machine named after its seat. Seat order is not team order.
  */
-export function floor(teams: number) {
+export function floor(teams: number): Floor {
   return {
     places: Array.from({ length: teams }, (_, i) => {
       // Teams sit in a shuffled order, so the map is not the board.
@@ -221,20 +234,30 @@ export function runs(heldBack: boolean) {
 }
 
 /** A show of version `version` with `scene` on air. */
-export function show(
+export const show = (
   scene: string,
   params: Record<string, unknown> = {},
   version = 1,
-) {
-  return {
+): Show =>
+  showOf({
     version,
     program: { scene, params },
     preview: { scene: 'blank', params: {} },
-    previous: null,
-    held: false,
     changed_at_ms: NOW,
-  };
-}
+  });
+
+/** The feed settings mid-contest, with results public and no relay set. */
+export const feeds = (over: Partial<FeedSettings> = {}): FeedSettings => ({
+  relay_url: null,
+  tokens_enforced: false,
+  screens_while_held: false,
+  small_copies: false,
+  results: 'open',
+  hold: 'never',
+  started: true,
+  ended: false,
+  ...over,
+});
 
 /**
  * A PNG of `width`×`height` whose pixel at (x, y) is `paint(x, y)`, so a
@@ -390,9 +413,14 @@ export const RELAY = SHOW.replace(/\/show$/, '/relay/feeds');
  * studio sorts them: three teams with a feed down, five never seen, the
  * rest up, with the long names the board has.
  */
-export function relayStatus(heard: number | null = 1.2) {
+export function relayStatus(heard: number | null = 1.2): RelayStatus {
   const rows = board(false, { extreme: true }).rows;
-  const up = (kbps: number) => ({ state: 'up', readers: 2, kbps });
+  const up = (kbps: number): FeedStatus => ({ state: 'up', readers: 2, kbps });
+  const none = (state: 'down' | 'never'): FeedStatus => ({
+    state,
+    readers: 0,
+    kbps: null,
+  });
   const teams = rows
     .map((row, i) => ({
       user_id: row.user_id,
@@ -401,24 +429,15 @@ export function relayStatus(heard: number | null = 1.2) {
       room: `Hall ${String.fromCharCode(65 + Math.floor(i / 50))}`,
       seat: String((i % 50) + 1).padStart(2, '0'),
       cam:
-        i < 3
-          ? { state: 'down', readers: 0, kbps: null }
-          : i < 8
-            ? { state: 'never', readers: 0, kbps: null }
-            : up(1800 + (i % 7) * 40),
+        i < 3 ? none('down') : i < 8 ? none('never') : up(1800 + (i % 7) * 40),
       screen:
-        i === 1
-          ? { state: 'down', readers: 0, kbps: null }
-          : i < 8
-            ? { state: 'never', readers: 0, kbps: null }
-            : up(900 + (i % 5) * 30),
+        i === 1 ? none('down') : i < 8 ? none('never') : up(900 + (i % 5) * 30),
     }))
     .map((team, i) => ({
       ...team,
       cam_thumb: team.cam,
       // Team 9's screen copy dropped while its full screen feed runs.
-      screen_thumb:
-        i === 8 ? { state: 'down', readers: 0, kbps: null } : team.screen,
+      screen_thumb: i === 8 ? none('down') : team.screen,
     }));
   const feedsUp = teams
     .flatMap((team) => [team.cam, team.screen])
@@ -446,7 +465,11 @@ export function capture({
   paused = false,
   code = CODE,
   guessing = false,
-}: { paused?: boolean; code?: string | null; guessing?: boolean } = {}) {
+}: {
+  paused?: boolean;
+  code?: string | null;
+  guessing?: boolean;
+} = {}): CaptureView {
   const rows = board(false, { extreme: true }).rows;
   const teams = rows.map((row, i) => ({
     user_id: row.user_id,
@@ -455,12 +478,17 @@ export function capture({
     room: `Hall ${String.fromCharCode(65 + Math.floor(i / 50))}`,
     seat: String((i % 50) + 1).padStart(2, '0'),
   }));
-  const report = (cam: boolean, screen: boolean, error: string | null) => ({
+  const report = (
+    cam: boolean,
+    screen: boolean,
+    error: string | null,
+  ): AgentReport => ({
     cameras: ['Logitech HD Pro Webcam C920 (046d:082d) on the front USB port'],
     screen: true,
     wayland: false,
     cam_running: cam,
     screen_running: screen,
+    replay_secs: null,
     restarts: error ? 4 : 0,
     last_error: error,
     version: '0.1.0',
@@ -473,7 +501,7 @@ export function capture({
     rates: [],
     cpu_busy: null,
   });
-  const agents = teams.map((team, i) => {
+  const agents = teams.map((team, i): AgentView => {
     const hostname =
       i === 4
         ? 'lab-hall-a-row-12-seat-05-workstation.contest.example.internal'
@@ -514,8 +542,8 @@ export function capture({
                 ? {
                     ...report(true, true, null),
                     rates: [
-                      { feed: 'cam' as const, fps: 9.8, want: 30 },
-                      { feed: 'screen' as const, fps: 5, want: 5 },
+                      { feed: 'cam', fps: 9.8, want: 30 },
+                      { feed: 'screen', fps: 5, want: 5 },
                     ],
                     cpu_busy: 0.99,
                   }
@@ -523,8 +551,8 @@ export function capture({
                   ? {
                       ...report(true, true, null),
                       rates: [
-                        { feed: 'cam' as const, fps: 30, want: 30 },
-                        { feed: 'screen' as const, fps: 1.6, want: 5 },
+                        { feed: 'cam', fps: 30, want: 30 },
+                        { feed: 'screen', fps: 1.6, want: 5 },
                       ],
                       cpu_busy: 0.21,
                     }
@@ -548,7 +576,7 @@ export function capture({
 /** Bilibili danmaku: off unless a check turns it on. */
 export const DANMAKU = SHOW.replace(/\/show$/, '/danmaku');
 
-export function danmaku(over: Record<string, unknown> = {}) {
+export function danmaku(over: Partial<Danmaku> = {}): Danmaku {
   return {
     enabled: false,
     has_token: false,
@@ -570,7 +598,7 @@ const HOUR_MS = 3_600_000;
  * for the 200 machines of the extreme board, with the relay's disk
  * reported.
  */
-export function recording(over: Record<string, unknown> = {}) {
+export function recording(over: Partial<RecordingView> = {}): RecordingView {
   const now = NOW;
   const perHour = (kbps: number) => ((kbps * 1000) / 8) * 200 * 3600;
   return {

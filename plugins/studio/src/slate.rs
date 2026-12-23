@@ -32,6 +32,7 @@ pub const THEMES: &[&str] = &["default"];
 
 /// A slate as stored and drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Slate {
     pub theme: String,
@@ -42,16 +43,19 @@ pub struct Slate {
 
 /// What fills the frame behind the blocks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Background {
     pub source: BackgroundSource,
     /// A picture's hash, for `source: asset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub asset: Option<String>,
     pub fit: Fit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum BackgroundSource {
     /// The theme's own.
@@ -63,6 +67,7 @@ pub enum BackgroundSource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Fit {
     Cover,
@@ -71,6 +76,7 @@ pub enum Fit {
 
 /// One block on the canvas.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Block {
     pub id: String,
@@ -79,12 +85,15 @@ pub struct Block {
     pub w: i32,
     pub h: i32,
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub locked: bool,
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub hidden: bool,
     pub kind: String,
     /// What the block draws; checked against `kind`.
     #[serde(default)]
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub props: Map<String, Value>,
 }
 

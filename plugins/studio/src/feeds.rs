@@ -13,6 +13,8 @@ pub const RELAY_URL_MAX: usize = 300;
 
 /// A contest's feed settings, as the overlays and the setup page read them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "FeedsRequest"))]
 pub struct Feeds {
     /// The relay's WHEP address, such as `http://10.0.0.5:8889`, with no
     /// trailing slash; `None` while no relay is set.
@@ -76,6 +78,7 @@ struct Row {
 /// The feed settings as read: the relay address, and whether the relay has
 /// fetched its config, so it checks feed tokens.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FeedsView {
     pub relay_url: Option<String>,
     pub tokens_enforced: bool,

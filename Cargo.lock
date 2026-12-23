@@ -1033,6 +1033,7 @@ dependencies = [
  "broccoli-server-sdk",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -6819,6 +6820,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]

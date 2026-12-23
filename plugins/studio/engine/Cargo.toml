@@ -9,7 +9,13 @@ publish = false
 description = "Ranks the moments worth cutting to on a Broccoli studio broadcast"
 workspace = "../../.."
 
+[features]
+# The reasons' and stakes' TypeScript, for the plugin's contract with its
+# screens.
+typescript = ["dep:ts-rs"]
+
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 broccoli-server-sdk.workspace = true
+ts-rs = { version = "12.0.1", optional = true }

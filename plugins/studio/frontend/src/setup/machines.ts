@@ -1,7 +1,8 @@
+import { LIMITS } from '../contract.gen.ts';
 import type { CaptureMachine, FeedRate } from '../feed/types.ts';
 
 /** A machine silent this long has stopped: it beats every 10 seconds. */
-export const SILENT_AFTER_SECS = 30;
+export const SILENT_AFTER_SECS = LIMITS.MACHINE_SILENT_SECS;
 
 /**
  * How a capture machine stands, most urgent first:

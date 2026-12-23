@@ -2,6 +2,7 @@
 // its state and what to do about it. Decided here, apart from React, so the
 // rules unit-test.
 import type { Standing } from '../console/model.ts';
+import { LIMITS } from '../contract.gen.ts';
 import type { FeedSettings, Show } from '../feed/types.ts';
 import type { SuggestionsState } from '../suggestions/suggestions.ts';
 
@@ -100,7 +101,7 @@ export interface RelayInput {
 }
 
 /** A relay silent this long has stopped: it reports every 2 seconds. */
-const RELAY_QUIET_SECS = 10;
+const { RELAY_QUIET_SECS } = LIMITS;
 
 /** An address that names its host by IPv4 address, as the relay reports. */
 const BY_IP = /^https?:\/\/\d{1,3}(\.\d{1,3}){3}(:\d+)?$/;

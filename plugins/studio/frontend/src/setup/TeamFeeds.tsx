@@ -16,6 +16,7 @@ import { Check } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
+import { LIMITS } from '../contract.gen.ts';
 import type { FeedSettings, RelayFeed, RelayStatus } from '../feed/types.ts';
 import { RecordingsButton } from './Playback.tsx';
 
@@ -23,7 +24,7 @@ import { RecordingsButton } from './Playback.tsx';
 const RELAY_POLL_MS = 2_000;
 
 /** A relay silent this long has stopped: it reports every 2 seconds. */
-export const QUIET_AFTER_SECS = 10;
+export const QUIET_AFTER_SECS = LIMITS.RELAY_QUIET_SECS;
 
 /** The relay as it last reported, read as often as it reports. */
 export function useRelayStatus(contestId: number) {
@@ -365,7 +366,7 @@ function RelayForm({
           id={`${id}-relay`}
           className="min-w-0 flex-1 font-mono"
           value={relay}
-          maxLength={300}
+          maxLength={LIMITS.RELAY_URL_MAX}
           inputMode="url"
           spellCheck={false}
           placeholder={t('studio.setup.feeds.example')}

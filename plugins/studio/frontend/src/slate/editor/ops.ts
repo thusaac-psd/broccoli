@@ -1,11 +1,12 @@
 // What the slate editor does to a slate: each a pure function from one
 // slate to the next, so undo is a step back through them.
 
+import { LIMITS } from '../../contract.gen.ts';
 import type { Block, Slate } from '../model.ts';
 import { clampToCanvas, type Rect } from './snap.ts';
 
 /** The most blocks a slate holds, as the server checks. */
-export const BLOCKS_MAX = 40;
+export const { BLOCKS_MAX } = LIMITS;
 
 /** How far a duplicate or a paste lands from what it copies. */
 export const OFFSET = 16;

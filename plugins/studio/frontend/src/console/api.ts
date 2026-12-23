@@ -1,35 +1,36 @@
 import {
   errorKind,
+  type IdempotentResult,
   parseApiError,
-  toRequestError,
+  type PluginRoutes,
   useApiClient,
-  usePluginApi,
+  usePluginRoutes,
 } from '@broccoli/web-sdk/api';
 import { useCallback, useMemo, useRef } from 'react';
 
 import type {
-  AutoNote,
-  Capture,
-  Crib,
-  Danmaku,
-  FeedSettings,
-  PlaybackGrant,
-  Recording,
-  RecordingMode,
-  RelayStatus,
-  SeatsApplied,
-  Shot,
-  Show,
-} from '../feed/types.ts';
-import type { SlateSummary } from '../slate/model.ts';
-import type { Served } from '../suggestions/suggestions.ts';
-import type { LogExport } from './log-csv.ts';
+  Assignment,
+  CaptureSwitch,
+  DeskNote,
+  FeedsRequest,
+  LogEntry,
+  Looking,
+  LowerThird,
+  Presets,
+  RecordingSetting,
+  Routes,
+} from '../contract.gen.ts';
+import type { Shot, Show } from '../feed/types.ts';
 import type { Source } from './model.ts';
+
+export type { LogEntry, Looking, LowerThird as LowerThirdPreset, Presets };
 
 /** The server's refusal of a move made on an older show than the current. */
 const SHOW_CHANGED = 'studio.SHOW_CHANGED';
+/** The server's refusal of presets saved over a list since replaced. */
+const PRESETS_CHANGED = 'studio.PRESETS_CHANGED';
 
-const ROUTES = '/api/plugins/studio/contests';
+const CONTEST = '/api/plugins/studio/contests/{contest_id}';
 
 /** A move the console makes on the show. */
 export type Move =
@@ -45,30 +46,54 @@ export type Move =
   | { kind: 'chat-preview'; msgId: string }
   | { kind: 'chat-off' };
 
-/** The route a move posts to, and its body. */
-function movePath(version: number, mv: Move): [string, object] {
+/** Posts `mv`, made on the show at `version`, to its route. */
+function postMove(
+  routes: PluginRoutes<Routes>,
+  path: { contest_id: number },
+  version: number,
+  mv: Move,
+): Promise<IdempotentResult<Show>> {
   switch (mv.kind) {
     case 'preview':
-      return ['preview', { version, shot: mv.shot }];
+      return routes.post(`${CONTEST}/preview`, {
+        path,
+        body: { version, shot: mv.shot },
+      });
     case 'hold':
-      return ['hold', { version, held: mv.held }];
+      return routes.post(`${CONTEST}/hold`, {
+        path,
+        body: { version, held: mv.held },
+      });
     case 'pin':
-      return ['pin', { version, run: mv.run }];
+      return routes.post(`${CONTEST}/pin`, {
+        path,
+        body: { version, run: mv.run },
+      });
     case 'update-slate':
-      return [`slates/${mv.slate}/update-on-air`, { version }];
+      return routes.post(`${CONTEST}/slates/{slate_id}/update-on-air`, {
+        path: { ...path, slate_id: mv.slate },
+        body: { version },
+      });
     case 'take':
+      return routes.post(`${CONTEST}/take`, { path, body: { version } });
     case 'undo':
-      return [mv.kind, { version }];
+      return routes.post(`${CONTEST}/undo`, { path, body: { version } });
     case 'auto-on':
-      return ['auto/on', { version }];
+      return routes.post(`${CONTEST}/auto/on`, { path, body: { version } });
     case 'auto-off':
-      return ['auto/off', { version }];
+      return routes.post(`${CONTEST}/auto/off`, { path, body: { version } });
     case 'auto-pause':
-      return ['auto/pause', { version, paused: mv.paused }];
+      return routes.post(`${CONTEST}/auto/pause`, {
+        path,
+        body: { version, paused: mv.paused },
+      });
     case 'chat-preview':
-      return ['danmaku/preview', { version, msg_id: mv.msgId }];
+      return routes.post(`${CONTEST}/danmaku/preview`, {
+        path,
+        body: { version, msg_id: mv.msgId },
+      });
     case 'chat-off':
-      return ['danmaku/off', { version }];
+      return routes.post(`${CONTEST}/danmaku/off`, { path, body: { version } });
     default:
       return mv satisfies never;
   }
@@ -101,53 +126,33 @@ export function moveFailure(error: unknown): MoveFailure {
 /** A move's outcome: the show after it, or `unknown` when the answer was lost. */
 export type Moved = { show: Show } | { unknown: true };
 
-/** The answer to what a console looks at: with on-demand feeds off, only
-    `on: false`. */
-export type Looking =
-  | { on: false }
-  | { on: true; repeat_secs: number; warm: unknown[] };
-
 /**
  * The studio's routes for one contest, as the signed-in director: the
  * moves, the show as staff read it, and its log.
  */
 export function useStudioApi(contestId: number) {
-  const api = usePluginApi('studio');
+  const routes = usePluginRoutes<Routes>('studio');
   return useMemo(() => {
-    const base = `${ROUTES}/${contestId}`;
-    const move = async (version: number, mv: Move): Promise<Moved> => {
-      const [path, body] = movePath(version, mv);
-      const result = await api.post<Show>(`${base}/${path}`, body);
-      if (result.settled && result.data) return { show: result.data };
-      return { unknown: true };
-    };
-    const send = async <T>(
-      method: 'POST' | 'PUT',
-      path: string,
-      body?: unknown,
-    ): Promise<T> => {
-      const response = await api.fetch(path, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body ?? {}),
-      });
-      if (!response.ok) throw await toRequestError(response);
-      return (await response.json()) as T;
-    };
+    const path = { contest_id: contestId };
+    const switchCapture = (change: CaptureSwitch) =>
+      routes.send('PUT', `${CONTEST}/capture`, { path, body: change });
     return {
-      move,
-      show: () => api.get<Show>(`${base}/show`),
+      move: async (version: number, mv: Move): Promise<Moved> => {
+        const result = await postMove(routes, path, version, mv);
+        if (result.settled && result.data) return { show: result.data };
+        return { unknown: true };
+      },
+      show: () => routes.get(`${CONTEST}/show`, { path }),
       log: (limit = 50) =>
-        api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
+        routes.get(`${CONTEST}/log`, { path, query: { limit } }),
       /** The whole log, oldest first, for its CSV file. */
-      logExport: () => api.get<LogExport>(`${base}/log/export`),
-      crib: () => api.get<Crib>(`${base}/crib`),
+      logExport: () => routes.get(`${CONTEST}/log/export`, { path }),
+      crib: () => routes.get(`${CONTEST}/crib`, { path }),
       /** The director's suggestions, as studio serves them to staff. */
-      suggestions: () => api.get<Served>(`${base}/suggestions`),
-      presets: () => api.get<Presets>(`${base}/presets`),
+      suggestions: () => routes.get(`${CONTEST}/suggestions`, { path }),
+      presets: () => routes.get(`${CONTEST}/presets`, { path }),
       /** The contest's slates, as the console lists them. */
-      slates: () =>
-        api.get<{ slates: SlateSummary[]; max: number }>(`${base}/slates`),
+      slates: () => routes.get(`${CONTEST}/slates`, { path }),
       /**
        * Makes one change to the desk's presets, read as `from`, and answers
        * them as saved. When another console saved since, the change is made
@@ -159,47 +164,39 @@ export function useStudioApi(contestId: number) {
       ): Promise<Presets> => {
         let presets = from;
         for (let tries = 1; ; tries += 1) {
-          const response = await api.fetch(`${base}/presets`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(edit(presets)),
-          });
-          if (response.ok) return (await response.json()) as Presets;
-          const error = await toRequestError(response);
-          const changed =
-            error.status === 409 && error.code.endsWith('PRESETS_CHANGED');
-          if (!changed || tries === PRESET_TRIES) throw error;
-          presets = await api.get<Presets>(`${base}/presets`);
+          try {
+            return await routes.send('PUT', `${CONTEST}/presets`, {
+              path,
+              body: edit(presets),
+            });
+          } catch (error) {
+            const changed = parseApiError(error)?.code === PRESETS_CHANGED;
+            if (!changed || tries === PRESET_TRIES) throw error;
+          }
+          presets = await routes.get(`${CONTEST}/presets`, { path });
         }
       },
-      feeds: () => api.get<FeedSettings>(`${base}/feeds`),
+      feeds: () => routes.get(`${CONTEST}/feeds`, { path }),
       /** The relay and every team's feeds. */
-      relayFeeds: () => api.get<RelayStatus>(`${base}/relay/feeds`),
+      relayFeeds: () => routes.get(`${CONTEST}/relay/feeds`, { path }),
       /** Sets the relay team feeds play from; null takes them off. */
-      saveFeeds: async (feeds: {
-        relay_url: string | null;
-      }): Promise<FeedSettings> => {
-        const response = await api.fetch(`${base}/feeds`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(feeds),
-        });
-        if (!response.ok) throw await toRequestError(response);
-        return (await response.json()) as FeedSettings;
-      },
+      saveFeeds: (feeds: FeedsRequest) =>
+        routes.send('PUT', `${CONTEST}/feeds`, { path, body: feeds }),
       /** Lets team screens on air while results are hidden, or stops it. */
       setScreensWhileHeld: (on: boolean) =>
-        send<FeedSettings>('PUT', `${base}/feeds/screens-while-held`, { on }),
+        routes.send('PUT', `${CONTEST}/feeds/screens-while-held`, {
+          path,
+          body: { on },
+        }),
       /** The contest's capture machines, its code and its teams. */
-      capture: () => api.get<Capture>(`${base}/capture`),
-      makeCaptureCode: () => send<Capture>('POST', `${base}/capture/code`),
+      capture: () => routes.get(`${CONTEST}/capture`, { path }),
+      makeCaptureCode: () =>
+        routes.send('POST', `${CONTEST}/capture/code`, { path }),
       revokeCaptureCode: () =>
-        send<Capture>('POST', `${base}/capture/code/revoke`),
+        routes.send('POST', `${CONTEST}/capture/code/revoke`, { path }),
       /** Stops or resumes capture on every machine. */
-      setCapturePaused: (paused: boolean) =>
-        send<Capture>('PUT', `${base}/capture`, { paused }),
-      setCaptureThumbs: (thumbs: boolean) =>
-        send<Capture>('PUT', `${base}/capture`, { thumbs }),
+      setCapturePaused: (paused: boolean) => switchCapture({ paused }),
+      setCaptureThumbs: (thumbs: boolean) => switchCapture({ thumbs }),
       /** Machines send a feed at full rate only while it may be shown, or
           always. Once the contest runs it is refused (409
           ON_DEMAND_BLINKS) unless `confirmed`: every feed blinks once. Only
@@ -211,74 +208,64 @@ export function useStudioApi(contestId: number) {
         on: boolean;
         confirmed: boolean;
       }) =>
-        send<Capture>('PUT', `${base}/capture`, {
+        switchCapture({
           on_demand: on,
           ...(confirmed ? { confirm: true } : {}),
         }),
       /** What this console hovers and picks on its feed wall, so those
           feeds warm; said again every `repeat_secs` while it holds. */
       looking: (hovered: number | null, selected: number | null) =>
-        send<Looking>('POST', `${base}/feeds/looking`, { hovered, selected }),
+        routes.send('POST', `${CONTEST}/feeds/looking`, {
+          path,
+          body: { hovered, selected },
+        }),
       /** Machines count how much each screen changes, or stop. */
-      setCaptureActivity: (activity: boolean) =>
-        send<Capture>('PUT', `${base}/capture`, { activity }),
+      setCaptureActivity: (activity: boolean) => switchCapture({ activity }),
       /** Gives a machine a team, or none, and stops or starts it alone. */
-      assignMachine: (
-        machineId: number,
-        assignment: { user_id: number | null; stopped: boolean },
-      ) =>
-        send<Capture>('PUT', `${base}/capture/agents/${machineId}`, assignment),
+      assignMachine: (machineId: number, assignment: Assignment) =>
+        routes.send('PUT', `${CONTEST}/capture/agents/{agent_id}`, {
+          path: { ...path, agent_id: machineId },
+          body: assignment,
+        }),
       /** Confirms a re-enrolled machine is the one at its seat. */
       confirmMachine: (machineId: number) =>
-        send<Capture>('POST', `${base}/capture/agents/${machineId}/confirm`),
+        routes.send('POST', `${CONTEST}/capture/agents/{agent_id}/confirm`, {
+          path: { ...path, agent_id: machineId },
+        }),
       forgetMachine: (machineId: number) =>
-        send<Capture>('POST', `${base}/capture/agents/${machineId}/forget`),
+        routes.send('POST', `${CONTEST}/capture/agents/{agent_id}/forget`, {
+          path: { ...path, agent_id: machineId },
+        }),
       /** Assigns enrolled machines the teams the seat plan names. */
       assignFromSeatPlan: () =>
-        send<{ applied: SeatsApplied; capture: Capture }>(
-          'POST',
-          `${base}/capture/seats`,
-          {},
-        ),
+        routes.send('POST', `${CONTEST}/capture/seats`, { path }),
       /** Bilibili danmaku: on or off, the agent, what arrived. */
-      danmaku: () => api.get<Danmaku>(`${base}/danmaku`),
+      danmaku: () => routes.get(`${CONTEST}/danmaku`, { path }),
       setDanmaku: (enabled: boolean) =>
-        send<Danmaku>('PUT', `${base}/danmaku`, { enabled }),
+        routes.send('PUT', `${CONTEST}/danmaku`, { path, body: { enabled } }),
       /** A new inbox token for the agent, shown once. */
       danmakuToken: () =>
-        send<{ token: string }>('POST', `${base}/danmaku/token`),
+        routes.send('POST', `${CONTEST}/danmaku/token`, { path }),
       /** What the relay records, and the disk it records to. */
-      recording: () => api.get<Recording>(`${base}/recording`),
-      saveRecording: (setting: {
-        mode: RecordingMode;
-        retention_days: number;
-      }) => send<Recording>('PUT', `${base}/recording`, setting),
+      recording: () => routes.get(`${CONTEST}/recording`, { path }),
+      saveRecording: (setting: RecordingSetting) =>
+        routes.send('PUT', `${CONTEST}/recording`, { path, body: setting }),
       /** Opens a team's recordings: a playback token, logged with who asked. */
       playback: (userId: number) =>
-        send<PlaybackGrant>('POST', `${base}/recording/playback/${userId}`),
+        routes.send('POST', `${CONTEST}/recording/playback/{user_id}`, {
+          path: { ...path, user_id: userId },
+        }),
       /** Has the relay delete every recording of the contest. */
       deleteRecordings: () =>
-        send<Recording>('POST', `${base}/recording/delete`),
+        routes.send('POST', `${CONTEST}/recording/delete`, { path }),
       /** Writes a problem's desk note; both fields empty clear it. */
-      saveNote: async (
-        problemId: number,
-        note: { idea: string; note: string },
-      ): Promise<void> => {
-        const response = await api.fetch(`${base}/problems/${problemId}/note`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(note),
-        });
-        if (!response.ok) throw await toRequestError(response);
-      },
+      saveNote: (problemId: number, note: DeskNote) =>
+        routes.send('PUT', `${CONTEST}/problems/{problem_id}/note`, {
+          path: { ...path, problem_id: problemId },
+          body: note,
+        }),
     };
-  }, [api, contestId]);
-}
-
-/** A lower third the desk saved: who is on camera. */
-export interface LowerThirdPreset {
-  name: string;
-  role: string;
+  }, [routes, contestId]);
 }
 
 /** One change to the desk's presets, made to the list as it is. */
@@ -286,27 +273,6 @@ export type PresetsEdit = (presets: Presets) => Presets;
 
 /** How often a change is made again to a list someone just saved. */
 const PRESET_TRIES = 5;
-
-/** The desk's presets, saved before the show and picked with a click. */
-export interface Presets {
-  /** Grows with every save; a save names the one it read. */
-  version: number;
-  lower_thirds: LowerThirdPreset[];
-  notices: string[];
-}
-
-/** One move in the show's log. */
-export interface LogEntry {
-  id: number;
-  version: number;
-  action: string;
-  shot?: Shot | null;
-  held: boolean;
-  at_ms: number;
-  by: string;
-  /** Auto's reason for its move, or why it stopped. */
-  note?: AutoNote | null;
-}
 
 /**
  * Who a broadcast key is for: the on-air sources, the people presenting

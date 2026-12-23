@@ -146,6 +146,7 @@ pub const THUMB: Encode = Encode {
 
 /// What an agent says of itself in each beat, kept as it was last said.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(default)]
 pub struct AgentReport {
     /// The webcams it found, by name.
@@ -167,6 +168,7 @@ pub struct AgentReport {
     pub no_tee: bool,
     /// The feeds, `cam` or `screen`, whose lost small copy it gave up
     /// bringing back: restarting the feed did not.
+    #[cfg_attr(test, ts(type = "('cam' | 'screen')[]"))]
     pub copy_lost: Vec<String>,
     /// It cannot measure screen activity: its ffmpeg lacks the meter's
     /// filters, or the meter kept its screen feed from starting.
@@ -194,9 +196,11 @@ pub struct AgentReport {
 
 /// One feed's measured rate, as an agent reports it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(default)]
 pub struct FeedRate {
     /// `cam` or `screen`.
+    #[cfg_attr(test, ts(type = "'cam' | 'screen'"))]
     pub feed: String,
     pub fps: f64,
     /// The rate it is encoded at.
@@ -848,6 +852,7 @@ pub enum AssignRefused {
 
 /// What staff set on one machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Assignment {
     /// The team it captures for; none to take its team away.
     pub user_id: Option<i32>,
@@ -931,6 +936,7 @@ pub fn confirm(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkE
 
 /// What assigning machines from the seat plan did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeatsApplied {
     /// Machines now capturing for the team the seat plan seats at them.
     pub assigned: usize,
@@ -1021,6 +1027,7 @@ fn assign_from_plan(host: &Host, contest_id: i32, hostname: &str) -> Result<(), 
 
 /// A machine as the setup page lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AgentView {
     pub id: i64,
     pub hostname: String,
@@ -1040,6 +1047,7 @@ pub struct AgentView {
 
 /// A team a machine can be assigned.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TeamChoice {
     pub user_id: i32,
     pub username: String,
@@ -1050,6 +1058,7 @@ pub struct TeamChoice {
 
 /// Capture for one contest, as the setup page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CaptureView {
     /// The enrolment code; none when there is none or it expired.
     pub code: Option<String>,

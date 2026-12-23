@@ -19,6 +19,7 @@ pub const NOTICE_MAX: usize = 200;
 
 /// A lower third: who is on camera.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct LowerThird {
     pub name: String,
     #[serde(default)]
@@ -27,6 +28,7 @@ pub struct LowerThird {
 
 /// A contest's presets.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Presets {
     #[serde(default)]
     pub lower_thirds: Vec<LowerThird>,
@@ -95,6 +97,7 @@ impl Presets {
 /// The presets at a version, which grows by one with every save: what a
 /// console reads, and what it sends back to save over that version.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Presets"))]
 pub struct Versioned {
     /// 0 while the contest never saved any.
     pub version: i64,

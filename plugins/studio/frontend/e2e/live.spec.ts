@@ -13,6 +13,7 @@ import {
   settleLive,
 } from '../../../../packages/web/e2e/live';
 import { broadcastKey } from './data';
+import { keyOf, studio } from './studio';
 
 // The studio's views that hear the show read again when the stream says it
 // changed, and poll while it is down. What moves with heartbeats (sources,
@@ -28,7 +29,7 @@ const consolePage = {
       'POST',
       /^\/contests\/1\/broadcast-keys$/,
       () => ({
-        key: 'bk_live_e2e',
+        key: keyOf('overlay'),
         broadcast_key: broadcastKey(9, 'console'),
       }),
     ],
@@ -81,11 +82,13 @@ test.describe('the director console', () => {
       ...consolePage,
       pluginRoutes: [
         ...consolePage.pluginRoutes,
-        [
-          'GET',
-          /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
-          () => ({ version: 1, stale: false, heard_ms_ago: 0, list: [] }),
-        ],
+        studio('GET /suggestions', () => ({
+          version: 1,
+          stale: false,
+          heard_ms_ago: 0,
+          engine: 'director@0.1.0',
+          list: [],
+        })),
       ],
     });
     const reads = countReads(
@@ -128,18 +131,20 @@ test('the MC tablet reads the suggestions at a steady pace while the stream is l
   await mockApi(page, 'guest', {
     plugins: ['studio'],
     pluginRoutes: [
-      [
-        'GET',
-        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
-        () => ({ version: 1, stale: false, heard_ms_ago: 0, list: [] }),
-      ],
+      studio('GET /suggestions', () => ({
+        version: 1,
+        stale: false,
+        heard_ms_ago: 0,
+        engine: 'director@0.1.0',
+        list: [],
+      })),
     ],
   });
   const reads = countReads(
     page,
     /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
   );
-  await page.goto('/screen/contests/1/mc#key=bk_mc_live');
+  await page.goto(`/screen/contests/1/mc#key=${keyOf('desk')}`);
   await settleLive(page);
   const before = reads();
   for (let second = 0; second < 10; second++) {

@@ -9,6 +9,9 @@ import { RequestError } from './errors.ts';
 /** What a plugin request may send: JSON-serializable data, or a raw body. */
 export type PluginRequestBody = FormData | Blob | object | undefined;
 
+/** The methods `PluginApi.send` sends with. */
+export type PluginSendMethod = 'POST' | 'PUT' | 'DELETE';
+
 export interface PluginApi {
   /**
    * GET `path` (with its query string, if any) and read the reply. A reply
@@ -25,6 +28,16 @@ export interface PluginApi {
    * Rejects with a `RequestError` when the request failed.
    */
   post<T>(path: string, body?: PluginRequestBody): Promise<IdempotentResult<T>>;
+  /**
+   * Sends `body` to `path` once, with no idempotency key, and reads the
+   * reply: for a request that does no harm when it runs twice, as a PUT or a
+   * DELETE does none. Rejects with a `RequestError` when it failed.
+   */
+  send<T>(
+    method: PluginSendMethod,
+    path: string,
+    body?: PluginRequestBody,
+  ): Promise<T>;
   /** The raw authenticated response, for streams and other non-JSON replies. */
   fetch(path: string, init?: RequestInit): Promise<Response>;
 }
@@ -129,6 +142,7 @@ export function createPluginApi({
   return {
     fetch: send,
     get,
+    send: (method, path, body) => request(path, { method, ...encode(body) }),
     post: (path, body) => {
       const encoded = encode(body);
       return sendSettled({ pluginId, path, body }, (key) =>

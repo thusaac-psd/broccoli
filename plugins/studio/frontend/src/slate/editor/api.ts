@@ -3,12 +3,15 @@ import {
   useApiBasePath,
   useApiClient,
   useApiFetch,
-  usePluginApi,
+  usePluginRoutes,
 } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
-import type { Kit, StoredKit } from '../kit.ts';
-import type { Slate, SlateSummary, StoredSlate } from '../model.ts';
+import type { Routes } from '../../contract.gen.ts';
+import type { Kit } from '../kit.ts';
+import { type Slate, storedSlate } from '../model.ts';
+
+const CONTEST = '/api/plugins/studio/contests/{contest_id}';
 
 /** One of the contest's broadcast pictures, as the host lists it. */
 export interface Asset {
@@ -20,42 +23,48 @@ export interface Asset {
 
 /** The slate routes, and the contest's broadcast pictures, for staff. */
 export function useSlatesApi(contestId: number) {
-  const api = usePluginApi('studio');
+  const routes = usePluginRoutes<Routes>('studio');
   const client = useApiClient();
   const apiFetch = useApiFetch();
   const base = useApiBasePath();
   return useMemo(() => {
-    const slates = `/api/plugins/studio/contests/${contestId}/slates`;
-    const kit = `/api/plugins/studio/contests/${contestId}/kit`;
-    const send = async <T>(
-      method: 'POST' | 'PUT' | 'DELETE',
-      path: string,
-      body?: unknown,
-    ): Promise<T> => {
-      const response = await api.fetch(path, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!response.ok) throw await toRequestError(response);
-      return (await response.json()) as T;
-    };
+    const path = { contest_id: contestId };
+    const slate = (id: number) => ({ ...path, slate_id: id });
     return {
-      list: () => api.get<{ slates: SlateSummary[]; max: number }>(slates),
+      list: () => routes.get(`${CONTEST}/slates`, { path }),
       /** A slate at its latest version. */
-      read: (id: number) => api.get<StoredSlate>(`${slates}/${id}`),
-      create: (name: string, slate?: Slate) =>
-        send<StoredSlate>('POST', slates, { name, slate }),
+      read: async (id: number) =>
+        storedSlate(
+          await routes.get(`${CONTEST}/slates/{slate_id}`, { path: slate(id) }),
+        ),
+      create: async (name: string, content?: Slate) =>
+        storedSlate(
+          await routes.send('POST', `${CONTEST}/slates`, {
+            path,
+            body: { name, slate: content },
+          }),
+        ),
       /** Saves over the version read; refused with `SLATE_CHANGED` when
           someone saved since. */
-      save: (id: number, version: number, name: string, slate: Slate) =>
-        send<StoredSlate>('PUT', `${slates}/${id}`, { version, name, slate }),
-      remove: (id: number) => send<null>('DELETE', `${slates}/${id}`),
-      kit: () => api.get<StoredKit>(kit),
+      save: async (id: number, version: number, name: string, content: Slate) =>
+        storedSlate(
+          await routes.send('PUT', `${CONTEST}/slates/{slate_id}`, {
+            path: slate(id),
+            body: { version, name, slate: content },
+          }),
+        ),
+      remove: (id: number) =>
+        routes.send('DELETE', `${CONTEST}/slates/{slate_id}`, {
+          path: slate(id),
+        }),
+      kit: () => routes.get(`${CONTEST}/kit`, { path }),
       /** Saves over the version read; refused with `KIT_CHANGED` when
           someone saved since. */
       saveKit: (version: number, next: Kit) =>
-        send<StoredKit>('PUT', kit, { version, kit: next }),
+        routes.send('PUT', `${CONTEST}/kit`, {
+          path,
+          body: { version, kit: next },
+        }),
       assets: async (): Promise<Asset[]> => {
         const { data, error } = await client.GET(
           '/contests/{id}/broadcast-assets',
@@ -82,5 +91,5 @@ export function useSlatesApi(contestId: number) {
         return (await response.json()) as Asset;
       },
     };
-  }, [api, apiFetch, base, client, contestId]);
+  }, [routes, apiFetch, base, client, contestId]);
 }

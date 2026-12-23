@@ -172,6 +172,22 @@ test('an already-done post settles; an unknown outcome does not', async () => {
   });
 });
 
+test('send goes out once by its method, with no idempotency key', async () => {
+  const { api, sent } = client([json(200, { id: 1 }), json(200, null)]);
+  assert.deepEqual(await api.send('PUT', '/things/1', { name: 'a' }), {
+    id: 1,
+  });
+  assert.equal(await api.send('DELETE', '/things/1'), null);
+  assert.deepEqual(
+    sent.map(({ init }) => [init?.method, init?.body, init?.headers]),
+    [
+      ['PUT', '{"name":"a"}', { 'Content-Type': 'application/json' }],
+      ['DELETE', undefined, {}],
+    ],
+  );
+  await assert.rejects(api.send('DELETE', '/things/1'), RequestError);
+});
+
 test('a tagged reply is asked for with If-None-Match and reused when unchanged', async () => {
   const { api, sent } = client([
     new Response('{"rows":[1]}', { status: 200, headers: { ETag: '"a"' } }),

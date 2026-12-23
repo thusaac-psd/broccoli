@@ -1,32 +1,18 @@
 // The brand kit slates bind to: read leniently, so a screen draws what it
 // can, and its colours checked for contrast before any text uses them.
 
-/** One sponsor's logo, with its average luminance (0 black, 1 white). */
-export interface Sponsor {
-  asset: string;
-  luma: number;
-}
+import {
+  type Kit,
+  LIMITS,
+  type Sponsor,
+  type StoredKit,
+  type Tone,
+} from '../contract.gen.ts';
 
-export type Tone = 'dark' | 'light';
-
-export interface Kit {
-  logo?: string;
-  wordmark?: string;
-  background?: string;
-  sponsors: Sponsor[];
-  accent?: string;
-  secondary?: string;
-  tone: Tone;
-}
-
-/** The kit as stored, with the version a save names. */
-export interface StoredKit {
-  version: number;
-  kit: Kit;
-}
+export type { Kit, Sponsor, StoredKit, Tone };
 
 /** The most sponsor logos a kit holds. */
-export const SPONSORS_MAX = 24;
+export const { SPONSORS_MAX } = LIMITS;
 /** The contrast text needs against what it sits on (WCAG AA). */
 export const TEXT_CONTRAST = 4.5;
 

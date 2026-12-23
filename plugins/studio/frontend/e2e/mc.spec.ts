@@ -7,18 +7,18 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, servePictures, SHOW, show } from './data';
+import type { Served } from '../src/contract.gen';
+import { board, FEED, servePictures, show } from './data';
+import { keyOf, studio } from './studio';
 
 // The MC's tablet: the crib for what is on air, read with the broadcast key
 // in the address's fragment, with no sign-in.
 
-const KEY = 'bk_mc_secret';
+const KEY = keyOf('desk', 'mc');
 const PAGE = `/screen/contests/1/mc#key=${KEY}`;
-const CRIB = '/p/studio/api/plugins/studio/contests/1/crib';
-const SUGGESTIONS = '/p/studio/api/plugins/studio/contests/1/suggestions';
 
 /** The engine's list as studio serves the desk key: two stories. */
-const SERVED = {
+const SERVED: Served = {
   version: 3,
   stale: false,
   heard_ms_ago: 400,
@@ -58,32 +58,21 @@ const crib = {
   limits: { idea: 200, note: 2000 },
 };
 
-// What the server serves the desk key before the start: how to say each
-// team's name, and no problem's title or notes.
-const cribBefore = {
-  ...crib,
-  problems: crib.problems.map(({ title: _title, ...problem }) => ({
-    ...problem,
-    idea: '',
-    note: '',
-  })),
-};
-
 async function open(
   page: Page,
   routes: MockRoute[] = [],
   {
     before = false,
     suggestions = () => SERVED,
-  }: { before?: boolean; suggestions?: () => unknown } = {},
+  }: { before?: boolean; suggestions?: () => Served | ErrorReply } = {},
 ) {
   await page.setViewportSize({ width: 1180, height: 820 });
   const unanswered = await mockApi(page, 'guest', {
     plugins: ['studio'],
     pluginRoutes: [
       ...routes,
-      ['GET', at(CRIB), () => (before ? cribBefore : crib)],
-      ['GET', at(SUGGESTIONS), suggestions],
+      studio('GET /crib', () => crib),
+      studio('GET /suggestions', suggestions),
     ],
     dateFollowsClock: before,
   });
@@ -106,7 +95,7 @@ test.describe('MC tablet', () => {
     page,
   }) => {
     const { unanswered, unkeyed } = await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: 1003 })],
+      studio('GET /show', () => show('team', { team: 1003 })),
     ]);
     const team = page.getByTestId('mc-team');
     await expect(team).toContainText('今天也要AC');
@@ -120,20 +109,16 @@ test.describe('MC tablet', () => {
     page,
   }) => {
     await open(page, [
-      [
-        'GET',
-        at(SHOW),
-        () => ({
-          ...show('replay', { team: 1003, verdict_at_ms: NOW - 10_000 }),
-          aired: {
-            team: 1003,
-            verdict_at_ms: NOW - 10_000,
-            why: { key: 'first-solve', team: 1003, problem: 'C' },
-            at_ms: NOW - 20_000,
-          },
-          replay: { at_ms: NOW - 1_000, back: { scene: 'board', params: {} } },
-        }),
-      ],
+      studio('GET /show', () => ({
+        ...show('replay', { team: 1003, verdict_at_ms: NOW - 10_000 }),
+        aired: {
+          team: 1003,
+          verdict_at_ms: NOW - 10_000,
+          why: { key: 'first-solve', team: 1003, problem: 'C' },
+          at_ms: NOW - 20_000,
+        },
+        replay: { at_ms: NOW - 1_000, back: { scene: 'board', params: {} } },
+      })),
     ]);
     await expect(page.getByTestId('mc-replay')).toHaveText(
       'Replay on air 今天也要AC solves C first',
@@ -144,7 +129,7 @@ test.describe('MC tablet', () => {
   test('stays on a picked problem until told to follow the air again', async ({
     page,
   }) => {
-    await open(page, [['GET', at(SHOW), () => show('team', { team: 1003 })]]);
+    await open(page, [studio('GET /show', () => show('team', { team: 1003 }))]);
     await page.getByRole('tab', { name: 'Problems' }).click();
     await page
       .getByRole('list', { name: 'Problems' })
@@ -163,9 +148,13 @@ test.describe('MC tablet', () => {
   test('before the start, says how to say a name and that a problem’s notes come at the start', async ({
     page,
   }) => {
-    await open(page, [['GET', at(SHOW), () => show('team', { team: 1003 })]], {
-      before: true,
-    });
+    await open(
+      page,
+      [studio('GET /show', () => show('team', { team: 1003 }))],
+      {
+        before: true,
+      },
+    );
     await expect(page.getByTestId('mc-says')).toHaveText('jīn tiān yě yào A C');
     await page.getByRole('tab', { name: 'Problems' }).click();
     await page
@@ -185,7 +174,7 @@ test.describe('MC tablet', () => {
   }) => {
     let down = false;
     await open(page, [
-      ['GET', at(SHOW), () => show('team', { team: 1003 })],
+      studio('GET /show', () => show('team', { team: 1003 })),
       [
         'GET',
         at(`${FEED}/board`),
@@ -217,7 +206,7 @@ test.describe('MC tablet', () => {
     page,
   }) => {
     const { unkeyed } = await open(page, [
-      ['GET', at(SHOW), () => show('board')],
+      studio('GET /show', () => show('board')),
     ]);
     await page.getByRole('tab', { name: 'Suggestions' }).click();
     const list = page.getByRole('list', { name: 'Suggestions' });
@@ -245,7 +234,7 @@ test.describe('MC tablet', () => {
   }) => {
     let down = false;
     let reads = 0;
-    await open(page, [['GET', at(SHOW), () => show('board')]], {
+    await open(page, [studio('GET /show', () => show('board'))], {
       suggestions: () => {
         reads += 1;
         return down
@@ -284,7 +273,7 @@ test.describe('MC tablet', () => {
   test('says when no suggestions are running, without a setup link', async ({
     page,
   }) => {
-    await open(page, [['GET', at(SHOW), () => show('board')]], {
+    await open(page, [studio('GET /show', () => show('board'))], {
       suggestions: () => ({ ...SERVED, heard_ms_ago: null, list: [] }),
     });
     await page.getByRole('tab', { name: 'Suggestions' }).click();

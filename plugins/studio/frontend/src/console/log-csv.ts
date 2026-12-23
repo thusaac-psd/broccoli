@@ -2,39 +2,10 @@
 // a team's recordings, oldest first, in one table a spreadsheet opens.
 // Kept apart from React so it unit-tests.
 
-import type { AutoNote, Shot } from '../feed/types.ts';
+import type { ExportedMove, LogExport } from '../contract.gen.ts';
 
 /** The byte-order mark that tells a spreadsheet the file is UTF-8. */
 const BOM = String.fromCharCode(0xfeff);
-
-/** One move, as the log export answers it. */
-export interface ExportedMove {
-  action: string;
-  shot?: Shot | null;
-  held: boolean;
-  /** UTC, to the millisecond. */
-  at: string;
-  by: string;
-  note?: AutoNote | null;
-}
-
-/** One opening of a team's recordings, as the log export answers it. */
-export interface ExportedPlayback {
-  user_id: number;
-  username?: string | null;
-  display_name?: string | null;
-  viewer: string;
-  /** UTC, to the millisecond. */
-  at: string;
-}
-
-/** The log export's answer. */
-export interface LogExport {
-  moves: ExportedMove[];
-  playbacks: ExportedPlayback[];
-  /** A list stopped at the server's cap. */
-  truncated: boolean;
-}
 
 /** The words the file is written in, from the reader's language. */
 export interface CsvWords {
@@ -73,7 +44,10 @@ export function csvCell(value: string): string {
  * header and one row per move or playback, oldest first, lines ended with
  * CRLF.
  */
-export function logCsv(data: LogExport, words: CsvWords): string {
+export function logCsv(
+  data: Pick<LogExport, 'moves' | 'playbacks'>,
+  words: CsvWords,
+): string {
   const rows: { at: string; order: number; cells: string[] }[] = [
     ...data.moves.map((move, order) => ({
       at: move.at,

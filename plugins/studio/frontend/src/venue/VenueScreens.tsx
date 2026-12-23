@@ -39,6 +39,7 @@ import { Link, useLocation } from 'react-router';
 
 import { type BroadcastKey, useBroadcastApi } from '../console/api.ts';
 import type { Source } from '../console/model.ts';
+import { LIMITS } from '../contract.gen.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { useSlatesApi } from '../slate/editor/api.ts';
 import type { SlateSummary } from '../slate/model.ts';
@@ -48,7 +49,6 @@ import {
   type VenueGroup,
   type VenuePlan,
   type VenueScreenRow,
-  WAITING_MAX,
 } from './api.ts';
 import type { VenueItem } from './hello.ts';
 
@@ -287,13 +287,13 @@ function Body({
         </span>
         <span
           className={
-            waiting.length >= WAITING_MAX
+            waiting.length >= LIMITS.SCREENS_WAITING_MAX
               ? 'font-medium text-amber-700 dark:text-amber-400'
               : 'text-muted-foreground'
           }
           data-testid="venue-waiting-count"
         >
-          {waiting.length >= WAITING_MAX
+          {waiting.length >= LIMITS.SCREENS_WAITING_MAX
             ? t('studio.venue.manyWaiting', { count: waiting.length })
             : t('studio.venue.waitingCount', { count: waiting.length })}
         </span>
@@ -461,7 +461,7 @@ function PairForm({ contestId, venue }: { contestId: number; venue: Venue }) {
           <Input
             id={nameId}
             value={name}
-            maxLength={40}
+            maxLength={LIMITS.SCREEN_NAME_MAX}
             onChange={(event) => setName(event.target.value)}
             placeholder={t('studio.venue.namePlaceholder')}
           />
@@ -853,7 +853,7 @@ function EditDialog({
               <Input
                 id={nameId}
                 value={name}
-                maxLength={40}
+                maxLength={LIMITS.SCREEN_NAME_MAX}
                 onChange={(event) => setName(event.target.value)}
               />
             </div>
@@ -987,7 +987,7 @@ function GroupsDialog({
             <Input
               id={newId}
               value={added}
-              maxLength={40}
+              maxLength={LIMITS.SCREEN_NAME_MAX}
               onChange={(event) => setAdded(event.target.value)}
             />
           </div>

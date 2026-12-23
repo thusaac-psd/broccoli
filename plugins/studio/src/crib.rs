@@ -17,18 +17,21 @@ pub const IDEA_MAX: usize = 200;
 pub const NOTE_MAX: usize = 2000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TeamCrib {
     pub user_id: i32,
     pub pronunciation: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemCrib {
     pub problem_id: i32,
     pub label: String,
     /// Absent until the contest starts, for a reader who is not staff: a
     /// title can give a problem away before its statement is out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub title: Option<String>,
     pub idea: String,
     pub note: String,
@@ -36,12 +39,14 @@ pub struct ProblemCrib {
 
 /// How long a note's fields may be, served so the editor holds to them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NoteLimits {
     pub idea: usize,
     pub note: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Crib {
     /// Teams that have a pronunciation, by user id.
     pub teams: Vec<TeamCrib>,
@@ -147,14 +152,15 @@ pub fn read(host: &Host, contest_id: i32, view: View) -> Result<Crib, SdkError> 
     })
 }
 
-/// What a setter's note request carries.
-#[derive(Debug, Clone, Deserialize)]
-pub struct NoteRequest {
+/// One problem's notes for the desk, as sent and as saved.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DeskNote {
     pub idea: String,
     pub note: String,
 }
 
-impl NoteRequest {
+impl DeskNote {
     /// The note trimmed, or which field is too long.
     pub fn checked(self) -> Result<Self, (&'static str, usize)> {
         let idea = self.idea.trim().to_owned();
@@ -174,7 +180,7 @@ pub fn write_note(
     host: &Host,
     contest_id: i32,
     problem_id: i32,
-    note: &NoteRequest,
+    note: &DeskNote,
     by: &str,
 ) -> Result<(), SdkError> {
     if note.idea.is_empty() && note.note.is_empty() {
@@ -208,14 +214,14 @@ mod tests {
 
     #[test]
     fn a_note_is_trimmed_and_capped_by_characters() {
-        let ok = NoteRequest {
+        let ok = DeskNote {
             idea: "  二分答案  ".into(),
             note: "题".repeat(NOTE_MAX),
         }
         .checked()
         .unwrap();
         assert_eq!(ok.idea, "二分答案");
-        let long = NoteRequest {
+        let long = DeskNote {
             idea: "x".repeat(IDEA_MAX + 1),
             note: String::new(),
         };

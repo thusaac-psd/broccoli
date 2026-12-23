@@ -2,6 +2,7 @@
 // and the guides that say why. Pure, so the candidates, the threshold and
 // equal spacing are tested apart from the pointer.
 
+import { LIMITS } from '../../contract.gen.ts';
 import { CANVAS } from '../model.ts';
 
 export interface Rect {
@@ -248,7 +249,7 @@ export interface Handle {
 }
 
 /** The smallest side a block may have, as the server checks. */
-export const SIDE_MIN = 8;
+export const { SIDE_MIN } = LIMITS;
 
 /**
  * `start` resized by dragging `handle` by (`dx`, `dy`): the edges it moves

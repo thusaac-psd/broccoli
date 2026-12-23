@@ -60,6 +60,8 @@ pub const TOPIC: &str = "warm";
 
 /// Why a team is warm, from kept longest to dropped first past the ceiling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "WarmWhy"))]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
     Program,
@@ -109,6 +111,7 @@ impl Reasons {
 
 /// A warm team and its strongest reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WarmTeam {
     pub user_id: i32,
     pub why: Why,
@@ -228,6 +231,7 @@ pub const SHOT_TEAMS_MAX: usize = 8;
 
 /// The scenes that play teams' live feeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FeedScene {
     Team,
@@ -237,6 +241,7 @@ pub enum FeedScene {
 /// Which of a team's feeds a shot asks for, where it asks: its webcam
 /// alone, or its webcam over its screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FeedView {
     Cam,
@@ -246,10 +251,12 @@ pub enum FeedView {
 /// A shot told by the feeds it plays and nothing else of it: enough for an
 /// overlay to connect to them early, and no word the director typed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NextFeeds {
     pub scene: FeedScene,
     pub teams: Vec<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub view: Option<FeedView>,
 }
 

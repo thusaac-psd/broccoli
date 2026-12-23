@@ -11,6 +11,7 @@ import {
 } from './api';
 import { listedPage } from './listed';
 import { liveViewChecks } from './live';
+import { askedBy } from './viewers';
 
 const UNAVAILABLE = {
   status: 503,
@@ -112,7 +113,7 @@ export function scoreboardChecks({
     await page.route(board, (route) => {
       if (started) return route.fallback();
       const url = new URL(route.request().url());
-      const body = live[2](url, 'contestant', [], {});
+      const body = live[2](url, 'contestant', [], {}, askedBy(route.request()));
       const none = { page: 1, per_page: 50, total: 0, total_pages: 0 };
       return route.fulfill({
         json: {
@@ -145,7 +146,13 @@ export function scoreboardChecks({
       const url = new URL(route.request().url());
       return route.fulfill({
         json: crowded(
-          live[2](new URL(url.pathname, url), 'contestant', [], {}),
+          live[2](
+            new URL(url.pathname, url),
+            'contestant',
+            [],
+            {},
+            askedBy(route.request()),
+          ),
           url,
           250,
           90,

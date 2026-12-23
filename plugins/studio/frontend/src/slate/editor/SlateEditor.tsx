@@ -56,6 +56,7 @@ import { useBroadcastApi } from '../../console/api.ts';
 import { useConsoleKey } from '../../console/console-key.ts';
 import { consoleKeyLabel } from '../../console/key-label.ts';
 import { KeyFailed } from '../../console/StudioConsole.tsx';
+import { LIMITS } from '../../contract.gen.ts';
 import type { Show } from '../../feed/types.ts';
 import { useScreenFeed } from '../../feed/use-screen-feed.ts';
 import { floorRooms } from '../floor.ts';
@@ -749,7 +750,7 @@ function Workbench({
               <Input
                 className="h-8 w-48"
                 value={open.name}
-                maxLength={80}
+                maxLength={LIMITS.SLATE_NAME_MAX}
                 aria-label={t('studio.slates.editor.name')}
                 onChange={(event) =>
                   setOpen({ ...open, name: event.target.value })

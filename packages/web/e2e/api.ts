@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, type Page, type Request, type Route } from '@playwright/test';
 import { parse } from 'smol-toml';
 
+import { type Asked, askedBy } from './viewers';
+
 // A plugin's own browser checks (`plugins/<plugin>/frontend/e2e`) import the
 // runner from here: the package that has it installed.
 export {
@@ -439,6 +441,7 @@ type Handler = (
   viewer: Viewer,
   plugins: RepoPlugin[],
   translations: Record<string, Record<string, string>>,
+  asked: Asked,
 ) => unknown;
 
 /** One mocked API call: its method, its path pattern (after `/api/v1`), its answer. */
@@ -1425,7 +1428,13 @@ export async function mockApi(
         json: { code: 'NOT_FOUND', message: path },
       });
     }
-    const body = match[2](url, viewer, plugins, translations);
+    const body = await match[2](
+      url,
+      viewer,
+      plugins,
+      translations,
+      askedBy(request, dated),
+    );
     if (body instanceof ErrorReply) {
       return route.fulfill({ status: body.status, headers, json: body.json });
     }

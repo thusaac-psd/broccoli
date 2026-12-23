@@ -25,9 +25,11 @@ pub const BLANK: &str = "blank";
 /// text). The server checks its shape and size only; what a scene means is
 /// the overlays'.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Shot {
     pub scene: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub params: Map<String, Value>,
 }
 
@@ -165,6 +167,7 @@ fn stored_why<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Why, D::Err
 
 /// Who turned Auto on, and when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Driver {
     pub by: String,
     /// Epoch milliseconds. A show stored while a console drove Auto keeps
@@ -182,6 +185,7 @@ pub struct Recent {
 
 /// Why Auto stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum OffReason {
     /// Someone turned it off.
@@ -197,6 +201,7 @@ pub enum OffReason {
 
 /// The last thing Auto did, which every console shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Note {
     Cut {
@@ -282,6 +287,7 @@ pub const REPLAY_LONGEST_MS: i64 = REPLAY_BEFORE_MS + REPLAY_AFTER_MS + 2_000;
 
 /// A high story that went on air: what a replay replays.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Aired {
     pub team: i64,
     /// When the verdict that made the story was given, epoch milliseconds
@@ -433,6 +439,8 @@ impl ResultsSeen {
 
 /// A replay the console may take now.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ReplayOffer"))]
 pub struct Offer {
     pub team: i64,
     pub verdict_at_ms: i64,
@@ -475,6 +483,7 @@ pub fn replay_offer(show: &Show, now_ms: i64, needs: &ReplayNeeds) -> Result<Off
 
 /// Why no replay is offered, for the console to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Unoffered {
     /// No high story has gone on air yet.

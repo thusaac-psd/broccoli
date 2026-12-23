@@ -6,25 +6,18 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import {
-  board,
-  broadcastKey,
-  FEED,
-  FEEDS,
-  servePictures,
-  SHOW,
-  show,
-} from './data';
+import type { Venue } from '../src/contract.gen';
+import { board, broadcastKey, FEED, feeds, servePictures, show } from './data';
 import { serveRelay } from './relay';
+import { keyOf, studio } from './studio';
 
 // Venue screens: a screen with no key shows a code, picks up its own key
 // once it is paired and shows its name, then what its group shows; and the
 // Screens page pairs a screen by its code and forgets one, revoking its key.
 
-const KEY = 'bk_venue_screen';
+const KEY = keyOf('display', 'hall');
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const HELLO = '/p/studio/api/plugins/studio/venue/hello';
-const VENUE = SHOW.replace(/\/show$/, '/venue');
 const CODE = '7K3-M9Q';
 
 /** The studio's side of one screen. */
@@ -84,7 +77,7 @@ async function openScreen(
   const routes: MockRoute[] = [
     ...extra,
     ['POST', at(HELLO), () => screen.hello()],
-    ['GET', at(SHOW), () => show('board')],
+    studio('GET /show', () => show('board')),
     ['GET', at(`${FEED}/board`), () => board(false)],
   ];
   await mockApi(page, 'guest', { plugins: ['studio'], pluginRoutes: routes });
@@ -116,15 +109,13 @@ test.describe('venue screen', () => {
       const offers = await serveRelay(page, relay, KEY);
       await openScreen(page, screen, 'en', [
         ['GET', at(`${FEED}/board`), () => board(true)],
-        [
-          'GET',
-          at(FEEDS),
-          () => ({
+        studio('GET /feeds', () =>
+          feeds({
             relay_url: relay,
             tokens_enforced: true,
             screens_while_held: whileHeld,
           }),
-        ],
+        ),
       ]);
       await expect(page.locator('.bc-screen .focusbar')).toBeVisible();
       await expect.poll(() => offers.length).toBeGreaterThan(0);
@@ -151,18 +142,16 @@ test.describe('venue screen', () => {
     const asked: string[] = [];
     page.on('request', (request) => asked.push(request.url()));
     await openScreen(page, screen, 'en', [
-      [
-        'GET',
-        at(SHOW),
-        () => ({
-          ...show('replay', {
-            team: team.user_id,
-            verdict_at_ms: NOW - 10_000,
-          }),
-          replay: { at_ms: NOW - 1_000, back: { scene: 'board', params: {} } },
+      studio('GET /show', () => ({
+        ...show('replay', {
+          team: team.user_id,
+          verdict_at_ms: NOW - 10_000,
         }),
-      ],
-      ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
+        replay: { at_ms: NOW - 1_000, back: { scene: 'board', params: {} } },
+      })),
+      studio('GET /feeds', () =>
+        feeds({ relay_url: relay, tokens_enforced: true }),
+      ),
     ]);
     const frame = page.locator('.bc-screen[data-scene="replay"]');
     await expect(frame.getByTestId('replay-mark')).toHaveText('REPLAY');
@@ -184,7 +173,7 @@ test.describe('venue screen', () => {
     let held = false;
     let renamed = false;
     await openScreen(page, screen, 'en', [
-      ['GET', at(SHOW), () => ({ ...show('board'), held })],
+      studio('GET /show', () => ({ ...show('board'), held })),
       [
         'GET',
         at(`${FEED}/board`),
@@ -222,7 +211,7 @@ test.describe('venue screen', () => {
     let held = false;
     let renamed = false;
     await openScreen(page, screen, 'en', [
-      ['GET', at(SHOW), () => ({ ...show('board'), held })],
+      studio('GET /show', () => ({ ...show('board'), held })),
       [
         'GET',
         at(`${FEED}/board`),
@@ -301,7 +290,7 @@ class FakeVenue {
   revoked: number[] = [];
   forgotten: number[] = [];
   paired = 0;
-  read() {
+  read(): Venue {
     const seen = Date.parse('2026-06-01T09:59:58Z');
     return {
       version: 1,
@@ -387,23 +376,15 @@ async function openPage(
     if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
   }, locale);
   const routes: MockRoute[] = [
-    ['GET', at(VENUE), () => venue.read()],
-    [
-      'POST',
-      at(`${VENUE}/pair`),
-      () => {
-        venue.paired += 1;
-        return { id: 3 };
-      },
-    ],
-    [
-      'DELETE',
-      /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/venue\/screens\/\d+$/,
-      (url) => {
-        venue.forgotten.push(Number(url.pathname.split('/').pop()));
-        return { key_id: 22 };
-      },
-    ],
+    studio('GET /venue', () => venue.read()),
+    studio('POST /venue/pair', () => {
+      venue.paired += 1;
+      return { id: 3 };
+    }),
+    studio('DELETE /venue/screens/{screen_id}', (url) => {
+      venue.forgotten.push(Number(url.pathname.split('/').pop()));
+      return { key_id: 22 };
+    }),
     [
       'POST',
       /^\/contests\/1\/broadcast-keys$/,
@@ -419,11 +400,7 @@ async function openPage(
     ],
     ['GET', /^\/contests\/1\/broadcast-keys$/, () => ({ keys: [] })],
     ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources: [] })],
-    [
-      'GET',
-      at(SHOW.replace(/\/show$/, '/slates')),
-      () => ({ slates: [], max: 50 }),
-    ],
+    studio('GET /slates', () => ({ slates: [], max: 50 })),
   ];
   await mockApi(page, 'admin', { plugins: ['studio'], pluginRoutes: routes });
   await page.goto(`/contests/1/studio/screens${query}`);

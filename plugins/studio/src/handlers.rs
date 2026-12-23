@@ -5,25 +5,31 @@ use broccoli_server_sdk::prelude::*;
 use broccoli_server_sdk::types::host_io::LiveAudience;
 use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
+use crate::answers::{
+    ActivityFeed, AutoPauseRequest, CaptureSwitch, ClearedScreens, CreateSlate, DanmakuPick,
+    DanmakuSwitch, DanmakuToken, Done, Enrolment, FeedSettings, FeedToken, ForgottenScreen, Hello,
+    HelloRequest, Hold, HoldRequest, Log, LogExport, Looking, LookingRequest, PairScreen,
+    PinRequest, PlaybackGrant, PostedSuggestions, PreviewRequest, RelayConfig, ReplayEndRequest,
+    ReplayEnded, ReplayGrant, SaveKit, SaveSlate, SaveVenue, ScreenId, ScreensWhileHeld,
+    SeatsAnswer, ShowView, SlateList, UpdateScreen, Venue, Versioned,
+};
 use crate::auto;
-use crate::capture::{self, AgentReport, AssignRefused, Assignment, EnrolRefused};
+use crate::capture::{self, AgentReport, AssignRefused, Assignment, CaptureView, EnrolRefused};
 use crate::crib;
 use crate::danmaku;
 use crate::feeds::{self, Feeds};
-use crate::kit::Kit;
 use crate::kits;
 use crate::presets::{self, Invalid};
-use crate::recording::{self, Setting};
+use crate::recording::{self, RecordingView, Setting};
 use crate::refusal::Refusal;
 use crate::relay;
-use crate::show::{self, Move, Shot};
+use crate::show::{self, Move};
 use crate::slate::{self, Slate};
 use crate::slates::{self, Refused};
 use crate::store::{self, Mover, Stored};
 use crate::suggestions::{self, Post, Taken};
-use crate::venue::{self, Item, Plan};
+use crate::venue::{self, Item};
 use crate::venues;
 use crate::warm;
 
@@ -51,54 +57,8 @@ pub const KIT_TOPIC: &str = "kit";
 /// How many moves the log answers at most.
 pub const LOG_MAX: i64 = 500;
 
-fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(body),
-        per_viewer: false,
-    })
-}
-
-fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
-    broccoli_server_sdk::prelude::parse_body(req, Refusal::InvalidRequestBody)
-}
-
 fn contest_id(req: &PluginHttpRequest) -> Result<i32, ApiError> {
     Ok(req.contest().map_err(ApiError::internal)?.id)
-}
-
-/// The show as a viewer reads it: whole for staff, and for a key only what
-/// its page draws. What the director readies, and what undo would put back,
-/// go to the desk alone; an overlay reads which feeds are likely to go on
-/// air next, and nothing else of it.
-fn show_body(
-    stored: Stored,
-    staff: bool,
-    key: Option<BroadcastScope>,
-) -> Result<serde_json::Value, ApiError> {
-    let next = (key == Some(BroadcastScope::Overlay))
-        .then(|| warm::next_feeds(&stored.show, stored.auto_next.as_ref()));
-    let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
-    // When each team was last on air is Auto's own, one entry a team: no
-    // reader needs it, and every read would carry it.
-    if let Some(auto) = value.get_mut("auto").and_then(|auto| auto.as_object_mut()) {
-        auto.remove("shown");
-    }
-    if !staff && let Some(object) = value.as_object_mut() {
-        object.remove("changed_by");
-        // Who turned Auto on is the desk's.
-        object.remove("auto");
-        if key != Some(BroadcastScope::Desk) {
-            object.remove("preview");
-            object.remove("previous");
-        }
-    }
-    if let Some(next) = next
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert("next".into(), serde_json::json!(next));
-    }
-    Ok(value)
 }
 
 /// What a replay of `team`'s verdict at `verdict_at_ms` needs that the show
@@ -187,37 +147,10 @@ fn replay_offer(
     Ok(show::replay_offer(&stored.show, stored.now_ms, &needs))
 }
 
-/// The show as `staff` or a key reads it, with the replay it offers for
-/// staff.
-fn show_reply(
-    host: &Host,
-    contest_id: i32,
-    stored: Stored,
-    staff: bool,
-    key: Option<BroadcastScope>,
-) -> Result<serde_json::Value, ApiError> {
-    let offer = if staff {
-        Some(replay_offer(host, contest_id, &stored)?)
-    } else {
-        None
-    };
-    let mut value = show_body(stored, staff, key)?;
-    if let Some(offer) = offer
-        && let Some(object) = value.as_object_mut()
-    {
-        let json = |v: serde_json::Result<serde_json::Value>| {
-            v.map_err(|e| ApiError::internal(e.to_string()))
-        };
-        object.insert(
-            "replay_offer".into(),
-            json(serde_json::to_value(offer.as_ref().ok()))?,
-        );
-        object.insert(
-            "replay_unoffered".into(),
-            json(serde_json::to_value(offer.as_ref().err()))?,
-        );
-    }
-    Ok(value)
+/// The show as staff read it, with the replay it offers.
+fn staff_show(host: &Host, contest_id: i32, stored: Stored) -> Result<ShowView, ApiError> {
+    let offer = replay_offer(host, contest_id, &stored)?;
+    Ok(ShowView::for_staff(stored, offer))
 }
 
 /// No replay can be played: the refusal.
@@ -228,8 +161,8 @@ fn no_replay(message: &str) -> ApiError {
 /// The show, for a broadcast key or the contest's staff only. Preview and
 /// a shot's params are typed by a director who sees the live results (a
 /// medal card readied during the freeze), so no contestant or spectator reads
-/// them, and of the keys only the desk's reads preview (`show_body`).
-pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+/// them, and of the keys only the desk's reads preview (`ShowView::for_key`).
+pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<Answer<ShowView>, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     let (mut stored, lapsed) = store::read(host, info.id)?;
     // This read found the clock moved the show (a replay past its length,
@@ -239,7 +172,11 @@ pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         stored = store::read(host, info.id)?.0;
         announce(host, info.id, ON_AIR_TOPIC);
     }
-    ok(show_reply(host, info.id, stored, staff, info.broadcast)?)
+    Ok(Answer(if staff {
+        staff_show(host, info.id, stored)?
+    } else {
+        ShowView::for_key(stored, info.broadcast)
+    }))
 }
 
 /// Tells the contest's pages `topic` changed. The change stands whether or
@@ -280,23 +217,26 @@ fn broadcast_reader(req: &PluginHttpRequest) -> Result<(&RouteContest, bool), Ap
 /// The MC's crib, for a broadcast key or the contest's staff only, as much
 /// of it as the reader is served (`crib::View::of`): the notes may tell how
 /// a problem is solved.
-pub fn handle_crib(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_crib(host: &Host, req: &PluginHttpRequest) -> Result<Answer<crib::Crib>, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     let reader = match (staff, info.broadcast) {
         (_, Some(scope)) => crib::Reader::Key(scope),
         _ => crib::Reader::Staff,
     };
     let crib = crib::read(host, info.id, crib::View::of(reader, info.phase))?;
-    ok(serde_json::to_value(&crib).map_err(|e| ApiError::internal(e.to_string()))?)
+    Ok(Answer(crib))
 }
 
 /// Sets one problem's notes for the desk; empty notes clear them.
-pub fn handle_note(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_note(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: crib::DeskNote,
+) -> Result<Answer<crib::DeskNote>, ApiError> {
     let contest_id = contest_id(req)?;
     let problem_id = req
         .problem_id
         .ok_or_else(|| ApiError::internal("the notes route names a problem"))?;
-    let body: crib::NoteRequest = parse_body(req)?;
     let note = body.checked().map_err(|(field, max)| {
         ApiError::from(
             PluginHttpResponse::refuse(
@@ -318,15 +258,15 @@ pub fn handle_note(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
             .log
             .info(&format!("Could not announce the desk's notes: {error}"));
     }
-    ok(serde_json::json!({ "idea": note.idea, "note": note.note }))
+    Ok(Answer(note))
 }
 
 /// The desk's presets.
 pub fn handle_presets(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    json(&presets::read(host, contest_id(req)?)?)
+) -> Result<Answer<presets::Versioned>, ApiError> {
+    Ok(Answer(presets::read(host, contest_id(req)?)?))
 }
 
 /// Replaces the desk's presets, over the version the console read, and
@@ -334,9 +274,9 @@ pub fn handle_presets(
 pub fn handle_save_presets(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: presets::Versioned,
+) -> Result<Answer<presets::Versioned>, ApiError> {
     let contest_id = contest_id(req)?;
-    let body: presets::Versioned = parse_body(req)?;
     let checked = body.presets.checked().map_err(|invalid| {
         let refusal = match invalid {
             Invalid::TooMany => PluginHttpResponse::refuse(
@@ -369,33 +309,7 @@ pub fn handle_save_presets(
             .into()
         },
     )?;
-    json(&saved)
-}
-
-#[derive(Deserialize)]
-struct Versioned {
-    /// The show version the console read.
-    version: i64,
-}
-
-#[derive(Deserialize)]
-struct PreviewRequest {
-    version: i64,
-    shot: Shot,
-}
-
-#[derive(Deserialize)]
-struct HoldRequest {
-    version: i64,
-    held: bool,
-}
-
-#[derive(Deserialize)]
-struct PinRequest {
-    version: i64,
-    /// The run to keep on the ticker; absent or null lets the pinned one go.
-    #[serde(default)]
-    run: Option<i64>,
+    Ok(Answer(saved))
 }
 
 enum MoveKind {
@@ -410,7 +324,7 @@ fn moved(
     req: &PluginHttpRequest,
     expected: i64,
     mv: Move,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ShowView>, ApiError> {
     moved_then(host, req, expected, mv, |_, _| {})
 }
 
@@ -421,7 +335,7 @@ fn moved_then(
     expected: i64,
     mv: Move,
     then: impl FnOnce(&mut show::Show, i64),
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ShowView>, ApiError> {
     let contest_id = contest_id(req)?;
     let mv_kind = if matches!(mv, Move::Preview(_)) {
         MoveKind::Preview
@@ -474,7 +388,7 @@ fn moved_then(
             .log
             .info(&format!("Could not announce the show's move: {error}"));
     }
-    ok(show_reply(host, contest_id, stored, true, None)?)
+    Ok(Answer(staff_show(host, contest_id, stored)?))
 }
 
 /// Readies a shot. A slate is readied at its latest version, which the
@@ -482,8 +396,8 @@ fn moved_then(
 pub fn handle_preview(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let mut body: PreviewRequest = parse_body(req)?;
+    mut body: PreviewRequest,
+) -> Result<Answer<ShowView>, ApiError> {
     if body.shot.params.contains_key(danmaku::CHAT) {
         return Err(PluginHttpResponse::refuse(
             400,
@@ -523,8 +437,11 @@ pub fn handle_preview(
 /// Takes preview to air. A replay is taken only while it is offered; a
 /// shot taken from the director's suggestions for a high story made by a
 /// verdict is noted, so the console offers to replay it.
-pub fn handle_take(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let body: Versioned = parse_body(req)?;
+pub fn handle_take(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: Versioned,
+) -> Result<Answer<ShowView>, ApiError> {
     let contest_id = contest_id(req)?;
     let (stored, _) = store::read(host, contest_id)?;
     let preview = &stored.show.preview;
@@ -547,33 +464,36 @@ pub fn handle_take(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
     })
 }
 
-pub fn handle_undo(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let body: Versioned = parse_body(req)?;
+pub fn handle_undo(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: Versioned,
+) -> Result<Answer<ShowView>, ApiError> {
     moved(host, req, body.version, Move::Undo)
 }
 
-pub fn handle_hold(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let body: HoldRequest = parse_body(req)?;
+pub fn handle_hold(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: HoldRequest,
+) -> Result<Answer<ShowView>, ApiError> {
     moved(host, req, body.version, Move::Hold(body.held))
 }
 
-pub fn handle_pin(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let body: PinRequest = parse_body(req)?;
+pub fn handle_pin(
+    host: &Host,
+    req: &PluginHttpRequest,
+    body: PinRequest,
+) -> Result<Answer<ShowView>, ApiError> {
     moved(host, req, body.version, Move::Pin(body.run))
-}
-
-#[derive(Deserialize)]
-struct AutoPauseRequest {
-    version: i64,
-    paused: bool,
 }
 
 /// Turns Auto on, from any console.
 pub fn handle_auto_on(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: Versioned = parse_body(req)?;
+    body: Versioned,
+) -> Result<Answer<ShowView>, ApiError> {
     moved(host, req, body.version, Move::AutoOn)
 }
 
@@ -581,8 +501,8 @@ pub fn handle_auto_on(
 pub fn handle_auto_off(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: Versioned = parse_body(req)?;
+    body: Versioned,
+) -> Result<Answer<ShowView>, ApiError> {
     moved(host, req, body.version, Move::AutoOff)
 }
 
@@ -590,12 +510,12 @@ pub fn handle_auto_off(
 pub fn handle_auto_pause(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: AutoPauseRequest = parse_body(req)?;
+    body: AutoPauseRequest,
+) -> Result<Answer<ShowView>, ApiError> {
     moved(host, req, body.version, Move::AutoPause(body.paused))
 }
 
-pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Log>, ApiError> {
     let limit = req
         .query
         .get("limit")
@@ -603,7 +523,7 @@ pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResp
         .unwrap_or(100)
         .clamp(1, LOG_MAX);
     let entries = store::log(host, contest_id(req)?, limit)?;
-    ok(serde_json::json!({ "entries": entries }))
+    Ok(Answer(Log { entries }))
 }
 
 /// The most moves, and the most playbacks, one log export carries.
@@ -615,7 +535,7 @@ pub const EXPORT_MAX: i64 = 50_000;
 pub fn handle_log_export(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<LogExport>, ApiError> {
     let contest_id = contest_id(req)?;
     let mut moves = store::export_log(host, contest_id, EXPORT_MAX + 1)?;
     let mut playbacks = recording::export_playbacks(host, contest_id, EXPORT_MAX + 1)?;
@@ -625,30 +545,34 @@ pub fn handle_log_export(
     moves.truncate(max);
     playbacks.truncate(max);
     suggestions.truncate(max);
-    ok(serde_json::json!({
-        "moves": moves,
-        "playbacks": playbacks,
-        "suggestions": suggestions,
-        "truncated": truncated,
+    Ok(Answer(LogExport {
+        moves,
+        playbacks,
+        suggestions,
+        truncated,
     }))
 }
 
 /// Where the overlays play team feeds from, for a broadcast key or the
 /// contest's staff only.
-pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_feeds(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<FeedSettings>, ApiError> {
     let (info, _) = broadcast_reader(req)?;
-    let feeds = feeds::read(host, info.id)?;
-    let mut body = serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?;
-    // Whether the contest's results are public now, and how its type holds
-    // them while it runs, so the setup page can say when they stay held.
-    let results = info.results_held.unwrap_or(ResultsHeld::Unknown);
-    body["results"] =
-        serde_json::to_value(results).map_err(|e| ApiError::internal(e.to_string()))?;
-    body["hold"] = serde_json::Value::from(hold_while_running(info.results_hold));
-    // Whether the contest has started: before it, the run feed is hidden.
-    body["started"] = serde_json::Value::from(info.phase.has_started());
-    body["ended"] = serde_json::Value::from(info.phase.has_ended());
-    ok(body)
+    Ok(Answer(feed_settings(host, info)?))
+}
+
+/// The feed settings of the route's contest: every route that answers them,
+/// a read or a save, answers them whole.
+fn feed_settings(host: &Host, info: &RouteContest) -> Result<FeedSettings, ApiError> {
+    Ok(FeedSettings {
+        feeds: feeds::read(host, info.id)?,
+        results: info.results_held.unwrap_or(ResultsHeld::Unknown),
+        hold: hold_while_running(info.results_hold),
+        started: info.phase.has_started(),
+        ended: info.phase.has_ended(),
+    })
 }
 
 /// The teams at work on their screens now, for an overlay or desk key or
@@ -658,28 +582,25 @@ pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
 pub fn handle_activity(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ActivityFeed>, ApiError> {
     let (info, _) = broadcast_reader(req)?;
     let working = capture::working(host, info.id)?;
-    ok(serde_json::json!({ "working": working }))
+    Ok(Answer(ActivityFeed { working }))
 }
 
 /// How a contest type's rule holds results while the contest runs, as the
-/// setup page names it: `always`, `until_end`, `until_reveal` (from the
-/// start, through the end until staff reveal them), `late` (only a last
-/// stretch, which the board shows as a freeze), `never`, or `unknown` with
-/// no rule.
-fn hold_while_running(rule: Option<ResultsHold>) -> &'static str {
+/// setup page names it.
+fn hold_while_running(rule: Option<ResultsHold>) -> Hold {
     match rule {
-        None => "unknown",
-        Some(ResultsHold::Never) => "never",
-        Some(ResultsHold::Always) => "always",
-        Some(ResultsHold::UntilEnd) => "until_end",
-        Some(ResultsHold::LastMinutes { minutes, .. }) if minutes <= 0 => "never",
+        None => Hold::Unknown,
+        Some(ResultsHold::Never) => Hold::Never,
+        Some(ResultsHold::Always) => Hold::Always,
+        Some(ResultsHold::UntilEnd) => Hold::UntilEnd,
+        Some(ResultsHold::LastMinutes { minutes, .. }) if minutes <= 0 => Hold::Never,
         Some(ResultsHold::LastMinutes {
             opened_ms: Some(0), ..
-        }) => "until_reveal",
-        Some(ResultsHold::LastMinutes { .. }) => "late",
+        }) => Hold::UntilReveal,
+        Some(ResultsHold::LastMinutes { .. }) => Hold::Late,
     }
 }
 
@@ -687,9 +608,10 @@ fn hold_while_running(rule: Option<ResultsHold>) -> &'static str {
 pub fn handle_save_feeds(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let contest_id = contest_id(req)?;
-    let body: Feeds = parse_body(req)?;
+    body: Feeds,
+) -> Result<Answer<FeedSettings>, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    let contest_id = info.id;
     let checked = body.checked().map_err(|invalid| {
         let why = match invalid {
             feeds::Invalid::NotHttp => "The relay address is an http or https address".to_owned(),
@@ -714,13 +636,7 @@ pub fn handle_save_feeds(
             .log
             .info(&format!("Could not announce the feed settings: {error}"));
     }
-    let saved = feeds::read(host, contest_id)?;
-    ok(serde_json::to_value(&saved).map_err(|e| ApiError::internal(e.to_string()))?)
-}
-
-#[derive(Deserialize)]
-struct ScreensWhileHeld {
-    on: bool,
+    Ok(Answer(feed_settings(host, info)?))
 }
 
 /// Lets team screens on air while results are hidden, or stops it; logged
@@ -729,9 +645,10 @@ struct ScreensWhileHeld {
 pub fn handle_screens_while_held(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let contest_id = contest_id(req)?;
-    let body: ScreensWhileHeld = parse_body(req)?;
+    body: ScreensWhileHeld,
+) -> Result<Answer<FeedSettings>, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    let contest_id = info.id;
     feeds::set_screens_while_held(host, contest_id, body.on, req.user_id(), by(req))?;
     if let Err(error) = host
         .live
@@ -741,7 +658,7 @@ pub fn handle_screens_while_held(
             .log
             .info(&format!("Could not announce the feed settings: {error}"));
     }
-    json(&feeds::read(host, contest_id)?)
+    Ok(Answer(feed_settings(host, info)?))
 }
 
 /// A feed token for watching the contest's team feeds on the relay, for an
@@ -750,7 +667,7 @@ pub fn handle_screens_while_held(
 pub fn handle_feed_token(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<FeedToken>, ApiError> {
     let (info, _) = broadcast_reader(req)?;
     if info.broadcast == Some(BroadcastScope::Director) {
         return Err(PluginHttpResponse::refuse(
@@ -770,10 +687,10 @@ pub fn handle_feed_token(
     } else {
         relay::issue_cams_token(host, info.id)?
     };
-    ok(serde_json::json!({
-        "token": token,
-        "screens": screens,
-        "expires_in_secs": relay::READ_TOKEN_SECS,
+    Ok(Answer(FeedToken {
+        token,
+        screens,
+        expires_in_secs: relay::READ_TOKEN_SECS,
     }))
 }
 
@@ -785,7 +702,7 @@ pub fn handle_feed_token(
 pub fn handle_relay_config(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<RelayConfig>, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     if info.broadcast != Some(BroadcastScope::Relay) {
         return Err(PluginHttpResponse::refuse(
@@ -805,12 +722,12 @@ pub fn handle_relay_config(
         )
         .into());
     };
-    ok(serde_json::json!({
-        "mediamtx": relay::mediamtx_config(info.id, recording::retention_days(host, info.id)?),
-        "auth_path": relay::auth_path(&secret),
-        "report_path": relay::report_path(&secret),
-        "warm_path": relay::warm_path(&secret),
-        "hub_port": relay::HUB_PORT,
+    Ok(Answer(RelayConfig {
+        mediamtx: relay::mediamtx_config(info.id, recording::retention_days(host, info.id)?),
+        auth_path: relay::auth_path(&secret),
+        report_path: relay::report_path(&secret),
+        warm_path: relay::warm_path(&secret),
+        hub_port: relay::HUB_PORT,
     }))
 }
 
@@ -825,10 +742,10 @@ fn relay_secret(req: &PluginHttpRequest) -> &str {
 pub fn handle_relay_auth(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let request: relay::AuthRequest = parse_body(req)?;
+    request: relay::AuthRequest,
+) -> Result<Answer<Done>, ApiError> {
     if relay::allows(host, relay_secret(req), &request)? {
-        ok(serde_json::json!({}))
+        Ok(Answer(Done {}))
     } else {
         Err(PluginHttpResponse::refuse(403, Refusal::FeedRefused, "Refused").into())
     }
@@ -840,8 +757,8 @@ pub fn handle_relay_auth(
 pub fn handle_relay_report(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let report: relay::RelayReport = parse_body(req)?;
+    report: relay::RelayReport,
+) -> Result<Answer<relay::ReportAnswer>, ApiError> {
     if report.feeds.len() > relay::REPORT_FEEDS_MAX {
         return Err(PluginHttpResponse::refuse(
             413,
@@ -868,7 +785,7 @@ pub fn handle_relay_report(
             report.deleted.as_deref(),
         )?);
         answer.warm = warm::current(host, contest_id);
-        ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
+        Ok(Answer(answer))
     } else {
         Err(PluginHttpResponse::refuse(
             403,
@@ -885,7 +802,7 @@ pub fn handle_relay_report(
 pub fn handle_relay_warm(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<warm::WarmSet>, ApiError> {
     let Some(contest_id) = relay::contest_of(host, relay_secret(req))? else {
         return Err(PluginHttpResponse::refuse(
             403,
@@ -897,15 +814,9 @@ pub fn handle_relay_warm(
     // A set that could not be read is a failed read for the relay, which
     // keeps the set it has.
     match warm::current(host, contest_id) {
-        Some(set) => json(&set),
+        Some(set) => Ok(Answer(set)),
         None => Err(ApiError::internal("the warm set could not be read")),
     }
-}
-
-#[derive(Deserialize)]
-struct Looking {
-    hovered: Option<i32>,
-    selected: Option<i32>,
 }
 
 /// What a console hovers and selects on its feed wall: their feeds warm so a
@@ -914,14 +825,14 @@ struct Looking {
 pub fn handle_feeds_looking(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    looking: LookingRequest,
+) -> Result<Answer<Looking>, ApiError> {
     let contest_id = contest_id(req)?;
-    let looking: Looking = parse_body(req)?;
     let viewer = req
         .user_id()
         .map_or_else(|| by(req).to_string(), |id| id.to_string());
     if !warm::is_on(host, contest_id)? {
-        return json(&serde_json::json!({ "on": false }));
+        return Ok(Answer(Looking::Off { on: false }));
     }
     // A repeat of the same word only keeps it fresh; a change reads the
     // set again so the relay hears of it at once.
@@ -934,10 +845,10 @@ pub fn handle_feeds_looking(
     } else {
         warm::last_teams(host, contest_id)?
     };
-    json(&serde_json::json!({
-        "on": true,
-        "repeat_secs": warm::LOOKING_REPEAT_SECS,
-        "warm": teams,
+    Ok(Answer(Looking::On {
+        on: true,
+        repeat_secs: warm::LOOKING_REPEAT_SECS,
+        warm: teams,
     }))
 }
 
@@ -945,18 +856,14 @@ pub fn handle_feeds_looking(
 pub fn handle_relay_feeds(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<relay::RelayStatus>, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     let status = relay::read_relay_status(host, info.id)?;
-    ok(serde_json::to_value(status).map_err(|e| ApiError::internal(e.to_string()))?)
+    Ok(Answer(status))
 }
 
 fn by(req: &PluginHttpRequest) -> &str {
     req.auth.as_ref().map_or("", |a| a.username.as_str())
-}
-
-fn json<T: serde::Serialize>(value: &T) -> Result<PluginHttpResponse, ApiError> {
-    ok(serde_json::to_value(value).map_err(|e| ApiError::internal(e.to_string()))?)
 }
 
 fn agent_id(req: &PluginHttpRequest) -> Result<i64, ApiError> {
@@ -968,40 +875,28 @@ fn agent_id(req: &PluginHttpRequest) -> Result<i64, ApiError> {
 pub fn handle_capture(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    json(&capture::read(host, contest_id(req)?)?)
+) -> Result<Answer<CaptureView>, ApiError> {
+    Ok(Answer(capture::read(host, contest_id(req)?)?))
 }
 
 /// A new enrolment code, replacing the one before.
 pub fn handle_capture_code(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<CaptureView>, ApiError> {
     let contest_id = contest_id(req)?;
     capture::make_code(host, contest_id, by(req))?;
-    json(&capture::read(host, contest_id)?)
+    Ok(Answer(capture::read(host, contest_id)?))
 }
 
 /// Revokes the enrolment code; enrolled machines keep working.
 pub fn handle_capture_revoke(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<CaptureView>, ApiError> {
     let contest_id = contest_id(req)?;
     capture::revoke_code(host, contest_id, by(req))?;
-    json(&capture::read(host, contest_id)?)
-}
-
-#[derive(Deserialize)]
-struct Switch {
-    paused: Option<bool>,
-    thumbs: Option<bool>,
-    activity: Option<bool>,
-    on_demand: Option<bool>,
-    /// Turn on-demand feeds even though the contest has started, knowing
-    /// every feed blinks once.
-    #[serde(default)]
-    confirm: bool,
+    Ok(Answer(capture::read(host, contest_id)?))
 }
 
 /// Pauses capture on every machine, or resumes it, and turns the small
@@ -1016,9 +911,9 @@ struct Switch {
 pub fn handle_capture_switch(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    switch: CaptureSwitch,
+) -> Result<Answer<CaptureView>, ApiError> {
     let contest_id = contest_id(req)?;
-    let switch: Switch = parse_body(req)?;
     // Everything is checked before anything is written, against the
     // switches as they stand once this request is applied.
     let now = capture::read(host, contest_id)?;
@@ -1075,18 +970,18 @@ pub fn handle_capture_switch(
     if on_demand == Some(true) {
         capture::set_on_demand(host, contest_id, true, by(req))?;
     }
-    json(&capture::read(host, contest_id)?)
+    Ok(Answer(capture::read(host, contest_id)?))
 }
 
 /// Sets one machine's team, and whether it is stopped.
 pub fn handle_capture_assign(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    assignment: Assignment,
+) -> Result<Answer<CaptureView>, ApiError> {
     let contest_id = contest_id(req)?;
-    let assignment: Assignment = parse_body(req)?;
     match capture::assign(host, contest_id, agent_id(req)?, assignment)? {
-        Ok(()) => json(&capture::read(host, contest_id)?),
+        Ok(()) => Ok(Answer(capture::read(host, contest_id)?)),
         Err(AssignRefused::NoAgent) => Err(PluginHttpResponse::refuse(
             404,
             Refusal::NoSuchMachine,
@@ -1106,7 +1001,7 @@ pub fn handle_capture_assign(
 pub fn handle_capture_forget(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<CaptureView>, ApiError> {
     let contest_id = contest_id(req)?;
     if !capture::forget(host, contest_id, agent_id(req)?)? {
         return Err(PluginHttpResponse::refuse(
@@ -1116,14 +1011,14 @@ pub fn handle_capture_forget(
         )
         .into());
     }
-    json(&capture::read(host, contest_id)?)
+    Ok(Answer(capture::read(host, contest_id)?))
 }
 
 /// Staff confirm a re-enrolled machine is the one at its seat.
 pub fn handle_capture_confirm(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<CaptureView>, ApiError> {
     let contest_id = contest_id(req)?;
     if !capture::confirm(host, contest_id, agent_id(req)?)? {
         return Err(PluginHttpResponse::refuse(
@@ -1133,7 +1028,7 @@ pub fn handle_capture_confirm(
         )
         .into());
     }
-    json(&capture::read(host, contest_id)?)
+    Ok(Answer(capture::read(host, contest_id)?))
 }
 
 /// Assigns every enrolled machine the team the contest's seat plan seats
@@ -1141,30 +1036,24 @@ pub fn handle_capture_confirm(
 pub fn handle_capture_seats(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<SeatsAnswer>, ApiError> {
     let contest_id = contest_id(req)?;
     let applied = capture::apply_seats(host, contest_id)?;
-    json(&serde_json::json!({
-        "applied": applied,
-        "capture": capture::read(host, contest_id)?,
+    Ok(Answer(SeatsAnswer {
+        applied,
+        capture: capture::read(host, contest_id)?,
     }))
-}
-
-#[derive(Deserialize)]
-struct Enrolment {
-    code: String,
-    hostname: String,
 }
 
 /// A machine enrols with the contest's code and its hostname, and gets its
 /// secret, once. Called with no user: the code names the contest.
 pub fn handle_capture_enrol(
     host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let enrolment: Enrolment = parse_body(req)?;
+    _req: &PluginHttpRequest,
+    enrolment: Enrolment,
+) -> Result<Answer<capture::Enrolled>, ApiError> {
     match capture::enrol(host, enrolment.code.trim(), enrolment.hostname.trim())? {
-        Ok(enrolled) => json(&enrolled),
+        Ok(enrolled) => Ok(Answer(enrolled)),
         Err(EnrolRefused::Code) => Err(PluginHttpResponse::refuse(
             403,
             Refusal::EnrolCodeInvalid,
@@ -1206,11 +1095,11 @@ pub fn handle_capture_enrol(
 pub fn handle_capture_beat(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let report: AgentReport = parse_body(req)?;
+    report: AgentReport,
+) -> Result<Answer<capture::AgentOrders>, ApiError> {
     let secret = req.query.get("secret").map_or("", String::as_str);
     match capture::beat(host, secret, report)? {
-        Some(orders) => json(&orders),
+        Some(orders) => Ok(Answer(orders)),
         None => Err(PluginHttpResponse::refuse(
             403,
             Refusal::AgentUnknown,
@@ -1224,8 +1113,8 @@ pub fn handle_capture_beat(
 pub fn handle_recording(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    json(&recording::read(host, contest_id(req)?)?)
+) -> Result<Answer<RecordingView>, ApiError> {
+    Ok(Answer(recording::read(host, contest_id(req)?)?))
 }
 
 /// Saves what is recorded and for how long it is kept. The relay follows on
@@ -1233,9 +1122,9 @@ pub fn handle_recording(
 pub fn handle_save_recording(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    setting: Setting,
+) -> Result<Answer<RecordingView>, ApiError> {
     let contest_id = contest_id(req)?;
-    let setting: Setting = parse_body(req)?;
     if recording::save(host, contest_id, setting, by(req))?.is_none() {
         return Err(PluginHttpResponse::refuse(
             400,
@@ -1247,17 +1136,17 @@ pub fn handle_save_recording(
         )
         .into());
     }
-    json(&recording::read(host, contest_id)?)
+    Ok(Answer(recording::read(host, contest_id)?))
 }
 
 /// Asks the relay to delete every recording of the contest.
 pub fn handle_delete_recordings(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<RecordingView>, ApiError> {
     let contest_id = contest_id(req)?;
     recording::request_delete(host, contest_id, by(req))?;
-    json(&recording::read(host, contest_id)?)
+    Ok(Answer(recording::read(host, contest_id)?))
 }
 
 /// What a contestant is told of capture and recording in their contest:
@@ -1266,12 +1155,12 @@ pub fn handle_delete_recordings(
 pub fn handle_recording_notice(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Option<recording::Notice>>, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     if !info.participant || req.is_staff() {
-        return ok(serde_json::Value::Null);
+        return Ok(Answer(None));
     }
-    json(&recording::notice(host, info.id)?)
+    Ok(Answer(Some(recording::notice(host, info.id)?)))
 }
 
 /// A playback token for one team's recordings on the relay, logged with
@@ -1279,7 +1168,7 @@ pub fn handle_recording_notice(
 pub fn handle_playback(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<PlaybackGrant>, ApiError> {
     let contest_id = contest_id(req)?;
     let user_id: i32 = req.param("user_id")?;
     let status = relay::read_relay_status(host, contest_id)?;
@@ -1304,12 +1193,12 @@ pub fn handle_playback(
         .into());
     };
     let token = relay::issue_playback_token(host, contest_id, user_id, by(req))?;
-    ok(serde_json::json!({
-        "token": token,
-        "expires_in_secs": relay::PLAYBACK_TOKEN_SECS,
-        "base": base,
-        "cam": format!("c{contest_id}/u{user_id}/cam"),
-        "screen": format!("c{contest_id}/u{user_id}/screen"),
+    Ok(Answer(PlaybackGrant {
+        token,
+        expires_in_secs: relay::PLAYBACK_TOKEN_SECS,
+        base,
+        cam: format!("c{contest_id}/u{user_id}/cam"),
+        screen: format!("c{contest_id}/u{user_id}/screen"),
     }))
 }
 
@@ -1321,7 +1210,7 @@ pub fn handle_playback(
 pub fn handle_replay_token(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ReplayGrant>, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     if !staff && info.broadcast != Some(BroadcastScope::Overlay) {
         return Err(no_replay("Only an overlay key plays a replay"));
@@ -1348,25 +1237,16 @@ pub fn handle_replay_token(
     let clip = (needs.footage(verdict_at_ms) == Ok(show::Footage::Clip))
         .then(|| format!("{hub}/clip?user={team}&verdict={verdict_at_ms}"));
     let token = relay::issue_replay_token(host, info.id, team)?;
-    ok(serde_json::json!({
-        "clip": clip,
-        "recorded_from_ms": needs
+    Ok(Answer(ReplayGrant {
+        clip,
+        recorded_from_ms: needs
             .relay_ahead_ms
             .map(|ahead| verdict_at_ms - show::REPLAY_BEFORE_MS + ahead),
-        "token": token,
-        "expires_in_secs": relay::REPLAY_TOKEN_SECS,
-        "base": base,
-        "path": format!("c{}/u{team}/cam", info.id),
+        token,
+        expires_in_secs: relay::REPLAY_TOKEN_SECS,
+        base,
+        path: format!("c{}/u{team}/cam", info.id),
     }))
-}
-
-#[derive(Deserialize)]
-struct ReplayEndRequest {
-    /// When the replay went on air: its name in the show (`replay.at_ms`).
-    at_ms: i64,
-    /// The overlay could not play it.
-    #[serde(default)]
-    unavailable: bool,
 }
 
 /// An overlay reports the replay it played has ended, or that it could not
@@ -1376,12 +1256,12 @@ struct ReplayEndRequest {
 pub fn handle_replay_end(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: ReplayEndRequest,
+) -> Result<Answer<ReplayEnded>, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     if info.broadcast != Some(BroadcastScope::Overlay) {
         return Err(no_replay("Only an overlay key ends a replay"));
     }
-    let body: ReplayEndRequest = parse_body(req)?;
     let mv = Move::ReplayEnd {
         at_ms: body.at_ms,
         unavailable: body.unavailable,
@@ -1397,7 +1277,7 @@ pub fn handle_replay_end(
     if ended {
         announce(host, info.id, ON_AIR_TOPIC);
     }
-    ok(serde_json::json!({ "ended": ended }))
+    Ok(Answer(ReplayEnded { ended }))
 }
 
 fn no_such_slate() -> ApiError {
@@ -1455,50 +1335,40 @@ fn refused(refused: Refused) -> ApiError {
 }
 
 /// The contest's slates, for the console and the editor.
-pub fn handle_slates(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_slates(host: &Host, req: &PluginHttpRequest) -> Result<Answer<SlateList>, ApiError> {
     let list = slates::list(host, contest_id(req)?)?;
-    json(&serde_json::json!({ "slates": list, "max": slates::SLATES_MAX }))
+    Ok(Answer(SlateList {
+        slates: list,
+        max: slates::SLATES_MAX,
+    }))
 }
 
 /// One slate, at `?version=` or its latest, for a broadcast key or the
 /// contest's staff: an overlay draws the version the show names.
-pub fn handle_slate(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_slate(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<slates::Stored>, ApiError> {
     let (info, _) = broadcast_reader(req)?;
     let version = match req.query.get("version") {
         Some(v) => Some(v.parse::<i64>().map_err(|_| no_such_slate())?),
         None => None,
     };
     let stored = slates::read(host, info.id, slate_id(req)?, version)?.ok_or_else(no_such_slate)?;
-    json(&stored)
-}
-
-#[derive(Deserialize)]
-struct CreateSlate {
-    name: String,
-    /// Absent for an empty slate; a duplicate or an import sends one.
-    #[serde(default)]
-    slate: Option<Slate>,
+    Ok(Answer(stored))
 }
 
 /// Adds a slate; announces `studio.slates`.
 pub fn handle_create_slate(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: CreateSlate,
+) -> Result<Answer<slates::Stored>, ApiError> {
     let contest_id = contest_id(req)?;
-    let body: CreateSlate = parse_body(req)?;
     let (name, slate) = checked_slate(&body.name, body.slate.unwrap_or_else(Slate::empty))?;
     let stored = slates::create(host, contest_id, &name, &slate, by(req))?.map_err(refused)?;
     announce_slates(host, contest_id);
-    json(&stored)
-}
-
-#[derive(Deserialize)]
-struct SaveSlate {
-    /// The version the editor read.
-    version: i64,
-    name: String,
-    slate: Slate,
+    Ok(Answer(stored))
 }
 
 /// Saves a slate as its next version; announces `studio.slates`. A slate
@@ -1506,38 +1376,35 @@ struct SaveSlate {
 pub fn handle_save_slate(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: SaveSlate,
+) -> Result<Answer<slates::Stored>, ApiError> {
     let contest_id = contest_id(req)?;
     let id = slate_id(req)?;
-    let body: SaveSlate = parse_body(req)?;
     let (name, slate) = checked_slate(&body.name, body.slate)?;
     let stored = slates::save(host, contest_id, id, body.version, &name, &slate, by(req))?
         .map_err(refused)?;
     announce_slates(host, contest_id);
-    json(&stored)
+    Ok(Answer(stored))
 }
 
 /// Deletes a slate; announces `studio.slates`. A show that names it draws
 /// the overlays' text hold instead.
-pub fn handle_delete_slate(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_delete_slate(host: &Host, req: &PluginHttpRequest) -> Result<Answer<()>, ApiError> {
     let contest_id = contest_id(req)?;
     if !slates::delete(host, contest_id, slate_id(req)?)? {
         return Err(no_such_slate());
     }
     announce_slates(host, contest_id);
-    ok(serde_json::Value::Null)
+    Ok(Answer(()))
 }
 
 /// Puts a slate's latest save on air, where the show has it.
 pub fn handle_update_slate_on_air(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: Versioned,
+) -> Result<Answer<ShowView>, ApiError> {
     let id = slate_id(req)?;
-    let body: Versioned = parse_body(req)?;
     let stored = slates::read(host, contest_id(req)?, id, None)?.ok_or_else(no_such_slate)?;
     moved(
         host,
@@ -1552,22 +1419,18 @@ pub fn handle_update_slate_on_air(
 
 /// Where each team sits, for a broadcast key or the contest's staff: what a
 /// slate's floor map draws.
-pub fn handle_floor(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_floor(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<crate::floor::Floor>, ApiError> {
     let (info, _) = broadcast_reader(req)?;
-    json(&crate::floor::read(host, info.id)?)
+    Ok(Answer(crate::floor::read(host, info.id)?))
 }
 
 /// The contest's brand kit, for a broadcast key or the contest's staff.
-pub fn handle_kit(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_kit(host: &Host, req: &PluginHttpRequest) -> Result<Answer<kits::Stored>, ApiError> {
     let (info, _) = broadcast_reader(req)?;
-    json(&kits::read(host, info.id)?)
-}
-
-#[derive(Deserialize)]
-struct SaveKit {
-    /// The version the editor read: 0 for a kit never saved.
-    version: i64,
-    kit: Kit,
+    Ok(Answer(kits::read(host, info.id)?))
 }
 
 /// Saves the brand kit as its next version; announces `studio.kit`, so
@@ -1575,9 +1438,9 @@ struct SaveKit {
 pub fn handle_save_kit(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: SaveKit,
+) -> Result<Answer<kits::Stored>, ApiError> {
     let contest_id = contest_id(req)?;
-    let body: SaveKit = parse_body(req)?;
     body.kit.check().map_err(|reason| -> ApiError {
         PluginHttpResponse::refuse(400, Refusal::InvalidKit, reason.clone())
             .detail("reason", reason)
@@ -1603,7 +1466,7 @@ pub fn handle_save_kit(
             .log
             .info(&format!("Could not announce the kit: {error}"));
     }
-    json(&stored)
+    Ok(Answer(stored))
 }
 
 /// Announced when a venue screen pairs, moves or is forgotten, or the
@@ -1653,22 +1516,15 @@ fn known_group(host: &Host, contest_id: i32, group: &str) -> Result<(), ApiError
 
 /// The venue for the Screens page: the groups at their version, and every
 /// screen, paired or waiting with its code.
-pub fn handle_venue(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+pub fn handle_venue(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Venue>, ApiError> {
     let contest_id = contest_id(req)?;
     let stored = venues::read(host, contest_id)?;
     let screens = venues::screens(host, contest_id)?;
-    ok(serde_json::json!({
-        "version": stored.version,
-        "plan": stored.plan,
-        "screens": screens,
+    Ok(Answer(Venue {
+        version: stored.version,
+        plan: stored.plan,
+        screens,
     }))
-}
-
-#[derive(Deserialize)]
-struct SaveVenue {
-    /// The version the Screens page read: 0 before the first save.
-    version: i64,
-    plan: Plan,
 }
 
 /// Saves the venue's groups as their next version; announces
@@ -1676,9 +1532,9 @@ struct SaveVenue {
 pub fn handle_save_venue(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: SaveVenue,
+) -> Result<Answer<venues::Stored>, ApiError> {
     let contest_id = contest_id(req)?;
-    let body: SaveVenue = parse_body(req)?;
     let plan = body.plan.checked().map_err(invalid_venue)?;
     let stored = venues::save(host, contest_id, body.version, &plan, by(req))?.map_err(
         |version| -> ApiError {
@@ -1692,17 +1548,7 @@ pub fn handle_save_venue(
         },
     )?;
     announce_venue(host, contest_id);
-    json(&stored)
-}
-
-#[derive(Deserialize)]
-struct Pair {
-    code: String,
-    name: String,
-    group: String,
-    /// The display key the Screens page made for the screen, and its id.
-    key: String,
-    key_id: i32,
+    Ok(Answer(stored))
 }
 
 /// Pairs the waiting screen that shows `code`; announces `studio.venue`, so
@@ -1710,9 +1556,9 @@ struct Pair {
 pub fn handle_pair_screen(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: PairScreen,
+) -> Result<Answer<ScreenId>, ApiError> {
     let contest_id = contest_id(req)?;
-    let body: Pair = parse_body(req)?;
     let name = venue::checked_name(&body.name, true).map_err(invalid_venue)?;
     let no_code = || -> ApiError {
         PluginHttpResponse::refuse(
@@ -1740,16 +1586,7 @@ pub fn handle_pair_screen(
     )?
     .ok_or_else(no_code)?;
     announce_venue(host, contest_id);
-    ok(serde_json::json!({ "id": id }))
-}
-
-#[derive(Deserialize)]
-struct UpdateScreen {
-    name: String,
-    group: String,
-    /// Its own item, or none to show its group's.
-    #[serde(default)]
-    item: Option<Item>,
+    Ok(Answer(ScreenId { id }))
 }
 
 /// Renames a screen, moves it to a group, or gives it its own item;
@@ -1757,10 +1594,10 @@ struct UpdateScreen {
 pub fn handle_update_screen(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    body: UpdateScreen,
+) -> Result<Answer<ScreenId>, ApiError> {
     let contest_id = contest_id(req)?;
     let id = screen_id(req)?;
-    let body: UpdateScreen = parse_body(req)?;
     let name = venue::checked_name(&body.name, true).map_err(invalid_venue)?;
     let item = body
         .item
@@ -1772,7 +1609,7 @@ pub fn handle_update_screen(
         return Err(no_such_screen());
     }
     announce_venue(host, contest_id);
-    ok(serde_json::json!({ "id": id }))
+    Ok(Answer(ScreenId { id }))
 }
 
 /// Forgets a screen; its browser shows a new pairing code. Answers the id
@@ -1781,11 +1618,11 @@ pub fn handle_update_screen(
 pub fn handle_forget_screen(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ForgottenScreen>, ApiError> {
     let contest_id = contest_id(req)?;
     let key_id = venues::forget(host, contest_id, screen_id(req)?)?.ok_or_else(no_such_screen)?;
     announce_venue(host, contest_id);
-    ok(serde_json::json!({ "key_id": key_id }))
+    Ok(Answer(ForgottenScreen { key_id }))
 }
 
 /// Has a paired screen show its name large for a few seconds, so staff
@@ -1793,13 +1630,13 @@ pub fn handle_forget_screen(
 pub fn handle_identify_screen(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Done>, ApiError> {
     let contest_id = contest_id(req)?;
     if !venues::identify(host, contest_id, screen_id(req)?)? {
         return Err(no_such_screen());
     }
     announce_venue(host, contest_id);
-    ok(serde_json::json!({}))
+    Ok(Answer(Done {}))
 }
 
 /// Forgets every screen waiting to be paired: any that is real shows a new
@@ -1807,21 +1644,11 @@ pub fn handle_identify_screen(
 pub fn handle_clear_waiting(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<ClearedScreens>, ApiError> {
     let contest_id = contest_id(req)?;
     let cleared = venues::clear_waiting(host, contest_id)?;
     announce_venue(host, contest_id);
-    ok(serde_json::json!({ "cleared": cleared }))
-}
-
-#[derive(Deserialize)]
-struct HelloRequest {
-    contest_id: i32,
-    /// The secret the screen was given before, if it has one.
-    #[serde(default)]
-    token: Option<String>,
-    #[serde(default)]
-    report: venues::Report,
+    Ok(Answer(ClearedScreens { cleared }))
 }
 
 /// A venue screen asking what to show: its secret (new on first ask), and
@@ -1832,8 +1659,8 @@ struct HelloRequest {
 pub fn handle_screen_hello(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: HelloRequest = parse_body(req)?;
+    body: HelloRequest,
+) -> Result<Answer<Hello>, ApiError> {
     let contest_id = body.contest_id;
     let token = body
         .token
@@ -1866,17 +1693,16 @@ pub fn handle_screen_hello(
     } else {
         None
     };
-    ok(serde_json::json!({
-        "token": hello.token,
-        "id": hello.screen.id,
-        "name": hello.screen.name,
-        "code": hello.screen.code,
-        "showing": showing,
-        "key": hello.key,
-        "identify_ms": hello.identify_ms,
-        // A screen with no pairing is anyone's: it learns nothing of the
-        // contest until staff pair it.
-        "contest_title": hello.screen.name.as_ref().map(|_| hello.contest_title),
+    let contest_title = hello.screen.name.as_ref().map(|_| hello.contest_title);
+    Ok(Answer(Hello {
+        token: hello.token,
+        id: hello.screen.id,
+        name: hello.screen.name,
+        code: hello.screen.code,
+        showing,
+        key: hello.key,
+        identify_ms: hello.identify_ms,
+        contest_title,
     }))
 }
 
@@ -1902,24 +1728,13 @@ fn stamped(host: &Host, contest_id: i32, item: Item) -> Result<Item, ApiError> {
 /// only: `studio.danmaku`.
 pub const DANMAKU_TOPIC: &str = "danmaku";
 
-#[derive(Deserialize)]
-struct DanmakuSwitch {
-    enabled: bool,
-}
-
-#[derive(Deserialize)]
-struct DanmakuPick {
-    version: i64,
-    msg_id: String,
-}
-
 /// Danmaku for the contest: on or off, how the agent stands, and while on
 /// its newest messages.
 pub fn handle_danmaku(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    json(&danmaku::status(host, contest_id(req)?)?)
+) -> Result<Answer<danmaku::Status>, ApiError> {
+    Ok(Answer(danmaku::status(host, contest_id(req)?)?))
 }
 
 /// Turns danmaku on or off. Off takes a danmaku on air or in preview off
@@ -1927,15 +1742,15 @@ pub fn handle_danmaku(
 pub fn handle_save_danmaku(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    switch: DanmakuSwitch,
+) -> Result<Answer<danmaku::Status>, ApiError> {
     let contest_id = contest_id(req)?;
-    let switch: DanmakuSwitch = parse_body(req)?;
     danmaku::set_enabled(host, contest_id, switch.enabled, by(req))?;
     if !switch.enabled {
         take_danmaku_off(host, req, contest_id)?;
     }
     announce_to_staff(host, contest_id, DANMAKU_TOPIC);
-    json(&danmaku::status(host, contest_id)?)
+    Ok(Answer(danmaku::status(host, contest_id)?))
 }
 
 /// Takes a danmaku off air and out of preview, whatever moves came since
@@ -1973,14 +1788,14 @@ fn take_danmaku_off(host: &Host, req: &PluginHttpRequest, contest_id: i32) -> Re
 pub fn handle_danmaku_token(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<DanmakuToken>, ApiError> {
     let contest_id = contest_id(req)?;
     if !danmaku::enabled(host, contest_id)? {
         return Err(danmaku_off());
     }
     let token = danmaku::issue_token(host, contest_id, by(req))?;
     announce_to_staff(host, contest_id, DANMAKU_TOPIC);
-    ok(serde_json::json!({ "token": token }))
+    Ok(Answer(DanmakuToken { token }))
 }
 
 /// Readies a stored danmaku in preview, over the shot on air
@@ -1988,9 +1803,9 @@ pub fn handle_danmaku_token(
 pub fn handle_danmaku_preview(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+    pick: DanmakuPick,
+) -> Result<Answer<ShowView>, ApiError> {
     let contest_id = contest_id(req)?;
-    let pick: DanmakuPick = parse_body(req)?;
     let Some(message) = danmaku::message(host, contest_id, &pick.msg_id)? else {
         return Err(PluginHttpResponse::refuse(
             404,
@@ -2008,8 +1823,8 @@ pub fn handle_danmaku_preview(
 pub fn handle_danmaku_off(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: Versioned = parse_body(req)?;
+    body: Versioned,
+) -> Result<Answer<ShowView>, ApiError> {
     moved(host, req, body.version, Move::ChatOff)
 }
 
@@ -2029,7 +1844,7 @@ fn inbox_refused() -> ApiError {
 pub fn handle_danmaku_inbox(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<Done>, ApiError> {
     let token = req
         .headers
         .iter()
@@ -2048,7 +1863,7 @@ pub fn handle_danmaku_inbox(
         )
         .into());
     }
-    let post: danmaku::Post = parse_body(req)?;
+    let post: danmaku::Post = parse_body(req, Refusal::InvalidRequestBody)?;
     danmaku::check_post(&post)
         .map_err(|message| PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, message))?;
     match danmaku::take(host, token, &post)? {
@@ -2056,7 +1871,7 @@ pub fn handle_danmaku_inbox(
             if !post.messages.is_empty() {
                 announce_to_staff(host, post.contest_id, DANMAKU_TOPIC);
             }
-            ok(serde_json::json!({}))
+            Ok(Answer(Done {}))
         }
         danmaku::Taken::Unknown => Err(inbox_refused()),
         danmaku::Taken::Off => Err(danmaku_off()),
@@ -2145,7 +1960,7 @@ pub const SUGGESTIONS_TOPIC: &str = "suggestions";
 pub fn handle_post_suggestions(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<PostedSuggestions>, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     if info.broadcast != Some(BroadcastScope::Director) {
         return Err(PluginHttpResponse::refuse(
@@ -2214,7 +2029,11 @@ pub fn handle_post_suggestions(
     // change at once. A set that cannot be read never fails the post.
     warm::current(host, info.id);
     let auto = run_auto(host, req, info.id, roster.teams.len(), post.screens)?;
-    ok(serde_json::json!({ "version": version, "changed": changed, "auto": auto }))
+    Ok(Answer(PostedSuggestions {
+        version,
+        changed,
+        auto,
+    }))
 }
 
 /// Runs Auto on contest `contest_id`'s show, of `teams` teams, with
@@ -2287,7 +2106,7 @@ fn run_auto(
 pub fn handle_suggestions(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Answer<suggestions::Served>, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     let reader = match info.broadcast {
         Some(BroadcastScope::Desk) => true,
@@ -2306,15 +2125,16 @@ pub fn handle_suggestions(
     // stays on it: a cut by hand plays its small copy until it warms.
     let showable = showable_now(host, req, info.id, false)?;
     let served = suggestions::read(host, info.id, showable)?;
-    ok(serde_json::to_value(&served).map_err(|e| ApiError::internal(e.to_string()))?)
+    Ok(Answer(served))
 }
 
 #[cfg(test)]
 mod tests {
     use broccoli_server_sdk::types::{BroadcastScope, ResultsHold};
 
-    use super::{hold_while_running, screens_allowed, show_body};
-    use crate::show::{Recent, Shot, Show};
+    use super::{hold_while_running, screens_allowed};
+    use crate::answers::{Hold, ShowView};
+    use crate::show::{Recent, Shot, Show, Unoffered};
     use crate::store::Stored;
 
     /// Staff read Auto's state but not the teams it showed; a key reads
@@ -2331,10 +2151,11 @@ mod tests {
             auto_next: None,
             now_ms: 0,
         };
-        let staff = show_body(stored.clone(), true, None).unwrap();
+        let json = |view: ShowView| serde_json::to_value(view).unwrap();
+        let staff = json(ShowView::for_staff(stored.clone(), Err(Unoffered::NoStory)));
         assert!(staff["auto"].get("shown").is_none(), "{staff}");
         assert!(staff["auto"].get("paused").is_some(), "{staff}");
-        let key = show_body(stored, false, Some(BroadcastScope::Overlay)).unwrap();
+        let key = json(ShowView::for_key(stored, Some(BroadcastScope::Overlay)));
         assert!(key.get("auto").is_none(), "{key}");
         assert!(key.get("changed_by").is_none(), "{key}");
     }
@@ -2360,7 +2181,14 @@ mod tests {
             auto_next: None,
             now_ms: 0,
         };
-        let read = |staff, key| show_body(stored.clone(), staff, key).unwrap();
+        let read = |staff, key| {
+            let view = if staff {
+                ShowView::for_staff(stored.clone(), Err(Unoffered::NoStory))
+            } else {
+                ShowView::for_key(stored.clone(), key)
+            };
+            serde_json::to_value(view).unwrap()
+        };
         for (staff, key) in [(true, None), (false, Some(BroadcastScope::Desk))] {
             let body = read(staff, key);
             assert_eq!(body["preview"]["params"]["note"], "gold", "{key:?}");
@@ -2398,14 +2226,14 @@ mod tests {
             opened_ms,
         };
         for (rule, named) in [
-            (None, "unknown"),
-            (Some(ResultsHold::Never), "never"),
-            (Some(ResultsHold::Always), "always"),
-            (Some(ResultsHold::UntilEnd), "until_end"),
-            (Some(last(60, None)), "late"),
-            (Some(last(60, Some(240 * 60_000))), "late"),
-            (Some(last(60, Some(0))), "until_reveal"),
-            (Some(last(0, Some(0))), "never"),
+            (None, Hold::Unknown),
+            (Some(ResultsHold::Never), Hold::Never),
+            (Some(ResultsHold::Always), Hold::Always),
+            (Some(ResultsHold::UntilEnd), Hold::UntilEnd),
+            (Some(last(60, None)), Hold::Late),
+            (Some(last(60, Some(240 * 60_000))), Hold::Late),
+            (Some(last(60, Some(0))), Hold::UntilReveal),
+            (Some(last(0, Some(0))), Hold::Never),
         ] {
             assert_eq!(hold_while_running(rule), named, "{rule:?}");
         }

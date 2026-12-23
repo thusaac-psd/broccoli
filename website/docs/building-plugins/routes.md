@@ -445,6 +445,11 @@ const status = await routes.get(
 );
 ```
 
+`routes.post` sends an idempotency key, so a retry after a lost reply does not act
+twice. `routes.send('PUT', path, options)` sends the request once with no key and
+returns the answer: use it for a request that does no harm when it runs twice, such
+as most PUT and DELETE routes.
+
 ## Errors
 
 A handler returns `Result<PluginHttpResponse, ApiError>`, and an `ApiError` is

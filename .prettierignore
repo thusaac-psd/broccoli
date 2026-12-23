@@ -22,3 +22,6 @@ pnpm-lock.yaml
 
 # Generated from the server's OpenAPI document (`just gen-api`).
 /packages/web/e2e/api-answers.gen.json
+
+# Recorded from the real server by the plugin's own end-to-end test.
+/plugins/*/frontend/e2e/viewers.gen.json
