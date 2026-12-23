@@ -319,8 +319,10 @@ pub struct AgentOrders {
     pub idle: Option<Idle>,
     /// Where it publishes over RTSP, such as `rtsp://10.0.0.5:8554`.
     pub publish_base: Option<String>,
-    /// The password it publishes with: new at every beat, so one read off
-    /// the machine's process list is soon spent.
+    /// The password it publishes with: new at every beat, and spent two
+    /// beats later. So one read off the machine's process list soon stops
+    /// working while the machine keeps beating; a machine that falls silent
+    /// keeps its last ones until it is stopped, paused or enrolled again.
     pub publish_token: Option<String>,
     /// Where it publishes, under the relay's address.
     pub cam_path: Option<String>,
@@ -586,7 +588,8 @@ pub fn enrol(
              VALUES ($2, $3, {}, now()) \
              ON CONFLICT (contest_id, hostname) DO UPDATE \
                SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
-                   seen_at = NULL, report = NULL, publish_hash = NULL, reenrolled_at = now() \
+                   seen_at = NULL, report = NULL, publish_hash = NULL, \
+                   publish_hash_before = NULL, reenrolled_at = now() \
                WHERE COALESCE(studio_capture_agent.seen_at, studio_capture_agent.enrolled_at) \
                      < now() - make_interval(secs => $4::float8)",
             hash_of(1)
@@ -657,6 +660,7 @@ pub fn beat(
     let recorded = host.db.execute_with_args(
         &format!(
             "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb, \
+                    publish_hash_before = CASE WHEN $3 = '' THEN NULL ELSE publish_hash END, \
                     publish_hash = CASE WHEN $3 = '' THEN NULL ELSE {} END \
              WHERE secret_hash = {}",
             hash_of(3),
@@ -676,9 +680,12 @@ pub fn beat(
     Ok(Some(orders))
 }
 
-/// Whether the agent whose latest publish token is `token` may publish
-/// `path` on the relay of contest `relay_contest`: its own team's path,
-/// while it captures. Its enrolment secret never publishes.
+/// Whether the agent whose publish token is `token` may publish `path` on
+/// the relay of contest `relay_contest`: its own team's path, while it
+/// captures. The token of its last beat counts, and the one before: until
+/// the answer that carries a new token arrives, or when it is lost, the
+/// machine still holds the old one, and a feed that warms then must come up.
+/// Its enrolment secret never publishes.
 pub fn may_publish(
     host: &Host,
     relay_contest: i32,
@@ -692,7 +699,8 @@ pub fn may_publish(
         &format!(
             "SELECT true AS ok FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
-             WHERE a.publish_hash = {} AND a.contest_id = $2 AND a.user_id = $3 \
+             WHERE a.contest_id = $2 AND a.user_id = $3 \
+               AND {} IN (a.publish_hash, a.publish_hash_before) \
                AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
             hash_of(1),
             held_sql()
