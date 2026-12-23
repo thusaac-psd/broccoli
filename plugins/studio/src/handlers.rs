@@ -228,7 +228,7 @@ fn no_replay(message: &str) -> ApiError {
 /// The show, for a broadcast key or the contest's staff only. Preview and
 /// a shot's params are typed by a director who sees the live results (a
 /// medal card readied during the freeze), so no contestant or spectator reads
-/// them, and of the keys only the desk's reads preview ([`show_body`]).
+/// them, and of the keys only the desk's reads preview (`show_body`).
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     let (mut stored, lapsed) = store::read(host, info.id)?;

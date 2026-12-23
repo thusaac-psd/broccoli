@@ -622,7 +622,7 @@ test.describe('program overlay', () => {
       { scene: 'split', params: { teams, view: 'cam' }, feeds: 2 },
       { scene: 'split', params: { teams, view: 'both' }, feeds: 4 },
     ]) {
-      const { view } = params as { view?: string };
+      const view = 'view' in params ? params.view : undefined;
       const next = { scene, teams: scene === 'team' ? [team] : teams, view };
       const before = offers.length;
       shot = { ...show('board', {}, ++version), next };
