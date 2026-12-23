@@ -16,7 +16,7 @@ import type {
   StudioCall,
   TeamRuns,
 } from './feed/use-screen-feed.ts';
-import { feedUrl } from './feed/whep.ts';
+import { feedUrl, shotFeeds } from './feed/whep.ts';
 import { ReplayClip } from './replay/ReplayClip.tsx';
 import { ReplayStory } from './replay/ReplayStory.tsx';
 import { Bar } from './scenes/Bar.tsx';
@@ -178,15 +178,15 @@ export function ShotFrame({
       // photo slot its webcam; while screens may not go on air, or when
       // the director asks, the big slot plays the webcam and no screen is
       // on air.
-      const camBig = !screens || shot.view === 'cam';
+      const plays = shotFeeds('team', shot.view, screens);
       const fallback = <FeedFallback row={row} pictures={pictures} />;
       scene = (
         <>
           {relay ? (
             <>
               <Feed
-                key={`${row.user_id}-${camBig ? 'cam' : 'screen'}`}
-                url={address(row, camBig ? 'cam' : 'screen')}
+                key={`${row.user_id}-${plays.main}`}
+                url={address(row, plays.main)}
                 token={feedToken}
                 copies={copies}
                 slot={FOCUS}
@@ -213,7 +213,7 @@ export function ShotFrame({
             lengthSeconds={contestLength(contest)}
             held={held}
             webcam={
-              relay && !camBig ? (
+              relay && plays.cam ? (
                 <Feed
                   key={`${row.user_id}-cam`}
                   url={address(row, 'cam')}
@@ -233,14 +233,15 @@ export function ShotFrame({
       const teams = shot.rotate
         ? rotation(board, shot.rotate, now)
         : (shot.teams ?? []);
+      const plays = shotFeeds('split', shot.view, screens);
       scene = (
         <>
           {board ? (
             <Split
               board={board}
               teams={teams}
-              kind={screens && shot.view !== 'cam' ? 'screen' : 'cam'}
-              withCam={shot.view === 'both'}
+              kind={plays.main}
+              withCam={plays.cam}
               address={address}
               copies={copies}
               token={feedToken}

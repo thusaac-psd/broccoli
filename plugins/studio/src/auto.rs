@@ -154,6 +154,46 @@ pub fn step(show: &Show, served: &[Suggestion], pages: u32, now_ms: i64) -> Opti
     None
 }
 
+/// How far ahead [`next_cut`] looks: past it, too much can change for a
+/// feed to be worth holding open.
+pub const NEXT_WITHIN_MS: i64 = 30_000;
+
+/// The shot Auto cuts to next, if `show` and `served` stay as they are and
+/// that cut comes within [`NEXT_WITHIN_MS`]; none when Auto waits longer or
+/// goes back to the standings first. It asks [`step`] at each time one of
+/// its rules comes due, so the two never disagree.
+pub fn next_cut(show: &Show, served: &[Suggestion], pages: u32, now_ms: i64) -> Option<Shot> {
+    let on_air_at = show.on_air_at_ms.unwrap_or(now_ms);
+    let ran = [
+        FLICKER_MS,
+        HIGH_HOLD_MS,
+        LEAST_ON_AIR_MS,
+        FILLER_AFTER_MS,
+        FILLER_MAX_MS,
+        STORY_MAX_MS,
+    ]
+    .map(|wait| on_air_at + wait);
+    let quiet = show.manual_at_ms.map(|at| at + show::MANUAL_QUIET_MS);
+    let returns = served
+        .iter()
+        .filter_map(|s| show.auto.shown_at(i64::from(s.team()?)))
+        .flat_map(|at| [at + RETURN_HIGH_MS, at + RETURN_MS]);
+    let mut due: Vec<i64> = ran
+        .into_iter()
+        .chain(quiet)
+        .chain(returns)
+        .filter(|at| (now_ms..=now_ms + NEXT_WITHIN_MS).contains(at))
+        .chain([now_ms])
+        .collect();
+    due.sort_unstable();
+    due.into_iter()
+        .find_map(|at| step(show, served, pages, at))
+        .and_then(|mv| match mv {
+            Move::AutoCut { shot, .. } => Some(shot),
+            _ => None,
+        })
+}
+
 /// `show` after Auto's `mv`, decided on the show at version `decided`: a
 /// compare-and-set, so a move by hand that came first wins, and Auto makes
 /// no move. A lost race or a wait is no error: the next post decides again.
@@ -322,6 +362,61 @@ mod tests {
         let list = [filler(7), filler(8), filler(9)];
         assert_eq!(on_team(&run(&show, &list, 30 * S).0), Some(9));
         assert_eq!(on_team(&run(&show, &list[..2], 30 * S).0), Some(8));
+    }
+
+    /// The team of the cut `next_cut` names.
+    fn next(show: &Show, served: &[Suggestion], now: i64) -> Option<i64> {
+        next_cut(show, served, 4, now).and_then(|shot| show::shot_team(&shot))
+    }
+
+    #[test]
+    fn the_next_cut_is_named_before_its_time_and_is_the_one_auto_makes() {
+        for (stakes, wait) in [
+            (Stakes::High, FLICKER_MS),
+            (Stakes::Normal, LEAST_ON_AIR_MS),
+            (Stakes::Filler, FILLER_AFTER_MS),
+        ] {
+            let list = [story("x", 7, stakes)];
+            assert_eq!(next(&on(), &list, 0), Some(7), "{stakes:?}");
+            assert_eq!(run(&on(), &list, wait - 1).1, None, "{stakes:?}");
+            assert_eq!(on_team(&run(&on(), &list, wait).0), Some(7), "{stakes:?}");
+        }
+        // Of a filler and a normal story, the normal one comes due first.
+        assert_eq!(next(&on(), &[filler(5), normal(7)], 0), Some(7));
+    }
+
+    #[test]
+    fn no_next_cut_is_named_while_auto_would_wait_or_go_back_first() {
+        assert_eq!(next(&on(), &[], 0), None);
+        // On a high story, a normal one waits for the standings.
+        let (show, _) = run(&on(), &[high(5)], 10 * S);
+        assert_eq!(next(&show, &[normal(7)], 11 * S), None);
+        assert_eq!(next(&show, &[normal(7)], 65 * S), None);
+        // The next high story is named, after the 8 s of this one.
+        assert_eq!(next(&show, &[high(7)], 11 * S), Some(7));
+        // The team on air is not its own next cut.
+        assert_eq!(next(&show, &[high(5)], 11 * S), None);
+        let paused = show::apply(&on(), 1, Move::AutoPause(true), 0, "dana").unwrap();
+        assert_eq!(next(&paused, &[high(7)], 0), None);
+    }
+
+    #[test]
+    fn a_move_by_hand_or_a_team_just_shown_puts_the_next_cut_off() {
+        let by_hand = Show {
+            manual_at_ms: Some(5 * S),
+            ..on()
+        };
+        assert_eq!(next(&by_hand, &[high(7)], 6 * S), Some(7));
+        assert_eq!(run(&by_hand, &[high(7)], 24_999).1, None);
+        let mut shown = on();
+        shown.auto.shown = vec![show::Recent {
+            team: 7,
+            at_ms: -40 * S,
+        }];
+        // Due at 50 s: too far ahead at 19 s, named from 20 s.
+        assert_eq!(next(&shown, &[high(7)], 19 * S), None);
+        assert_eq!(next(&shown, &[high(7)], 20 * S), Some(7));
+        assert_eq!(next(&shown, &[high(7), high(8)], 19 * S), Some(8));
     }
 
     #[test]

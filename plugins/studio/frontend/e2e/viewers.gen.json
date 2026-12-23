@@ -162,19 +162,19 @@
     "before": {
       "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
       "desk": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
-      "director": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
-      "display": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
+      "director": {"blank":{},"missing":["auto","changed_by","preview","previous","replay_unoffered"]},
+      "display": {"blank":{},"missing":["auto","changed_by","preview","previous","replay_unoffered"]},
       "guest": {"code":"NOT_FOUND","status":404},
-      "overlay": {"blank":{},"missing":["auto","changed_by","replay_unoffered"]},
+      "overlay": {"blank":{},"missing":["auto","changed_by","preview","previous","replay_unoffered"]},
       "relay": {"code":"studio.RELAY_KEY","status":403}
     },
     "running": {
       "contestant": {"code":"studio.SHOW_HIDDEN","status":403},
       "desk": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
-      "director": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
-      "display": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
+      "director": {"blank":{},"missing":["auto","changed_by","preview","previous","replay_offer","replay_unoffered"]},
+      "display": {"blank":{},"missing":["auto","changed_by","preview","previous","replay_offer","replay_unoffered"]},
       "guest": {"code":"NOT_FOUND","status":404},
-      "overlay": {"blank":{},"missing":["auto","changed_by","replay_offer","replay_unoffered"]},
+      "overlay": {"blank":{},"missing":["auto","changed_by","preview","previous","replay_offer","replay_unoffered"]},
       "relay": {"code":"studio.RELAY_KEY","status":403}
     }
   },

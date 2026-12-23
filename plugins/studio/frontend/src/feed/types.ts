@@ -20,6 +20,7 @@ export type {
   FeedRate,
   FeedSettings,
   AgentReport as MachineReport,
+  NextFeeds,
   Playback,
   PlaybackGrant,
   Presets,

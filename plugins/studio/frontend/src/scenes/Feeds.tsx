@@ -3,13 +3,17 @@ import { Faces, Swap } from '@broccoli/web-sdk/motion';
 import {
   type ReactNode,
   type TransitionEvent,
+  useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 
 import { boardCell } from '../cells.ts';
+import { feedVideo } from '../feed/early.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
+import { EarlyFeedsContext } from '../feed/use-early-feeds.ts';
 import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import {
   type FeedKind,
@@ -45,7 +49,9 @@ export const HOLD_MS = 1_000;
  * cold team shows the small copy for the second its machine takes to warm,
  * and the full feed is asked for again quickly meanwhile. A full feed that
  * drops on air asks for its small copy at once and holds its last picture
- * until the small copy is in. Nothing on air says a feed is down;
+ * until the small copy is in. A full feed the page already plays early
+ * (`EarlyFeedsContext`) is on from the slot's first frame, moving, with no
+ * fade. Nothing on air says a feed is down;
  * `data-state` tells the console (`small` while the small copy stands in).
  */
 export function Feed({
@@ -69,14 +75,20 @@ export function Feed({
   /** The machines send each feed's small copy. */
   copies?: boolean;
 }) {
-  const full = useRef<HTMLVideoElement>(null);
+  const early = useContext(EarlyFeedsContext);
+  const fullBox = useRef<HTMLDivElement>(null);
+  const full = useRef<HTMLVideoElement | null>(null);
   const small = useRef<HTMLVideoElement>(null);
   const still = useRef<HTMLCanvasElement>(null);
-  const [state, setState] = useState<FeedState>('connecting');
+  // The page plays this feed already: the slot opens on it.
+  const [warm] = useState(() => !!url && !!early?.ready(url));
+  const [state, setState] = useState<FeedState>(
+    warm ? 'playing' : 'connecting',
+  );
   const [smallState, setSmallState] = useState<FeedState>('connecting');
   const [smallOn, setSmallOn] = useState(false);
   // Each video has faded all the way in: whatever is under it is hidden.
-  const [fullIn, setFullIn] = useState(false);
+  const [fullIn, setFullIn] = useState(warm);
   const [smallIn, setSmallIn] = useState(false);
   const [held, setHeld] = useState(false);
   const smallUrl = url && copies ? smallCopyOf(url) : null;
@@ -90,13 +102,30 @@ export function Feed({
     !fullIn &&
     (!fullShown || smallUnder);
 
-  useEffect(() => {
-    const el = full.current;
-    if (!url || !el) return;
-    return playWhep(url, el, setState, token, true, () => {
+  // A layout effect: an early feed is in its slot before the slot is first
+  // painted, and before the page closes the early feeds nobody took.
+  useLayoutEffect(() => {
+    const box = fullBox.current;
+    if (!url || !box) return;
+    const onLeave = () => {
       if (el.classList.contains('in')) setHeld(keep(el, still.current));
-    });
-  }, [url, token]);
+    };
+    const taken = early?.take(url, { onState: setState, onLeave });
+    const el = taken?.video ?? feedVideo();
+    el.className = taken ? 'full in' : 'full';
+    full.current = el;
+    box.append(el);
+    const stop =
+      taken?.stop ?? playWhep(url, el, setState, token, true, onLeave);
+    return () => {
+      stop();
+      el.remove();
+      full.current = null;
+    };
+  }, [early, url, token]);
+  useLayoutEffect(() => {
+    full.current?.classList.toggle('in', fullShown);
+  }, [fullShown]);
   // The small copy is asked for once the full feed is late, at once when it
   // drops, and stopped once the full one is in over it.
   const played = useRef(false);
@@ -167,7 +196,7 @@ export function Feed({
   // A video is in once its fade to full has ended.
   const fadedIn =
     (on: boolean, set: (value: boolean) => void) =>
-    (event: TransitionEvent<HTMLVideoElement>) => {
+    (event: TransitionEvent) => {
       if (event.propertyName === 'opacity' && on) set(true);
     };
   return (
@@ -190,14 +219,7 @@ export function Feed({
             />
           ) : null}
           <canvas ref={still} className={held ? 'still held' : 'still'} />
-          <video
-            ref={full}
-            className={fullShown ? 'full in' : 'full'}
-            muted
-            autoPlay
-            playsInline
-            onTransitionEnd={fadedIn(fullShown, setFullIn)}
-          />
+          <div ref={fullBox} onTransitionEnd={fadedIn(fullShown, setFullIn)} />
         </>
       ) : null}
       {children}
@@ -372,7 +394,7 @@ export function Split({
             >
               <WorkingMark />
             </Faces>
-            {withCam && kind === 'screen' ? (
+            {withCam ? (
               <Feed
                 key="cam"
                 url={address(row, 'cam')}

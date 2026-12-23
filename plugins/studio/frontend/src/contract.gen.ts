@@ -478,6 +478,11 @@ export type FeedRate = {
 };
 
 /**
+ * The scenes that play teams' live feeds.
+ */
+export type FeedScene = "team" | "split";
+
+/**
  * Where team feeds play from, and whether screens may go on air.
  */
 export type FeedSettings = {
@@ -534,6 +539,12 @@ export type FeedToken = {
   screens: boolean;
   expires_in_secs: number;
 };
+
+/**
+ * Which of a team's feeds a shot asks for, where it asks: its webcam
+ * alone, or its webcam over its screen.
+ */
+export type FeedView = "cam" | "both";
 
 /**
  * A contest's feed settings, as the overlays and the setup page read them.
@@ -713,6 +724,16 @@ export type LookingRequest = {
 export type LowerThird = {
   name: string;
   role: string;
+};
+
+/**
+ * A shot told by the feeds it plays and nothing else of it: enough for an
+ * overlay to connect to them early, and no word the director typed.
+ */
+export type NextFeeds = {
+  scene: FeedScene;
+  teams: Array<number>;
+  view?: FeedView;
 };
 
 /**
@@ -1207,8 +1228,10 @@ export type Shot = {
 };
 
 /**
- * The show, as its reader is served it: the fields that may be missing are
- * for the contest's staff, and a broadcast key never gets them.
+ * The show, as its reader is served it: whole for staff, and for a key only
+ * what its page draws. What the director readies, and what undo would put
+ * back, go to staff and the desk alone; an overlay reads which feeds are
+ * likely to go on air next, and nothing else of it.
  */
 export type Show = {
   /**
@@ -1217,13 +1240,17 @@ export type Show = {
   version: number;
   program: Shot;
   /**
-   * What the director has ready to take.
+   * What the director has ready to take. Staff and the desk only.
    */
-  preview: Shot;
+  preview?: Shot;
   /**
-   * What undo puts back on air.
+   * The feeds likely to go on air next, or null. An overlay only.
    */
-  previous: Shot | null;
+  next?: NextFeeds | null;
+  /**
+   * What undo puts back on air, or null. Staff and the desk only.
+   */
+  previous?: Shot | null;
   held: boolean;
   /**
    * The run the director keeps on the ticker, past its time.

@@ -763,6 +763,17 @@
   opacity: 1;
   background: #000;
 }
+/* A feed played early for the next cut: laid out, since a muted video the
+   page does not lay out is never started, and never seen. */
+.bc-early {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 160px;
+  height: 90px;
+  opacity: 0;
+  pointer-events: none;
+}
 /* The last picture of a feed that dropped: shown in the frame the feed
    leaves, then faded out over what is under it. */
 .bc-screen .feed canvas.still {

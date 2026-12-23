@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use broccoli_server_sdk::types::ResultsHeld;
+use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld};
 
 use crate::capture::{CaptureView, SeatsApplied};
 use crate::feeds::FeedsView;
@@ -17,15 +17,17 @@ use crate::store::{ExportedMove, LogEntry, Stored};
 use crate::suggestions::LoggedSuggestion;
 use crate::venue::{Item, Plan};
 use crate::venues::{Report, Screen};
-use crate::warm::WarmTeam;
+use crate::warm::{self, NextFeeds, WarmTeam};
 
 /// The answer of a route with nothing to say but that it was done.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Done {}
 
-/// The show, as its reader is served it: the fields that may be missing are
-/// for the contest's staff, and a broadcast key never gets them.
+/// The show, as its reader is served it: whole for staff, and for a key only
+/// what its page draws. What the director readies, and what undo would put
+/// back, go to staff and the desk alone; an overlay reads which feeds are
+/// likely to go on air next, and nothing else of it.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename = "Show"))]
@@ -33,10 +35,18 @@ pub struct ShowView {
     /// Grows with every move; a move names the version it was made on.
     pub version: i64,
     pub program: Shot,
-    /// What the director has ready to take.
-    pub preview: Shot,
-    /// What undo puts back on air.
-    pub previous: Option<Shot>,
+    /// What the director has ready to take. Staff and the desk only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub preview: Option<Shot>,
+    /// The feeds likely to go on air next, or null. An overlay only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub next: Option<Option<NextFeeds>>,
+    /// What undo puts back on air, or null. Staff and the desk only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub previous: Option<Option<Shot>>,
     pub held: bool,
     /// The run the director keeps on the ticker, past its time.
     pub pinned_run: Option<i64>,
@@ -95,13 +105,17 @@ pub struct ReplayOnAir {
 
 impl ShowView {
     /// `stored` for a broadcast key.
-    pub fn for_key(stored: Stored) -> Self {
+    pub fn for_key(stored: Stored, key: Option<BroadcastScope>) -> Self {
+        let next = (key == Some(BroadcastScope::Overlay))
+            .then(|| warm::next_feeds(&stored.show, stored.auto_next.as_ref()));
+        let desk = key == Some(BroadcastScope::Desk);
         let show = stored.show;
         Self {
             version: show.version,
             program: show.program,
-            preview: show.preview,
-            previous: show.previous,
+            preview: desk.then_some(show.preview),
+            next,
+            previous: desk.then_some(show.previous),
             held: show.held,
             pinned_run: show.pinned_run,
             on_air_at_ms: show.on_air_at_ms,
@@ -137,7 +151,7 @@ impl ShowView {
             auto: Some(auto),
             replay_offer,
             replay_unoffered,
-            ..Self::for_key(stored)
+            ..Self::for_key(stored, Some(BroadcastScope::Desk))
         }
     }
 }

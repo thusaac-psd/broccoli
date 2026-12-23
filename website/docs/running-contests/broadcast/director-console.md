@@ -20,6 +20,11 @@ shows the shot you are building. Pick a scene, fill in its fields, check
 Preview, then choose **Take** to put it on air. Every overlay follows within a
 moment.
 
+With team feeds, leave a team in Preview for a second or two before you take it.
+The overlay connects to its feeds meanwhile, out of sight, so the cut opens on
+moving video instead of the team's photo. While Auto drives, the overlay does
+the same for the team Auto is likely to show next.
+
 **Undo** puts the previous shot back on air. **Hold frame** freezes the overlays
 on what they show now, contest data included, while the clock keeps running. Use
 it when something on the board should not go out yet. **Release frame** lets

@@ -1022,7 +1022,7 @@ const serveStill = (how: StillRelay) => async (page: Page) => {
     await how.wait?.(path);
     const session = `/session/${++n}`;
     const answer = await page.evaluate(
-      async ({ offer, thumb, session }) => {
+      async ({ offer, thumb, who, session }) => {
         const host = window as unknown as {
           __still?: {
             streams: Record<string, MediaStream>;
@@ -1030,7 +1030,7 @@ const serveStill = (how: StillRelay) => async (page: Page) => {
           };
         };
         host.__still ??= { streams: {}, peers: new Map() };
-        const kind = thumb ? 'thumb' : 'full';
+        const kind = `${who} ${thumb ? 'thumb' : 'full'}`;
         if (!host.__still.streams[kind]) {
           const [w, h] = thumb ? [64, 36] : [1280, 720];
           const canvas = document.createElement('canvas');
@@ -1060,6 +1060,8 @@ const serveStill = (how: StillRelay) => async (page: Page) => {
             g.fillStyle = '#fff';
             g.font = `bold ${h / 6}px sans-serif`;
             g.fillText('int main() { solve(); }', w / 16, h / 2);
+            // Whose picture it is, so a wrong team on air shows.
+            g.fillText(who, w / 16, (h * 3) / 4);
           };
           draw();
           setInterval(draw, 100);
@@ -1093,6 +1095,7 @@ const serveStill = (how: StillRelay) => async (page: Page) => {
       {
         offer: request.postData() ?? '',
         thumb: path.includes('-thumb/'),
+        who: path.split('/')[2] ?? '',
         session,
       },
     );
@@ -1305,6 +1308,58 @@ for (const control of [false, true]) {
     await reel.run(120);
     reel.mark('cut back to board');
     await land(page, w, 'show', () => (w.shot = show('board')));
+    await settle(reel);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+}
+
+// The cut to a warm team, by what the page played early: that team, whose
+// screen and webcam are on from the scene's first frame; nothing; another
+// team; or another team until a moment before the cut. No frame shows
+// another team or a jump. The still relay answers between two frames, so a
+// feed asked for at the cut is on almost at once: these reels say nothing
+// of how much sooner an early feed is.
+for (const { name, plays, turnsTo } of [
+  { name: 'early', plays: 1003, turnsTo: null },
+  { name: 'not-early', plays: null, turnsTo: null },
+  { name: 'other-early', plays: 1005, turnsTo: null },
+  { name: 'just-turned', plays: 1005, turnsTo: 1003 },
+]) {
+  test(`feed: warm cut, ${name}`, async ({ page }) => {
+    test.setTimeout(1_800_000);
+    const w = new World('en');
+    const board = (team: number | null): Show => ({
+      ...show('board'),
+      next: team === null ? null : { scene: 'team', teams: [team] },
+    });
+    w.shot = board(plays);
+    await keepPeers(page);
+    await open(page, w, serveStill({ refuse: () => false }));
+    const reel = new FeedReel(page, `feed-warm-${name}-en`);
+    reel.mark('load board');
+    await settle(reel);
+    await expect
+      .poll(() =>
+        page
+          .locator('video.bc-early')
+          .evaluateAll(
+            (all) =>
+              all.filter((v) => (v as HTMLVideoElement).videoWidth > 0).length,
+          ),
+      )
+      .toBe(plays ? 2 : 0);
+    if (turnsTo) {
+      reel.mark('preview turns to the team');
+      await land(page, w, 'show', () => (w.shot = board(turnsTo)));
+      await reel.run(3);
+    }
+    reel.mark('cut to the team');
+    await land(page, w, 'show', () => (w.shot = show('team', { team: 1003 })));
+    await reel.until(async () => (await focusState(page)) === 'playing');
+    await settle(reel);
+    await reel.run(60);
+    reel.mark('cut back to board');
+    await land(page, w, 'show', () => (w.shot = board(plays)));
     await settle(reel);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });

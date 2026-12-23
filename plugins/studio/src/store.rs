@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::show::{self, Auto, Move, Note, Shot, Show};
+use crate::warm::NextFeeds;
 
 /// A show as read, with when and by whom it last changed.
 #[derive(Debug, Clone)]
@@ -17,6 +18,8 @@ pub struct Stored {
     /// When the director's suggestions were last posted, epoch
     /// milliseconds: Auto turns off a minute after the last.
     pub heard_at_ms: Option<i64>,
+    /// The feeds of the shot Auto is likely to cut to next, as of that post.
+    pub auto_next: Option<NextFeeds>,
     /// The server's clock at the read, epoch milliseconds.
     pub now_ms: i64,
 }
@@ -37,6 +40,7 @@ struct Row {
     changed_at_ms: i64,
     changed_by: String,
     heard_at_ms: Option<i64>,
+    auto_next: Option<NextFeeds>,
     now_ms: i64,
 }
 
@@ -59,6 +63,7 @@ impl From<Row> for Stored {
             changed_at_ms: Some(row.changed_at_ms),
             changed_by: Some(row.changed_by),
             heard_at_ms: row.heard_at_ms,
+            auto_next: row.auto_next,
             now_ms: row.now_ms,
         }
     }
@@ -69,6 +74,8 @@ const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, au
      (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by, \
      (SELECT (extract(epoch FROM g.received_at) * 1000)::bigint FROM studio_suggestion g \
        WHERE g.contest_id = studio_show.contest_id) AS heard_at_ms, \
+     (SELECT g.next_feeds FROM studio_suggestion g \
+       WHERE g.contest_id = studio_show.contest_id) AS auto_next, \
      (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms";
 
 /// `contest_id`'s show as it stands now, and whether reading it found the
@@ -87,6 +94,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<(Stored, bool), SdkError> {
             changed_at_ms: None,
             changed_by: None,
             heard_at_ms: None,
+            auto_next: None,
             now_ms: 0,
         };
         return Ok((blank, false));
@@ -191,6 +199,7 @@ pub fn make_move<R>(
         changed_at_ms: None,
         changed_by: Some(by.name.to_owned()),
         heard_at_ms,
+        auto_next: None,
         now_ms,
     })))
 }

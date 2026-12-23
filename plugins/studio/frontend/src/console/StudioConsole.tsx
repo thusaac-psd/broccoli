@@ -1165,7 +1165,7 @@ function Desk({
                         ? chatOf(show?.program.params)
                         : null
                     }
-                    inPreview={chatOf(show?.preview.params)?.msgId ?? null}
+                    inPreview={chatOf(show?.preview?.params)?.msgId ?? null}
                     onPick={(msgId) =>
                       void send({ kind: 'chat-preview', msgId })
                     }
