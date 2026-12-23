@@ -24,8 +24,9 @@ are changing before you change it:
 - Commits: one per logical change, a single-line Conventional Commits subject,
   no body or trailers, no em dashes, authored with the maintainer's git identity
   configured in the repository.
-- Pull requests: one per area, opened as a draft so CI runs on every push, and
-  squash-merged in a stated order.
+- Pull requests: one per area, opened as a draft and squash-merged in a stated
+  order. On a draft CI skips the plugin e2e and sandbox jobs; mark it ready to
+  run them all, and merge only once that run's `CI passed` is green.
 
 ## Platform rules
 
@@ -175,8 +176,8 @@ logs in as the non-superuser role `broccoli`, which needs `CREATEROLE`.
 
 - Run the tests of what you changed, and see the change work in the running app
   when it has visible behaviour (`broccoli-run-stack`). CI runs the full suites
-  on every push to the pull request; run `just check-all` yourself for a change
-  that crosses crates, and `cargo fmt` always.
+  on every push to a ready pull request; run `just check-all` yourself for a
+  change that crosses crates, and `cargo fmt` always.
 - Server tests start Postgres and Redis through testcontainers, so they need
   Docker; plugin-loading tests need `just build-plugins` first.
 - `E2E_SANDBOX_BACKEND=mock` runs the e2e tests without isolate. For the real
