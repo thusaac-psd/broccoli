@@ -31,8 +31,6 @@ export function useContestProgress(contestId: number | null | undefined) {
       [...(progress?.values() ?? [])].includes('judging') && LIST_POLL_MS,
     live: {
       channel: contestChannel(contestId),
-      topics: 'submission',
-      invalidates: submissionViewKeys.list('contest', String(contestId)),
       spreadMs: 0,
       minIntervalMs: LIST_POLL_MS,
     },

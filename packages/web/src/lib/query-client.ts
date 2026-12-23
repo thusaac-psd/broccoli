@@ -1,6 +1,9 @@
 import { errorKind } from '@broccoli/web-sdk/api';
 import { nextPollDelay } from '@broccoli/web-sdk/hooks';
+import { registerReads } from '@broccoli/web-sdk/live';
 import { QueryClient } from '@tanstack/react-query';
+
+import { READS } from './reads.ts';
 
 /** Retries of a query the server answered with a temporary error. */
 const TEMPORARY_RETRIES = 6;
@@ -51,3 +54,5 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+registerReads(queryClient, READS);

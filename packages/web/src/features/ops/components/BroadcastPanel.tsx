@@ -6,7 +6,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useLiveQuery } from '@broccoli/web-sdk/live';
+import { useAnnounceChange, useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Button,
   EmptyState,
@@ -14,12 +14,10 @@ import {
   QueryView,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Radio, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { toast } from 'sonner';
 
-import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import {
@@ -220,7 +218,7 @@ function SourceRow({
   const { t } = useTranslation();
   const duration = useDuration();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const errorMessage = useErrorMessage();
   const [forgetting, setForgetting] = useState(false);
   const silentFor = Math.max(
@@ -239,10 +237,7 @@ function SourceRow({
         toast.error(errorMessage(error, t('ops.broadcast.forgetFailed')));
         return;
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: watchedKey }),
-        queryClient.invalidateQueries({ queryKey: systemOverviewKey }),
-      ]);
+      await announceChange('sources');
     } finally {
       setForgetting(false);
     }

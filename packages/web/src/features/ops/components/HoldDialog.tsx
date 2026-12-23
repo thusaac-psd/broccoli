@@ -5,6 +5,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useAsyncDialog } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Dialog,
@@ -23,13 +24,12 @@ import {
   Skeleton,
   Textarea,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Info, Layers, PauseCircle, Target } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
-import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type { JudgingHold } from '@/features/system/types';
 
 type Scope = 'everything' | 'problem';
@@ -50,7 +50,7 @@ export function HoldDialog({
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const errorMessage = useErrorMessage();
   const dialog = useAsyncDialog({ open, onOpenChange });
   const everythingHeld = holds.some((h) => h.problem_id == null);
@@ -102,7 +102,7 @@ export function HoldDialog({
       toast.error(errorMessage(error, t('ops.hold.failed')));
       throw error;
     }
-    await queryClient.invalidateQueries({ queryKey: systemOverviewKey });
+    await announceChange('holds');
     toast.success(t('ops.hold.held'));
     setReason('');
     setProblemId(null);

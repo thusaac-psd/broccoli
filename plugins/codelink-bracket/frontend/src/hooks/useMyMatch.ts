@@ -1,4 +1,5 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
@@ -38,16 +39,15 @@ export function useRevealRefresh(
   match: MatchView | undefined,
 ) {
   const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const stage = match
     ? `${match.id}:${match.state}:${match.current_xiaoju_index ?? '-'}`
     : null;
   useEffect(() => {
     if (!contestId || stage === null) return;
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-problems', contestId],
-    });
+    void announceChange('contest-problems', { contest: contestId });
     void queryClient.invalidateQueries({
       queryKey: ['codelink-bracket-problems', contestId],
     });
-  }, [contestId, stage, queryClient]);
+  }, [contestId, stage, queryClient, announceChange]);
 }

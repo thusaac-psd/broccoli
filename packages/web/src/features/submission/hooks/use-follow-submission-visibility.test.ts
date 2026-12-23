@@ -17,8 +17,9 @@ test('a visibility change reads every view of a submission again, and nothing el
     // A plugin's own view of what the viewer may see of a submission.
     submissionViewKeys.plugin('some-plugin', 'token-status', 4),
   ];
-  const other = ['some-plugin-settings', 4];
-  for (const key of [...views, other]) queryClient.setQueryData(key, {});
+  const other = ['admin-users', 4] as const;
+  for (const key of [...views, other] as const)
+    queryClient.setQueryData(key, {});
 
   rereadSubmissionViews(queryClient);
 

@@ -24,17 +24,9 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import { READINESS_QUERY_KEY } from '@/features/admin/hooks/use-readiness';
-
 import { ConfigForm } from './ConfigForm';
 import { PluginEnablementToggle } from './PluginEnablementToggle';
-import {
-  CONFIG_CASCADE_QUERY_KEY,
-  type ConfigEntry,
-  configListQueryKey,
-  useConfigCascade,
-  useConfigList,
-} from './queries';
+import { type ConfigEntry, useConfigCascade, useConfigList } from './queries';
 import type { ConfigScope, InheritedConfig } from './types';
 
 type ConfigSchemaResponse = PluginDetail['config_schemas'][number];
@@ -421,18 +413,6 @@ export function ResourceConfigDialog({
     focusNamespace,
   ]);
 
-  // A save changes what every narrower scope inherits.
-  const invalidateKeys = [
-    configListQueryKey(scope),
-    [...CONFIG_CASCADE_QUERY_KEY],
-    [...READINESS_QUERY_KEY],
-  ];
-  if (scope.scope === 'plugin') invalidateKeys.push(['admin-plugins']);
-  if (scope.scope === 'contest' || scope.scope === 'contest_problem')
-    invalidateKeys.push(['admin-contests']);
-  if (scope.scope === 'problem' || scope.scope === 'contest_problem')
-    invalidateKeys.push(['admin-problems']);
-
   const selectTab = (v: string) => {
     setActivePlugin(v);
     const entry = pluginsWithSchemas.find((e) => e.pluginId === v);
@@ -457,7 +437,6 @@ export function ResourceConfigDialog({
           apiClient={apiClient}
           scope={scope}
           open={open && activePlugin === entry.pluginId}
-          invalidateKeys={invalidateKeys}
           activeNamespace={activeNamespace}
           onNamespaceChange={setActiveNamespace}
         />
@@ -530,7 +509,6 @@ export function ResourceConfigDialog({
                 apiClient={apiClient}
                 scope={scope}
                 open={open}
-                invalidateKeys={invalidateKeys}
                 activeNamespace={activeNamespace || undefined}
                 onNamespaceChange={setActiveNamespace}
               />
@@ -574,7 +552,6 @@ function SinglePluginContent({
   apiClient,
   scope,
   open,
-  invalidateKeys,
   activeNamespace: controlledNamespace,
   onNamespaceChange,
 }: {
@@ -583,7 +560,6 @@ function SinglePluginContent({
   apiClient: ReturnType<typeof useApiClient>;
   scope: ConfigScope;
   open: boolean;
-  invalidateKeys: string[][];
   activeNamespace?: string;
   onNamespaceChange?: (ns: string) => void;
 }) {
@@ -638,7 +614,6 @@ function SinglePluginContent({
       apiClient={apiClient}
       scope={scope}
       pluginId={pluginId}
-      invalidateKeys={invalidateKeys}
     />
   );
 
@@ -676,7 +651,6 @@ function SinglePluginContent({
           scope={scope}
           inherited={inheritedByNamespace[schemas[0].namespace]}
           {...rawCallbacks[schemas[0].namespace]}
-          invalidateQueryKeys={invalidateKeys}
         />
       </div>
     );
@@ -707,7 +681,6 @@ function SinglePluginContent({
               scope={scope}
               inherited={inheritedByNamespace[s.namespace]}
               {...rawCallbacks[s.namespace]}
-              invalidateQueryKeys={invalidateKeys}
             />
           </TabsContent>
         ))}

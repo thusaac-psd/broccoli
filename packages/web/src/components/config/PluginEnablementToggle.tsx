@@ -1,6 +1,7 @@
 import type { ApiClient } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Label,
   Select,
@@ -14,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId } from 'react';
 
 import {
-  CONFIG_CASCADE_QUERY_KEY,
+  configIds,
   enablementQueryKey,
   fetchEnablement,
   putEnablement,
@@ -35,18 +36,17 @@ export function PluginEnablementToggle({
   apiClient,
   scope,
   pluginId,
-  invalidateKeys,
 }: {
   apiClient: ApiClient;
   scope: ConfigScope;
   pluginId: string;
-  invalidateKeys: string[][];
 }) {
   const { t } = useTranslation();
   const labelId = useId();
   const hintId = useId();
   const controlId = useId();
   const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const key = enablementQueryKey(scope, pluginId);
   const state = useQueryState(
     useQuery({
@@ -59,10 +59,7 @@ export function PluginEnablementToggle({
       putEnablement(apiClient, scope, pluginId, enabled),
     onSuccess: (_, enabled) => {
       queryClient.setQueryData(key, enabled);
-      queryClient.invalidateQueries({ queryKey: CONFIG_CASCADE_QUERY_KEY });
-      for (const invalidate of invalidateKeys) {
-        queryClient.invalidateQueries({ queryKey: invalidate });
-      }
+      void announceChange('configs', configIds(scope));
     },
   });
 

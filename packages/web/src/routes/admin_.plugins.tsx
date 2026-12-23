@@ -1,17 +1,17 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  REGISTRIES_QUERY_KEY,
-  useQueryState,
-  useSelection,
-} from '@broccoli/web-sdk/hooks';
+import { useQueryState, useSelection } from '@broccoli/web-sdk/hooks';
 import {
   pluginKeys,
   useFormat,
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { SITE_CHANNEL, useLiveQuery } from '@broccoli/web-sdk/live';
+import {
+  SITE_CHANNEL,
+  useAnnounceChange,
+  useLiveQuery,
+} from '@broccoli/web-sdk/live';
 import { PLUGIN_MANAGE } from '@broccoli/web-sdk/permissions';
 import type { PluginDetail, UploadRemoval } from '@broccoli/web-sdk/plugin';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
@@ -28,7 +28,7 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   ListFilter,
   Loader2,
@@ -70,7 +70,7 @@ export default function PluginsPage() {
   const errorMessage = useErrorMessage();
   const { user } = useAuth();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
@@ -118,7 +118,6 @@ export default function PluginsPage() {
       plugins?.some((p) => p.fleet.state === 'pending') ? 3000 : false,
     live: {
       channel: SITE_CHANNEL,
-      topics: 'plugins',
       livePace: null,
     },
     queryFn: async () => {
@@ -142,12 +141,8 @@ export default function PluginsPage() {
   });
 
   const invalidatePluginQueries = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ['admin-plugins'] });
-    queryClient.invalidateQueries({ queryKey: ['admin-plugin-detail'] });
-    queryClient.invalidateQueries({ queryKey: ['i18n'] });
-    // What is registered changes with the plugins that serve.
-    queryClient.invalidateQueries({ queryKey: REGISTRIES_QUERY_KEY });
-  }, [queryClient]);
+    void announceChange('plugins');
+  }, [announceChange]);
 
   const applyToggle = useCallback(
     async (plugin: PluginDetail, enable: boolean) => {

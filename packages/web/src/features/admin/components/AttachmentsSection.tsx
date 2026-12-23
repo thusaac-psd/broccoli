@@ -1,6 +1,7 @@
 import { useApiBasePath, useApiClient } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   FileDropZone,
@@ -9,7 +10,7 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatBytes, saveBlob } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Check,
   Copy,
@@ -67,7 +68,7 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const apiBasePath = useApiBasePath();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const { upload: uploadFile } = useAttachmentUpload(problemId);
 
@@ -208,10 +209,10 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
           );
           if (error) throw error;
           toast.success(t('admin.attachments.deleted'));
-          queryClient.invalidateQueries({ queryKey });
+          void announceChange('attachments', { problem: problemId });
         },
       }),
-    [apiClient, confirm, problemId, queryClient, queryKey, t],
+    [apiClient, confirm, problemId, announceChange, t],
   );
 
   const handleDownload = useCallback(

@@ -15,6 +15,7 @@ import {
   useIdentifierLabel,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
@@ -35,7 +36,7 @@ import {
   SheetDescription,
   SheetTitle,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Filter, Search, Upload } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -44,7 +45,6 @@ import { toast } from 'sonner';
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
 import { useAttachToContest } from '@/features/admin/hooks/use-attach-to-contest';
-import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import {
   formatName,
   type PackageFormatRef,
@@ -154,7 +154,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const { t, locale } = useTranslation();
   const apiClient = useApiClient();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const navigate = useNavigate();
   const sendIdempotent = useIdempotentRequest();
   const attachToContest = useAttachToContest();
@@ -372,12 +372,9 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
     !missingLabel;
 
   const refetchLists = () => {
-    queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
-    invalidateReadiness(queryClient);
+    void announceChange('problem-list');
     if (contestId) {
-      queryClient.invalidateQueries({
-        queryKey: ['contest-problems', contestId],
-      });
+      void announceChange('contest-problems', { contest: contestId });
     }
   };
 

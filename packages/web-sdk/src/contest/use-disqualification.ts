@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 
 import type { components } from '@/api/schema';
 import { useApiClient } from '@/api/use-api-client';
 import { useAuth } from '@/auth/use-auth';
+import { useAnnounceChange } from '@/live/reads';
 import { CONTEST_MANAGE } from '@/permissions';
 
 /** A contestant's standing disqualification, as the host keeps it. */
@@ -66,7 +67,7 @@ export function useParticipantDisqualification(
  */
 export function useSetDisqualification(contestId: number) {
   const api = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return useMutation({
     mutationFn: async (change: {
       userIds: number[];
@@ -88,12 +89,7 @@ export function useSetDisqualification(contestId: number) {
       return data;
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({
-        queryKey: disqualificationKeys.all(contestId),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ['contest-participants', contestId],
-      });
+      void announceChange('disqualifications', { contest: contestId });
     },
   });
 }

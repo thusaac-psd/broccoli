@@ -11,7 +11,5 @@ export const DLQ_POLL_MS = 10_000;
  */
 export const DLQ_LIVE: LiveSource = {
   channel: SITE_CHANNEL,
-  topics: 'dlq',
-  invalidates: ['dlq'],
   minIntervalMs: DLQ_POLL_MS,
 };

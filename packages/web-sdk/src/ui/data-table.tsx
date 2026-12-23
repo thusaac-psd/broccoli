@@ -1,3 +1,4 @@
+import type { QueryKey } from '@tanstack/react-query';
 import {
   type ColumnDef,
   flexRender,
@@ -83,7 +84,7 @@ export interface DataTableSelection<TData> {
 
 export interface DataTableProps<TData> {
   columns: DataTableColumn<TData>[];
-  queryKey: readonly (string | number)[];
+  queryKey: QueryKey;
   fetchFn: (
     api: ApiClient,
     params: {

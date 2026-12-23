@@ -5,6 +5,7 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   DataTable,
@@ -23,7 +24,6 @@ import {
   Timestamp,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -73,14 +73,9 @@ async function undoBatch(
 }
 
 function useRefreshRoster(contestId: number) {
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   return () => {
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contestId],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participant-batches', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
   };
 }
 

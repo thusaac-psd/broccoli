@@ -4,7 +4,6 @@ export { FieldError } from './FieldError';
 export type { CascadeEntry, ConfigEntry } from './queries';
 export {
   cascadeQueryKey,
-  CONFIG_CASCADE_QUERY_KEY,
   configListQueryKey,
   useConfigCascade,
   useConfigList,

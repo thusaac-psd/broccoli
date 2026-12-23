@@ -1,6 +1,7 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   FileDropZone,
@@ -14,7 +15,7 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatBytes, saveBlob } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Download, Loader2, Trash2, Upload, X } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -50,7 +51,7 @@ export function AdditionalFilesSection({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
 
   const [staged, setStaged] = useState<StagedFile[]>([]);
@@ -156,10 +157,10 @@ export function AdditionalFilesSection({
       if (ok) {
         setStaged((prev) => prev.filter((s) => s.id !== item.id));
         toast.success(t('admin.additionalFiles.uploaded'));
-        queryClient.invalidateQueries({ queryKey });
+        void announceChange('attachments', { problem: problemId });
       }
     },
-    [uploadOne, queryClient, queryKey, t],
+    [uploadOne, problemId, announceChange, t],
   );
 
   const handleUploadAll = useCallback(async () => {
@@ -182,9 +183,9 @@ export function AdditionalFilesSection({
 
     if (successCount > 0) {
       toast.success(t('admin.additionalFiles.uploaded') + ` (${successCount})`);
-      queryClient.invalidateQueries({ queryKey });
+      void announceChange('attachments', { problem: problemId });
     }
-  }, [staged, uploadOne, queryClient, queryKey, t]);
+  }, [staged, uploadOne, problemId, announceChange, t]);
 
   // --- Delete / Download ---
 
@@ -203,10 +204,10 @@ export function AdditionalFilesSection({
           );
           if (error) throw error;
           toast.success(t('admin.additionalFiles.deleted'));
-          queryClient.invalidateQueries({ queryKey });
+          void announceChange('attachments', { problem: problemId });
         },
       }),
-    [apiClient, confirm, problemId, queryClient, queryKey, t],
+    [apiClient, confirm, problemId, announceChange, t],
   );
 
   const handleDownload = useCallback(

@@ -9,6 +9,7 @@ import {
   useIdempotentRequest,
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   type StoredText,
   storedTextOf,
@@ -28,14 +29,12 @@ import {
   Separator,
   Textarea,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { RecordLoader } from '@/components/RecordLoader';
 import { SwitchField } from '@/features/admin/components/SwitchField';
-import { invalidateProblemTestCases } from '@/features/admin/hooks/test-case-queries';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
 import { changedFields } from '@/lib/changed-fields';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
@@ -182,7 +181,7 @@ function TestCaseForm({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   const [sendTestDataWrite, configBreakDialog] = useTestDataWrite();
   const [values, setValues] = useState(initial);
@@ -222,7 +221,7 @@ function TestCaseForm({
     // The user kept the test data as it is: the form stays open as it was.
     if (result === null) throw new Error('test data change withdrawn');
 
-    const refetch = () => invalidateProblemTestCases(queryClient, problemId);
+    const refetch = () => announceChange('test-cases', { problem: problemId });
     // Unsettled: the form stays open, so if the test case is not in the
     // list it can be sent again as it is.
     if (toastUnsettled(result.error, t, { refetch })) throw result.error;

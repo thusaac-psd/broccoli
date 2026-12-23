@@ -5,6 +5,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useAsyncSubmit } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   Dialog,
@@ -14,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useBlocker } from 'react-router';
 import { toast } from 'sonner';
@@ -26,7 +27,6 @@ import { EffectiveSettingsPanel } from '@/features/admin/components/EffectiveSet
 import { ProblemForm } from '@/features/admin/components/ProblemForm';
 import { ProblemReadinessPanel } from '@/features/admin/components/ReadinessPanel';
 import { TestCaseList } from '@/features/admin/components/TestCaseList';
-import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import {
   type ProblemFormData,
   problemFormProblem,
@@ -188,7 +188,7 @@ function StatementForm({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const saving = useAsyncSubmit();
 
   const [saved, setSaved] = useState(initial);
@@ -214,9 +214,7 @@ function StatementForm({
     }
     setSaved(sent);
     toast.success(t('toast.problem.updated'));
-    queryClient.invalidateQueries({ queryKey: ['problem', problemId] });
-    queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
-    invalidateReadiness(queryClient);
+    void announceChange('problems', { problem: problemId });
   }
 
   // Leaving with edits not saved asks first; the page and the tab are

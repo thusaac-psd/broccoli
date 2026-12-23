@@ -12,6 +12,7 @@ import {
   useIdempotentRequest,
 } from '@broccoli/web-sdk/hooks';
 import { pluginName, useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   DateTimePicker,
@@ -24,12 +25,10 @@ import {
   Input,
   Label,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
-import { invalidateContestLists } from '@/features/admin/components/AdminContestsTab';
 import { nextSameWeekday } from '@/features/contest/utils/copy-contest';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
@@ -101,7 +100,7 @@ function CopyForm({
   const { t } = useTranslation();
   const format = useFormat();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const apiClient = useApiClient();
   const sendIdempotent = useIdempotentRequest();
   const navigate = useNavigate();
@@ -126,7 +125,7 @@ function CopyForm({
           body,
         }),
     );
-    const refetch = () => invalidateContestLists(queryClient);
+    const refetch = () => announceChange('contest-list');
     if (toastUnsettled(error, t, { refetch })) throw error;
     if (error && !isAlreadyDone(error)) {
       toast.error(errorMessage(error, t('admin.copyContest.failed')));

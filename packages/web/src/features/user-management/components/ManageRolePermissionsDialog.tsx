@@ -1,6 +1,7 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -15,7 +16,7 @@ import {
   useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -38,7 +39,7 @@ export function ManageRolePermissionsDialog({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
 
   const roleName = role?.role;
   const [newPermission, setNewPermission] = useState('');
@@ -94,10 +95,7 @@ export function ManageRolePermissionsDialog({
 
     setNewPermission('');
     toast.success(t('users.roles.grantPermissionSuccess'));
-    queryClient.invalidateQueries({ queryKey: ['admin-role-permissions'] });
-    queryClient.invalidateQueries({
-      queryKey: ['admin-role-permissions-detail', roleName],
-    });
+    void announceChange('role-permissions');
   }
 
   function handleRevokePermission(permission: string) {
@@ -114,10 +112,7 @@ export function ManageRolePermissionsDialog({
         );
         if (error) throw error;
         toast.success(t('users.roles.revokePermissionSuccess'));
-        queryClient.invalidateQueries({ queryKey: ['admin-role-permissions'] });
-        queryClient.invalidateQueries({
-          queryKey: ['admin-role-permissions-detail', roleName],
-        });
+        void announceChange('role-permissions');
       },
     });
   }

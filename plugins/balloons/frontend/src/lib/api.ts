@@ -1,5 +1,5 @@
 import { useApiClient, usePluginRoutes } from '@broccoli/web-sdk/api';
-import { contestChannel } from '@broccoli/web-sdk/live';
+import { contestChannel, type LiveSource } from '@broccoli/web-sdk/live';
 import { useMemo } from 'react';
 
 import { LIMITS, type Routes } from '../contract.gen';
@@ -56,7 +56,7 @@ export const BOARD_POLL_MS = 4_000;
  * runners after each result and each move): every view of the contest reads
  * again, no more often than the board polls, through one subscription.
  */
-export const balloonsLive = (contestId: number | undefined) => ({
+export const balloonsLive = (contestId: number | undefined): LiveSource => ({
   channel: contestId === undefined ? null : contestChannel(contestId),
   topics: 'balloons.board',
   invalidates: balloonKeys.all(contestId ?? 0),

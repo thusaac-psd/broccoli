@@ -2,6 +2,7 @@ import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useScoreboardExporter } from '@broccoli/web-sdk/contest';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
   Button,
@@ -13,7 +14,6 @@ import {
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { saveBlob } from '@broccoli/web-sdk/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import { Download, Info } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -21,7 +21,6 @@ import { toast } from 'sonner';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
-import { ARCHIVES_QUERY_KEY } from '@/features/archive/api/archives';
 import {
   ReportCounters,
   TimelineChart,
@@ -59,7 +58,7 @@ export default function ContestReportPage() {
   const exporter = useScoreboardExporter();
   const outcomeLabel = useOutcomeLabel();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   const errorMessage = useErrorMessage();
   const [exporting, setExporting] = useState(false);
@@ -130,8 +129,7 @@ export default function ContestReportPage() {
         body,
       }),
     );
-    const refetch = () =>
-      queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
+    const refetch = () => announceChange('archives');
     if (toastUnsettled(error, t, { refetch })) return;
     if (error && !isAlreadyDone(error)) {
       setArchive('failed');

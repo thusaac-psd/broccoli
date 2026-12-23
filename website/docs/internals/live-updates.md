@@ -150,6 +150,13 @@ change at once, and on the others within about 10 seconds.
 
 ## The client
 
+What each page shows, and what changes it, is one map:
+`packages/web/src/lib/reads.ts` names every query by the start of its key, the
+changes that touch it (`changedBy`) and the live topics that tell of them
+(`heardOn`). A query without a line does not compile. A page that changed
+something announces the change (`useAnnounceChange`), and every query that
+names it is read again; which queries those are is never the page's to say.
+
 `@broccoli/web-sdk/live` holds the tab's one `LiveConnection`. Views read
 through `useLiveQuery`, which pairs a TanStack query with the topics that
 change it, and a guard (`eslint-rules/no-direct-poll.test.ts`) keeps any view

@@ -6,8 +6,9 @@ import {
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { CONTEST_ASSIST } from '@broccoli/web-sdk/permissions';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import {
@@ -35,7 +36,7 @@ export function useContestEnroll({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
   // Staff who assist (runners) work the contest and never compete in it.
   const { user } = useAuth();
@@ -43,10 +44,7 @@ export function useContestEnroll({
     canManageContest || !!user?.permissions.includes(CONTEST_ASSIST);
 
   const invalidateEnrollment = () => {
-    queryClient.invalidateQueries({ queryKey: ['contest', contestId] });
-    queryClient.invalidateQueries({
-      queryKey: ['contest-my-info', contestId],
-    });
+    void announceChange('participants', { contest: contestId });
   };
 
   const enrollMutation = useMutation({
@@ -62,7 +60,6 @@ export function useContestEnroll({
     onSuccess: () => {
       toast.success(t('toast.contest.enrolled'));
       invalidateEnrollment();
-      queryClient.invalidateQueries({ queryKey: ['dashboard-contests'] });
     },
     onError: (error: unknown) => {
       // The refetched status shows whether the earlier attempt enrolled.
@@ -93,7 +90,6 @@ export function useContestEnroll({
     onSuccess: () => {
       toast.success(t('toast.contest.unregistered'));
       invalidateEnrollment();
-      queryClient.invalidateQueries({ queryKey: ['dashboard-contests'] });
     },
     onError: (error: unknown) => {
       toast.error(errorMessage(error, t('toast.contest.unregisterError')));

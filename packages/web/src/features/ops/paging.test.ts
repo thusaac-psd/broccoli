@@ -17,7 +17,7 @@ test('a filter switched back to shows the latest counts, not its cached ones', a
   let running = 1;
   const options = (phase: string) => ({
     ...LIVE_LIST,
-    queryKey: ['queue', phase],
+    queryKey: ['ops', 'queue', phase] as const,
     queryFn: async (): Promise<Answer> => ({ phase, running }),
   });
   const observer = new QueryObserver<Answer>(client, options('waiting'));

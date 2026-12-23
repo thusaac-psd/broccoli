@@ -1,5 +1,6 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   Button,
   FileDropZone,
@@ -8,13 +9,11 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatBytes, saveBlob } from '@broccoli/web-sdk/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import { Download, FileText, Loader2, Trash2 } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
-  contestAttachmentsQueryKey,
   deleteContestAttachment,
   downloadContestAttachment,
   uploadContestAttachment,
@@ -30,12 +29,11 @@ import type { Attachment } from '@/features/problem/api/attachments';
 export function ContestAttachmentsCard({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const [uploading, setUploading] = useState<string | null>(null);
   const attachmentsQuery = useContestAttachments(contestId);
   const { canManage, awaitingStart } = attachmentsQuery;
-  const queryKey = contestAttachmentsQueryKey(contestId);
 
   const handleFiles = useCallback(
     async (files: File[]) => {
@@ -48,11 +46,9 @@ export function ContestAttachmentsCard({ contestId }: { contestId: number }) {
         }
       }
       setUploading(null);
-      await queryClient.invalidateQueries({
-        queryKey: contestAttachmentsQueryKey(contestId),
-      });
+      await announceChange('contest-attachments', { contest: contestId });
     },
-    [apiClient, contestId, queryClient, t],
+    [apiClient, contestId, announceChange, t],
   );
 
   const handleDownload = useCallback(
@@ -80,7 +76,7 @@ export function ContestAttachmentsCard({ contestId }: { contestId: number }) {
       failureMessage: t('contests.attachments.deleteError'),
       onConfirm: async () => {
         await deleteContestAttachment(apiClient, contestId, file.id);
-        await queryClient.invalidateQueries({ queryKey });
+        await announceChange('contest-attachments', { contest: contestId });
       },
     });
 

@@ -156,8 +156,6 @@ function useSystemErrors(filter: {
     // every page reads again, no more often than it polled.
     live: {
       channel: SITE_CHANNEL,
-      topics: 'submissions',
-      invalidates: ['ops', 'system-errors'],
       minIntervalMs: ERRORS_POLL_MS,
     },
     ...LIVE_LIST,

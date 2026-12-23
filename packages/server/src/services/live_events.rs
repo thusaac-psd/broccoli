@@ -87,6 +87,7 @@ const CHANNEL_CAPACITY: usize = 4_096;
 pub const COALESCE: Duration = Duration::from_millis(250);
 
 /// The topics the host publishes. A plugin's are `<plugin_id>.<name>`.
+/// The web SDK lists them too (`HOST_TOPICS`), pinned by `reads.test.ts`.
 pub mod topics {
     /// A contest's clarification threads (questions, answers, announcements).
     pub const CLARIFICATIONS: &str = "clarifications";

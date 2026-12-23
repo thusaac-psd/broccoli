@@ -2,7 +2,6 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_CREATE } from '@broccoli/web-sdk/permissions';
-import { useQueryClient } from '@tanstack/react-query';
 import { Copy, Flame, List, Settings, Trash2, Users } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
@@ -16,7 +15,6 @@ import {
   ManageParticipantsDialog,
   type ParticipantsTab,
 } from '@/features/admin/components/ManageParticipantsDialog';
-import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import { CopyContestDialog } from '@/features/contest/components/CopyContestDialog';
 import { PrewarmDialog } from '@/features/contest/components/PrewarmDialog';
 import type { MessageKey } from '@/lib/i18n/catalog';
@@ -88,7 +86,6 @@ export function useContestActions({
   const { t } = useTranslation();
   const { user } = useAuth();
   const canCreate = user?.permissions?.includes(CONTEST_CREATE) ?? false;
-  const queryClient = useQueryClient();
   const [confirmDelete, deleteDialog] = useDeleteContestConfirm();
   const [opened, setOpened] = useState<Open>(null);
   // A dialog keeps its contest while it animates closed.
@@ -173,10 +170,7 @@ export function useContestActions({
             }}
             open={isOpen('settings')}
             onOpenChange={(next) => {
-              if (!next) {
-                close();
-                invalidateReadiness(queryClient);
-              }
+              if (!next) close();
             }}
           />
         )}

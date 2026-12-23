@@ -4,13 +4,12 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useQueryClient } from '@tanstack/react-query';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import { useCallback } from 'react';
 import { toast } from 'sonner';
 
 import {
   type Attachment,
-  attachmentsQueryKey,
   uploadAttachment,
 } from '@/features/problem/api/attachments';
 
@@ -18,7 +17,7 @@ export function useAttachmentUpload(problemId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
 
   const upload = useCallback(
     async (file: File, path?: string): Promise<Attachment | null> => {
@@ -34,16 +33,14 @@ export function useAttachmentUpload(problemId: number) {
           file,
           path,
         );
-        queryClient.invalidateQueries({
-          queryKey: attachmentsQueryKey(problemId),
-        });
+        void announceChange('attachments', { problem: problemId });
         return attachment;
       } catch (err) {
         toast.error(errorMessage(err, t('admin.attachments.uploadError')));
         return null;
       }
     },
-    [errorMessage, apiClient, problemId, queryClient, t],
+    [errorMessage, apiClient, problemId, announceChange, t],
   );
 
   return { upload };

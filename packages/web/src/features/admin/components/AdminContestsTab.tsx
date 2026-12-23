@@ -24,6 +24,7 @@ import {
   useIdentifierLabel,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
+import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -59,11 +60,7 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
-import {
-  type QueryClient,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CalendarClock,
   Check,
@@ -87,14 +84,12 @@ import { RecordLoader } from '@/components/RecordLoader';
 import { keptLine, keptRecords } from '@/features/admin/bulk-outcome';
 import { ContestReadinessPanel } from '@/features/admin/components/ReadinessPanel';
 import { SwitchField } from '@/features/admin/components/SwitchField';
-import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import {
   type ContestAction,
   useContestActions,
 } from '@/features/contest/components/contest-actions';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
 import { PublicRankingLink } from '@/features/contest/components/PublicRankingLink';
-import { contestQueryKey } from '@/features/contest/hooks/use-contest-info';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
@@ -342,7 +337,7 @@ function ContestForm({
   const { t } = useTranslation();
   const label = useIdentifierLabel();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const apiClient = useApiClient();
   const sendIdempotent = useIdempotentRequest();
   const registriesQuery = useRegistries();
@@ -397,7 +392,10 @@ function ContestForm({
           }),
         );
 
-    const refetch = () => invalidateContestLists(queryClient);
+    const refetch = () =>
+      isEdit
+        ? announceChange('contests', { contest: contestId })
+        : announceChange('contest-list');
     // Unsettled: the form stays open, so if the contest is not in the list
     // it can be sent again as it is.
     if (toastUnsettled(result.error, t, { refetch })) throw result.error;
@@ -415,14 +413,8 @@ function ContestForm({
     );
     if (isEdit) {
       setSaved(sent);
-      // The contest's own pages show its title, times and phase.
-      void queryClient.invalidateQueries({
-        queryKey: contestQueryKey(contestId),
-      });
     }
     refetch();
-    // A new contest type changes what the contest needs to run.
-    invalidateReadiness(queryClient);
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -665,8 +657,8 @@ export function ContestProblemsDialog({
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const queryClient = useQueryClient();
-  const contestProblemsKey = ['contest-problems', contest.id];
+  const announceChange = useAnnounceChange();
+  const contestProblemsKey = ['contest-problems', contest.id] as const;
   const apiClient = useApiClient();
   const sendIdempotent = useIdempotentRequest();
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -706,8 +698,7 @@ export function ContestProblemsDialog({
   // Adding or removing a problem, or saving one of its configs, changes
   // what the contest's configs are checked against.
   const refetchContestProblems = () => {
-    queryClient.invalidateQueries({ queryKey: contestProblemsKey });
-    invalidateReadiness(queryClient);
+    void announceChange('contest-problems', { contest: contest.id });
   };
 
   useEffect(() => {
@@ -1146,7 +1137,7 @@ export function useDeleteContestConfirm(): [
 ] {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
 
   const confirmDelete = (
@@ -1165,7 +1156,7 @@ export function useDeleteContestConfirm(): [
         });
         if (error) throw error;
         toast.success(t('toast.contest.deleted'));
-        void invalidateContestLists(queryClient);
+        void announceChange('contest-list');
         onDeleted?.();
       },
     });
@@ -1186,7 +1177,7 @@ function BulkDeleteContests({
   const { t } = useTranslation();
   const format = useFormat();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const ids = [...selected];
   const count = ids.length;
@@ -1208,11 +1199,7 @@ function BulkDeleteContests({
               // it stopped.
               const { data, error } = await apiClient
                 .DELETE('/contests/bulk', { body: { contest_ids: ids } })
-                .finally(() =>
-                  queryClient.invalidateQueries({
-                    queryKey: ['admin-contests'],
-                  }),
-                );
+                .finally(() => announceChange('contest-list'));
               if (error) throw error;
               if (data.done.length > 0) {
                 toast.success(
@@ -1305,7 +1292,7 @@ export function AdminContestsTab() {
     contestType,
     searchParams.get('query'),
   ]);
-  const contestsQueryKey = ['admin-contests', phase, contestType];
+  const contestsQueryKey = ['admin-contests', phase, contestType] as const;
   const nameOf = (id: number) => {
     for (const [, page] of queryClient.getQueriesData<{
       data: ContestSummary[];
@@ -1394,18 +1381,5 @@ export function AdminContestsTab() {
       <CreateContestDialog open={createOpen} onOpenChange={setCreateOpen} />
       {actions.dialogs}
     </>
-  );
-}
-
-/**
- * Every list a contest appears in: the admin table, the home page's contest
- * selector (and the sidebar's count that decides whether it is linked), and
- * the admin overview.
- */
-export function invalidateContestLists(queryClient: QueryClient) {
-  return Promise.all(
-    [['admin-contests'], ['dashboard-contests'], ['overview-contests']].map(
-      (queryKey) => queryClient.invalidateQueries({ queryKey }),
-    ),
   );
 }

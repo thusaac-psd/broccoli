@@ -195,15 +195,12 @@ export function AllSubmissions() {
     pace: (page: SubmissionListPage | undefined) => listPollPace(page?.data),
     live: {
       channel: SITE_CHANNEL,
-      topics: 'submissions',
-      invalidates: submissionViewKeys.list('admin'),
       spreadMs: 0,
       minIntervalMs: LIST_POLL_MS,
     },
   });
 
   const selection = useSubmissionSelection({
-    listKey: submissionViewKeys.list('admin'),
     filterKey: ['all', filters, appliedContest],
     fetchMatching: () =>
       fetchAllPages((cursor) =>

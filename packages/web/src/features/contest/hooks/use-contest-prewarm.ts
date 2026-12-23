@@ -1,7 +1,7 @@
 import { type ApiSchemas, useApiClient } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useLiveQuery } from '@broccoli/web-sdk/live';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useAnnounceChange, useLiveQuery } from '@broccoli/web-sdk/live';
+import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -12,7 +12,7 @@ import { toast } from 'sonner';
  */
 export function useContestPrewarm(contestId: number, active: boolean) {
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const announceChange = useAnnounceChange();
   const { t } = useTranslation();
   const [jobId, setJobId] = useState<string | null>(null);
 
@@ -29,9 +29,7 @@ export function useContestPrewarm(contestId: number, active: boolean) {
     },
     onSuccess: (data) => {
       setJobId(data.job_id);
-      queryClient.invalidateQueries({
-        queryKey: ['prewarm-status', contestId],
-      });
+      void announceChange('prewarm', { contest: contestId });
     },
     onError: () => {
       toast.error(t('warm.startError'));

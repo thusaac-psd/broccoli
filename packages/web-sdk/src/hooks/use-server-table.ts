@@ -1,4 +1,4 @@
-import { keepPreviousData } from '@tanstack/react-query';
+import { keepPreviousData, type QueryKey } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type ApiClient, useApiClient } from '@/api';
@@ -43,7 +43,7 @@ export interface ServerTablePoll {
 }
 
 export interface UseServerTableOptions<T> {
-  queryKey: readonly (string | number)[];
+  queryKey: QueryKey;
   fetchFn: (
     apiClient: ApiClient,
     params: ServerTableParams,

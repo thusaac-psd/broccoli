@@ -49,8 +49,6 @@ export function useProblemLanguages(problem: ProblemSubmitInputs | undefined) {
       data && languagesClosed(select(data)) ? PLUGIN_OUTAGE_POLL_MS : false,
     live: {
       channel: SITE_CHANNEL,
-      topics: 'registries',
-      invalidates: registries.queryKey,
     },
   });
 }
