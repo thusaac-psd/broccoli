@@ -320,8 +320,9 @@ pub struct AgentOrders {
     /// Where it publishes over RTSP, such as `rtsp://10.0.0.5:8554`.
     pub publish_base: Option<String>,
     /// The password it publishes with: new at every beat, and spent two
-    /// beats later, so one read off the machine's process list soon stops
-    /// working.
+    /// beats later. So one read off the machine's process list soon stops
+    /// working while the machine keeps beating; a machine that falls silent
+    /// keeps its last ones until it is stopped, paused or enrolled again.
     pub publish_token: Option<String>,
     /// Where it publishes, under the relay's address.
     pub cam_path: Option<String>,
