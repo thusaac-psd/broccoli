@@ -18,8 +18,8 @@
 #
 # `PLUGIN_BUILD_JOBS` (1) builds that many plugins at once. Cargo locks a
 # target directory for a whole build and each module is optimized on one core,
-# so each job builds in a copy of the target directory, and what the copies
-# compiled is merged back. The jobs need GNU cp and xargs and the disk for the
+# so each job builds in a copy of the target directory, and one copy is kept
+# for the next build. The jobs need GNU cp and xargs and the disk for the
 # copies, so a build uses them only when asked, as CI does.
 set -euo pipefail
 
@@ -137,13 +137,15 @@ printf '%s\0' "${plugins[@]}" |
     exit "${status}"
   ' build
 
-# Dependencies one job compiled are kept for the next build. Cargo names
-# each artifact by a hash of what it was built from, so the copies agree on
-# any file they share.
-for ((job = 0; job < JOBS; job++)); do
-  for part in "${PARTS[@]}"; do
-    if [[ -d "${copies}/${job}/${part}" ]]; then
-      cp -a --update=none "${copies}/${job}/${part}" "${CARGO_TARGET_DIR}/"
-    fi
-  done
+# One job's copy, the one that compiled the most, is kept whole for the next
+# build. Copies are never merged: a crate whose build script writes code
+# compiles to other metadata in each directory under the same file name, so a
+# merge pairs a crate with a dependency it was not compiled against, which
+# Cargo calls fresh and rustc cannot load.
+kept="$(du -s "${copies}"/* | sort -rn | head -n 1 | cut -f 2)"
+for part in "${PARTS[@]}"; do
+  if [[ -d "${kept}/${part}" ]]; then
+    rm -rf "${CARGO_TARGET_DIR:?}/${part}"
+    mv "${kept}/${part}" "${CARGO_TARGET_DIR}/"
+  fi
 done
