@@ -21,6 +21,7 @@ use serde_json::Value;
 use crate::capture::CaptureView;
 use crate::relay::{FeedState, RelayStatus};
 use crate::show::Shot;
+use crate::warm::NextFeeds;
 
 /// The most rows the suggestion log keeps for one contest; past it the
 /// oldest go. A director re-ranking twice a second for five hours, with
@@ -728,6 +729,21 @@ pub fn read(
         |team| showable(team, screens),
         &taken,
     ))
+}
+
+/// Keeps `next` as the feeds Auto is likely to cut to next; true when they
+/// changed.
+pub fn note_next(host: &Host, contest_id: i32, next: Option<&NextFeeds>) -> Result<bool, SdkError> {
+    let next = next
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| SdkError::Other(e.to_string()))?;
+    let changed = host.db.execute_with_args(
+        "UPDATE studio_suggestion SET next_feeds = $2::jsonb \
+         WHERE contest_id = $1 AND next_feeds IS DISTINCT FROM $2::jsonb",
+        &[Value::from(contest_id), Value::from(next)],
+    )?;
+    Ok(changed > 0)
 }
 
 /// The ids in `list` whose shot went on air, taken by hand or by Auto,

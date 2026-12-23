@@ -28,9 +28,11 @@ export interface Shot {
 export interface Show {
   version: number;
   program: Shot;
-  /** What the director has ready to take. */
-  preview: Shot;
-  /** What undo puts back on air. */
+  /** What the director has ready to take: read by staff and the desk. */
+  preview?: Shot;
+  /** The feeds likely to go on air next, or null: read by an overlay. */
+  next?: NextFeeds | null;
+  /** What undo puts back on air: read by staff and the desk. */
   previous?: Shot | null;
   held: boolean;
   /** The run the director keeps on the ticker, past its time. */
@@ -53,6 +55,13 @@ export interface Show {
   replay_offer?: ReplayOffer | null;
   /** Why none is offered, when none is: read by staff only. */
   replay_unoffered?: Unoffered | null;
+}
+
+/** A shot told by the feeds it plays: a team's, or a split's. */
+export interface NextFeeds {
+  scene: 'team' | 'split';
+  teams: number[];
+  view?: 'cam' | 'both';
 }
 
 /** Why no replay is offered. */

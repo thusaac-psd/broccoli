@@ -63,6 +63,7 @@ export function McScreen() {
   const key = screenKey(params);
   const feed = useScreenFeed(contestId, key, {
     withCrib: true,
+    withNext: true,
     withSuggestions: true,
   });
   const now = useServerNow(1000);

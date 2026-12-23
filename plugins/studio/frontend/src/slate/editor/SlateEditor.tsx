@@ -160,6 +160,7 @@ function Workbench({
   const queryClient = useQueryClient();
   const api = useSlatesApi(contestId);
   const feed = useScreenFeed(contestId, consoleKey, {
+    staffShow: true,
     withDeliveryFeeds: true,
   });
   const now = useServerNow(1_000);
@@ -1114,6 +1115,6 @@ function Workbench({
 /** Where the show has a slate up now, program first. */
 function slateUp(show: Show | null): 'program' | 'preview' | null {
   if (show?.program.scene === 'slate') return 'program';
-  if (show?.preview.scene === 'slate') return 'preview';
+  if (show?.preview?.scene === 'slate') return 'preview';
   return null;
 }

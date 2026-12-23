@@ -401,6 +401,9 @@ const STATEMENTS: &[&str] = &[
     // first post after it that finds them open marks the verdicts before
     // it as held too.
     "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS results_was_held BOOLEAN NOT NULL DEFAULT false",
+    // The feeds of the shot Auto is likely to cut to next, as the last post
+    // left it (`auto::next_cut`), or null: what an overlay connects to early.
+    "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS next_feeds JSONB",
     // Each suggestion as it was first shown and as it went (expired, or
     // dropped from a later list), apart from the show's log so a director
     // re-ranking twice a second never pushes a move out of it.

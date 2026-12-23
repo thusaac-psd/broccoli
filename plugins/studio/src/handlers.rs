@@ -67,8 +67,17 @@ fn contest_id(req: &PluginHttpRequest) -> Result<i32, ApiError> {
     Ok(req.contest().map_err(ApiError::internal)?.id)
 }
 
-/// The show as a viewer reads it: who moved it last for staff only.
-fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError> {
+/// The show as a viewer reads it: whole for staff, and for a key only what
+/// its page draws. What the director readies, and what undo would put back,
+/// go to the desk alone; an overlay reads which feeds are likely to go on
+/// air next, and nothing else of it.
+fn show_body(
+    stored: Stored,
+    staff: bool,
+    key: Option<BroadcastScope>,
+) -> Result<serde_json::Value, ApiError> {
+    let next = (key == Some(BroadcastScope::Overlay))
+        .then(|| warm::next_feeds(&stored.show, stored.auto_next.as_ref()));
     let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
     // When each team was last on air is Auto's own, one entry a team: no
     // reader needs it, and every read would carry it.
@@ -79,6 +88,15 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
         object.remove("changed_by");
         // Who turned Auto on is the desk's.
         object.remove("auto");
+        if key != Some(BroadcastScope::Desk) {
+            object.remove("preview");
+            object.remove("previous");
+        }
+    }
+    if let Some(next) = next
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("next".into(), serde_json::json!(next));
     }
     Ok(value)
 }
@@ -176,13 +194,14 @@ fn show_reply(
     contest_id: i32,
     stored: Stored,
     staff: bool,
+    key: Option<BroadcastScope>,
 ) -> Result<serde_json::Value, ApiError> {
     let offer = if staff {
         Some(replay_offer(host, contest_id, &stored)?)
     } else {
         None
     };
-    let mut value = show_body(stored, staff)?;
+    let mut value = show_body(stored, staff, key)?;
     if let Some(offer) = offer
         && let Some(object) = value.as_object_mut()
     {
@@ -209,7 +228,7 @@ fn no_replay(message: &str) -> ApiError {
 /// The show, for a broadcast key or the contest's staff only. Preview and
 /// a shot's params are typed by a director who sees the live results (a
 /// medal card readied during the freeze), so no contestant or spectator reads
-/// them; overlays read the show with the key.
+/// them, and of the keys only the desk's reads preview (`show_body`).
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     let (mut stored, lapsed) = store::read(host, info.id)?;
@@ -220,7 +239,7 @@ pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         stored = store::read(host, info.id)?.0;
         announce(host, info.id, ON_AIR_TOPIC);
     }
-    ok(show_reply(host, info.id, stored, staff)?)
+    ok(show_reply(host, info.id, stored, staff, info.broadcast)?)
 }
 
 /// Tells the contest's pages `topic` changed. The change stands whether or
@@ -455,7 +474,7 @@ fn moved_then(
             .log
             .info(&format!("Could not announce the show's move: {error}"));
     }
-    ok(show_reply(host, contest_id, stored, true)?)
+    ok(show_reply(host, contest_id, stored, true, None)?)
 }
 
 /// Readies a shot. A slate is readied at its latest version, which the
@@ -2205,7 +2224,8 @@ pub fn handle_post_suggestions(
 /// still at the version it read. Answers the move's log name, if it made
 /// one. The list is served to Auto as to every reader: what has expired,
 /// what studio's own reading says cannot go on air and what was told are
-/// gone before Auto sees it.
+/// gone before Auto sees it. It also keeps the feeds Auto is likely to cut
+/// to after that, and tells the overlays when they change.
 fn run_auto(
     host: &Host,
     req: &PluginHttpRequest,
@@ -2215,6 +2235,7 @@ fn run_auto(
 ) -> Result<Option<&'static str>, ApiError> {
     let (stored, _) = store::read(host, contest_id)?;
     let Some(driver) = stored.show.auto.driver.clone() else {
+        suggestions::note_next(host, contest_id, None)?;
         return Ok(None);
     };
     // Auto never cuts to a cold feed: its team waits on the list, warm
@@ -2224,8 +2245,17 @@ fn run_auto(
     if served.stale {
         return Ok(None);
     }
+    let pages = auto::pages(teams);
+    let next = |show: &show::Show, now_ms: i64| {
+        let shot = auto::next_cut(show, &served.list, pages, now_ms);
+        let feeds = shot.as_ref().and_then(warm::NextFeeds::of);
+        suggestions::note_next(host, contest_id, feeds.as_ref())
+    };
     let now_ms = stored.now_ms;
-    let Some(mut mv) = auto::step(&stored.show, &served.list, auto::pages(teams), now_ms) else {
+    let Some(mut mv) = auto::step(&stored.show, &served.list, pages, now_ms) else {
+        if next(&stored.show, now_ms)? {
+            announce(host, contest_id, PREVIEW_TOPIC);
+        }
         return Ok(None);
     };
     if let Move::AutoCut {
@@ -2244,9 +2274,10 @@ fn run_auto(
     let made = store::make_move(host, contest_id, &mv.clone(), by, |current, now_ms| {
         auto::made(current, decided, mv, now_ms, &driver.by).ok_or(())
     })?;
-    if made.is_err() {
+    let Ok(made) = made else {
         return Ok(None);
-    }
+    };
+    next(&made.show, made.now_ms)?;
     announce(host, contest_id, ON_AIR_TOPIC);
     Ok(Some(action))
 }
@@ -2280,10 +2311,10 @@ pub fn handle_suggestions(
 
 #[cfg(test)]
 mod tests {
-    use broccoli_server_sdk::types::ResultsHold;
+    use broccoli_server_sdk::types::{BroadcastScope, ResultsHold};
 
     use super::{hold_while_running, screens_allowed, show_body};
-    use crate::show::{Recent, Show};
+    use crate::show::{Recent, Shot, Show};
     use crate::store::Stored;
 
     /// Staff read Auto's state but not the teams it showed; a key reads
@@ -2297,14 +2328,64 @@ mod tests {
             changed_at_ms: None,
             changed_by: Some("dana".into()),
             heard_at_ms: None,
+            auto_next: None,
             now_ms: 0,
         };
-        let staff = show_body(stored.clone(), true).unwrap();
+        let staff = show_body(stored.clone(), true, None).unwrap();
         assert!(staff["auto"].get("shown").is_none(), "{staff}");
         assert!(staff["auto"].get("paused").is_some(), "{staff}");
-        let key = show_body(stored, false).unwrap();
+        let key = show_body(stored, false, Some(BroadcastScope::Overlay)).unwrap();
         assert!(key.get("auto").is_none(), "{key}");
         assert!(key.get("changed_by").is_none(), "{key}");
+    }
+
+    /// What the director readies goes to staff and the desk. An overlay
+    /// reads which feeds it plays, never the shot or its words, and a
+    /// screen in public view not even those.
+    #[test]
+    fn a_key_reads_no_more_of_preview_than_its_page_needs() {
+        let shot = |value| serde_json::from_value::<Shot>(value).unwrap();
+        let stored = Stored {
+            show: Show {
+                preview: shot(serde_json::json!({
+                    "scene": "team",
+                    "params": { "team": 7, "note": "gold" },
+                })),
+                previous: Some(shot(serde_json::json!({ "scene": "board", "params": {} }))),
+                ..Show::default()
+            },
+            changed_at_ms: None,
+            changed_by: None,
+            heard_at_ms: None,
+            auto_next: None,
+            now_ms: 0,
+        };
+        let read = |staff, key| show_body(stored.clone(), staff, key).unwrap();
+        for (staff, key) in [(true, None), (false, Some(BroadcastScope::Desk))] {
+            let body = read(staff, key);
+            assert_eq!(body["preview"]["params"]["note"], "gold", "{key:?}");
+            assert_eq!(body["previous"]["scene"], "board", "{key:?}");
+            assert!(body.get("next").is_none(), "{key:?}");
+        }
+        for key in [
+            BroadcastScope::Overlay,
+            BroadcastScope::Display,
+            BroadcastScope::Director,
+        ] {
+            let body = read(false, Some(key));
+            assert!(body.get("preview").is_none(), "{key:?}: {body}");
+            assert!(body.get("previous").is_none(), "{key:?}: {body}");
+            assert!(!body.to_string().contains("gold"), "{key:?}: {body}");
+            let next = body.get("next");
+            if key == BroadcastScope::Overlay {
+                assert_eq!(
+                    next,
+                    Some(&serde_json::json!({ "scene": "team", "teams": [7] }))
+                );
+            } else {
+                assert_eq!(next, None, "{key:?}");
+            }
+        }
     }
 
     /// Each rule names how it holds results while the contest runs; a
