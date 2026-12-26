@@ -1,5 +1,9 @@
 import { errorCodeKey, useApiClient } from '@broccoli/web-sdk/api';
-import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
+import {
+  loadedData,
+  useQueryState,
+  useRegistries,
+} from '@broccoli/web-sdk/hooks';
 import {
   pluginKeys,
   pluginName,
@@ -34,6 +38,7 @@ import {
 } from 'react';
 
 import { ConfigForm } from './ConfigForm';
+import { contestPluginOrder } from './plugin-order';
 import { PluginEnablementToggle } from './PluginEnablementToggle';
 import { type ConfigEntry, useConfigCascade, useConfigList } from './queries';
 import type { ConfigScope, InheritedConfig } from './types';
@@ -69,6 +74,11 @@ export interface ResourceConfigDialogProps {
    * plugin's, and the tab the dialog opens on when no namespace is focused.
    */
   leading?: { label: string; content: ReactNode };
+  /**
+   * The type of the contest the settings are read in: the plugin that
+   * provides it comes first, and one of other types alone is left out.
+   */
+  contestType?: string | null;
   /** The heading, in place of the generic configuration one. */
   title?: string;
 }
@@ -348,9 +358,10 @@ export function ResourceConfigDialog({
   onOpenChange,
   focus,
   leading,
+  contestType,
   title,
 }: ResourceConfigDialogProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const pluginText = usePluginText();
   const apiClient = useApiClient();
 
@@ -371,18 +382,40 @@ export function ResourceConfigDialog({
   const source = useQueryState<unknown>(
     scopeKind === 'plugin' ? pluginsQuery : configQuery,
   );
+  const typeProviders = useRegistries().data?.contest_type_handlers;
+  const focusPlugin = focus?.pluginId;
+  const focusNamespace = focus?.namespace;
   const pluginsWithSchemas = useMemo(() => {
     if (scopeKind === 'plugin') return pluginSchemas;
-    return configEntriesToPluginSchemas(configEntries);
-  }, [scopeKind, pluginSchemas, configEntries]);
+    const byId = new Map(
+      configEntriesToPluginSchemas(configEntries).map((p) => [p.pluginId, p]),
+    );
+    const order = contestPluginOrder(
+      configEntries,
+      typeProviders ?? [],
+      contestType,
+      (id) => pluginText(pluginKeys.name(id), id),
+      (a, b) => a.localeCompare(b, locale),
+    );
+    // A link to a plugin's settings always finds them.
+    if (focusPlugin && !order.includes(focusPlugin)) order.push(focusPlugin);
+    return order.flatMap((id) => byId.get(id) ?? []);
+  }, [
+    scopeKind,
+    pluginSchemas,
+    configEntries,
+    typeProviders,
+    contestType,
+    focusPlugin,
+    pluginText,
+    locale,
+  ]);
 
   const [activePlugin, setActivePlugin] = useState('');
   const [activeNamespace, setActiveNamespace] = useState('');
 
   // Each opening on a namespace shows that namespace; any other opening
   // shows the resource's own settings first.
-  const focusPlugin = focus?.pluginId;
-  const focusNamespace = focus?.namespace;
   const hasLeading = leading !== undefined;
   useEffect(() => {
     if (!open) return;

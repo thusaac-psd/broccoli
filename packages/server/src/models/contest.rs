@@ -66,6 +66,10 @@ pub struct AddParticipantRequest {
 pub struct ReorderContestProblemsRequest {
     #[schema(example = json!([3, 1, 2]))]
     pub problem_ids: Vec<i32>,
+    /// Also label the problems `A`, `B`, ... in the new order, in place of
+    /// the labels they have.
+    #[serde(default)]
+    pub relabel: bool,
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -1233,11 +1237,7 @@ pub fn validate_contest_timeline(
 
 pub fn validate_create_contest(req: &CreateContestRequest) -> Result<(), AppError> {
     validate_title(&req.title)?;
-    if req.description.trim().is_empty() || req.description.len() > 1_000_000 {
-        return Err(AppError::Validation(
-            "Description must be non-empty and at most 1MB".into(),
-        ));
-    }
+    validate_contest_description(&req.description)?;
     validate_contest_timeline(
         req.activate_time.unwrap_or(None),
         req.start_time,
@@ -1251,11 +1251,18 @@ pub fn validate_update_contest(req: &UpdateContestRequest) -> Result<(), AppErro
     if let Some(ref title) = req.title {
         validate_title(title)?;
     }
-    if let Some(ref description) = req.description
-        && (description.trim().is_empty() || description.len() > 1_000_000)
-    {
+    if let Some(ref description) = req.description {
+        validate_contest_description(description)?;
+    }
+    Ok(())
+}
+
+/// A contest needs no description: one may still be on its way when the
+/// contest is made.
+fn validate_contest_description(description: &str) -> Result<(), AppError> {
+    if description.len() > 1_000_000 {
         return Err(AppError::Validation(
-            "Description must be non-empty and at most 1MB".into(),
+            "Description must be at most 1MB".into(),
         ));
     }
     Ok(())

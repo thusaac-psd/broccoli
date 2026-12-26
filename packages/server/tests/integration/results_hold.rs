@@ -147,6 +147,31 @@ async fn a_freeze_holds_from_its_window_through_the_end_until_revealed() {
     assert_eq!(asked(&app).await, 2);
 }
 
+/// A contestant with extra time still competes past the contest's end, so
+/// what is held until the end stays held until theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_until_the_end_lasts_until_the_last_contestants_end() {
+    let (app, admin) = spawn().await;
+    set_rule(&app, json!({ "kind": "until_end" })).await;
+    let contest = contest_at(&app, &admin, 100.0).await;
+    let team = app
+        .create_user_with_role("extra_team", "securepass", "contestant")
+        .await;
+    app.register_for_contest(contest, &team).await;
+    move_to(&app, contest, 310.0).await;
+    assert_eq!(held(&app, &admin, contest).await, "open");
+
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE contest_user SET extra_seconds = 1800 WHERE contest_id = {contest}"
+        ))
+        .await
+        .unwrap();
+    assert_eq!(held(&app, &admin, contest).await, "held");
+    move_to(&app, contest, 331.0).await;
+    assert_eq!(held(&app, &admin, contest).await, "open");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_route_that_asks_reads_it_and_pays_for_it() {
     let (app, admin) = spawn().await;

@@ -183,7 +183,7 @@ mod contest_creation {
     }
 
     #[tokio::test]
-    async fn rejects_empty_description_on_create_contest() {
+    async fn a_contest_needs_no_description() {
         let app = TestApp::spawn().await;
         let token = app
             .create_user_with_role("admin1", "pass1234", "admin")
@@ -191,7 +191,7 @@ mod contest_creation {
 
         let body = json!({
             "title": "Valid Title",
-            "description": "   ",
+            "description": "",
             "start_time": "2099-01-01T00:00:00Z",
             "end_time": "2099-01-02T00:00:00Z",
             "is_public": false,
@@ -199,8 +199,8 @@ mod contest_creation {
         });
         let res = app.post_with_token(routes::CONTESTS, &body, &token).await;
 
-        assert_eq!(res.status, 400);
-        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        assert_eq!(res.status, 201, "{}", res.text);
+        assert_eq!(res.body["description"], "");
     }
 
     #[tokio::test]
@@ -2435,6 +2435,31 @@ mod contest_problem_reorder {
         assert_eq!(data[1]["position"], 1);
         assert_eq!(data[2]["label"], "B");
         assert_eq!(data[2]["position"], 2);
+
+        // Asked to, the reorder labels them in the new order too.
+        let body = json!({"problem_ids": [p3, p1, p2], "relabel": true});
+        let res = app
+            .put_with_token(&routes::contest_problems_reorder(contest_id), &body, &admin)
+            .await;
+        assert_eq!(res.status, 204, "{}", res.text);
+        let list = app
+            .get_with_token(&routes::contest_problems(contest_id), &admin)
+            .await;
+        let labelled: Vec<_> = list
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["label"].clone(), p["problem_id"].clone()))
+            .collect();
+        assert_eq!(
+            labelled,
+            [
+                (json!("A"), json!(p3)),
+                (json!("B"), json!(p1)),
+                (json!("C"), json!(p2)),
+            ]
+        );
     }
 
     #[tokio::test]

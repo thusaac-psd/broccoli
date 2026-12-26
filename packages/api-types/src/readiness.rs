@@ -1,4 +1,4 @@
-//! Readiness: what a problem or contest still lacks before it can be judged
+//! Readiness: what a problem or contest still lacks before it can be used
 //! (`GET /problems/{id}/readiness`, `GET /contests/{id}/readiness`).
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,8 @@ pub enum ReadinessIssue {
     /// The contest has no activate time: it stays a draft that no contestant
     /// sees, its start notwithstanding.
     NotActivated,
+    /// The contest is private and has no contestants, so nobody can enter it.
+    NoParticipants,
 }
 
 /// What a problem still lacks (`issues`), and what the plugins find wrong
