@@ -116,7 +116,10 @@ and the list marks it **With sign-in activity**. An archive without it holds no
 addresses at all. Server and worker logs are not in any archive: they stay on
 each machine, so keep them with the deployment's backup.
 
-A plugin adds its own records under `plugins/`. If a plugin could not answer,
+A plugin adds its own records under `plugins/`. The
+[similarity check](./similarity-check.md) keeps its results and the reviewers'
+decisions there. The scoreboard is not in the archive: save it with **Export
+report and archive**, which writes `ranking.csv`. If a plugin could not answer,
 or is not running on the server that made the archive, the archive is still
 made and the list shows a warning that names the plugin.
 

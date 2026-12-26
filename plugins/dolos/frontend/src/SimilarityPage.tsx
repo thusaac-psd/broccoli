@@ -185,8 +185,11 @@ function Loaded({
   }));
   const [habitFilters, setHabitFilters] = useState<HabitFilters>(() => ({
     problemId: idParam('problem'),
-    userId: idParam('user'),
+    ...(idParam('user') != null
+      ? { userId: idParam('user') }
+      : { review: 'unreviewed' as const }),
   }));
+  const [groupProblem, setGroupProblem] = useState(() => idParam('problem'));
   const api = useSimilarityApi(contestId);
   const habitsToReview = useQuery({
     queryKey: keys.habitsToReview(contestId),
@@ -275,7 +278,8 @@ function Loaded({
           <ClustersPanel
             contestId={contestId}
             overview={overview}
-            problemId={filters.problemId}
+            problemId={groupProblem}
+            onProblemChange={setGroupProblem}
             onReview={(cluster, userId) => {
               setFilters({
                 problemId: cluster.problem_id,

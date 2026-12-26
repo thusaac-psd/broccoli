@@ -21,8 +21,13 @@ entry is in the contest's menu on the admin **Contests** page.
 
 Choose **Check all**, or open the **Problems** tab and choose **Check** on one
 problem. The page updates as each problem finishes. By default Broccoli
-checks each problem once the contest ends. Run the check again after a
-rejudge or when new submissions arrive.
+checks each problem once the contest has ended and its submissions are judged,
+waiting at most two hours for the judging. If you move the end later, it checks
+again after the new end. The **Problems** tab says how many submissions are new
+or rejudged since a problem's last check. Choose **Re-check** to include them.
+
+Only contestants are compared. Submissions by staff who try the problems are
+left out.
 
 For each problem, Dolos compares each contestant's first and last accepted
 versions and the earliest version that earned their highest positive score.
@@ -66,6 +71,12 @@ which already ignores layout, comments and names.
    a short problem with one obvious solution.
 3. **Unreview** to undo either.
 
+**Mark not copied** goes on to the next pair in the list. **Mark copied** stays
+on the pair and shows a **Disqualify** button for each of the two contestants,
+with the finding filled in as the reason. Marking a pair never disqualifies
+anyone by itself. A contestant who is disqualified has a **DQ** badge beside
+their name on every tab that lists results.
+
 You can add a note for other organizers. To review many pairs at once, tick them
 and use the bar that appears above the list.
 
@@ -93,7 +104,8 @@ contestant counts once per language group, even with several versions.
 
 The **Groups** tab joins contestants who are linked by flagged pairs. When three
 or more contestants share one solution, they show as one group rather than as
-several separate pairs. Choose a name to see that contestant's pairs.
+several separate pairs. A pair marked not copied
+links nobody. Choose a name to see that contestant's pairs.
 
 ## Compare with AI solutions
 
@@ -249,7 +261,8 @@ Select rows and choose **Mark AI code** or **Mark not AI code** once you have
 read the code. A contestant has one decision per problem: marking a row here
 also marks their AI match on that problem, and the other way round. The number
 on the tab counts the rows with no decision yet. A decision made on an earlier
-version stays visible and asks for another look.
+version stays visible and asks for another look. The tab opens on the rows with
+no decision.
 
 **History** and a contestant's integrity timeline show the same flags on each
 version, and link back to the contestant's rows here.
@@ -306,6 +319,13 @@ include the matched version count. `needs_review` marks flagged rows that
 still need review. The file omits code, IP addresses and session data.
 An export freezes results at the time you start it. If a selection expires
 after a new comparison, refresh and select the rows again.
+
+## Keep the results
+
+A [contest archive](./archives.md) holds, under `plugins/dolos/`, the pairs and
+AI matches of the last check, every decision with its note and reviewer, and
+the AI references. Archive the contest after the review, since an archive keeps
+the decisions as they are when it is made.
 
 ## Settings
 

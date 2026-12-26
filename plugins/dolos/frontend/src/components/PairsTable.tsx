@@ -26,9 +26,11 @@ import { flagThreshold, personName } from '../lib/format';
 import type { PageParams } from '../lib/query';
 import { settled } from '../lib/settle';
 import { useResultTable } from '../lib/useResultTable';
+import { useReviewQueue } from '../lib/useReviewQueue';
 import type { Overview, Pair, PairFilters, Review } from '../types';
 import { BulkActionBar } from './BulkActionBar';
 import { CompareDialog } from './CompareDialog';
+import { DqMark } from './Contestant';
 import { ExportCsv } from './ExportCsv';
 import { PairReview } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
@@ -53,7 +55,8 @@ export function PairsTable({
   const table = useResultTable(filters, 'pairs');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<Pair[]>([]);
-  const [openPair, setOpenPair] = useState<number | null>(null);
+  const queue = useReviewQueue(rows.map((r) => r.id));
+  const { show } = queue;
   const [confirm, confirmDialog] = useConfirmDialog();
 
   const fetchPairs = useCallback(
@@ -84,8 +87,10 @@ export function PairsTable({
             count: data?.data.updated ?? ids.length,
           }),
         );
-        setSelected(new Set());
       } finally {
+        // A failure can mean a newer check replaced what was selected, and
+        // the list that loads now has nothing of it to untick.
+        setSelected(new Set());
         void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
       }
     },
@@ -155,7 +160,7 @@ export function PairsTable({
           <button
             type="button"
             className="flex items-center gap-1.5 whitespace-nowrap text-left font-medium text-foreground hover:text-primary"
-            onClick={() => setOpenPair(row.original.id)}
+            onClick={() => show(row.original.id)}
           >
             <span
               className="max-w-28 truncate 2xl:max-w-52"
@@ -169,6 +174,7 @@ export function PairsTable({
                 row.original.left_display_name,
               )}
             </span>
+            <DqMark on={row.original.left_disqualified} />
             <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <span
               className="max-w-28 truncate 2xl:max-w-52"
@@ -182,6 +188,7 @@ export function PairsTable({
                 row.original.right_display_name,
               )}
             </span>
+            <DqMark on={row.original.right_disqualified} />
           </button>
         ),
       },
@@ -241,7 +248,7 @@ export function PairsTable({
               variant="outline"
               size="sm"
               className="h-7 gap-1 text-xs"
-              onClick={() => setOpenPair(row.original.id)}
+              onClick={() => show(row.original.id)}
             >
               <Columns2 className="h-3.5 w-3.5" />
               {t('dolos.pairs.compare')}
@@ -250,7 +257,7 @@ export function PairsTable({
         ),
       },
     ],
-    [overview, selected, t, toggle],
+    [overview, selected, show, t, toggle],
   );
 
   const problemOptions = [
@@ -366,8 +373,6 @@ export function PairsTable({
     />
   );
 
-  const openIndex = rows.findIndex((r) => r.id === openPair);
-
   return (
     <div className="space-y-3">
       <BulkActionBar
@@ -418,20 +423,11 @@ export function PairsTable({
 
       <CompareDialog
         contestId={contestId}
-        pairId={openPair}
-        flagThreshold={flagThreshold(
-          overview,
-          rows.find((r) => r.id === openPair)?.problem_id,
-        )}
-        onClose={() => setOpenPair(null)}
-        onPrev={
-          openIndex > 0 ? () => setOpenPair(rows[openIndex - 1].id) : undefined
-        }
-        onNext={
-          openIndex >= 0 && openIndex < rows.length - 1
-            ? () => setOpenPair(rows[openIndex + 1].id)
-            : undefined
-        }
+        pairId={queue.open}
+        flagThreshold={(problemId) => flagThreshold(overview, problemId)}
+        onClose={queue.close}
+        onPrev={queue.onPrev}
+        onNext={queue.onNext}
       />
       {confirmDialog}
     </div>

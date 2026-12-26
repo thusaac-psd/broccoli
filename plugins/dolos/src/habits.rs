@@ -26,6 +26,7 @@ use crate::engine::habits::{
     FIT_PROGRAMS, Habit, Habits, Profile, STRIP_CHARS, STRIP_KEEPS_ONE_IN, Tally,
 };
 use crate::engine::structure::FLAGGED_FROM;
+use crate::jobs::BY_CONTESTANT;
 use crate::store::{Review, like_pattern};
 
 /// The reasons listed with a flagged submission.
@@ -209,6 +210,7 @@ struct FlaggedRow {
     user_id: i32,
     username: String,
     display_name: Option<String>,
+    disqualified: bool,
     submission_id: i32,
     habits: Option<i64>,
     score: Option<f64>,
@@ -262,6 +264,8 @@ pub struct Flagged {
     pub user_id: i32,
     pub username: String,
     pub display_name: Option<String>,
+    /// Whether the contestant is disqualified from the contest now.
+    pub disqualified: bool,
     pub submission_id: i32,
     /// The submission's score under the contest's profile, when it has one.
     pub score: Option<f64>,
@@ -295,13 +299,14 @@ pub struct Flagged {
 /// contest's weighed submissions, the highest scores first, and every one
 /// with a note, stripped comments or one of `markers`, kept as each
 /// contestant's best per problem. Without a profile only the latter are
-/// flagged.
+/// flagged. With `only`, markers are looked for in those submissions alone.
 fn flagged_sql(
     p: &mut Params,
     profile: Option<&Profile>,
     contest: i32,
     one_in: u32,
     markers: &[String],
+    only: Option<&[i32]>,
 ) -> String {
     let score = profile.map_or("NULL::float8".to_string(), |profile| {
         format!(
@@ -311,6 +316,14 @@ fn flagged_sql(
     });
     let contest_arg = p.bind(contest);
     let one_in = p.bind(i64::from(one_in.max(1)));
+    // Looking for markers reads whole programs, so a page of submissions has
+    // only its own read.
+    let only = only.map_or(String::new(), |ids| {
+        format!(
+            " AND s.id = ANY(SELECT jsonb_array_elements_text({}::jsonb)::int)",
+            p.bind(json!(ids))
+        )
+    });
     let marked = if markers.is_empty() {
         "SELECT NULL::int AS submission_id, NULL::int AS problem_id, NULL::int AS user_id, \
            NULL::text AS marker WHERE false"
@@ -326,7 +339,7 @@ fn flagged_sql(
                  (SELECT min(t.token) FROM (VALUES {}) AS t(token)
                   WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(s.files) f
                                 WHERE strpos(f->>'content', t.token) > 0)) AS marker
-               FROM submission s WHERE s.contest_id = {contest_arg}) x
+               FROM submission s WHERE s.contest_id = {contest_arg} AND {BY_CONTESTANT}{only}) x
              WHERE x.marker IS NOT NULL",
             tokens.join(", ")
         )
@@ -379,6 +392,7 @@ fn flagged_sql(
              first_value(f.nearest_reference) OVER s AS nearest_reference,
              first_value(f.nearest_alike) OVER s AS nearest_alike,
              bool_or(f.by_shape) OVER g AS by_shape,
+             min(f.submission_id) FILTER (WHERE f.direct) OVER g AS direct_submission,
              count(*) OVER g AS versions
            FROM flagged f
            WHERE f.direct OR f.by_habits OR f.by_shape
@@ -393,15 +407,18 @@ fn flagged_sql(
            ORDER BY user_id, problem_id, direct DESC, shaped_here DESC, habits_here DESC,
              submission_id),
          listed AS (
-           SELECT b.*, cp.label, p.title, u.username, u.display_name,
+           SELECT b.*, cp.label, p.title, u.username, u.display_name, {dq} AS disqualified,
              m.id AS match_id, m.similarity AS reference_similarity,
              m.submission_id AS match_submission, m.reference_id AS match_reference,
              m.revision AS match_revision,
              COALESCE(rv.status, 'unreviewed') AS review,
              COALESCE(rv.note, '') AS review_note,
-             (rv.status IS NOT NULL AND rv.submission_id NOT IN (
+             (rv.status IS NOT NULL AND (rv.submission_id NOT IN (
                 b.submission_id, b.shaped_submission,
-                COALESCE(m.submission_id, b.submission_id))) AS review_changed,
+                COALESCE(m.submission_id, b.submission_id))
+              OR (rv.status = 'dismissed'
+                AND rv.direct_submission IS DISTINCT FROM b.direct_submission
+                AND b.direct_submission IS NOT NULL))) AS review_changed,
              n.label AS nearest_label,
              bool_or(b.by_shape) OVER (PARTITION BY b.user_id) AS shaped,
              count(*) OVER (PARTITION BY b.user_id) AS problems,
@@ -417,9 +434,14 @@ fn flagged_sql(
            LEFT JOIN dolos_published_match m ON m.contest_id = {contest_arg}
              AND m.problem_id = b.problem_id AND m.user_id = b.user_id AND m.best
            LEFT JOIN dolos_reference_review rv ON rv.contest_id = {contest_arg}
-             AND rv.problem_id = b.problem_id AND rv.user_id = b.user_id)"
+             AND rv.problem_id = b.problem_id AND rv.user_id = b.user_id)",
+        dq = crate::store::disqualified_sql(&contest_arg, "b.user_id"),
     )
 }
+
+/// Whether a row of `listed` waits for a decision: it has none, or the one it
+/// has was made on other evidence, as the pair and match lists count it.
+const NEEDS_REVIEW: &str = "(review = 'unreviewed' OR review_changed)";
 
 /// The list's filters, as a condition on `listed`.
 fn filter_sql(p: &mut Params, q: &HabitQuery) -> String {
@@ -431,7 +453,14 @@ fn filter_sql(p: &mut Params, q: &HabitQuery) -> String {
         clauses.push(format!("user_id = {}", p.bind(user)));
     }
     if let Some(review) = q.review {
-        clauses.push(format!("review = {}", p.bind(review.as_str())));
+        clauses.push(if review == Review::Unreviewed {
+            NEEDS_REVIEW.into()
+        } else {
+            format!(
+                "NOT {NEEDS_REVIEW} AND review = {}",
+                p.bind(review.as_str())
+            )
+        });
     }
     if let Some(search) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let s = p.bind(like_pattern(search));
@@ -539,7 +568,14 @@ pub fn flags_of(
     }
     let profile = stored(host, contest)?.map(|(profile, _)| profile);
     let mut p = Params::new();
-    let cte = flagged_sql(&mut p, profile.as_ref(), contest, one_in, markers);
+    let cte = flagged_sql(
+        &mut p,
+        profile.as_ref(),
+        contest,
+        one_in,
+        markers,
+        Some(submissions),
+    );
     let rows: Vec<FlagRow> = host.db.query_with_args(
         &format!(
             "{cte} SELECT submission_id, problem_id, user_id, marker IS NOT NULL AS marker, \
@@ -578,7 +614,7 @@ pub fn flags_of(
 pub struct Counts {
     /// Under the list's filters.
     pub total: i64,
-    /// Across the contest, with no decision yet.
+    /// Across the contest, with no decision on what they show now.
     pub to_review: i64,
     /// The contest's problems whose submissions have a structure score.
     pub structure_problems: i64,
@@ -600,14 +636,14 @@ pub fn list(
     };
     let profile = profile.as_ref();
     let mut pc = Params::new();
-    let cte = flagged_sql(&mut pc, profile, contest, one_in, markers);
+    let cte = flagged_sql(&mut pc, profile, contest, one_in, markers, None);
     let filter = filter_sql(&mut pc, q);
     let counts = host
         .db
         .query_one_with_args::<Counts>(
             &format!(
                 "{cte} SELECT count(*) FILTER (WHERE {filter}) AS total, \
-                   count(*) FILTER (WHERE review = 'unreviewed') AS to_review, \
+                   count(*) FILTER (WHERE {NEEDS_REVIEW}) AS to_review, \
                    (SELECT count(DISTINCT problem_id) FROM scored WHERE structure IS NOT NULL) \
                      AS structure_problems \
                  FROM listed"
@@ -621,14 +657,14 @@ pub fn list(
         });
 
     let mut pp = Params::new();
-    let cte = flagged_sql(&mut pp, profile, contest, one_in, markers);
+    let cte = flagged_sql(&mut pp, profile, contest, one_in, markers, None);
     let filter = filter_sql(&mut pp, q);
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
     let rows: Vec<FlaggedRow> = host.db.query_with_args(
         &format!(
             "{cte} SELECT problem_id, label, title, user_id, username, display_name, \
-               submission_id, habits, score, note, stripped_from, marker, versions, \
+               disqualified, submission_id, habits, score, note, stripped_from, marker, versions, \
                problems, by_habits, by_shape, structure, shaped_submission, nearest_reference, nearest_label, \
                nearest_alike, \
                match_id, reference_similarity, review, review_note, review_changed \
@@ -655,6 +691,7 @@ pub fn list(
                 user_id: row.user_id,
                 username: row.username,
                 display_name: row.display_name,
+                disqualified: row.disqualified,
                 submission_id: row.submission_id,
                 score: row.score.filter(|_| row.by_habits),
                 note: row.note,
@@ -706,7 +743,8 @@ pub fn list(
 /// Record `review` (with `note`) on each listed contestant and problem of
 /// `rows`, given as `[problem, user]`. The decision is the one their
 /// reference match shows, so it names the match's evidence when there is one
-/// and the listed submission otherwise. Returns how many rows it reached.
+/// and the listed submission otherwise. When one of the rows is no longer
+/// listed it reaches none. Returns how many rows it reached.
 #[allow(clippy::too_many_arguments)]
 pub fn set_reviews(
     host: &Host,
@@ -723,17 +761,19 @@ pub fn set_reviews(
     }
     let profile = stored(host, contest)?.map(|(profile, _)| profile);
     let mut p = Params::new();
-    let cte = flagged_sql(&mut p, profile.as_ref(), contest, one_in, markers);
+    let cte = flagged_sql(&mut p, profile.as_ref(), contest, one_in, markers, None);
     let contest_arg = p.bind(contest);
     let named = p.bind(json!(rows));
     let targets = format!(
         "{cte} SELECT {contest_arg}::int AS contest_id, l.problem_id, l.user_id,
            COALESCE(l.match_submission, l.submission_id) AS submission_id,
            COALESCE(l.match_reference, 0) AS reference_id,
-           COALESCE(l.match_revision, 0) AS revision
+           COALESCE(l.match_revision, 0) AS revision,
+           l.direct_submission
          FROM listed l
          WHERE (l.problem_id, l.user_id) IN (
            SELECT (e->>0)::int, (e->>1)::int FROM jsonb_array_elements({named}::jsonb) e)"
     );
+    let targets = crate::store::all_of(&targets, crate::store::distinct(rows));
     crate::references::decide(host, p, &targets, review, note, reviewer)
 }

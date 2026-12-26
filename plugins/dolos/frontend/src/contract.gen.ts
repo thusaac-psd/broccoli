@@ -121,6 +121,10 @@ export type ExportedMatch = {
   user_id: number;
   username: string;
   display_name: string | null;
+  /**
+   * Whether the contestant is disqualified from the contest now.
+   */
+  disqualified: boolean;
   reference_id: number;
   reference_label: string;
   reference_language: string;
@@ -170,6 +174,11 @@ export type ExportedPair = {
   right_username: string;
   right_display_name: string | null;
   /**
+   * Whether each contestant is disqualified from the contest now.
+   */
+  left_disqualified: boolean;
+  right_disqualified: boolean;
+  /**
    * 0..=1.
    */
   similarity: number;
@@ -203,6 +212,10 @@ export type Flagged = {
   user_id: number;
   username: string;
   display_name: string | null;
+  /**
+   * Whether the contestant is disqualified from the contest now.
+   */
+  disqualified: boolean;
   submission_id: number;
   /**
    * The submission's score under the contest's profile, when it has one.
@@ -288,7 +301,7 @@ export type HabitPage = {
   profile: ProfileStatus;
   flag_one_in: number;
   /**
-   * Rows across the contest with no decision yet.
+   * Rows across the contest with no decision on what they show now.
    */
   to_review: number;
   /**
@@ -366,6 +379,10 @@ export type MatchRow = {
   user_id: number;
   username: string;
   display_name: string | null;
+  /**
+   * Whether the contestant is disqualified from the contest now.
+   */
+  disqualified: boolean;
   reference_id: number;
   reference_label: string;
   reference_language: string;
@@ -468,6 +485,11 @@ export type PairRow = {
   right_username: string;
   right_display_name: string | null;
   /**
+   * Whether each contestant is disqualified from the contest now.
+   */
+  left_disqualified: boolean;
+  right_disqualified: boolean;
+  /**
    * 0..=1.
    */
   similarity: number;
@@ -558,6 +580,11 @@ export type ProblemStatus = {
    * failed.
    */
   has_results: boolean;
+  /**
+   * Contestants' submissions the shown check did not see as they are now:
+   * sent, judged or rejudged since it started.
+   */
+  outdated: number;
   /**
    * Reference solutions the problem holds now.
    */

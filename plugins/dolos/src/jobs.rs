@@ -19,9 +19,22 @@ pub const SWEEP_KEY: &str = "sweep";
 pub const SWEEP_INTERVAL_MS: i64 = 5 * 60 * 1000;
 /// A run still `running` this long after it started lost its call.
 pub const STALE_RUN_MINUTES: i64 = 15;
+/// What a check or comparison whose call was lost records as its error. The
+/// page says it in the reader's language; any other error is a detail for
+/// whoever looks after the server.
+pub const TIMED_OUT: &str = "timed_out";
 /// Contests that ended longer ago than this are not checked automatically,
 /// so installing the plugin does not check a deployment's whole history.
 pub const AUTO_CHECK_WINDOW_HOURS: i64 = 48;
+/// The automatic check waits this long for the contest's last submissions to
+/// be judged: which versions it compares depends on their verdicts.
+pub const JUDGING_WAIT_HOURS: i64 = 2;
+
+/// Whether the submission `s` is a contestant's. Staff submit to a contest
+/// without taking part in it, to try its problems, and their model solutions
+/// must neither pair up nor count as code the contestants share.
+pub const BY_CONTESTANT: &str = "EXISTS (SELECT 1 FROM contest_user cu \
+     WHERE cu.contest_id = s.contest_id AND cu.user_id = s.user_id)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -191,7 +204,7 @@ struct Attempt {
 }
 
 fn attempts(host: &Host, run: &ClaimedRun) -> Result<Vec<Attempt>, SdkError> {
-    host.db.query_with_args(
+    let sql = format!(
         "WITH ranked AS (
            SELECT id, user_id, verdict, score, max(id) OVER () AS last_submission,
              row_number() OVER (PARTITION BY user_id
@@ -199,13 +212,14 @@ fn attempts(host: &Host, run: &ClaimedRun) -> Result<Vec<Attempt>, SdkError> {
              row_number() OVER (PARTITION BY user_id
                ORDER BY (verdict = 'Accepted') DESC NULLS LAST, created_at, id) AS earliest,
              row_number() OVER (PARTITION BY user_id ORDER BY score DESC NULLS LAST, created_at, id) AS best
-           FROM submission WHERE contest_id = $1 AND problem_id = $2
+           FROM submission s WHERE contest_id = $1 AND problem_id = $2 AND {BY_CONTESTANT}
          )
          SELECT id, last_submission FROM ranked
          WHERE latest = 1 OR (earliest = 1 AND verdict = 'Accepted') OR (best = 1 AND score > 0)
-         ORDER BY user_id, id",
-        &[run.contest_id, run.problem_id],
-    )
+         ORDER BY user_id, id"
+    );
+    host.db
+        .query_with_args(&sql, &[run.contest_id, run.problem_id])
 }
 
 #[derive(Serialize)]
@@ -431,6 +445,7 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
 #[derive(Debug, Deserialize)]
 struct EndedContest {
     id: i32,
+    ends_ms: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -456,7 +471,7 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
     let mut p = Params::new();
     let stale = format!(
         "UPDATE dolos_run SET status = 'failed', finished_at = NOW(), \
-           error = 'The check did not finish in time.' \
+           error = '{TIMED_OUT}' \
          WHERE status = 'running' AND started_at < NOW() - make_interval(mins => {}::int)",
         p.bind(STALE_RUN_MINUTES)
     );
@@ -469,17 +484,23 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
     )?;
 
     // Each contest closes on its clock: a pause moves its end later, and it
-    // runs until its latest starter has had the full length.
+    // runs until its latest starter has had the full length. One whose end
+    // moved later after its check is checked again at the new end.
     let mut p = Params::new();
     let ended = format!(
-        "SELECT c.id FROM contest c \
+        "SELECT c.id, {end} AS ends_ms FROM contest c \
          WHERE c.deleted_at IS NULL AND {end} <= {now} \
            AND {end} > {now} - {hours}::int * 3600000 \
-           AND NOT EXISTS (SELECT 1 FROM dolos_auto a WHERE a.contest_id = c.id) \
+           AND NOT EXISTS (SELECT 1 FROM dolos_auto a WHERE a.contest_id = c.id \
+             AND (a.ends_ms IS NULL OR a.ends_ms >= {end})) \
+           AND ({end} <= {now} - {wait}::int * 3600000 \
+             OR NOT EXISTS (SELECT 1 FROM submission s WHERE s.contest_id = c.id \
+               AND s.status IN ('Queued', 'Pending', 'Compiling', 'Running'))) \
          ORDER BY {end}",
         end = broccoli_server_sdk::contest::closes_ms_sql("c", "NOW()"),
         now = broccoli_server_sdk::contest::instant_ms_sql("NOW()"),
         hours = p.bind(AUTO_CHECK_WINDOW_HOURS),
+        wait = p.bind(JUDGING_WAIT_HOURS),
     );
     let contests: Vec<EndedContest> = host.db.query_with_args(&ended, &p.into_args())?;
     for contest in contests {
@@ -489,8 +510,12 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
         let problems = contest_problem_ids(host, contest.id)?;
         let mut p = Params::new();
         let mark = format!(
-            "INSERT INTO dolos_auto (contest_id) VALUES ({}) ON CONFLICT DO NOTHING",
-            p.bind(contest.id)
+            "INSERT INTO dolos_auto (contest_id, ends_ms) VALUES ({}, {}) \
+             ON CONFLICT (contest_id) DO UPDATE \
+               SET ends_ms = EXCLUDED.ends_ms, queued_at = NOW() \
+               WHERE dolos_auto.ends_ms < EXCLUDED.ends_ms",
+            p.bind(contest.id),
+            p.bind(contest.ends_ms),
         );
         // Only the replica that marks the contest queues its check.
         if host.db.execute_with_args(&mark, &p.into_args())? == 1 {

@@ -1,6 +1,6 @@
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 
-import { comparingReferences } from '../lib/format';
+import { comparingReferences, runError } from '../lib/format';
 import type { ProblemStatus } from '../types';
 
 /** The published matches stay visible until a complete comparison replaces them. */
@@ -24,7 +24,8 @@ export function ReferenceStatus({ problems }: { problems: ProblemStatus[] }) {
       )}
       {failed.map((p) => (
         <p key={p.problem_id} role="alert" className="text-destructive">
-          {t('dolos.matches.failed', { problem: p.label })} {p.reference_error}
+          {t('dolos.matches.failed', { problem: p.label })}{' '}
+          {runError(t, p.reference_error)}
         </p>
       ))}
       {[...pending, ...failed].some((p) => p.reference_pass_id != null) && (

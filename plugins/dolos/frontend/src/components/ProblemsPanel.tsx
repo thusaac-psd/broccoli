@@ -13,6 +13,7 @@ import {
 import { useState } from 'react';
 
 import { keys, useSimilarityApi } from '../api';
+import { runError } from '../lib/format';
 import { settled } from '../lib/settle';
 import type { Overview, ProblemStatus } from '../types';
 import { ReferenceStatus } from './ReferenceStatus';
@@ -31,11 +32,12 @@ export function useStartRuns(contestId: number) {
   const start = async (problemId?: number) => {
     setStarting(problemId ?? 'all');
     try {
-      await settled(
+      const answer = await settled(
         api.startRuns(problemId == null ? undefined : [problemId]),
         t,
       );
-      toast.success(t('dolos.run.queued'));
+      if (answer?.data.queued === 0) toast.info(t('dolos.run.already'));
+      else toast.success(t('dolos.run.queued'));
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.run.failed')));
     } finally {
@@ -164,7 +166,15 @@ function ProblemRow({
         </span>
       </button>
       {checked && (
-        <span className="flex items-center gap-2 text-xs">
+        <span className="flex flex-wrap items-center gap-2 text-xs">
+          {problem.outdated > 0 && !problem.pending && (
+            <span
+              className="text-amber-800 dark:text-amber-300"
+              title={t('dolos.problems.outdatedHint')}
+            >
+              {t('dolos.problems.outdated', { count: problem.outdated })}
+            </span>
+          )}
           {problem.flagged_unreviewed > 0 ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">
               <AlertTriangle className="h-3 w-3" />
@@ -216,7 +226,7 @@ function ProblemRow({
       <ReferenceStatus problems={[problem]} />
       {problem.run_status === 'failed' && problem.run_error && (
         <p className="w-full pl-10 text-xs text-destructive">
-          {problem.run_error}
+          {runError(t, problem.run_error)}
         </p>
       )}
     </li>

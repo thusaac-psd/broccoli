@@ -7,10 +7,10 @@ use serde_json::json;
 
 use crate::handlers::{Data, data, match_query};
 use crate::references::{
-    MATCH_COLS, MATCH_JOINS, MATCH_ORDER, MATCH_REVIEW, MatchRow, match_where,
+    MATCH_JOINS, MATCH_ORDER, MATCH_REVIEW, MatchRow, match_cols, match_where,
 };
 use crate::refusal::Refusal;
-use crate::store::{PAIR_COLS, PAIR_JOINS, PairRow, REVIEW_JOIN, pair_order, pair_where};
+use crate::store::{PAIR_JOINS, PairRow, REVIEW_JOIN, pair_cols, pair_order, pair_where};
 
 const PAGE_SIZE: usize = 128;
 
@@ -107,9 +107,10 @@ pub fn create(
             let q = crate::handlers::flagged_pair_query(req, &config)?;
             (
                 format!(
-                    "{PAIR_COLS}, pr.run_id, ls.language AS left_language, \
+                    "{}, pr.run_id, ls.language AS left_language, \
                      rs.language AS right_language, \
                      (SELECT {} FROM dolos_run run WHERE run.id = pr.run_id) AS flag_at",
+                    pair_cols(),
                     config.flagging().sql("run")
                 ),
                 format!(
@@ -124,7 +125,7 @@ pub fn create(
             )
         }
         Kind::Matches => (
-            format!("{MATCH_COLS}, m.run_id, m.pass_id, s.language"),
+            format!("{}, m.run_id, m.pass_id, s.language", match_cols()),
             format!(
                 "dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW}
                      LEFT JOIN submission s ON s.id = m.submission_id"

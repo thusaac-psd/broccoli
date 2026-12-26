@@ -7,6 +7,11 @@ export function comparingReferences(problem: ProblemStatus) {
   );
 }
 
+/** What stopped a check: a code the plugin names has words of its own. */
+export function runError(t: (key: string) => string, error: string | null) {
+  return error === 'timed_out' ? t('dolos.run.timedOut') : error;
+}
+
 /** A 0..1 similarity as a whole percent. */
 export function percent(similarity: number): number {
   return Math.round(similarity * 100);

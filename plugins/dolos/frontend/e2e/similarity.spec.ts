@@ -122,6 +122,98 @@ test('reset shows only once the filters move off flagged and unreviewed', async 
   await expect(reset).toHaveCount(0);
 });
 
+test('a decision keeps the place in the queue, and a confirmed copy can be disqualified', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  const reviews = new Map<number, 'confirmed' | 'dismissed'>();
+  const reviewed = (pair: (typeof PAIRS)[number]) => ({
+    ...pair,
+    versions_changed: false,
+    review: reviews.get(pair.id) ?? ('unreviewed' as const),
+  });
+  page.on('request', (request) => {
+    if (!request.url().endsWith('/contests/1/reviews')) return;
+    const body = request.postDataJSON() as {
+      pair_ids: number[];
+      status: 'confirmed' | 'dismissed';
+    };
+    for (const id of body.pair_ids) reviews.set(id, body.status);
+  });
+  await mockApi(page, 'admin', {
+    plugins: ['dolos'],
+    pluginRoutes: [
+      [
+        'GET',
+        /\/contests\/1\/pairs$/,
+        () => {
+          const data = PAIRS.map(reviewed).filter(
+            (p) => p.review === 'unreviewed',
+          );
+          return {
+            data,
+            pagination: {
+              page: 1,
+              per_page: 25,
+              total: data.length,
+              total_pages: 1,
+            },
+          };
+        },
+      ],
+      [
+        'GET',
+        /\/contests\/1\/pairs\/\d+$/,
+        (url) => ({
+          data: {
+            pair: reviewed(
+              PAIRS.find((p) => url.pathname.endsWith(`/${p.id}`))!,
+            ),
+            left_total: 1,
+            right_total: 1,
+            fragments: [],
+            left: { language: 'cpp', source: 'int main() {}' },
+            right: { language: 'cpp', source: 'int main() {}' },
+          },
+        }),
+      ],
+    ],
+  });
+  await page.goto(PATH);
+  await page
+    .getByRole('button', { name: 'Compare', exact: true })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog').first();
+  await expect(dialog.getByRole('heading')).toContainText('Alice Wang');
+
+  // Not copied: on to the next pair, with the last one still a step back.
+  await dialog.getByRole('button', { name: 'Mark not copied' }).click();
+  await expect(dialog.getByRole('heading')).toContainText('Carol Chen');
+  await expect(
+    dialog.getByRole('button', { name: 'Previous pair' }),
+  ).toBeEnabled();
+
+  // Copied: the pair stays open for what follows from it.
+  await dialog.getByRole('button', { name: 'Mark copied' }).click();
+  const disqualify = dialog.getByRole('button', { name: 'Disqualify' });
+  await expect(disqualify).toHaveCount(2);
+  await expect(dialog.getByRole('button', { name: 'Next pair' })).toBeEnabled();
+  await disqualify.first().click();
+  await expect(page.getByRole('textbox', { name: /Reason/ })).toHaveValue(
+    'Problem A: submissions #20 and #21 are 91% similar',
+  );
+});
+
+test('the problems tab says how much changed since a check', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: 'Problems' }).click();
+  await expect(page.getByText('4 submissions changed since')).toHaveCount(1);
+});
+
 test('groups link contestants who share a solution', async ({ page }) => {
   await page.clock.install({ time: NOW });
   await mockApi(page, 'admin', { plugins: ['dolos'] });
@@ -489,7 +581,7 @@ test('edit a stored reference with Chinese labels', async ({ page }) => {
   await page.getByRole('button', { name: /Maximum subarray/ }).click();
   await page.getByRole('button', { name: '查看', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: '编辑参考题解' }).click();
+  await dialog.getByRole('button', { name: '编辑参考解' }).click();
   await dialog.getByLabel('模型或来源').fill('sample');
   const edited = page.waitForRequest(
     (r) => r.method() === 'POST' && r.url().endsWith('/edit'),
@@ -750,4 +842,18 @@ test('code squeezed onto one line and hidden behind macros reads formatted', asy
   expect(
     await page.evaluate(() => localStorage.getItem('broccoli.sourceView')),
   ).toBe('original');
+});
+
+// The staff's overview of a contest counts the findings nobody has reviewed
+// and leads to each list.
+test('a contest overview leads to the findings to review', async ({ page }) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto('/contests/1');
+  const main = page.getByRole('main');
+  await expect(
+    main.getByRole('link', { name: '2 similar pairs to review' }),
+  ).toHaveAttribute('href', PATH);
+  await expect(
+    main.getByRole('link', { name: '2 AI matches to review' }),
+  ).toHaveAttribute('href', `${PATH}?tab=matches`);
 });

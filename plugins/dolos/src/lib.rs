@@ -9,6 +9,7 @@ pub mod exports;
 pub mod habits;
 pub mod handlers;
 pub mod jobs;
+pub mod records;
 pub mod reference_pass;
 pub mod references;
 pub mod refusal;
@@ -22,7 +23,7 @@ mod entry {
     use serde::Deserialize;
 
     use crate::refusal::Refusal;
-    use crate::{analysis, exports, handlers, jobs, schema};
+    use crate::{analysis, exports, handlers, jobs, records, schema};
 
     #[plugin_fn]
     pub fn init() -> FnResult<String> {
@@ -45,6 +46,13 @@ mod entry {
         let input: TimerCallbackInput = serde_json::from_str(&input)?;
         jobs::on_timer(&host, &input.key)?;
         Ok("ok".into())
+    }
+
+    /// `[server.archive]`.
+    #[plugin_fn]
+    pub fn archive_contest(input: String) -> FnResult<String> {
+        let output = records::archive(&Host::new(), &serde_json::from_str(&input)?)?;
+        Ok(serde_json::to_string(&output)?)
     }
 
     macro_rules! http_entry {

@@ -4,6 +4,10 @@
 # Entry points
 'dolos.action' = 'Similarity check'
 
+# Contest overview, for staff
+'dolos.attention.pairs' = '{count, plural, one {# similar pair} other {# similar pairs}} to review'
+'dolos.attention.matches' = '{count, plural, one {# AI match} other {# AI matches}} to review'
+
 # Page
 'dolos.page.title' = 'Similarity check'
 'dolos.page.flagsOnly' = 'Flags only. Verdicts are never changed.'
@@ -33,6 +37,8 @@
 'dolos.problems.noneFlagged' = 'None flagged'
 'dolos.problems.flagFrom' = 'Flags from {percent}%'
 'dolos.problems.confirmed' = '{count} confirmed'
+'dolos.problems.outdated' = '{count, plural, one {# submission} other {# submissions}} changed since'
+'dolos.problems.outdatedHint' = 'New or rejudged since this check. Re-check to include them.'
 'dolos.run.check' = 'Check'
 'dolos.run.recheck' = 'Re-check'
 'dolos.run.checkAll' = 'Check all'
@@ -41,6 +47,8 @@
 'dolos.run.checkProblem' = 'Check problem {label}'
 'dolos.run.queued' = 'Check started'
 'dolos.run.failed' = 'Could not start the check.'
+'dolos.run.already' = 'A check is already running.'
+'dolos.run.timedOut' = 'The check took too long and was stopped. Try again.'
 'dolos.run.inProgress' = 'Checking…'
 'dolos.run.never' = 'Not checked'
 'dolos.run.lastFailed' = 'Last check failed'
@@ -97,6 +105,8 @@
 'dolos.review.done.confirmed' = 'Marked as copied'
 'dolos.review.done.dismissed' = 'Marked as not copied'
 'dolos.review.done.unreviewed' = 'Review cleared'
+'dolos.review.reason' = 'Problem {problem}: submissions #{left} and #{right} are {percent}% similar'
+'dolos.disqualified' = 'Disqualified'
 
 # Compare view
 'dolos.compare.title' = 'Compare'
@@ -172,6 +182,7 @@
 'dolos.matches.review.done.confirmed' = 'Marked as AI code'
 'dolos.matches.review.done.dismissed' = 'Marked as not AI code'
 'dolos.matches.review.done.unreviewed' = 'Review cleared'
+'dolos.matches.reason' = 'Problem {problem}: submission #{submission} is AI code'
 'dolos.matches.action.confirmed' = 'Mark AI code'
 'dolos.matches.action.dismissed' = 'Mark not AI code'
 'dolos.matches.action.unreviewed' = 'Unreview'

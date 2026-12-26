@@ -43,19 +43,22 @@ import {
   fragmentSwatch,
   lineFragments,
   orderedFragments,
+  percent,
   personName,
   sourceLines,
 } from '../lib/format';
 import { integrityPairPath, submissionPath } from '../lib/links';
 import { settled } from '../lib/settle';
 import type { Fragment, PairDetail, Review } from '../types';
+import { Consequences, DqMark } from './Contestant';
 import { PairReview, type ReviewKind, reviewWords } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
 
 export interface CompareDialogProps {
   contestId: number;
   pairId: number | null;
-  flagThreshold: number;
+  /** The percent a problem's pairs are flagged from. */
+  flagThreshold: (problemId: number) => number;
   onClose: () => void;
   /** Step through the list the pair was opened from. */
   onPrev?: () => void;
@@ -92,7 +95,7 @@ export function CompareDialog({
               key={detail.pair.id}
               contestId={contestId}
               detail={detail}
-              flagThreshold={flagThreshold}
+              flagThreshold={flagThreshold(detail.pair.problem_id)}
               onPrev={onPrev}
               onNext={onNext}
             />
@@ -137,8 +140,10 @@ function CompareBody({
           <ProblemLabel label={pair.label} />
           <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
             <span>{leftName}</span>
+            <DqMark on={pair.left_disqualified} />
             <ArrowLeftRight className="h-4 w-4 text-muted-foreground" />
             <span>{rightName}</span>
+            <DqMark on={pair.right_disqualified} />
           </DialogTitle>
           <PairReview pair={pair} />
           <StepButtons onPrev={onPrev} onNext={onNext} />
@@ -168,7 +173,31 @@ function CompareBody({
         review={pair.review}
         note={pair.note}
         save={(status, note) => api.review([pair.id], status, note)}
+        onDismissed={onNext}
       />
+      {pair.review === 'confirmed' && !pair.versions_changed && (
+        <Consequences
+          contestId={contestId}
+          contestants={[
+            {
+              userId: pair.left_user,
+              name: leftName,
+              disqualified: pair.left_disqualified,
+            },
+            {
+              userId: pair.right_user,
+              name: rightName,
+              disqualified: pair.right_disqualified,
+            },
+          ]}
+          reason={t('dolos.review.reason', {
+            problem: pair.label ?? pair.title ?? '?',
+            percent: percent(pair.similarity),
+            left: pair.left_submission,
+            right: pair.right_submission,
+          })}
+        />
+      )}
 
       <ComparePanes
         fragments={detail.fragments}
@@ -373,12 +402,18 @@ export function ReviewControls({
   review: current,
   note: savedNote,
   save,
+  onDismissed,
   kind = 'pair',
 }: {
   contestId: number;
   review: Review;
   note: string;
   save: (status: Review, note: string) => Promise<IdempotentResult<unknown>>;
+  /**
+   * Goes on to the next result: a dismissed one is done with, while a
+   * confirmed one stays open for what follows from it.
+   */
+  onDismissed?: () => void;
   kind?: ReviewKind;
 }) {
   const words = reviewWords(kind);
@@ -393,6 +428,7 @@ export function ReviewControls({
     try {
       await settled(save(status, note), t);
       toast.success(t(`${words}.done.${status}`));
+      if (status === 'dismissed') onDismissed?.();
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.review.failed')));
     } finally {

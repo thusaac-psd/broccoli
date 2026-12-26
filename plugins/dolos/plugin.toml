@@ -15,6 +15,10 @@ permissions = ["logger", "sql", "config:read", "timer"]
 [server.sql]
 read = ["problem.content", "submission.files"]
 
+# Keeps the pairs, matches, decisions and references in a contest's archive.
+[server.archive]
+function = "archive_contest"
+
 # Runs queued checks and the periodic sweep (lost runs, after-contest checks).
 [[server.timers]]
 function = "on_timer"
@@ -296,6 +300,7 @@ SimilarityPage = "SimilarityPage"
 SimilarityIntegritySection = "SimilarityIntegritySection"
 SimilarityContestantPanel = "SimilarityContestantPanel"
 SimilaritySubmissionLinks = "SimilaritySubmissionLinks"
+SimilarityToReview = "SimilarityToReview"
 
 # A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
@@ -308,6 +313,14 @@ permission = "contest:manage"
 name = "contest.admin.menu"
 position = "append"
 component = "SimilarityAction"
+permission = "contest:manage"
+
+# Findings nobody has reviewed, among what needs attention on the staff's
+# overview.
+[[web.slots]]
+name = "contest-overview.attention"
+position = "append"
+component = "SimilarityToReview"
 permission = "contest:manage"
 
 # The contest's integrity review page: a summary card, and the pairs that

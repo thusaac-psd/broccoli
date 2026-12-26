@@ -305,6 +305,11 @@ const STATEMENTS: &[&str] = &[
     "ALTER TABLE dolos_reference_review ALTER COLUMN submission_id SET NOT NULL, \
        ALTER COLUMN reference_id SET NOT NULL, ALTER COLUMN revision SET NOT NULL",
     "DROP TABLE IF EXISTS dolos_reference_match",
+    // The submission whose statement marker, assistant comment or stripped
+    // comments the reviewer had before them; NULL when they decided on the
+    // reference match alone. Such evidence they had not seen asks for
+    // another look.
+    "ALTER TABLE dolos_reference_review ADD COLUMN IF NOT EXISTS direct_submission INTEGER",
     r#"
     CREATE TABLE IF NOT EXISTS dolos_common (
         id BIGSERIAL PRIMARY KEY,
@@ -336,6 +341,9 @@ const STATEMENTS: &[&str] = &[
         queued_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     "#,
+    // The end the check was for, epoch ms: an end moved later asks for
+    // another. NULL on a contest checked before ends were kept.
+    "ALTER TABLE dolos_auto ADD COLUMN IF NOT EXISTS ends_ms BIGINT",
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {
