@@ -553,6 +553,6 @@ export const Editor = ({ onChange }) =>
   await sheet.getByRole('button', { name: 'Set 500' }).click();
   await sheet.getByRole('button', { name: 'Save' }).click();
   const refusal = sheet.getByRole('alert');
-  await expect(refusal).toContainText('Failed to save configuration.');
+  await expect(refusal).toContainText('Not saved. Fix these fields first:');
   await expect(refusal).toContainText('Max pages');
 });

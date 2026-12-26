@@ -210,9 +210,7 @@ function StatementForm({
 
   // Leaving with edits not saved asks first; the page and the tab are
   // left, never just a section.
-  const dirty =
-    JSON.stringify(problemRequestBody(saved)) !==
-    JSON.stringify(problemRequestBody(formData));
+  const dirty = JSON.stringify(saved) !== JSON.stringify(formData);
   const blocker = useLeaveGuard(dirty, saving.submitting);
 
   function handleSubmit(e: React.FormEvent) {

@@ -46,9 +46,9 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
+import { LeaveDialog } from '@/components/LeaveDialog';
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
-import { useLeavePagePrompt } from '@/components/UnsavedChanges';
 import { useAttachToContest } from '@/features/admin/hooks/use-attach-to-contest';
 import { problemEditorPath } from '@/features/problem/editor-sections';
 import {
@@ -77,6 +77,7 @@ import {
 } from '@/features/problem-import/package-import';
 import { PackageDetail } from '@/features/problem-import/PackageDetail';
 import { PackageTable } from '@/features/problem-import/PackageTable';
+import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { awaitImportJob } from '@/lib/import-job';
 
 /** One package the setter added, and what has happened to it. */
@@ -218,11 +219,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const [importing, setImporting] = useState(false);
   // Whether an import runs, as of now rather than of the last render.
   const runningRef = useRef(false);
-  const leavePrompt = useLeavePagePrompt(() => runningRef.current, {
-    title: t('packageImport.leave.title'),
-    description: t('packageImport.leave.description'),
-    stay: t('packageImport.leave.stay'),
-  });
+  const blocker = useLeaveGuard(importing, () => !runningRef.current);
   const [query, setQuery] = useState('');
   const [shelf, setShelf] = useState<PackageShelf | 'all'>('all');
   const [selectedId, setSelectedId] = useState<number>();
@@ -644,7 +641,13 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {leavePrompt}
+      <LeaveDialog
+        blocker={blocker}
+        title={t('packageImport.leave.title')}
+        description={t('packageImport.leave.description')}
+        stay={t('packageImport.leave.stay')}
+        leave={t('admin.editor.unsaved.leave')}
+      />
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-56 flex-1 space-y-1">
           <Label htmlFor="import-contest-type">

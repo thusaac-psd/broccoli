@@ -32,10 +32,10 @@ import { toast } from 'sonner';
 
 import { textOf } from '@/components/config/text-files';
 import { RecordLoader } from '@/components/RecordLoader';
-import { useUnsavedGuard } from '@/components/UnsavedChanges';
 import { SwitchField } from '@/features/admin/components/SwitchField';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
 import { useSavedJudgingToast } from '@/features/submission/hooks/use-saved-judging-toast';
+import { useUnsavedGuard } from '@/hooks/use-unsaved-guard';
 import { changedFields } from '@/lib/changed-fields';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
