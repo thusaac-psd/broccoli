@@ -1,13 +1,58 @@
 use super::super::file_cacher::{BlobError, Deterministic, InputMissing};
-use super::super::models::{IOConfig, IOTarget, SessionFile, Step};
+use super::super::models::{Environment, IOConfig, IOTarget, SessionFile, Step};
 use super::super::sandbox::ExecutionResult;
 use super::OperationHandler;
 use super::metrics::{materialization_path_kind, session_file_kind};
-use super::paths::{BoxFile, box_files, safe_join, validate_pipe_name};
+use super::paths::{BoxFile, box_files, lexical_path, make_way, safe_join, validate_pipe_name};
 use anyhow::{Context, Result, anyhow};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tracing::{debug, info, instrument, warn};
+
+/// An environment's files, by when they are placed in its box.
+///
+/// A cached step's outputs are reused for every operation whose
+/// `key_inputs` hold the same content, so the step may see nothing else that
+/// differs between them: a compile that could read the test's input would
+/// carry it into the runs of other tests, and into the output its contestant
+/// is shown.
+#[derive(Debug, Default)]
+pub(super) struct EnvironmentFiles<'a> {
+    /// Placed as the box is created: everything, or, when a step of the
+    /// environment is cached, only what its cached steps declare.
+    pub first: Vec<&'a (String, SessionFile)>,
+    /// Placed after the environment's cached steps, before its first other one.
+    pub later: Vec<&'a (String, SessionFile)>,
+}
+
+impl<'a> EnvironmentFiles<'a> {
+    /// Split the files of `environment` for the steps of `tasks` that run in
+    /// it. Of several files for one path the first is the declared one: a
+    /// submitted file named like the evaluator's own never lets a compile see
+    /// the evaluator's.
+    pub(super) fn split(environment: &'a Environment, tasks: &[Step]) -> Self {
+        let mut cached = tasks
+            .iter()
+            .filter(|step| step.env_ref == environment.id)
+            .filter_map(|step| step.cache.as_ref())
+            .peekable();
+        if cached.peek().is_none() {
+            return Self {
+                first: environment.files_in.iter().collect(),
+                later: Vec::new(),
+            };
+        }
+        let mut declared: HashSet<PathBuf> = cached
+            .flat_map(|cache| &cache.key_inputs)
+            .map(|path| lexical_path(path))
+            .collect();
+        let (first, later) = environment
+            .files_in
+            .iter()
+            .partition(|(path, _)| declared.remove(&lexical_path(path)));
+        Self { first, later }
+    }
+}
 
 impl OperationHandler {
     pub(super) async fn create_sandbox(&self, box_id: &str) -> Result<PathBuf> {
@@ -19,22 +64,20 @@ impl OperationHandler {
         Ok(sandbox_path)
     }
 
+    /// Place `files` in the box at `working_dir`, replacing whatever is at
+    /// their paths: a step that ran in the box owned it, so a link it left
+    /// there must not lead the worker's writes out of the box.
     #[instrument(skip(self, files), fields(file_count = files.len()))]
     pub(super) async fn load_environment_files(
         &self,
         working_dir: &Path,
-        files: &[(String, SessionFile)],
+        files: &[&(String, SessionFile)],
     ) -> Result<()> {
         for (target_path, source) in files {
             let start = std::time::Instant::now();
             let source_kind = session_file_kind(source);
             let path_kind = materialization_path_kind(target_path, source);
-            let dest = safe_join(working_dir, target_path)?;
-            if let Some(parent) = dest.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .context("Failed to create parent directory")?;
-            }
+            let dest = make_way(working_dir, target_path).await?;
             match source {
                 SessionFile::Path { path: src } => {
                     let bytes = tokio::fs::copy(src, &dest).await.with_context(|| {
@@ -234,5 +277,86 @@ async fn holds_exactly(path: &Path, text: &str) -> bool {
             .await
             .is_ok_and(|bytes| bytes == text.as_bytes()),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broccoli_types::types::{RunOptions, StepCacheConfig, StepKind};
+
+    fn step(env: &str, key_inputs: Option<&[&str]>) -> Step {
+        Step {
+            id: "step".into(),
+            kind: StepKind::default(),
+            env_ref: env.into(),
+            argv: vec![],
+            conf: RunOptions::default(),
+            io: IOConfig::default(),
+            collect: vec![],
+            depends_on: vec![],
+            cache: key_inputs.map(|inputs| StepCacheConfig {
+                key_inputs: inputs.iter().map(|s| s.to_string()).collect(),
+                outputs: vec![],
+            }),
+            mounts: vec![],
+            start_failure: None,
+        }
+    }
+
+    fn environment(files: &[(&str, &str)]) -> Environment {
+        let file = |(path, content): &(&str, &str)| {
+            let content = content.to_string();
+            (path.to_string(), SessionFile::Content { content })
+        };
+        Environment {
+            id: "env".into(),
+            files_in: files.iter().map(file).collect(),
+        }
+    }
+
+    fn listed(files: &[&(String, SessionFile)]) -> Vec<String> {
+        let one = |(path, source): &&(String, SessionFile)| match source {
+            SessionFile::Content { content } => format!("{path}={content}"),
+            other => format!("{path}={other:?}"),
+        };
+        files.iter().map(one).collect()
+    }
+
+    #[test]
+    fn a_cached_steps_environment_first_gets_only_what_it_declares() {
+        let env = environment(&[("main.c", "src"), ("lib.h", "lib"), ("input.txt", "test")]);
+        let files = EnvironmentFiles::split(
+            &env,
+            &[
+                step("env", Some(&["main.c", "./lib.h"])),
+                step("env", None),
+                step("other", Some(&["input.txt"])),
+            ],
+        );
+        assert_eq!(listed(&files.first), ["main.c=src", "lib.h=lib"]);
+        assert_eq!(listed(&files.later), ["input.txt=test"]);
+    }
+
+    #[test]
+    fn an_environment_with_no_cached_step_gets_every_file_at_once() {
+        let env = environment(&[("main.py", "src"), ("input.txt", "test")]);
+        let files = EnvironmentFiles::split(&env, &[step("env", None)]);
+        assert_eq!(listed(&files.first), ["main.py=src", "input.txt=test"]);
+        assert!(files.later.is_empty());
+    }
+
+    /// A contestant can submit a file named like the test's input: their
+    /// compile declares it and sees theirs, never the test's.
+    #[test]
+    fn a_submitted_file_named_like_the_input_does_not_declare_the_input() {
+        let env = environment(&[
+            ("main.c", "src"),
+            ("./input.txt", "own"),
+            ("input.txt", "test"),
+        ]);
+        let files = EnvironmentFiles::split(&env, &[step("env", Some(&["main.c", "./input.txt"]))]);
+        assert_eq!(listed(&files.first), ["main.c=src", "./input.txt=own"]);
+        assert_eq!(listed(&files.later), ["input.txt=test"]);
     }
 }

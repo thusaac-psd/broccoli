@@ -18,6 +18,8 @@ pub enum SessionFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Environment {
     pub id: String,
+    /// The files the environment's steps find in the box, by path. A cached
+    /// step finds only those it declares (see [`StepCacheConfig`]).
     pub files_in: Vec<(String, SessionFile)>,
 }
 
@@ -123,8 +125,20 @@ impl Default for RunOptions {
     }
 }
 
+/// How a step's outputs are reused: an operation whose step has the same
+/// command, toolchain and `key_inputs` content takes them from the cache.
+///
+/// A cached step sees only the files it declares. The worker places the
+/// environment's files named in `key_inputs` before it, and the others (a
+/// test's input, say) only after the environment's last cached step, before
+/// its first other one. So a compile names every file it reads, headers
+/// included, and one that needs a file it does not name fails for want of it.
+/// Of several files an environment lists for one path, the cached step sees
+/// the first and later steps the last. An environment's cached steps run
+/// before all its others.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepCacheConfig {
+    /// The files, by their paths in the box, the step reads.
     pub key_inputs: Vec<String>,
     /// The step's outputs a cache entry holds. The worker resolves each one,
     /// a glob to every file it matches, when it stores the entry.

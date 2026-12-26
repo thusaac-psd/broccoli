@@ -1,5 +1,5 @@
 use super::super::cache_leader::LeaderRole;
-use super::super::file_cacher::FileCacher;
+use super::super::file_cacher::{Deterministic, FileCacher};
 use super::super::models::*;
 use super::super::sandbox::{
     DirectoryOptions, DirectoryRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus,
@@ -8,6 +8,7 @@ use super::super::sandbox::{
 use super::super::task_cache::TaskCacheStore;
 use super::box_id::{BoxIds, next_channel_seq};
 use super::channels::{ChannelDirs, ChannelRoles};
+use super::environment::EnvironmentFiles;
 use super::metrics::{sandbox_exit_kind, sandbox_status_label, step_kind};
 use super::paths::{
     platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
@@ -16,7 +17,7 @@ use super::paths::{
 use super::start_probe;
 use super::teardown::Leftovers;
 use super::{EnvironmentList, OperationHandler, StepMetricRecord};
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use futures::future::{FutureExt, join_all};
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
@@ -130,9 +131,14 @@ impl OperationHandler {
         let mut environments = HashMap::new();
         let mut channels_dir = None;
         let outcome = AssertUnwindSafe(async {
-            self.create_environments(operation, &mut environments)
+            let files: Vec<_> = operation
+                .environments
+                .iter()
+                .map(|env| EnvironmentFiles::split(env, &operation.tasks))
+                .collect();
+            self.create_environments(operation, &files, &mut environments)
                 .await?;
-            self.run_operation(operation, &environments, &mut channels_dir)
+            self.run_operation(operation, &files, &environments, &mut channels_dir)
                 .await
         })
         .catch_unwind()
@@ -172,21 +178,23 @@ impl OperationHandler {
         })
     }
 
-    /// Create one sandbox per environment, all at once, and load its files,
+    /// Create one sandbox per environment, all at once, and load the files it
+    /// starts with (see [`EnvironmentFiles`]),
     /// recording each sandbox in `environments` once it exists so the caller
     /// removes it whatever happens next. Returns the first failure.
     async fn create_environments(
         &self,
         operation: &OperationTask,
+        files: &[EnvironmentFiles<'_>],
         environments: &mut HashMap<String, EnvironmentList>,
     ) -> Result<()> {
         let box_ids = self.box_ids.reserve(operation.environments.len()).await?;
-        let created = join_all(operation.environments.iter().zip(box_ids).map(
-            |(env_config, box_id)| async move {
+        let created = join_all(operation.environments.iter().zip(files).zip(box_ids).map(
+            |((env_config, files), box_id)| async move {
                 debug!(env_id = %env_config.id, box_id = %box_id, "Initializing environment");
                 let working_dir = self.create_sandbox(box_id.as_str()).await;
                 let loaded = match &working_dir {
-                    Ok(dir) => self.load_environment_files(dir, &env_config.files_in).await,
+                    Ok(dir) => self.load_environment_files(dir, &files.first).await,
                     Err(_) => Ok(()),
                 };
                 (env_config, box_id, working_dir, loaded)
@@ -221,6 +229,7 @@ impl OperationHandler {
     async fn run_operation(
         &self,
         operation: &OperationTask,
+        files: &[EnvironmentFiles<'_>],
         environments: &HashMap<String, EnvironmentList>,
         channels_dir: &mut Option<PathBuf>,
     ) -> Result<(HashMap<String, TaskExecutionResult>, bool)> {
@@ -246,6 +255,14 @@ impl OperationHandler {
 
         let execution_layers = self.get_execution_order(operation)?;
         debug!(layers = ?execution_layers, "Task execution layers determined");
+        check_cached_steps_come_first(&operation.tasks, &execution_layers)?;
+        // The files each environment gets once its cached steps are done.
+        let mut later_files: HashMap<&str, &EnvironmentFiles<'_>> = operation
+            .environments
+            .iter()
+            .zip(files)
+            .map(|(env, files)| (env.id.as_str(), files))
+            .collect();
 
         // Map each step id to its environment's working dir so a dependent step
         // can mount a prior step's captured output file directly
@@ -336,6 +353,18 @@ impl OperationHandler {
                         .map(|r: &TaskExecutionResult| r.success)
                         .unwrap_or(false)
                 });
+
+                // No step of this layer runs until all are set up, so the
+                // copying is beside no timed run.
+                if deps_ok
+                    && task.cache.is_none()
+                    && let Some(env) = environments.get(&task.env_ref)
+                    && let Some(files) = later_files.remove(task.env_ref.as_str())
+                {
+                    self.load_environment_files(&env.working_dir, &files.later)
+                        .await
+                        .context("Failed to load environment files")?;
+                }
 
                 // Hand this step the keep-alive fds for any channels it
                 // produces. They are released -- delivering EOF to the
@@ -879,6 +908,31 @@ impl OperationHandler {
             collected_outputs,
         })
     }
+}
+
+/// Refuse an operation that runs a cached step in an environment once another
+/// kind of step may have run there: that step saw the environment's every
+/// file, and what it left could carry them into the cached outputs.
+fn check_cached_steps_come_first(tasks: &[Step], layers: &[Vec<String>]) -> Result<()> {
+    let mut opened: HashSet<&str> = HashSet::new();
+    for layer in layers {
+        let steps = || tasks.iter().filter(|step| layer.contains(&step.id));
+        opened.extend(
+            steps()
+                .filter(|step| step.cache.is_none())
+                .map(|step| step.env_ref.as_str()),
+        );
+        for step in steps().filter(|step| step.cache.is_some()) {
+            if opened.contains(step.env_ref.as_str()) {
+                return Err(anyhow::Error::new(Deterministic(format!(
+                    "cached step '{}' runs in environment '{}' beside or after a step that is \
+                     not cached; an environment's cached steps come first",
+                    step.id, step.env_ref
+                ))));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A producer's keep-alive writer on one channel FIFO, plus the metadata the

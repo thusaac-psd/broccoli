@@ -23,7 +23,7 @@ use worker::models::operation::file_cacher::{BlobStoreFileCacher, UnavailableFil
 use worker::models::operation::handler::OperationHandler;
 use worker::models::operation::models::{
     Channel, Environment, IOConfig, IOTarget, MountSource, MountSpec, OperationResult,
-    OperationTask, OutputSpec, SessionFile, Step, StepKind,
+    OperationTask, OutputSpec, SessionFile, Step, StepCacheConfig, StepKind,
 };
 use worker::models::operation::sandbox::{
     DirectoryOptions, DirectoryRule, RunOptions, SandboxManager, SandboxStatus, Stop,
@@ -93,6 +93,9 @@ macro_rules! sandbox_suite {
             a_step_the_stop_reaches_before_it_starts_never_runs,
             a_step_after_the_arbiter_runs_to_its_end,
             a_step_whose_own_pipe_kills_it_had_no_reader_finish,
+            a_cached_step_sees_only_the_files_it_declares,
+            a_later_file_replaces_a_link_the_cached_step_planted,
+            a_cached_step_after_an_uncached_one_in_its_box_is_refused,
             fused_builtin_stream_accepts_matching_output,
             fused_builtin_stream_rejects_mismatched_output,
             fused_solution_env_cannot_read_answer,
@@ -1344,6 +1347,86 @@ pub async fn a_step_whose_own_pipe_kills_it_had_no_reader_finish<B: Backend>() {
     let solo = &operation_result.task_results["solo"].sandbox_result;
     assert_eq!(solo.signal, Some(13), "{solo:?}");
     assert!(!solo.reader_finished, "{solo:?}");
+}
+
+// ---------------------------------------------------------------------------
+// What a cached step sees
+// ---------------------------------------------------------------------------
+
+/// A cached compile running `compile`, which declares only `main.src`, then a
+/// run of `run`, in a box whose environment also holds a test's `input.txt`.
+fn compile_and_run(compile: &str, run: &str) -> OperationTask {
+    let content = |text: &str| SessionFile::Content {
+        content: text.to_string(),
+    };
+    let mut environment = env("env-1");
+    environment.files_in = vec![
+        ("main.src".to_string(), content("source")),
+        ("input.txt".to_string(), content("hidden test")),
+    ];
+    let mut compile = sh("compile", "env-1", compile);
+    compile.kind = StepKind::Compile;
+    compile.cache = Some(StepCacheConfig {
+        key_inputs: vec!["main.src".to_string()],
+        outputs: vec![OutputSpec::file("main.bin")],
+    });
+    let mut run = sh("run", "env-1", run);
+    run.depends_on = vec!["compile".to_string()];
+    operation(vec![environment], vec![compile, run], vec![])
+}
+
+/// A compile that could read the test's input would carry it into the runs of
+/// other tests: it sees the files it declares, and the run sees every file.
+pub async fn a_cached_step_sees_only_the_files_it_declares<B: Backend>() {
+    let op = compile_and_run(
+        "test ! -e input.txt && cat main.src > main.bin",
+        "cat main.bin input.txt",
+    );
+    let result = handler::<B>(None).execute(&op).await.unwrap();
+    assert!(result.success, "{result:?}");
+    let stdout = &result.task_results["run"].sandbox_result.stdout;
+    assert!(stdout.contains("sourcehidden test"), "{stdout:?}");
+}
+
+/// The worker writes the later files into a box a program has owned: a link
+/// left at a file's path, or at a directory on its way, never leads the write
+/// out of the box.
+pub async fn a_later_file_replaces_a_link_the_cached_step_planted<B: Backend>() {
+    let outside = tools_dir();
+    let host_file = outside.join("host.txt");
+    std::fs::write(&host_file, "host").unwrap();
+    let mut op = compile_and_run(
+        &format!(
+            "ln -s {} input.txt && ln -s {} data",
+            host_file.display(),
+            outside.display()
+        ),
+        "cat input.txt data/host.txt",
+    );
+    let more = SessionFile::Content {
+        content: " and more".to_string(),
+    };
+    op.environments[0]
+        .files_in
+        .push(("data/host.txt".to_string(), more));
+
+    let result = handler::<B>(None).execute(&op).await.unwrap();
+
+    assert!(result.success, "{result:?}");
+    let stdout = &result.task_results["run"].sandbox_result.stdout;
+    assert!(stdout.contains("hidden test and more"), "{stdout:?}");
+    assert_eq!(std::fs::read_to_string(&host_file).unwrap(), "host");
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+/// An uncached step sees every file of its environment, so a cached step may
+/// not follow it there: the operation is malformed and fails as a whole.
+pub async fn a_cached_step_after_an_uncached_one_in_its_box_is_refused<B: Backend>() {
+    let mut op = compile_and_run("true", "true");
+    op.tasks[0].depends_on = vec!["run".to_string()];
+    op.tasks[1].depends_on = vec![];
+    let err = handler::<B>(None).execute(&op).await.unwrap_err();
+    assert!(err.to_string().contains("cached steps come first"), "{err}");
 }
 
 // ---------------------------------------------------------------------------

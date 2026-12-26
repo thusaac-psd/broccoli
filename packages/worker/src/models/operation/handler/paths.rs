@@ -164,6 +164,47 @@ pub(super) fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+/// `path` without its `.` components, so two spellings of one file in a box
+/// compare equal.
+pub(super) fn lexical_path(path: &str) -> PathBuf {
+    Path::new(path)
+        .components()
+        .filter(|component| !matches!(component, Component::CurDir))
+        .collect()
+}
+
+/// The path of a new file `relative` in the box at `base`, with its
+/// directories created and nothing left at it. A step that ran in the box may
+/// have put anything there, so a link on the way is removed, never followed,
+/// and so is a file that stands where a directory goes.
+pub(super) async fn make_way(base: &Path, relative: &str) -> Result<PathBuf> {
+    let dest = safe_join(base, relative)?;
+    let inside = lexical_path(relative);
+    let Some(parent) = inside.parent() else {
+        return Err(anyhow!("'{relative}' names no file in the box"));
+    };
+    let context = || format!("Failed to make way for '{relative}'");
+    let mut dir = base.to_path_buf();
+    for component in parent.components() {
+        dir.push(component);
+        match tokio::fs::symlink_metadata(&dir).await {
+            Ok(meta) if meta.is_dir() => continue,
+            Ok(_) => tokio::fs::remove_file(&dir).await.with_context(context)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(context),
+        }
+        tokio::fs::create_dir(&dir).await.with_context(context)?;
+    }
+    let cleared = match tokio::fs::symlink_metadata(&dest).await {
+        Ok(meta) if meta.is_dir() => tokio::fs::remove_dir_all(&dest).await,
+        Ok(_) => tokio::fs::remove_file(&dest).await,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    };
+    cleared.with_context(context)?;
+    Ok(dest)
+}
+
 /// Translate a `MountSource::PlatformTool { name }` into a read-only directory
 /// rule that makes `<tools_dir>/<name>` reachable inside the box at `inside_path`.
 /// The tool name must be a single safe path component - no separators, NUL, or
@@ -294,12 +335,7 @@ pub(super) async fn stage_step_output_file(
     inside_path: &str,
     consumer_working_dir: &Path,
 ) -> Result<()> {
-    let dest = safe_join(consumer_working_dir, inside_path)?;
-    if let Some(parent) = dest.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .with_context(|| format!("creating parent dir for staged output '{inside_path}'"))?;
-    }
+    let dest = make_way(consumer_working_dir, inside_path).await?;
     tokio::fs::copy(src, &dest)
         .await
         .with_context(|| format!("staging step output '{}' -> '{inside_path}'", src.display()))?;
@@ -324,6 +360,46 @@ pub(super) fn validate_pipe_name(name: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod make_way_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[tokio::test]
+    async fn a_link_a_step_planted_is_replaced_never_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("host.txt"), "host").unwrap();
+        let base = root.path().join("box");
+        std::fs::create_dir(&base).unwrap();
+        symlink(outside.join("host.txt"), base.join("input.txt")).unwrap();
+        symlink(&outside, base.join("data")).unwrap();
+        std::fs::create_dir_all(base.join("was-a-dir/full")).unwrap();
+        std::fs::write(base.join("was-a-file"), "").unwrap();
+
+        for path in ["input.txt", "data/host.txt", "was-a-dir", "was-a-file/a"] {
+            let dest = make_way(&base, path).await.unwrap();
+            std::fs::write(&dest, "test").unwrap();
+            assert!(std::fs::canonicalize(&dest).unwrap().starts_with(&base));
+        }
+        assert_eq!(
+            std::fs::read_to_string(outside.join("host.txt")).unwrap(),
+            "host"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_path_that_is_no_file_in_the_box_is_refused() {
+        let base = tempfile::tempdir().unwrap();
+        std::fs::write(base.path().join("kept"), "").unwrap();
+        for path in ["", ".", "./", "../out", "/etc/passwd"] {
+            assert!(make_way(base.path(), path).await.is_err(), "{path:?}");
+        }
+        assert!(base.path().join("kept").exists());
+    }
 }
 
 #[cfg(test)]
