@@ -1,5 +1,5 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
-import { useQueryState } from '@broccoli/web-sdk/hooks';
+import { useLanguageName, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
@@ -50,6 +50,7 @@ export function AdditionalFilesSection({
 }: AdditionalFilesSectionProps) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
+  const languageName = useLanguageName();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -401,7 +402,7 @@ export function AdditionalFilesSection({
             return (
               <div key={lang}>
                 <div className="text-sm font-semibold mb-1.5">
-                  {lang} (
+                  {languageName(lang)} (
                   {t('admin.additionalFiles.fileCount', {
                     count: String(langFiles.length),
                   })}

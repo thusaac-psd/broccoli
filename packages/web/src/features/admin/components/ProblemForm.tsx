@@ -3,6 +3,7 @@ import {
   loadedData,
   registryChoiceLabel,
   registryChoices,
+  useLanguageName,
   useQueryState,
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
@@ -58,6 +59,7 @@ export function ProblemForm({
 }: ProblemFormProps) {
   const { t } = useTranslation();
   const label = useIdentifierLabel();
+  const languageName = useLanguageName();
   const registriesQuery = useRegistries();
   // What this server registers, once loaded: a stored type it does not list
   // shows as unavailable, and nothing is cleared while the registries load
@@ -93,11 +95,11 @@ export function ProblemForm({
     onChange({ ...data, content });
   };
 
-  const handleTimeLimitChange = (timeLimit: number) => {
+  const handleTimeLimitChange = (timeLimit: number | undefined) => {
     onChange({ ...data, timeLimit });
   };
 
-  const handleMemoryLimitChange = (memoryLimit: number) => {
+  const handleMemoryLimitChange = (memoryLimit: number | undefined) => {
     onChange({ ...data, memoryLimit });
   };
 
@@ -247,7 +249,7 @@ export function ProblemForm({
             step={100}
             unit={t('admin.unit.ms')}
             value={data.timeLimit}
-            onChange={(v) => handleTimeLimitChange(v ?? 1)}
+            onChange={handleTimeLimitChange}
           />
         </div>
         <div className="space-y-2">
@@ -260,7 +262,7 @@ export function ProblemForm({
             step={1024}
             unit={t('admin.unit.kb')}
             value={data.memoryLimit}
-            onChange={(v) => handleMemoryLimitChange(v ?? 1)}
+            onChange={handleMemoryLimitChange}
           />
         </div>
       </div>
@@ -373,7 +375,9 @@ export function ProblemForm({
             {configuredLanguages.map((lang) => (
               <div key={lang} className="rounded-md border p-3 space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="text-sm font-medium">{lang}</div>
+                  <div className="text-sm font-medium">
+                    {languageName(lang)}
+                  </div>
                   <Button
                     type="button"
                     variant="ghost"

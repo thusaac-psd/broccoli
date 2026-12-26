@@ -306,9 +306,11 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
                   {item.file.name}
                 </span>
 
-                {/* Virtual path */}
+                {/* The path the statement refers to it by */}
                 <Input
-                  aria-label={t('admin.additionalFiles.path')}
+                  aria-label={t('admin.attachments.path', {
+                    name: item.file.name,
+                  })}
                   value={item.path}
                   onChange={(e) => updateStagedPath(item.id, e.target.value)}
                   placeholder={item.file.name}
