@@ -353,7 +353,7 @@ test.describe('broadcast setup', () => {
     });
     await keysTab(page).click();
     for (const [id, says] of [
-      [2, 'freezes on its last frame'],
+      [2, 'goes blank at once'],
       [6, 'A running relay keeps its feeds until it next restarts'],
     ] as const) {
       await page
