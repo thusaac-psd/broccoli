@@ -3,10 +3,17 @@ import { Button } from '@broccoli/web-sdk/ui';
 import { Lock, X } from 'lucide-react';
 import { useState } from 'react';
 
+import { usePersistentState } from '../hooks/usePersistentState';
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
-import type { Board, Item, Problem } from '../types';
-import { PagedRows, searchable, SearchBox, useBalloonList } from './List';
+import type { Board, Item, Problem, QueueSort } from '../types';
+import {
+  PagedRows,
+  searchable,
+  SearchBox,
+  Segmented,
+  useBalloonList,
+} from './List';
 import { TeamRow, Wait } from './Rows';
 
 interface Props {
@@ -20,18 +27,23 @@ interface Props {
 }
 
 /**
- * The balloons waiting for a runner, longest wait first. A runner ticks the
+ * The balloons waiting for a runner, longest wait first or seat by seat. A runner ticks the
  * teams they can carry in one trip and takes them together.
  */
 export function QueueView({ board, room, problems, now, busy, take }: Props) {
   const { t } = useTranslation();
   const format = useFormat();
   const api = useBalloonsApi(board.contest.id);
+  const [sort, setSort] = usePersistentState<QueueSort>(
+    `balloons.sort.${board.contest.id}`,
+    'wait',
+    (v): v is QueueSort => v === 'wait' || v === 'seat',
+  );
   const list = useBalloonList(
     board.contest.id,
-    balloonKeys.teams(board.contest.id, 'queue', room),
-    (p) => api.teams('queue', { room, ...p }),
-    room,
+    balloonKeys.teams(board.contest.id, 'queue', room, sort),
+    (p) => api.teams('queue', { room, ...p }, sort),
+    `${sort}:${room}`,
   );
 
   // Ticked teams, with the balloons they had when ticked.
@@ -64,9 +76,22 @@ export function QueueView({ board, room, problems, now, busy, take }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      {searchable(board.counts.waiting_teams, list.search) && (
-        <SearchBox value={list.search} onChange={list.setSearch} />
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {searchable(board.counts.waiting_teams, list.search) && (
+          <SearchBox value={list.search} onChange={list.setSearch} />
+        )}
+        {board.counts.waiting_teams > 1 && (
+          <Segmented
+            label={t('balloons.queue.sort')}
+            value={sort}
+            onChange={setSort}
+            options={[
+              { value: 'wait', label: t('balloons.queue.byWait') },
+              { value: 'seat', label: t('balloons.queue.bySeat') },
+            ]}
+          />
+        )}
+      </div>
 
       {board.counts.held > 0 && board.hold_from !== null && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

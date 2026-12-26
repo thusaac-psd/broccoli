@@ -19,7 +19,7 @@ export const LIST_POLL_MS = 4_000;
 /**
  * One server-paged list of the board, on the SDK's `useServerTable`: the
  * search box, the page, and reads when the balloons move (`balloonsLive`),
- * polling slowly meanwhile. Changing `scope` (the room) goes back to the
+ * polling slowly meanwhile. Changing `scope` (the room, the order) goes to the
  * first page.
  */
 export function useBalloonList<T>(
@@ -54,7 +54,7 @@ export function searchable(total: number, text: string): boolean {
   return text !== '' || total > PER_PAGE;
 }
 
-/** Finds a team by seat, name or username. */
+/** Finds a team by seat, room, name, username or problem. */
 export function SearchBox({
   value,
   onChange,
@@ -68,7 +68,7 @@ export function SearchBox({
 }) {
   const { t } = useTranslation();
   return (
-    <div className={cn('relative min-w-0 flex-1', className)}>
+    <div className={cn('relative min-w-48 flex-1', className)}>
       <Search
         className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
         aria-hidden

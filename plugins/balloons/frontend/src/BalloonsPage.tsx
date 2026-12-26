@@ -4,6 +4,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { LIVE_POLL_FACTOR, useLiveQuery } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
+  Button,
   EmptyState,
   PageLayout,
   QueryView,
@@ -19,7 +20,7 @@ import {
   toast,
 } from '@broccoli/web-sdk/ui';
 import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 
 import { DeskPanel } from './components/DeskPanel';
@@ -36,11 +37,9 @@ import {
   BOARD_POLL_MS,
   useBalloonsApi,
 } from './lib/api';
-import { withMine } from './lib/board';
+import { roomIn, withMine } from './lib/board';
 import { contestIdOf } from './lib/contest-route';
 import type { Board, Item, TeamCard } from './types';
-
-/** How often the counts ask for news: balloons wait seconds, not minutes. */
 
 const ALL_ROOMS = '__all__';
 
@@ -101,10 +100,15 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
       });
     }
   }, [held, contestId, queryClient]);
-  // A room remembered from an earlier seat plan that no longer exists.
+  // A room remembered from an earlier seat plan that no longer exists: every
+  // room shows, and the runner is told until they pick one.
   const rooms = query.data?.rooms;
+  const [lostRoom, setLostRoom] = useState<string | null>(null);
   useEffect(() => {
-    if (rooms && room !== '' && !rooms.includes(room)) setRoom(ALL_ROOMS);
+    if (rooms && room !== '' && !roomIn(rooms, room)) {
+      setLostRoom(room);
+      setRoom(ALL_ROOMS);
+    }
   }, [rooms, room, setRoom]);
 
   return (
@@ -117,8 +121,12 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
         {(board) => (
           <BoardView
             board={board}
-            room={board.rooms.includes(room) ? room : ''}
-            setRoom={(r) => setRoom(r === '' ? ALL_ROOMS : r)}
+            room={roomIn(board.rooms, room) ?? ''}
+            lostRoom={lostRoom}
+            setRoom={(r) => {
+              setLostRoom(null);
+              setRoom(r === '' ? ALL_ROOMS : r);
+            }}
           />
         )}
       </QueryView>
@@ -126,13 +134,20 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
   );
 }
 
+/** Where `card` goes, as a toast names it: the seat, or the team without. */
+const placeOf = (card: TeamCard) =>
+  card.team?.seat ?? card.team?.display_name ?? '';
+
 function BoardView({
   board,
   room,
+  lostRoom,
   setRoom,
 }: {
   board: Board;
   room: string;
+  /** The room the runner had chosen, once the contest no longer has it. */
+  lostRoom: string | null;
   setRoom: (room: string) => void;
 }) {
   const { t } = useTranslation();
@@ -186,14 +201,32 @@ function BoardView({
           .filter((o) => o.state === 'delivered' && o.runner_id === me)
           .map(({ user_id, problem_id }) => ({ user_id, problem_id }));
         if (mine.length === 0) return;
+        toast.success(t('balloons.toast.delivered', { seat: placeOf(card) }), {
+          action: {
+            label: t('balloons.action.undo'),
+            onClick: () => void move('undeliver', mine),
+          },
+        });
+      },
+    });
+  };
+
+  const giveBack = (card: TeamCard) => {
+    void move('release', itemsOf(card), {
+      onDone: (outcomes) => {
+        const back = outcomes
+          .filter((o) => o.state === null)
+          .map(({ user_id, problem_id }) => ({ user_id, problem_id }));
+        if (back.length === 0) return;
         toast.success(
-          t('balloons.toast.delivered', {
-            seat: card.team?.seat ?? card.team?.display_name ?? '',
+          t('balloons.toast.gaveBack', {
+            count: back.length,
+            seat: placeOf(card),
           }),
           {
             action: {
               label: t('balloons.action.undo'),
-              onClick: () => void move('undeliver', mine),
+              onClick: () => void move('claim', back),
             },
           },
         );
@@ -229,6 +262,18 @@ function BoardView({
         </div>
       )}
 
+      {lostRoom !== null && (
+        <p
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          {t('balloons.room.gone', { room: lostRoom })}
+          <Button variant="ghost" size="sm" onClick={() => setRoom('')}>
+            {t('balloons.room.ok')}
+          </Button>
+        </p>
+      )}
+
       {!board.settings.enabled && (
         <p
           role="status"
@@ -249,26 +294,28 @@ function BoardView({
       )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
-        <TabsList className="flex h-11 w-full overflow-x-auto">
-          <TabsTrigger value="queue" className="h-9 flex-1 gap-1.5 px-2">
+        {/* A strip too narrow for every tab takes a second line: a tab that
+            scrolled out of sight would not be found. */}
+        <TabsList className="flex h-auto min-h-11 w-full flex-wrap">
+          <TabsTrigger value="queue" className="h-9 flex-auto gap-1.5 px-2">
             {t('balloons.tab.queue')}
             <Count count={counts.waiting} />
           </TabsTrigger>
-          <TabsTrigger value="mine" className="h-9 flex-1 gap-1.5 px-2">
+          <TabsTrigger value="mine" className="h-9 flex-auto gap-1.5 px-2">
             {t('balloons.tab.mine')}
             <Count count={counts.mine} tone="primary" />
           </TabsTrigger>
           {counts.fetch > 0 && (
-            <TabsTrigger value="fetch" className="h-9 flex-1 gap-1.5 px-2">
+            <TabsTrigger value="fetch" className="h-9 flex-auto gap-1.5 px-2">
               {t('balloons.tab.fetch')}
               <Count count={counts.fetch} tone="danger" />
             </TabsTrigger>
           )}
-          <TabsTrigger value="desk" className="h-9 flex-1 px-2">
+          <TabsTrigger value="desk" className="h-9 flex-auto px-2">
             {t('balloons.tab.desk')}
           </TabsTrigger>
           {isManager && (
-            <TabsTrigger value="setup" className="h-9 flex-1 gap-1.5 px-2">
+            <TabsTrigger value="setup" className="h-9 flex-auto gap-1.5 px-2">
               {t('balloons.tab.setup')}
               {needsSetup && (
                 <span
@@ -297,7 +344,7 @@ function BoardView({
             busy={busy}
             openFetch={() => setTab('fetch')}
             deliver={deliver}
-            giveBack={(card) => void move('release', itemsOf(card))}
+            giveBack={giveBack}
           />
         </TabsContent>
         {counts.fetch > 0 && (

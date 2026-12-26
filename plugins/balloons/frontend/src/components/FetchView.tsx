@@ -3,7 +3,7 @@ import { Button } from '@broccoli/web-sdk/ui';
 
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
-import type { Board, Item, Line, Problem } from '../types';
+import type { Board, FetchReason, Item, Line, Problem } from '../types';
 import { PagedRows, searchable, SearchBox, useBalloonList } from './List';
 import { LineRow, rowLabel } from './Rows';
 
@@ -15,8 +15,8 @@ interface Props {
 }
 
 /**
- * Balloons a rejudge took away after a runner took or delivered them: a
- * runner collects each from the team.
+ * Balloons taken or delivered whose solve no longer counts, each with why: a
+ * runner collects them.
  */
 export function FetchView({ board, problems, busy, retrieved }: Props) {
   const { t } = useTranslation();
@@ -26,6 +26,19 @@ export function FetchView({ board, problems, busy, retrieved }: Props) {
     balloonKeys.lines(board.contest.id, 'fetch'),
     (p) => api.lines('fetch', { room: '', ...p }),
   );
+
+  const why = (reason: FetchReason) => {
+    switch (reason) {
+      case 'solve_gone':
+        return t('balloons.fetch.solveGone');
+      case 'team_removed':
+        return t('balloons.fetch.teamRemoved');
+      case 'team_disqualified':
+        return t('balloons.fetch.teamDisqualified');
+      case 'problem_removed':
+        return t('balloons.fetch.problemRemoved');
+    }
+  };
 
   // A balloon never handed over is still with its runner, not the team.
   const fetchMeta = (line: Line) => {
@@ -59,7 +72,8 @@ export function FetchView({ board, problems, busy, retrieved }: Props) {
           <LineRow
             key={`${line.user_id}-${line.problem_id}`}
             team={line.team}
-            problem={problems.get(line.problem_id)}
+            problem={problems.get(line.problem_id) ?? line.removed_problem}
+            note={line.reason && why(line.reason)}
             meta={fetchMeta(line)}
             end={
               <Button

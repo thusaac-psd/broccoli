@@ -4,11 +4,11 @@ import { useMemo } from 'react';
 
 import { LIMITS, type Routes } from '../contract.gen';
 import type {
-  Board,
   ColorEntry,
   Item,
   LineView,
   Move,
+  QueueSort,
   TeamView,
 } from '../types';
 
@@ -33,12 +33,12 @@ export const balloonKeys = {
     room,
   ],
   lists: (contestId: number) => [...balloonKeys.all(contestId), 'list'],
-  teams: (contestId: number, view: TeamView, room = '') => [
-    ...balloonKeys.lists(contestId),
-    'teams',
-    view,
-    room,
-  ],
+  teams: (
+    contestId: number,
+    view: TeamView,
+    room = '',
+    sort: QueueSort = 'wait',
+  ) => [...balloonKeys.lists(contestId), 'teams', view, room, sort],
   lines: (contestId: number, view: LineView, room = '') => [
     ...balloonKeys.lists(contestId),
     'lines',
@@ -76,10 +76,10 @@ export function useBalloonsApi(contestId: number) {
       board: (room: string) =>
         routes.get(`${CONTEST}/board`, { path, query: { room } }),
       mine: () => routes.get(`${CONTEST}/mine`, { path }),
-      teams: (view: TeamView, p: ListParams) =>
+      teams: (view: TeamView, p: ListParams, sort: QueueSort = 'wait') =>
         routes.get(`${CONTEST}/teams`, {
           path,
-          query: { view, ...p, per_page: PER_PAGE },
+          query: { view, sort, ...p, per_page: PER_PAGE },
         }),
       lines: (view: LineView, p: ListParams) =>
         routes.get(`${CONTEST}/balloons`, {
@@ -91,9 +91,16 @@ export function useBalloonsApi(contestId: number) {
         routes.post(`${CONTEST}/${move}`, { path, body: { items, force } }),
       setColors: (colors: ColorEntry[]) =>
         routes.post(`${CONTEST}/colors`, { path, body: { colors } }),
-      /** Stores the contest's `balloons` settings through the host. */
-      saveSettings: async (settings: Board['settings']) => {
-        const { error } = await apiClient.PUT(
+      /**
+       * Stores the contest's `balloons` settings through the host. Without a
+       * hold the contest keeps reading the default. Answers when it stored
+       * them, epoch seconds of the database's clock.
+       */
+      saveSettings: async (settings: {
+        enabled: boolean;
+        hold_last_minutes?: number;
+      }): Promise<number> => {
+        const { data, error } = await apiClient.PUT(
           '/contests/{id}/config/{plugin_id}/{namespace}',
           {
             params: {
@@ -107,6 +114,7 @@ export function useBalloonsApi(contestId: number) {
           },
         );
         if (error) throw error;
+        return Date.parse(data.updated_at ?? '') / 1000;
       },
     };
   }, [routes, apiClient, contestId]);

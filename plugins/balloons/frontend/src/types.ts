@@ -3,6 +3,7 @@ import type { Board as SharedBoard, Mine } from './contract.gen';
 export type {
   Balloon,
   ColorEntry,
+  FetchReason,
   Item,
   Line,
   LineView,
@@ -10,6 +11,7 @@ export type {
   Outcome,
   Page,
   Problem,
+  QueueSort,
   Team,
   TeamCard,
   TeamView,
