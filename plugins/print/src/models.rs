@@ -66,12 +66,20 @@ pub struct ArbitraryJobRequest {
     pub source: String,
 }
 
+/// One printer of one station: two stations may both have a "main".
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PrinterRef {
+    pub station: String,
+    pub printer: String,
+}
+
 /// The printer staff send a job to; none lets any printer take it.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PinRequest {
     #[serde(default)]
-    pub printer: Option<String>,
+    pub target: Option<PrinterRef>,
 }
 
 /// What a print queued.
@@ -89,6 +97,22 @@ pub struct Queued {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Moved {
     pub ok: bool,
+}
+
+/// The job is the station's, under a claim of this name.
+#[derive(Debug, Clone, Serialize)]
+pub struct Claimed {
+    pub ok: bool,
+    pub claim_id: String,
+}
+
+/// The contest's printing at a glance, for the staff's sidebar.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Summary {
+    pub enabled: bool,
+    /// Jobs queued or awaiting approval.
+    pub waiting: i64,
 }
 
 /// What a contest's print settings let a contestant do.
@@ -131,10 +155,33 @@ pub struct Stations {
     pub data: Vec<StationView>,
     /// Jobs queued and not yet taken by a printer.
     pub pending_jobs: i64,
+    /// Jobs awaiting approval.
+    pub approval_jobs: i64,
+    /// Failed jobs nobody has sent again or canceled.
+    pub failed_jobs: i64,
+    /// Of the pending jobs, those no online station with a working printer
+    /// would take, by room; empty when no contest was asked about.
+    pub unserved_jobs: Vec<UnservedJobs>,
+    /// The contest's rooms with contestants, as the seat plan spells them.
+    pub rooms: Vec<String>,
     /// The contest's rooms no station prints for; none when no contest was
     /// asked about.
     pub unserved_rooms: Option<Vec<String>>,
 }
+
+/// The waiting jobs of one room that no station would take.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct UnservedJobs {
+    /// None for contestants with no room.
+    pub room: Option<String>,
+    pub jobs: i64,
+    /// The oldest of them, at most [`UNSERVED_IDS`], to send elsewhere.
+    pub job_ids: Vec<i64>,
+}
+
+/// The most jobs one room's line names.
+pub const UNSERVED_IDS: i64 = 200;
 
 /// What a station's printer is doing, as the operating system reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +225,25 @@ pub struct HeartbeatRequest {
     pub version: Option<String>,
     #[serde(default)]
     pub queue_seen: Option<i32>,
+    /// The jobs the station has claimed and not reported finished.
+    #[serde(default)]
+    pub holding: Vec<HeldJob>,
+}
+
+/// A job a station holds, and the claim it holds it by.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeldJob {
+    pub job_id: i64,
+    pub claim_id: String,
+}
+
+/// What the server answers a check-in.
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckedIn {
+    pub station: String,
+    /// The held jobs whose claim is over: canceled, sent again by staff or
+    /// taken by another claim. The station takes them off its printers.
+    pub void: Vec<i64>,
 }
 
 /// The printer the job prints on. The claiming station comes from its
@@ -189,11 +255,16 @@ pub struct ClaimRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct StatusRequest {
+    /// The claim the report is about, as the claim's answer named it.
+    pub claim_id: String,
     pub status: StationReport,
     #[serde(default)]
     pub pages: Option<i32>,
     #[serde(default)]
     pub error: Option<String>,
+    /// With `failed`: the job may be, or may yet come, on paper.
+    #[serde(default)]
+    pub may_be_printed: bool,
 }
 
 /// A print job without its source body.
@@ -204,6 +275,7 @@ pub struct JobRow {
     pub contest_id: Option<i32>,
     pub user_id: i32,
     pub username: String,
+    /// The contestant's name now, as their account has it.
     pub display_name: Option<String>,
     pub problem_label: Option<String>,
     pub submission_id: Option<i32>,
@@ -211,11 +283,21 @@ pub struct JobRow {
     pub filename: String,
     pub pages_est: Option<i32>,
     pub pages: Option<i32>,
+    /// The printer staff pinned the job to, with its station.
+    #[serde(default)]
+    pub target_station: Option<String>,
     pub target_printer: Option<String>,
     pub status: JobStatus,
     pub claimed_by: Option<String>,
     pub claimed_printer: Option<String>,
     pub error: Option<String>,
+    /// Whether a copy is, or may be, on paper, so another one is a second.
+    #[serde(default)]
+    pub may_be_printed: bool,
+    /// How many jobs wait before this one for the same printers, counted up
+    /// to [`AHEAD_MAX`]; only on the caller's own oldest queued job.
+    #[serde(default)]
+    pub ahead: Option<i64>,
     /// Where the contestant sits in the job's contest, if staff set it.
     #[serde(default)]
     pub room: Option<String>,
@@ -227,10 +309,6 @@ pub struct JobRow {
     pub created_at: Option<f64>,
     pub claimed_at: Option<f64>,
     pub printed_at: Option<f64>,
-    /// Whether the claim is older than the lease, read for the staff queue.
-    #[serde(default, skip_serializing)]
-    #[cfg_attr(test, ts(skip))]
-    pub lease_expired: bool,
     /// Whether the job's printer looks stuck, read for the staff queue.
     #[serde(default, skip_serializing)]
     #[cfg_attr(test, ts(skip))]
@@ -240,11 +318,15 @@ pub struct JobRow {
     pub actions: Vec<StaffMove>,
 }
 
+/// Where counting the jobs ahead of a contestant's stops.
+pub const AHEAD_MAX: i64 = 100;
+
 /// A claimable job handed to a station, source included.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StationJob {
     pub id: i64,
     pub contest_id: Option<i32>,
+    /// The contestant's login, and their name now, as their account has it.
     pub username: String,
     pub display_name: Option<String>,
     pub problem_label: Option<String>,
@@ -287,15 +369,12 @@ pub struct PrinterWork {
     pub jobs_done: i64,
     /// Jobs claimed onto it or printing on it now.
     pub jobs_in_printer: i64,
-    /// Of those, jobs printing for longer than [`STALL_SECS`].
+    /// Of those, jobs overdue (`lifecycle::overdue_sql`).
     pub jobs_stuck: i64,
     /// When the oldest of those was claimed.
     pub stuck_since: Option<f64>,
     pub last_printed_at: Option<f64>,
 }
-
-/// A job printing this long on one printer means the printer is stuck.
-pub const STALL_SECS: i64 = 300;
 
 /// One printer for the staff queue: its health and its work.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -309,8 +388,8 @@ pub struct PrinterView {
     pub jobs_done: i64,
     pub jobs_in_printer: i64,
     pub last_printed_at: Option<f64>,
-    /// In error, on a station gone offline while holding jobs, or holding a
-    /// job printing for longer than [`STALL_SECS`]: staff should look.
+    /// In error, on a station gone offline while holding jobs, or holding an
+    /// overdue job (`lifecycle::overdue_sql`): staff should look.
     pub stalled: bool,
     /// Since when it has been stalled, while it is.
     pub stalled_since: Option<f64>,
@@ -327,6 +406,9 @@ pub struct StationView {
     /// The rooms it prints, as configured; empty for every room no other
     /// station names.
     pub rooms: Vec<String>,
+    /// Those of its rooms no contestant of the contest sits in, a misspelling
+    /// perhaps.
+    pub empty_rooms: Vec<String>,
     pub printers: Vec<PrinterView>,
 }
 
@@ -345,7 +427,9 @@ pub fn station_view(station: StationRow, rooms: Vec<String>, work: &[PrinterWork
                 .cloned()
                 .unwrap_or_default();
             let lost = !station.online && w.jobs_in_printer > 0;
-            let in_error = health.state == PrinterState::Error;
+            // An offline station's last word on a printer says nothing of it
+            // now.
+            let in_error = station.online && health.state == PrinterState::Error;
             let stalled_since = if in_error {
                 health.error_since.or(station.last_seen)
             } else if w.jobs_stuck > 0 {
@@ -393,6 +477,7 @@ pub fn station_view(station: StationRow, rooms: Vec<String>, work: &[PrinterWork
         version: station.version,
         last_seen: station.last_seen,
         rooms,
+        empty_rooms: Vec::new(),
         printers,
     }
 }
@@ -529,6 +614,16 @@ mod tests {
             stalled,
             [("a", true), ("gone", true)],
             "a printer no longer reported still shows its jobs"
+        );
+
+        let gone = station_view(
+            station(false, vec![health("a", PrinterState::Error)]),
+            Vec::new(),
+            &[],
+        );
+        assert!(
+            !gone.printers[0].stalled,
+            "an error a station last reported before it went offline is nobody's task"
         );
     }
 }

@@ -15,6 +15,7 @@ common = { workspace = true, features = ["test-util"] }
 flate2.workspace = true
 futures.workspace = true
 reqwest.workspace = true
+sea-orm.workspace = true
 serde_json.workspace = true
 server = { path = "../../../packages/server", features = ["test-hooks"] }
 test-support = { path = "../../../packages/test-support" }

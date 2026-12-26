@@ -9,6 +9,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  FileDropZone,
   Input,
   Label,
   Select,
@@ -19,13 +20,18 @@ import {
   Textarea,
 } from '@broccoli/web-sdk/ui';
 import { AlertCircle, Loader2, Printer, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useParams } from 'react-router';
 
 import { useAnnouncePrinted } from './hooks/useAnnouncePrinted';
 import { usePrintApi } from './hooks/usePrintApi';
 import { usePrintSettings } from './hooks/usePrintSettings';
 import { printFailure } from './lib/send';
+import {
+  decodeSource,
+  languageOfFile,
+  MAX_FILE_BYTES,
+} from './lib/source-file';
 
 /** Languages a print job can be highlighted as, by their proper names. */
 const LANGUAGES: { value: string; name?: string }[] = [
@@ -66,13 +72,24 @@ export function PrintToolbarButton({ file, language: editorLanguage }: Props) {
   const [filename, setFilename] = useState('print.txt');
   const [language, setLanguage] = useState('cpp');
   const [source, setSource] = useState('');
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
 
-  const onFile = async (file: File | undefined) => {
-    if (!file) return;
-    const text = await file.text();
+  const loadFile = async (chosen: File) => {
+    if (chosen.size > MAX_FILE_BYTES) {
+      setFileError(t('print.apiError.DOCUMENT_TOO_LARGE'));
+      return;
+    }
+    // A file moved or removed since it was chosen cannot be read.
+    const bytes = await chosen.arrayBuffer().catch(() => null);
+    const text = bytes && decodeSource(new Uint8Array(bytes));
+    if (text === null) {
+      setFileError(t('print.dialog.notText', { filename: chosen.name }));
+      return;
+    }
+    setFileError(null);
     setSource(text);
-    setFilename(file.name);
+    setFilename(chosen.name);
+    setLanguage(languageOfFile(chosen.name));
   };
 
   const submit = () => {
@@ -102,6 +119,7 @@ export function PrintToolbarButton({ file, language: editorLanguage }: Props) {
         title={t('print.action.printCode')}
         aria-label={t('print.action.printCode')}
         onClick={() => {
+          setFileError(null);
           // The dialog opens on the code in the editor.
           if (file?.content.trim()) {
             setFilename(file.filename);
@@ -160,29 +178,36 @@ export function PrintToolbarButton({ file, language: editorLanguage }: Props) {
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="print-source">{t('print.dialog.source')}</Label>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1.5 text-xs text-muted-foreground"
-                onClick={() => fileInput.current?.click()}
-              >
-                <Upload className="h-3.5 w-3.5" />
-                {t('print.dialog.dropFile')}
-              </Button>
-              <input
-                ref={fileInput}
-                type="file"
-                className="hidden"
-                onChange={(e) => onFile(e.target.files?.[0])}
-              />
-            </div>
+            <Label htmlFor="print-source">{t('print.dialog.source')}</Label>
+            <FileDropZone
+              className="flex-row py-2 text-xs"
+              aria-label={t('print.dialog.dropFile')}
+              disabled={dialog.submitting}
+              onFilesSelected={([chosen]) => void loadFile(chosen)}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {t('print.dialog.dropFile')}
+            </FileDropZone>
+            {fileError && (
+              <p role="alert" className="text-sm text-destructive">
+                {fileError}
+              </p>
+            )}
             <Textarea
               id="print-source"
               value={source}
               onChange={(e) => setSource(e.target.value)}
+              // A file dropped on the code is meant as one dropped above it;
+              // the browser would open it and leave the page.
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                const dropped = e.dataTransfer.files[0];
+                if (!dropped) return;
+                e.preventDefault();
+                void loadFile(dropped);
+              }}
               placeholder={t('print.dialog.sourcePlaceholder')}
               spellCheck={false}
               className="h-56 resize-none font-mono text-xs leading-relaxed"

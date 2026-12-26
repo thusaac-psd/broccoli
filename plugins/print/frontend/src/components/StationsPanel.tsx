@@ -25,7 +25,7 @@ export function StationsPanel({ contestId }: { contestId: number }) {
     >
       {(resp) => (
         <div className="flex flex-col gap-4">
-          <UnservedRooms rooms={resp.unserved_rooms} />
+          <UnservedRooms stations={resp} />
           <ul className="divide-y rounded-md border">
             {resp.data.map((s) => (
               <li
@@ -47,17 +47,29 @@ export function StationsPanel({ contestId }: { contestId: number }) {
                       : t('print.stations.offline')}
                   </span>
                 </div>
-                <span className="min-w-0 basis-48 truncate text-xs text-muted-foreground">
-                  {s.rooms.length === 0
-                    ? t('print.stations.allRooms')
-                    : format.list(s.rooms)}
-                </span>
+                <div className="flex min-w-0 basis-48 flex-col text-xs">
+                  <span
+                    className="truncate text-muted-foreground"
+                    title={format.list(s.rooms)}
+                  >
+                    {s.rooms.length === 0
+                      ? t('print.stations.allRooms')
+                      : format.list(s.rooms)}
+                  </span>
+                  {s.empty_rooms.length > 0 && (
+                    <span className="text-amber-700 dark:text-amber-400">
+                      {t('print.stations.emptyRooms', {
+                        rooms: format.list(s.empty_rooms),
+                      })}
+                    </span>
+                  )}
+                </div>
                 <span className="min-w-0 basis-48 truncate font-mono text-xs">
                   {s.printers.length === 0
                     ? '—'
                     : format.list(s.printers.map((p) => p.name))}
                 </span>
-                <span className="w-40 text-right text-xs tabular-nums text-muted-foreground">
+                <span className="text-xs sm:w-40 sm:text-right tabular-nums text-muted-foreground">
                   {formatRelative(format, s.last_seen)}
                   {s.version &&
                     ` · ${t('print.stations.version', { version: s.version })}`}

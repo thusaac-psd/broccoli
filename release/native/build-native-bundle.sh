@@ -55,15 +55,13 @@ need "$CLI_MUSL"; install -m755 "$CLI_MUSL" "$WORK/cli/broccoli"
 
 echo ">> collecting print-station client (print-client) if built"
 # Separate crate (plugins/print/client). Deployed to machines with a printer;
-# polls the server, renders highlighted PDFs (CJK font bundled), runs the print
-# command. Build before bundling: (cd plugins/print/client && cargo build --release)
+# polls the server, renders highlighted PDFs (CJK font bundled), prints them
+# through CUPS. Build before bundling: (cd plugins/print/client && cargo build --release)
 PRINTCLIENT="$ROOT/plugins/print/client/target/release/print-client"
 if [ -f "$PRINTCLIENT" ]; then
   install -m755 "$PRINTCLIENT" "$WORK/cli/print-client"
   cat > "$WORK/cli/print-client.toml.example" <<'EOF'
-station = "station-1"
 poll_interval_secs = 3
-max_pages = 20
 paper = "A4"
 font_size = 9.0
 banner = ""
@@ -74,9 +72,9 @@ token = "<station-token: set in the print plugin's config, scope=plugin>"
 
 [[printer]]
 name = "main"
-# real CUPS printer:  command = "lp -d <cups-printer-name> {file}"
-# folder sink (test): command = "folder:/var/spool/broccoli-print"
-command = "lp -d main {file}"
+os_id = "<queue name: lpstat -a lists them>"
+# folder sink (test), in place of os_id:
+# command = "folder:/var/spool/broccoli-print"
 EOF
   echo "  print-client: included (+ print-client.toml.example)"
 else

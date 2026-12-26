@@ -46,7 +46,7 @@ async fn a_secret_config_field_is_never_read_back_and_survives_an_unchanged_save
     let station_works = || async {
         app.client
             .get(format!(
-                "{}/api/v1/p/print/api/plugins/print/stations/jobs",
+                "{}/api/v1/p/print/api/plugins/print/stations/jobs?printers=[]",
                 app.base_url
             ))
             .header("Authorization", "PrintStation station-secret-token")
@@ -133,7 +133,7 @@ async fn a_bundle_withholds_a_secret_config_field() {
     async fn station(app: &E2eTestApp, contest_id: i32) -> u16 {
         app.client
             .get(format!(
-                "{}/api/v1/p/print/api/plugins/print/stations/jobs?contest_id={contest_id}",
+                "{}/api/v1/p/print/api/plugins/print/stations/jobs?printers=[]&contest_id={contest_id}",
                 app.base_url
             ))
             .header("Authorization", format!("PrintStation {TOKEN}"))
@@ -232,7 +232,7 @@ async fn a_secret_stays_with_its_item_through_delete_insert_and_reorder() {
         async move {
             app.client
                 .get(format!(
-                    "{}/api/v1/p/print/api/plugins/print/stations/jobs",
+                    "{}/api/v1/p/print/api/plugins/print/stations/jobs?printers=[]",
                     app.base_url
                 ))
                 .header("Authorization", format!("PrintStation {token}"))

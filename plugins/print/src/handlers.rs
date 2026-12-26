@@ -11,8 +11,9 @@ use crate::jobs::JobWithSource;
 use crate::jobs::{self, JobFilters, NewJob};
 use crate::lifecycle::{Change, JobStatus};
 use crate::models::{
-    self, ArbitraryJobRequest, ClaimRequest, ContestSettings, Data, HeartbeatRequest, JobPage,
-    JobRow, Moved, Pagination, PinRequest, Queued, StationJob, Stations, StatusRequest,
+    self, ArbitraryJobRequest, CheckedIn, ClaimRequest, Claimed, ContestSettings, Data,
+    HeartbeatRequest, JobPage, JobRow, Moved, Pagination, PinRequest, PrinterState, Queued,
+    StationJob, Stations, StatusRequest, Summary,
 };
 use crate::refusal::Refusal;
 use crate::stations;
@@ -32,8 +33,16 @@ fn path_i64(req: &PluginHttpRequest, name: &str) -> Result<i64, ApiError> {
     Ok(req.param(name)?)
 }
 
-fn query_i32(req: &PluginHttpRequest, name: &str) -> Option<i32> {
-    req.query.get(name).and_then(|s| s.parse().ok())
+/// The contest a request asks for with `contest_id`, if any. One that is no
+/// number is refused: read as none, it would answer for every contest.
+fn query_contest(req: &PluginHttpRequest) -> Result<Option<i32>, ApiError> {
+    req.query
+        .get("contest_id")
+        .map(|s| s.parse())
+        .transpose()
+        .map_err(|_| {
+            PluginHttpResponse::refuse(400, Refusal::InvalidContest, "Invalid contest_id").into()
+        })
 }
 
 fn require_login(req: &PluginHttpRequest) -> Result<i32, ApiError> {
@@ -155,7 +164,7 @@ fn move_job(
                     Change::Pin { .. } => "pinned".to_string(),
                     Change::Claim { printer, .. } => format!("claimed onto printer '{printer}'"),
                     Change::Report { .. } => {
-                        "reported on by a station that does not hold it".to_string()
+                        "reported on by a claim that is not its current one".to_string()
                     }
                 }
             ),
@@ -246,7 +255,6 @@ pub fn handle_print_submission(
             contest_id: Some(contest_id),
             user_id: sub.user_id,
             username: sub.username.clone(),
-            display_name: Some(sub.username.clone()),
             problem_label: label.clone(),
             submission_id: Some(submission_id),
             language: sub.language.clone(),
@@ -350,7 +358,6 @@ pub fn handle_print_arbitrary(
         .unwrap_or("text")
         .to_string();
     let filename = sanitize_filename(&body.filename, "print.txt");
-    let username = caller_username(req);
     let status = JobStatus::initial(cfg.require_approval);
 
     queue_jobs(
@@ -362,8 +369,7 @@ pub fn handle_print_arbitrary(
         &[NewJob {
             contest_id: Some(contest_id),
             user_id,
-            username: username.clone(),
-            display_name: Some(username),
+            username: caller_username(req),
             problem_label,
             submission_id: None,
             language,
@@ -444,9 +450,36 @@ pub fn handle_my_jobs(
     req: &PluginHttpRequest,
 ) -> Result<Answer<Data<Vec<JobRow>>>, ApiError> {
     let user_id = require_login(req)?;
-    let contest_id = query_i32(req, "contest_id");
-    let jobs = jobs::list_my_jobs(host, user_id, contest_id)?;
+    let contest_id = query_contest(req)?;
+    let mut jobs = jobs::list_my_jobs(host, user_id, contest_id)?;
+    // Newest first, so the last queued one is next to print. A pinned job
+    // waits for one printer alone, whose queue the count would not match.
+    let next = jobs
+        .iter_mut()
+        .rev()
+        .find(|job| job.status == JobStatus::Pending);
+    if let Some(job) = next.filter(|job| job.target_printer.is_none())
+        && let Some(contest_id) = contest_id
+    {
+        let contest = config::load_contest_config(host, contest_id)?;
+        let global = config::load_global_config(host)?;
+        let listed = auth::listed_rooms(&[&contest.stations, &global.stations]);
+        job.ahead = Some(jobs::jobs_ahead(host, job, listed)?);
+    }
     Ok(Answer(Data { data: jobs }))
+}
+
+/// Whether the contest prints, and how many jobs wait.
+pub fn handle_contest_summary(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<Summary>, ApiError> {
+    let contest_id = req.contest()?.id;
+    let counts = stations::job_counts(host, Some(contest_id))?;
+    Ok(Answer(Summary {
+        enabled: config::load_contest_config(host, contest_id)?.enabled,
+        waiting: counts.pending + counts.approval,
+    }))
 }
 
 pub fn handle_admin_list_jobs(
@@ -473,9 +506,10 @@ pub fn handle_admin_list_jobs(
     };
     let filters = JobFilters {
         status,
-        contest_id: query_i32(req, "contest_id"),
+        contest_id: query_contest(req)?,
         station: req.query.get("station").cloned(),
         printer: req.query.get("printer").cloned(),
+        room: req.query.get("room").cloned(),
         search: req
             .query
             .get("search")
@@ -535,8 +569,8 @@ pub fn handle_admin_pin(
     body: PinRequest,
 ) -> Result<Answer<Moved>, ApiError> {
     let id = path_i64(req, "id")?;
-    let printer = body.printer.as_deref();
-    move_job(host, id, Change::Pin { printer }, None)
+    let target = body.target.as_ref();
+    move_job(host, id, Change::Pin { target }, None)
 }
 
 pub fn handle_admin_get_job(
@@ -550,55 +584,90 @@ pub fn handle_admin_get_job(
     }
 }
 
-/// Every station with its printers' health and work, for the staff queue.
-/// With `contest_id`, the work counts that contest's jobs alone, the
-/// contest's own stations join the deployment-wide ones, and
-/// `unserved_rooms` names the contest's rooms no station prints.
+/// The stations with their printers' health and work, for the staff queue:
+/// the deployment-wide ones and, with `contest_id`, the contest's own, whose
+/// jobs alone the counts are then of. With a contest the answer also names
+/// what waits for nobody: the rooms no station lists, and the queued jobs no
+/// online station with a working printer would take.
 pub fn handle_admin_stations(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<Answer<Stations>, ApiError> {
-    let contest_id = query_i32(req, "contest_id");
-    let global = crate::config::load_global_config(host)?;
-    let contest = contest_id
-        .map(|id| crate::config::load_contest_config(host, id))
-        .transpose()?;
-    let mut credentials: Vec<(String, &crate::config::StationCredential)> = global
-        .stations
+    let contest_id = query_contest(req)?;
+    let global = config::load_global_config(host)?.stations;
+    let contest = match contest_id {
+        Some(id) => config::load_contest_config(host, id)?.stations,
+        None => Vec::new(),
+    };
+    let mut credentials: Vec<(String, &config::StationCredential)> = global
         .iter()
         .map(|s| (format!("global/{}", s.name), s))
         .collect();
-    if let (Some(id), Some(contest)) = (contest_id, contest.as_ref()) {
+    if let Some(id) = contest_id {
         credentials.extend(
             contest
-                .stations
                 .iter()
                 .map(|s| (format!("contest-{id}/{}", s.name), s)),
         );
     }
+    let names: Vec<&str> = credentials.iter().map(|(name, _)| name.as_str()).collect();
+    let rows = stations::list_stations(host, &names, contest_id)?;
+
+    let (rooms, unserved_rooms, unserved_jobs) = match contest_id {
+        Some(id) => {
+            let rooms = stations::contest_rooms(host, id)?;
+            let configured: Vec<_> = credentials.iter().map(|(_, s)| *s).collect();
+            let unserved_rooms = stations::unserved_rooms(&rooms, &configured);
+            let serving: Vec<stations::Serving> = credentials
+                .iter()
+                .filter(|(_, s)| !s.token.is_empty())
+                .filter_map(|(name, s)| {
+                    let row = rows.iter().find(|row| row.name == *name && row.online)?;
+                    Some(stations::Serving {
+                        name: name.clone(),
+                        printers: row
+                            .printers
+                            .iter()
+                            .filter(|p| p.state != PrinterState::Error)
+                            .map(|p| p.name.clone())
+                            .collect(),
+                        route: auth::RoomRoute::of(s, &[&global, &contest]),
+                    })
+                })
+                .collect();
+            let unserved_jobs = stations::unserved_jobs(host, id, &serving)?;
+            (rooms, Some(unserved_rooms), unserved_jobs)
+        }
+        None => (Vec::new(), None, Vec::new()),
+    };
+
     let work = stations::printer_work(host, contest_id)?;
-    let views: Vec<_> = stations::list_stations(host)?
+    let data = rows
         .into_iter()
         .map(|row| {
-            let rooms = credentials
+            let listed = credentials
                 .iter()
                 .find(|(name, _)| *name == row.name)
                 .map(|(_, s)| s.rooms.clone())
                 .unwrap_or_default();
-            crate::models::station_view(row, rooms, &work)
+            let empty_rooms = match contest_id {
+                Some(_) => stations::empty_rooms(&listed, &rooms),
+                None => Vec::new(),
+            };
+            models::StationView {
+                empty_rooms,
+                ..models::station_view(row, listed, &work)
+            }
         })
         .collect();
-    let unserved_rooms = match contest_id {
-        Some(id) => {
-            let configured: Vec<&crate::config::StationCredential> =
-                credentials.iter().map(|(_, s)| *s).collect();
-            Some(stations::unserved_rooms(host, id, &configured)?)
-        }
-        None => None,
-    };
+    let counts = stations::job_counts(host, contest_id)?;
     Ok(Answer(Stations {
-        data: views,
-        pending_jobs: stations::pending_jobs(host, contest_id)?,
+        data,
+        pending_jobs: counts.pending,
+        approval_jobs: counts.approval,
+        failed_jobs: counts.failed,
+        unserved_jobs,
+        rooms,
         unserved_rooms,
     }))
 }
@@ -606,62 +675,121 @@ pub fn handle_admin_stations(
 pub fn handle_station_heartbeat(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<Answer<serde_json::Value>, ApiError> {
+) -> Result<Answer<CheckedIn>, ApiError> {
     let station = auth::authenticate_station(host, req)?;
     let body: HeartbeatRequest = parse_body(req)?;
     stations::heartbeat(host, &station.name, &body)?;
-    Ok(Answer(serde_json::json!({ "station": station.name })))
+    let void = jobs::void_claims(host, &station.name, &body.holding)?;
+    Ok(Answer(CheckedIn {
+        station: station.name,
+        void,
+    }))
+}
+
+/// Contest configs read once each while a request is answered.
+type ConfigCache = std::collections::HashMap<i32, config::PrintConfig>;
+
+fn cached_config<'a>(
+    host: &Host,
+    cache: &'a mut ConfigCache,
+    contest_id: i32,
+) -> Result<&'a config::PrintConfig, SdkError> {
+    use std::collections::hash_map::Entry;
+    Ok(match cache.entry(contest_id) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(config::load_contest_config(host, contest_id)?),
+    })
+}
+
+/// Leave to each contest's own stations the rooms they list, when `station`
+/// prints whatever room no station names.
+fn respect_contest_rooms(
+    host: &Host,
+    station: &mut auth::StationAuth,
+    contests: impl IntoIterator<Item = i32>,
+    cache: &mut ConfigCache,
+) -> Result<(), SdkError> {
+    for contest_id in contests {
+        let config = cached_config(host, cache, contest_id)?;
+        let rooms = auth::listed_rooms(&[&config.stations]);
+        station.route.contests.push((contest_id, rooms));
+    }
+    Ok(())
+}
+
+/// Whether `station` prints for every contest, in the rooms no station names.
+fn serves_unnamed_rooms_everywhere(station: &auth::StationAuth) -> bool {
+    station.contest_filter.is_none() && station.route.own.is_empty()
 }
 
 pub fn handle_station_jobs(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<Answer<Data<Vec<StationJob>>>, ApiError> {
-    let auth = auth::authenticate_station(host, req)?;
+    let mut auth = auth::authenticate_station(host, req)?;
+    let printers: Vec<String> = req
+        .query
+        .get("printers")
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .ok_or_else(|| {
+            PluginHttpResponse::refuse(
+                400,
+                Refusal::InvalidPrinters,
+                "`printers` must be a JSON array naming the printers free to take a job",
+            )
+        })?;
+    if printers.is_empty() {
+        return Ok(Answer(Data { data: Vec::new() }));
+    }
     let limit = req
         .query
         .get("limit")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(20);
-    let mut jobs =
-        jobs::list_station_jobs(host, &auth.name, &auth.route, auth.contest_filter, limit)?;
-    fill_banners(host, &mut jobs)?;
-    Ok(Answer(Data { data: jobs }))
-}
-
-/// Give each job its contest's banner (Printing > Header banner text), read
-/// once per contest in the listing.
-fn fill_banners(host: &Host, jobs: &mut [models::StationJob]) -> Result<(), SdkError> {
-    let mut banners: std::collections::HashMap<i32, Option<String>> = Default::default();
-    for job in jobs {
-        let Some(contest_id) = job.contest_id else {
-            continue;
-        };
-        let banner = match banners.entry(contest_id) {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                let banner = config::load_contest_config(host, contest_id)?.banner;
-                e.insert(Some(banner.trim().to_string()).filter(|b| !b.is_empty()))
-            }
-        };
-        job.banner = banner.clone();
+    let mut configs = ConfigCache::new();
+    if serves_unnamed_rooms_everywhere(&auth) {
+        let contests = jobs::waiting_contests(host)?;
+        respect_contest_rooms(host, &mut auth, contests, &mut configs)?;
     }
-    Ok(())
+    let mut jobs = jobs::list_station_jobs(
+        host,
+        &auth.name,
+        &printers,
+        &auth.route,
+        auth.contest_filter,
+        limit,
+    )?;
+    // Each job carries its contest's banner (Printing > Header banner text).
+    for job in &mut jobs {
+        if let Some(contest_id) = job.contest_id {
+            let banner = cached_config(host, &mut configs, contest_id)?.banner.trim();
+            job.banner = Some(banner.to_string()).filter(|b| !b.is_empty());
+        }
+    }
+    Ok(Answer(Data { data: jobs }))
 }
 
 pub fn handle_station_claim(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<Answer<Moved>, ApiError> {
-    let station = auth::authenticate_station(host, req)?;
+) -> Result<Answer<Claimed>, ApiError> {
+    let mut station = auth::authenticate_station(host, req)?;
     let id = path_i64(req, "id")?;
     let body: ClaimRequest = parse_body(req)?;
+    if serves_unnamed_rooms_everywhere(&station)
+        && let Some((_, Some(contest_id))) = jobs::job_owner(host, id, None)?
+    {
+        respect_contest_rooms(host, &mut station, [contest_id], &mut ConfigCache::new())?;
+    }
+    let claim_id = jobs::new_claim_id(host)?;
     let change = Change::Claim {
         station: &station.name,
         printer: &body.printer,
         route: &station.route,
+        claim_id: &claim_id,
     };
-    move_job(host, id, change, station.contest_filter)
+    move_job(host, id, change, station.contest_filter)?;
+    Ok(Answer(Claimed { ok: true, claim_id }))
 }
 
 pub fn handle_station_status(
@@ -672,10 +800,11 @@ pub fn handle_station_status(
     let id = path_i64(req, "id")?;
     let body: StatusRequest = parse_body(req)?;
     let change = Change::Report {
-        station: &station.name,
+        claim_id: &body.claim_id,
         report: body.status,
         pages: body.pages,
         error: body.error.as_deref(),
+        may_be_printed: body.may_be_printed,
     };
     move_job(host, id, change, station.contest_filter)
 }
@@ -694,6 +823,7 @@ mod tests {
             .route_with_body("api_print_arbitrary", handle_print_arbitrary)
             .route("api_contest_settings", handle_contest_settings)
             .route("api_my_jobs", handle_my_jobs)
+            .route("api_contest_summary", handle_contest_summary)
             .route("api_admin_list_jobs", handle_admin_list_jobs)
             .route("api_admin_get_job", handle_admin_get_job)
             .route("api_admin_approve", handle_admin_approve)
@@ -705,6 +835,7 @@ mod tests {
             .not_for_the_frontend("api_station_jobs")
             .not_for_the_frontend("api_station_claim")
             .not_for_the_frontend("api_station_status")
+            .limit("AHEAD_MAX", models::AHEAD_MAX as usize)
             .check();
     }
 
@@ -954,7 +1085,7 @@ mod tests {
         req.headers
             .insert("authorization".into(), "PrintStation G".into());
         req.params.insert("id".into(), "5".into());
-        req.body = Some(json!({ "status": "pending" }));
+        req.body = Some(json!({ "claim_id": "c1", "status": "pending" }));
         let err = handle_station_status(&host, &req).unwrap_err();
         assert_eq!(err.into_response().status, 400);
     }
@@ -968,6 +1099,9 @@ mod tests {
             config::NAMESPACE,
             json!({ "stations": [{ "name": "hall", "token": "G" }] }),
         );
+        host.db
+            .queue_query_result(json!([{ "user_id": 1, "contest_id": 5 }]));
+        host.db.queue_query_result(json!([{ "id": "c1" }]));
         host.db.queue_execute_result(0); // claim updates nothing
         host.db.queue_query_result(json!([{ "status": "claimed" }]));
         let mut req = request();
@@ -1003,12 +1137,13 @@ mod tests {
     }
 
     /// The contest's Printing > Header banner reaches the station with each
-    /// of its jobs, so the printout carries it. It used to be saved and
-    /// never read.
+    /// of its jobs, so the printout carries it.
     #[test]
     fn each_job_carries_its_contests_banner_to_the_station() {
         let (host, mut req) = station_request(0, json!({}));
         req.body = None;
+        req.query.insert("printers".into(), r#"["main"]"#.into());
+        host.db.queue_query_result(json!([{ "contest_id": 5 }]));
         host.config.seed(
             "contest",
             "5",
@@ -1043,11 +1178,31 @@ mod tests {
     #[test]
     fn a_claim_records_the_authenticated_station_not_the_body() {
         let (host, req) = station_request(5, json!({ "station": "impostor", "printer": "main" }));
+        host.db
+            .queue_query_result(json!([{ "user_id": 1, "contest_id": 5 }]));
+        host.db.queue_query_result(json!([{ "id": "c1" }]));
         host.db.queue_execute_result(1);
-        handle_station_claim(&host, &req).unwrap();
+        assert_eq!(handle_station_claim(&host, &req).unwrap().0.claim_id, "c1");
         let sql = &host.db.executions()[0].sql;
         assert!(sql.contains("claimed_by = $"), "{sql}");
         assert!(!sql.contains("impostor"));
+    }
+
+    /// A listing that names no free printers is refused, so a station never
+    /// polls for work it could not place.
+    #[test]
+    fn a_listing_names_the_free_printers() {
+        for printers in [None, Some("main"), Some(r#"{"name":"main"}"#)] {
+            let (host, mut req) = station_request(0, json!({}));
+            if let Some(printers) = printers {
+                req.query.insert("printers".into(), printers.into());
+            }
+            let err = handle_station_jobs(&host, &req).unwrap_err();
+            assert_eq!(err.into_response().status, 400, "{printers:?}");
+        }
+        let (host, mut req) = station_request(0, json!({}));
+        req.query.insert("printers".into(), "[]".into());
+        assert!(handle_station_jobs(&host, &req).unwrap().0.data.is_empty());
     }
 
     #[test]
@@ -1075,6 +1230,18 @@ mod tests {
         req.query.insert("status".into(), "bogus".into());
         let err = handle_admin_list_jobs(&host, &req).unwrap_err();
         assert_eq!(err.into_response().status, 400);
+    }
+
+    #[test]
+    fn a_contest_filter_that_is_no_number_is_refused_not_read_as_every_contest() {
+        let host = Host::mock();
+        let mut req = request();
+        req.query.insert("contest_id".into(), "NaN".into());
+        let err = handle_admin_list_jobs(&host, &req).unwrap_err();
+        assert_eq!(err.into_response().status, 400);
+        let err = handle_admin_stations(&host, &req).unwrap_err();
+        assert_eq!(err.into_response().status, 400);
+        assert!(host.db.queries().is_empty());
     }
 
     #[test]

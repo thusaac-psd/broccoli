@@ -8,9 +8,10 @@ import type {
   JobRow,
   PrinterView,
   Stations,
+  Summary,
 } from '../src/contract.gen';
 
-const PRINT_JOB: JobRow = {
+export const PRINT_JOB: JobRow = {
   id: 1,
   contest_id: 1,
   user_id: 2,
@@ -25,12 +26,15 @@ const PRINT_JOB: JobRow = {
   room: null,
   seat: 'Row 3',
   contest_title: 'Spring Cup',
+  target_station: null,
   target_printer: null,
   status: 'pending',
   actions: ['cancel', 'pin'],
   claimed_by: null,
   claimed_printer: null,
   error: null,
+  may_be_printed: false,
+  ahead: null,
   created_at: Math.floor(NOW / 1000) - 60,
   claimed_at: null,
   printed_at: null,
@@ -57,6 +61,7 @@ export const STATIONS: Stations = {
       version: '1.2.0',
       last_seen: Math.floor(NOW / 1000) - 5,
       rooms: [],
+      empty_rooms: [],
       printers: [
         {
           ...PRINTER,
@@ -80,6 +85,10 @@ export const STATIONS: Stations = {
     },
   ],
   pending_jobs: 3,
+  approval_jobs: 0,
+  failed_jobs: 0,
+  unserved_jobs: [],
+  rooms: [],
   unserved_rooms: [],
 };
 
@@ -94,6 +103,11 @@ export const ROUTES: MockRoute[] = [
       }) satisfies JobPage,
   ],
   ['GET', /^\/p\/print\/api\/plugins\/print\/admin\/stations$/, () => STATIONS],
+  [
+    'GET',
+    /^\/p\/print\/api\/plugins\/print\/contests\/\d+\/summary$/,
+    () => ({ enabled: true, waiting: 3 }) satisfies Summary,
+  ],
   [
     'GET',
     /^\/p\/print\/api\/plugins\/print\/contests\/\d+\/settings$/,

@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { PrintStation, StationPrinter } from '../types.ts';
-import { boardPrinters, heldUp, pageShares, printerTone } from './printers.ts';
+import {
+  boardPrinters,
+  pageShares,
+  printerChoices,
+  printerTone,
+  stalledPrinters,
+  unservedJobs,
+} from './printers.ts';
 
 const printer = (name: string, over: Partial<StationPrinter> = {}) => ({
   name,
@@ -28,6 +35,7 @@ const station = (
   version: null,
   last_seen: null,
   rooms: [],
+  empty_rooms: [],
   printers,
 });
 
@@ -73,33 +81,41 @@ test('page shares compare each printer with the one that printed most', () => {
   assert.deepEqual(pageShares([]), []);
 });
 
-test('prints are held up by a printer stalled with them or no station to take them', () => {
-  const stalled = printer('hp-2', { stalled: true, jobs_in_printer: 1 });
-  const desk = (online: boolean, ...printers: StationPrinter[]) => ({
-    data: [station('desk', online, printers)],
-  });
-  assert.deepEqual(heldUp({ ...desk(true, stalled), pending_jobs: 0 }), {
-    kind: 'stalled',
-    printers: ['hp-2'],
-  });
+test("a stalled printer matters while it holds the contest's jobs or some wait", () => {
+  const desk = (printers: StationPrinter[], pending_jobs: number) =>
+    stalledPrinters({ data: [station('desk', true, printers)], pending_jobs });
+  const holding = printer('hp-2', { stalled: true, jobs_in_printer: 1 });
+  assert.deepEqual(desk([holding], 0), ['hp-2']);
+  const empty = printer('hp-2', { stalled: true });
+  assert.deepEqual(desk([empty], 2), ['hp-2']);
+  assert.deepEqual(desk([empty], 0), [], "another contest's jobs stalled it");
+  assert.deepEqual(desk([printer('hp-1')], 2), []);
+});
+
+test('printers that share a name are told apart by their station', () => {
+  const choices = printerChoices([
+    station('hall', true, [printer('main'), printer('color')]),
+    station('desk', false, [printer('main')]),
+  ]);
   assert.deepEqual(
-    heldUp({ ...desk(false, printer('hp-1')), pending_jobs: 2 }),
-    {
-      kind: 'noStation',
-      jobs: 2,
-    },
+    choices.map((c) => [c.label, c.station, c.printer, c.working]),
+    [
+      ['color', 'hall', 'color', true],
+      ['desk / main', 'desk', 'main', false],
+      ['hall / main', 'hall', 'main', true],
+    ],
   );
-  assert.equal(
-    heldUp({ ...desk(true, printer('hp-1')), pending_jobs: 2 }),
-    null,
-    'a queue that moves needs nobody',
-  );
-  assert.equal(
-    heldUp({
-      ...desk(true, printer('hp-2', { stalled: true })),
-      pending_jobs: 0,
+  assert.equal(new Set(choices.map((c) => c.key)).size, 3);
+});
+
+test('the jobs no station takes are counted across rooms', () => {
+  assert.deepEqual(
+    unservedJobs({
+      unserved_jobs: [
+        { room: 'Hall B', jobs: 3, job_ids: [1, 2, 3] },
+        { room: null, jobs: 1, job_ids: [4] },
+      ],
     }),
-    null,
-    "another contest's jobs stalled it",
+    { jobs: 4, rooms: ['Hall B', null] },
   );
 });

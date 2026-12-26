@@ -13,7 +13,7 @@ import { Button, Skeleton } from '@broccoli/web-sdk/ui';
 import { isChunkLoadError } from '@broccoli/web-sdk/utils';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
-import { matchPath, useLocation } from 'react-router';
+import { matchPath, Route, Routes, useLocation } from 'react-router';
 
 import { ErrorCatcher } from '@/components/ErrorCatcher';
 import { ContestFrame } from '@/features/contest/components/ContestFrame';
@@ -176,6 +176,9 @@ export default function ExtensionPage() {
     );
   }
 
+  // The host's own route matches any path, so the page is drawn under the
+  // route it registered: `useParams` then gives it that route's parameters.
+  //
   // A page that crashes leaves the app around it standing. Code that did not
   // load is the app's error page's to recover from: it waits for the server
   // and reloads.
@@ -193,7 +196,9 @@ export default function ExtensionPage() {
         />
       )}
     >
-      <Component />
+      <Routes>
+        <Route path={page.route.path} element={<Component />} />
+      </Routes>
     </PluginErrorBoundary>
   );
 

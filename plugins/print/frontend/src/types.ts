@@ -1,6 +1,7 @@
 import type { ArbitraryJobRequest, JobStatus } from './contract.gen';
 
 export type {
+  PrinterRef,
   PrinterState,
   JobRow as PrintJob,
   StationView as PrintStation,
@@ -9,6 +10,7 @@ export type {
   PrinterView as StationPrinter,
   Stations as StationsResponse,
   Queued as SubmitResult,
+  UnservedJobs,
 } from './contract.gen';
 
 /** Pasted code to print in a contest. */
@@ -25,4 +27,5 @@ export interface AdminJobsQuery {
   contest_id?: string;
   station?: string;
   printer?: string;
+  room?: string;
 }

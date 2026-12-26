@@ -86,6 +86,14 @@ path = "/api/plugins/print/admin/stations"
 handler = "api_admin_stations"
 permission = "contest:assist"
 
+# Whether the contest prints and how many jobs wait, for the sidebar.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/print/contests/{contest_id}/summary"
+contest = "{contest_id}"
+handler = "api_contest_summary"
+permission = "contest:assist"
+
 # -- Station endpoints (PUBLIC routes; handler validates PrintStation token) --
 [[server.routes]]
 method = "POST"

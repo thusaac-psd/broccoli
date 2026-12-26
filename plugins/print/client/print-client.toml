@@ -1,5 +1,4 @@
 poll_interval_secs = 3
-max_pages = 20
 paper = "A4"
 font_size = 9.0
 banner = ""
