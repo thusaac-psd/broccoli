@@ -46,6 +46,11 @@ pub struct ClarificationListQuery {
 /// The longest question, announcement, answer or reply, in characters.
 pub const MESSAGE_MAX_CHARS: usize = 10_000;
 
+/// How long a judge's claim on a question holds without activity, in
+/// seconds. A judge who closed the desk mid-answer leaves the claim behind,
+/// and past this the question is free again.
+pub const CLAIM_LAPSE_SECS: i64 = 600;
+
 const VALID_TYPES: &[&str] = &["announcement", "question", "direct_message"];
 
 pub fn validate_create_clarification(req: &CreateClarificationRequest) -> Result<(), AppError> {

@@ -191,6 +191,11 @@ pub const LIMITS: &[Limit] = &[
         "The most questions one answer goes to.",
     ),
     limit(
+        "claimLapseSecs",
+        clarification::CLAIM_LAPSE_SECS as u64,
+        "How long a judge's claim on a question holds without activity, in seconds.",
+    ),
+    limit(
         "cannedReplyTitleMaxChars",
         clarification::TEMPLATE_TITLE_MAX_CHARS as u64,
         "The longest title of a canned reply, in characters.",

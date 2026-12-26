@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi, NOW, REPORT } from './api';
+import { contest, mockApi, NOW, REPORT } from './api';
 
 // What waits on a contest's staff, on its overview: a line for each thing to
 // do, and one sentence once there is none.
@@ -129,4 +129,40 @@ test('a problem many tried and nobody solved is pointed out', async ({
   await expect(cells(1).nth(3)).toHaveText('21');
   await expect(cells(2).nth(3)).toHaveAttribute('title', /nobody has solved/);
   await expect(cells(3).nth(3)).not.toHaveAttribute('title');
+});
+
+test('a contest that is over is no longer checked for being ready to run', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  let over = false;
+  await page.route('**/api/v1/contests/1', (route) =>
+    route.fulfill({
+      json: over
+        ? contest(1, 'Weekly Round', -360, -60, 'ended')
+        : contest(1, 'Weekly Round', 60, 360, 'upcoming'),
+    }),
+  );
+  await page.route('**/api/v1/contests/1/readiness', (route) =>
+    route.fulfill({
+      json: {
+        contest_id: 1,
+        ready: false,
+        issues: [],
+        config_issues: [],
+        problems: [],
+      },
+    }),
+  );
+  await page.goto('/contests/1');
+  const actions = page.getByRole('heading', { name: 'Actions' }).locator('..');
+  const notReady = actions.getByRole('button', { name: 'Not ready' });
+  await expect(notReady).toBeVisible();
+
+  over = true;
+  await page.reload();
+  await expect(
+    actions.getByRole('button', { name: 'Contest settings' }),
+  ).toBeVisible();
+  await expect(notReady).toHaveCount(0);
 });

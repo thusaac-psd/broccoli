@@ -15,6 +15,7 @@ import { useContestActions } from '@/features/contest/components/contest-actions
 import { ContestHoldControl } from '@/features/contest/components/ContestHoldControl';
 import { ContestPauseControl } from '@/features/contest/components/ContestPauseControl';
 import { parseManageTarget } from '@/features/contest/utils/manage-link';
+import { phaseHasEnded } from '@/features/contest/utils/status';
 
 export function ContestAdminActions() {
   const { contestId } = useParams();
@@ -81,7 +82,7 @@ export function ContestAdminActions() {
   return (
     <div className="flex flex-col gap-1 rounded-lg border p-4">
       <h2 className="mb-1 text-sm font-semibold">{t('admin.actions')}</h2>
-      {contest.phase !== 'ended' && (
+      {!phaseHasEnded(contest.phase) && (
         <ContestReadinessLine
           contestId={contest.id}
           onOpen={() => open('problems', contest)}

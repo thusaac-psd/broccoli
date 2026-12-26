@@ -225,8 +225,8 @@ export function ContestantQa({
               onReply={(content) =>
                 reply.mutateAsync({ clarificationId: selected.id, content })
               }
-              onResolve={(resolved) =>
-                resolve.mutate({ clarificationId: selected.id, resolved })
+              onResolve={() =>
+                resolve.mutate({ clarificationId: selected.id, resolved: true })
               }
               onBack={() => select(null)}
             />

@@ -1607,7 +1607,7 @@ export interface paths {
     get?: never;
     /**
      * Set who answers the questions about a problem
-     * @description Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, so a judge cannot widen their own scope. Replaces the problem's judges with those named, at most 50, each an account holding `contest:manage`; an empty list clears them. A judge assigned to any problem answers only the questions about their problems and the general ones.
+     * @description Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, so a judge cannot widen their own scope, or holds `system:admin`. Only a caller with `system:admin` may name themself. Replaces the problem's judges with those named, at most 50, each an account holding `contest:manage`; an empty list clears them. A judge assigned to any problem answers only the questions about their problems and the general ones.
      */
     put: operations['setProblemJudges'];
     post?: never;
@@ -1672,7 +1672,7 @@ export interface paths {
     put?: never;
     /**
      * Claim a question to answer it, or release it
-     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
+     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; with `take_over` it takes over a question another judge holds, and without it their claim of the last ten minutes stands and the answer names them. A release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
      */
     post: operations['claimClarification'];
     delete?: never;
@@ -1732,7 +1732,7 @@ export interface paths {
     put?: never;
     /**
      * Reply to a clarification
-     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; a staff reply also releases the question's claim.
+     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; without it, a reply from the question's author or the message's recipient opens a resolved thread again; a staff reply also releases the question's claim.
      */
     post: operations['replyClarification'];
     delete?: never;
@@ -2214,7 +2214,7 @@ export interface paths {
     post?: never;
     /**
      * Remove a participant from a contest
-     * @description Removes a participant from the contest (admin action). Requires `contest:manage` permission.
+     * @description Removes a participant from the contest (admin action). A disqualified participant is refused: their registration holds the disqualification, which removing and adding them again would undo. Requires `contest:manage` permission.
      */
     delete: operations['removeParticipant'];
     options?: never;
@@ -2742,7 +2742,7 @@ export interface paths {
     };
     /**
      * Read a contest's post-contest report
-     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. Works for every contest type. Requires `contest:manage`.
+     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. A disqualified participant is counted in `disqualified` and in nothing else. Works for every contest type. Requires `contest:manage`.
      */
     get: operations['getContestReport'];
     put?: never;
@@ -5094,6 +5094,13 @@ export interface components {
     ClaimClarificationRequest: {
       /** @example true */
       claimed: boolean;
+      /**
+       * @description Claim it even while another judge holds it. Without this, a question
+       *     another judge claimed in the last few minutes stays theirs, and the
+       *     answer says who holds it.
+       * @example false
+       */
+      take_over?: boolean;
     };
     /** @description A judge, as the judge assignments name one. */
     ClarificationJudge: {
@@ -6018,7 +6025,15 @@ export interface components {
     ContestReport: {
       /** Format: int32 */
       contest_id: number;
-      /** Format: date-time */
+      /**
+       * Format: int64
+       * @description Disqualified participants, whom no other number here counts.
+       */
+      disqualified: number;
+      /**
+       * Format: date-time
+       * @description When it ended, or will: its scheduled end moved by its pauses.
+       */
       end_time: string;
       /**
        * Format: date-time
@@ -6032,7 +6047,7 @@ export interface components {
       length_ms: number;
       /**
        * Format: int64
-       * @description Registered participants.
+       * @description Registered participants, the disqualified ones left out.
        */
       participants: number;
       phase: components['schemas']['ContestPhase'];
@@ -8957,6 +8972,11 @@ export interface components {
     ReportBucket: {
       /** Format: int64 */
       accepted: number;
+      /**
+       * Format: int64
+       * @description Those still queued or being judged.
+       */
+      pending: number;
       /**
        * Format: int64
        * @description The slice's start, in milliseconds of contest time.
@@ -18053,6 +18073,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description Participant is disqualified (PARTICIPANT_DISQUALIFIED) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
     };
   };
   getParticipantDisqualification: {
@@ -20091,6 +20120,15 @@ export interface operations {
       };
       /** @description Not registered or contest not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The caller is disqualified (PARTICIPANT_DISQUALIFIED) */
+      409: {
         headers: {
           [name: string]: unknown;
         };

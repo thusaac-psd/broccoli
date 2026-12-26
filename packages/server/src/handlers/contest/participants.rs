@@ -203,13 +203,23 @@ pub async fn list_participants(
 
     Ok(Json(items))
 }
+
+/// Refuses to delete a disqualified participant's registration: the row is
+/// the disqualification, so a new registration would start without it.
+fn keep_disqualified(cu: &contest_user::Model) -> Result<(), AppError> {
+    if cu.disqualified_at.is_some() {
+        return Err(AppError::ParticipantDisqualified);
+    }
+    Ok(())
+}
+
 #[utoipa::path(
     delete,
     path = "/{user_id}",
     tag = "Contest Participants",
     operation_id = "removeParticipant",
     summary = "Remove a participant from a contest",
-    description = "Removes a participant from the contest (admin action). Requires `contest:manage` permission.",
+    description = "Removes a participant from the contest (admin action). A disqualified participant is refused: their registration holds the disqualification, which removing and adding them again would undo. Requires `contest:manage` permission.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("user_id" = i32, Path, description = "User ID"),
@@ -219,6 +229,7 @@ pub async fn list_participants(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Participant not found (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "Participant is disqualified (PARTICIPANT_DISQUALIFIED)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -236,6 +247,7 @@ pub async fn remove_participant(
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
+    keep_disqualified(&cu)?;
 
     let active: contest_user::ActiveModel = cu.into();
     active.delete(&txn).await?;
@@ -305,6 +317,7 @@ pub async fn register_for_contest(
         (status = 400, description = "Contest has already started (CONTEST_ALREADY_STARTED)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 404, description = "Not registered or contest not found (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "The caller is disqualified (PARTICIPANT_DISQUALIFIED)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -328,6 +341,7 @@ pub async fn unregister_from_contest(
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound("Not registered for this contest".into()))?;
+    keep_disqualified(&cu)?;
 
     let active: contest_user::ActiveModel = cu.into();
     active.delete(&txn).await?;

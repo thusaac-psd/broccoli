@@ -374,11 +374,14 @@ contests/<contest>/
   submissions.csv         every submission, as last judged
   clarifications.jsonl    questions and announcements, with replies
   pauses.jsonl            each pause: when, who paused and resumed, why
+  participant_pauses.jsonl, time_adjustments.jsonl
+                          each contestant's own pauses and extra time
+  disqualifications.jsonl each disqualification and reinstatement
   data/*.jsonl            full records: participants, submissions,
                           judgements (rejudges), test results, custom runs,
                           submission feedback, clarification templates
   sources/<user>/<id>-<problem>/   each submission's files
-  plugins/<plugin>/       what each plugin keeps (standings, ...)
+  plugins/<plugin>/       what each plugin keeps, when it keeps anything
   attachments/            files attached to the contest as a whole
 problems/<problem>/
   problem.json, statement.md, tests/, checker/, attachments/,
@@ -390,9 +393,9 @@ SHA256SUMS                check with: sha256sum -c SHA256SUMS
 Passwords and secret plugin settings are not included.
 
 contests/<比赛>/ 下是比赛设置、选手名单、提交记录（submissions.csv）、提问与公告、
-完整评测数据（data/，含重测记录与每个测试点的结果）、选手源代码（sources/）
-以及各插件的数据（plugins/，如排行榜）和比赛附件（attachments/）。problems/<题目>/ 下是题面、测试数据、
-检查器和附件。manifest.json 与 SHA256SUMS 记录每个文件的 SHA-256，可用
+完整评测数据（data/，含重测记录与每个测试点的结果）、选手源代码（sources/）、
+暂停、加时与取消资格的记录、各插件保留的数据（plugins/）和比赛附件（attachments/）。
+problems/<题目>/ 下是题面、测试数据、检查器和附件。manifest.json 与 SHA256SUMS 记录每个文件的 SHA-256，可用
 sha256sum -c SHA256SUMS 校验。时间均为 UTC。归档不含密码和插件的密钥设置。
 "#;
 

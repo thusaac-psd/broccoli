@@ -117,6 +117,12 @@ pub struct AnswerClarificationsRequest {
 pub struct ClaimClarificationRequest {
     #[schema(example = true)]
     pub claimed: bool,
+    /// Claim it even while another judge holds it. Without this, a question
+    /// another judge claimed in the last few minutes stays theirs, and the
+    /// answer says who holds it.
+    #[serde(default)]
+    #[schema(example = false)]
+    pub take_over: bool,
 }
 
 /// Whether an announcement should be pinned. A desired state, not a flip,

@@ -485,6 +485,108 @@ mod clarification_actions {
     }
 
     #[tokio::test]
+    async fn a_contestants_reply_opens_a_resolved_thread_again() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let u1 = app
+            .create_user_with_role("u1", "pass1234", "contestant")
+            .await;
+        let cid = app.create_contest(&admin, "C1", true, false).await;
+        app.register_for_contest(cid, &u1).await;
+        let u1_id = app.get_with_token(routes::ME, &u1).await.id();
+        let question = app
+            .post_with_token(
+                &routes::contest_clarifications(cid),
+                &json!({"content": "Help?", "clarification_type": "question"}),
+                &u1,
+            )
+            .await
+            .id();
+        let message = app
+            .post_with_token(
+                &routes::contest_clarifications(cid),
+                &json!({
+                    "content": "Is your machine OK?",
+                    "clarification_type": "direct_message",
+                    "recipient_id": u1_id
+                }),
+                &admin,
+            )
+            .await
+            .id();
+        for thread in [question, message] {
+            let reply = async |token: &str, content: &str, resolve: bool| {
+                let res = app
+                    .post_with_token(
+                        &routes::contest_clarification_reply(cid, thread),
+                        &json!({"content": content, "is_public": false, "resolve": resolve}),
+                        token,
+                    )
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                res.body["resolved"].clone()
+            };
+            assert_eq!(reply(&admin, "Yes.", true).await, true);
+            assert_eq!(reply(&admin, "One more thing.", false).await, true);
+            assert_eq!(reply(&u1, "And this?", false).await, false);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_published_message_does_not_name_its_recipient_to_other_contestants() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let u1 = app
+            .create_user_with_role("u1", "pass1234", "contestant")
+            .await;
+        let u2 = app
+            .create_user_with_role("u2", "pass1234", "contestant")
+            .await;
+        let cid = app.create_contest(&admin, "C1", true, false).await;
+        app.register_for_contest(cid, &u1).await;
+        app.register_for_contest(cid, &u2).await;
+        let u1_id = app.get_with_token(routes::ME, &u1).await.id();
+        let message = app
+            .post_with_token(
+                &routes::contest_clarifications(cid),
+                &json!({
+                    "content": "Use the other printer.",
+                    "clarification_type": "direct_message",
+                    "recipient_id": u1_id
+                }),
+                &admin,
+            )
+            .await
+            .id();
+        let res = app
+            .post_with_token(
+                &routes::contest_clarification_reply(cid, message),
+                &json!({"content": "Everyone should.", "is_public": true}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let shown = async |token: &str| {
+            app.get_with_token(&routes::contest_clarifications(cid), token)
+                .await
+                .body["data"][0]
+                .clone()
+        };
+        let other = shown(&u2).await;
+        assert_eq!(other["id"], message);
+        assert_eq!(other["recipient_id"], json!(null));
+        assert_eq!(other["recipient_name"], json!(null));
+        assert_eq!(other["recipient_display_name"], json!(null));
+        assert_eq!(shown(&u1).await["recipient_id"], u1_id);
+        assert_eq!(shown(&admin).await["recipient_name"], "u1");
+    }
+
+    #[tokio::test]
     async fn non_author_cannot_reply_or_resolve() {
         let app = TestApp::spawn().await;
         let admin = app
@@ -1892,6 +1994,19 @@ mod clarification_desk {
         assert_eq!(claim(&d.admin, true).await.status, 200);
         let res = claim(&other, true).await;
         assert_eq!(res.status, 200);
+        assert_eq!(
+            res.body["claimed_by_name"], "admin1",
+            "a judge who did not know of the claim is told who holds it"
+        );
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_claim(d.cid, q),
+                &json!({ "claimed": true, "take_over": true }),
+                &other,
+            )
+            .await;
+        assert_eq!(res.status, 200);
         assert_eq!(res.body["claimed_by_name"], "admin2", "taking over");
 
         // The first judge leaving the question must not wipe the claim the
@@ -2272,6 +2387,18 @@ mod clarification_judges {
         // Assigned, the judge cannot widen their own scope.
         assert_eq!(assign(&f, &f.setter, f.theirs, &[f.setter_id]).await, 403);
 
+        // Nor can an unassigned one shut themself out of the assignments; an
+        // administrator keeps them whatever they are assigned.
+        let other = f
+            .app
+            .create_user_with_role("other", "pass1234", "judge")
+            .await;
+        let other_id = user_id(&f.app, &other).await;
+        assert_eq!(assign(&f, &other, f.theirs, &[other_id]).await, 400);
+        let head_id = user_id(&f.app, &f.head).await;
+        assert_eq!(assign(&f, &f.head, f.theirs, &[head_id]).await, 200);
+        assert_eq!(assign(&f, &f.head, f.theirs, &[]).await, 200);
+
         let res = f
             .app
             .get_with_token(&routes::contest_clarification_judges(f.cid), &f.setter)
@@ -2287,7 +2414,7 @@ mod clarification_judges {
             .iter()
             .map(|c| c["username"].as_str().unwrap())
             .collect();
-        assert_eq!(candidates, ["head", "setter"]);
+        assert_eq!(candidates, ["head", "other", "setter"]);
 
         let res = f
             .app

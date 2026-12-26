@@ -1,5 +1,7 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 
+import { isAskerReply } from './queue.ts';
+
 /**
  * Something in a contest's clarifications addressed to the viewer, which they
  * must not miss on whatever page of the contest they are: an announcement, a
@@ -70,11 +72,12 @@ export function noticesFor(
       });
     }
     if (!fromViewer && !toViewer) {
-      if (isStaff || c.clarification_type !== 'question' || !c.is_public) {
+      if (isStaff || c.clarification_type === 'announcement' || !c.is_public) {
         continue;
       }
       for (const r of c.replies) {
         if (!r.is_public || r.author_id === viewerId) continue;
+        if (isAskerReply(c, r)) continue;
         if (answeredMine.has(`${r.created_at}|${r.content}`)) continue;
         notices.push({
           key: `public:${r.id}`,

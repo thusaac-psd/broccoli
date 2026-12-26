@@ -24,6 +24,7 @@ import {
   type DeskView,
   liveClaimant,
   needsAnswer,
+  waitingSince,
 } from '../../queue';
 import { ListPager } from '../ListPager';
 import { PinnedMark } from '../PinnedMark';
@@ -297,6 +298,11 @@ function QueueRow({
   const waiting = needsAnswer(c);
   const last = c.replies.at(-1);
   const claimant = liveClaimant(c, now);
+  // What the contestant wrote after an answer is what waits now.
+  const preview =
+    waiting && last && waitingSince(c) !== c.created_at
+      ? last.content
+      : c.content;
   return (
     <li
       ref={ref}
@@ -385,7 +391,7 @@ function QueueRow({
           </span>
         </div>
         <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
-          {c.content}
+          {preview}
         </p>
         {(claimant != null || (last && !waiting && isQuestion)) && (
           <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">

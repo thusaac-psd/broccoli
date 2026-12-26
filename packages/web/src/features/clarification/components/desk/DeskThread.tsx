@@ -29,6 +29,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 
 import {
   claimNeedsRenewal,
@@ -54,6 +55,7 @@ export function DeskThread({
   contestId,
   clarification: c,
   problem,
+  place,
   viewerId,
   draft,
   onDraftChange,
@@ -69,12 +71,15 @@ export function DeskThread({
   contestId: number;
   clarification: Clarification;
   problem: ProblemChoice | undefined;
+  /** Where the contestant sits, for a judge who has to go there. */
+  place: string | undefined;
   viewerId: number;
   draft: AnswerDraft;
   onDraftChange: (draft: AnswerDraft) => void;
   onSend: () => void;
   sending: boolean;
-  onClaim: (claimed: boolean) => void;
+  /** Claims the question, or releases it; `takeOver` even from another judge. */
+  onClaim: (claimed: boolean, takeOver?: boolean) => void;
   onResolve: (resolved: boolean) => void;
   onSetPublic: (replyId: number, isPublic: boolean) => void;
   /** Pins the announcement on top of the contestants' Q&A, or unpins it. */
@@ -88,6 +93,7 @@ export function DeskThread({
   const isQuestion = c.clarification_type === 'question';
   const isAnnouncement = c.clarification_type === 'announcement';
   const isMessage = c.clarification_type === 'direct_message';
+  const waiting = needsAnswer(c);
   // A claim left behind by a judge who closed the desk lapses, and the
   // question is free again.
   const now = useServerNow(30_000);
@@ -139,10 +145,17 @@ export function DeskThread({
     />
   );
 
-  const claim = () => {
+  const claim = (takeOver = false) => {
     claimedHere.current = true;
-    onClaim(true);
+    onClaim(true, takeOver);
   };
+
+  // Beside the contestant's name: the recipient of a message, else the author.
+  const seat = place && (
+    <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+      {place}
+    </span>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -165,11 +178,25 @@ export function DeskThread({
           <Badge variant="outline" className="shrink-0 gap-1 whitespace-nowrap">
             <Mail className="h-3 w-3" />
             {t('clarification.desk.messageTo', {
-              name: c.recipient_name ?? '',
+              name:
+                c.recipient_display_name?.trim() || (c.recipient_name ?? ''),
             })}
           </Badge>
         ) : null}
-        <ProblemTag problem={problem} />
+        {isMessage && seat}
+        {problem ? (
+          <WithTooltip content={problem.long}>
+            <Link
+              to={`/contests/${contestId}/problems/${problem.id}`}
+              aria-label={problem.long}
+              className="rounded-sm hover:underline"
+            >
+              <ProblemTag problem={problem} />
+            </Link>
+          </WithTooltip>
+        ) : (
+          <ProblemTag problem={problem} />
+        )}
         {c.author_name != null ? (
           <AccountName
             username={c.author_name}
@@ -180,12 +207,13 @@ export function DeskThread({
             {t('clarification.contestant.askedByOther')}
           </span>
         )}
+        {!isMessage && seat}
         <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
           <Timestamp value={c.created_at} format="time" />
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           <PinnedMark clarification={c} />
-          {isQuestion && needsAnswer(c) && <WaitBadge clarification={c} />}
+          {waiting && <WaitBadge clarification={c} />}
           {c.is_public ? (
             <Badge
               variant="outline"
@@ -277,13 +305,13 @@ export function DeskThread({
                 size="sm"
                 variant="outline"
                 className="h-7"
-                onClick={claim}
+                onClick={() => claim(true)}
               >
                 {t('clarification.desk.takeOver')}
               </Button>
             </div>
           )}
-          {c.resolved && isQuestion && (
+          {c.resolved && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />
               {t('clarification.resolvedBy', {
@@ -300,23 +328,23 @@ export function DeskThread({
               </Button>
             </div>
           )}
-          {isQuestion &&
-            !c.resolved &&
-            c.replies.length > 0 &&
-            !needsAnswer(c) && (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                {t('clarification.desk.answeredOpen')}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="-mr-3 ml-auto h-7 gap-1 text-xs"
-                  onClick={() => onResolve(true)}
-                >
-                  <CheckCircle2 className="h-3 w-3" />
-                  {t('clarification.markResolved')}
-                </Button>
-              </div>
-            )}
+          {/* A follow-up that asks nothing ("thanks!") is closed as it is. */}
+          {!c.resolved && c.replies.length > 0 && (isQuestion || waiting) && (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              {waiting
+                ? t('clarification.desk.wroteBack')
+                : t('clarification.desk.answeredOpen')}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-mr-3 ml-auto h-7 gap-1 text-xs"
+                onClick={() => onResolve(true)}
+              >
+                <CheckCircle2 className="h-3 w-3" />
+                {t('clarification.markResolved')}
+              </Button>
+            </div>
+          )}
           <AnswerComposer
             contestId={contestId}
             draft={draft}

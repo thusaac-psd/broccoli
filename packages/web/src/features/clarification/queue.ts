@@ -1,8 +1,9 @@
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 
 /**
  * How a judge slices a contest's clarifications. `open` is the queue: the
- * questions waiting on a judge.
+ * questions and answered messages waiting on a judge.
  */
 export type DeskView =
   | 'open'
@@ -37,26 +38,36 @@ export function problemFilterParam(filter: ProblemFilter): string | null {
 }
 
 /**
- * Whether a question waits on a judge: it is not resolved and nobody but its
+ * Whether a thread waits on a judge: it is not resolved and nobody but its
  * asker has written in it last, so a follow-up from the asker puts an
- * answered question back in the queue.
+ * answered question back in the queue. A direct message waits once its
+ * recipient has written back. The staff alerts count by the same rule
+ * (`services::waiting_questions` on the server).
  */
 export function needsAnswer(c: Clarification): boolean {
-  if (c.clarification_type !== 'question' || c.resolved) return false;
+  if (c.clarification_type === 'announcement' || c.resolved) return false;
   const last = c.replies.at(-1);
-  return !last || isAskerReply(c, last);
+  if (!last) return c.clarification_type === 'question';
+  return isAskerReply(c, last);
+}
+
+/** The contestant in a thread: who asked it, or whom the message was sent to. */
+function askerId(c: Clarification): number | null {
+  const id =
+    c.clarification_type === 'direct_message' ? c.recipient_id : c.author_id;
+  return id ?? null;
 }
 
 /**
- * Whether `r` is the asker's own reply in `c`. A question another contestant
- * asked comes without its asker's id, on the question and on the asker's
- * replies alike, so a missing id on both is the asker.
+ * Whether `r` is the contestant's own reply in `c`, not a judge's. A thread
+ * of another contestant comes without their id, on the thread and on their
+ * replies alike, so a missing id on both is that contestant.
  */
 export function isAskerReply(
   c: Clarification,
   r: Clarification['replies'][number],
 ): boolean {
-  return (r.author_id ?? null) === (c.author_id ?? null);
+  return (r.author_id ?? null) === askerId(c);
 }
 
 /**
@@ -65,7 +76,9 @@ export function isAskerReply(
  */
 export function waitingSince(c: Clarification): string {
   let since = c.created_at;
-  let answered = false;
+  // A message is the judges' first word: its recipient waits since they
+  // wrote back.
+  let answered = c.clarification_type === 'direct_message';
   for (const r of c.replies) {
     if (!isAskerReply(c, r)) answered = true;
     else if (answered) {
@@ -344,7 +357,7 @@ export function foldReplies<T>(
 /**
  * How a contestant slices a contest's Q&A: everything, the announcements,
  * their own threads (their questions and what the judges sent them), and
- * the questions of others the judges answered for everyone.
+ * the threads of others the judges published to everyone.
  */
 export type ContestantView = 'all' | 'announcements' | 'mine' | 'everyone';
 
@@ -370,12 +383,9 @@ export function inContestantView(
     case 'announcements':
       return c.clarification_type === 'announcement';
     case 'mine':
-      return (
-        c.clarification_type === 'direct_message' ||
-        (c.clarification_type === 'question' && c.author_id === viewerId)
-      );
+      return c.clarification_type !== 'announcement' && askerId(c) === viewerId;
     case 'everyone':
-      return c.clarification_type === 'question' && c.author_id !== viewerId;
+      return c.clarification_type !== 'announcement' && askerId(c) !== viewerId;
     default:
       return view satisfies never;
   }
@@ -421,7 +431,7 @@ export function contestantCounts(
  * question shows as free again. A judge still drafting renews the claim
  * (`claimNeedsRenewal`), so it never lapses under them.
  */
-export const CLAIM_LAPSE_MS = 10 * 60_000;
+export const CLAIM_LAPSE_MS = API_LIMITS.claimLapseSecs * 1000;
 
 /** Who holds a live claim on `c` at `nowMs`, or null when none does. */
 export function liveClaimant(

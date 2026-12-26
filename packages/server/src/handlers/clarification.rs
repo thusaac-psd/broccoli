@@ -194,14 +194,21 @@ async fn render_threads(
             // The shared render (`Replies::PublicOnly`, no caller) hides the
             // asker too: it is served to every contestant alike, whoever
             // warmed it.
-            let hides_asker =
-                !is_admin && caller != Some(r.author_id) && r.clarification_type == "question";
-            let shown = |uid: i32| !(hides_asker && uid == r.author_id);
+            // A direct message published to everyone hides whom it was sent
+            // to the same way.
+            let asker = match r.clarification_type.as_str() {
+                "question" => Some(r.author_id),
+                "direct_message" => r.recipient_id,
+                _ => None,
+            };
+            let hides_asker = !is_admin && caller != asker;
+            let shown = |uid: i32| !(hides_asker && Some(uid) == asker);
             let author_id = shown(r.author_id).then_some(r.author_id);
             let author_name = author_id.map(name_of);
             let author_display_name = author_id.and_then(display_name_of);
-            let recipient_name = r.recipient_id.and_then(username_of);
-            let recipient_display_name = r.recipient_id.and_then(display_name_of);
+            let recipient_id = r.recipient_id.filter(|&uid| shown(uid));
+            let recipient_name = recipient_id.and_then(username_of);
+            let recipient_display_name = recipient_id.and_then(display_name_of);
             let resolved_by = r.resolved_by.filter(|&uid| shown(uid));
             let resolved_by_name = resolved_by.and_then(username_of);
             // Which judge is answering is a staff concern: participants see
@@ -245,7 +252,7 @@ async fn render_threads(
                 author_display_name,
                 content: r.content,
                 clarification_type: r.clarification_type,
-                recipient_id: r.recipient_id,
+                recipient_id,
                 recipient_name,
                 recipient_display_name,
                 is_public: r.is_public,
@@ -803,6 +810,7 @@ pub async fn create_clarification(
     description = "Users with `contest:manage` permission, the question author, or the DM recipient can reply. \
                    Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; \
                    `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; \
+                   without it, a reply from the question's author or the message's recipient opens a resolved thread again; \
                    a staff reply also releases the question's claim.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
@@ -898,6 +906,11 @@ pub async fn reply_clarification(
     // Staff and the asker may close the thread with the reply, as they may
     // with `resolve_clarification`. A judge's reply also releases their
     // claim: the question is answered.
+    //
+    // A contestant who writes without closing it has more to say, so the
+    // thread opens again and waits on a judge: a follow-up sent while a
+    // judge resolved the question is never left unseen under it.
+    let asks = (is_author && existing.clarification_type == "question") || is_recipient;
     let resolve = payload.resolve && (is_admin || is_author);
     let mut active: clarification::ActiveModel = existing.into();
     active.updated_at = Set(now);
@@ -908,6 +921,10 @@ pub async fn reply_clarification(
         active.resolved = Set(true);
         active.resolved_at = Set(Some(now));
         active.resolved_by = Set(Some(auth_user.user_id));
+    } else if asks {
+        active.resolved = Set(false);
+        active.resolved_at = Set(None);
+        active.resolved_by = Set(None);
     }
     if is_admin {
         active.claimed_by = Set(None);
@@ -1120,7 +1137,7 @@ pub async fn resolve_clarification(
     operation_id = "claimClarification",
     summary = "Claim a question to answer it, or release it",
     description = "Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; \
-                   claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.",
+                   with `take_over` it takes over a question another judge holds, and without it their claim of the last ten minutes stands and the answer names them. A release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("clarification_id" = i32, Path, description = "Clarification ID"),
@@ -1176,7 +1193,10 @@ pub async fn claim_clarification(
     //
     // A claim lands only on a question still unresolved when it writes: an
     // answer that resolves it meanwhile clears the claim, and a claim
-    // written after it would show the resolved question as taken.
+    // written after it would show the resolved question as taken. And it
+    // lands on another judge's live claim only when it asks to take over:
+    // a judge whose page is a moment old starts typing without knowing the
+    // question is taken, and reads in the answer who holds it.
     let model = if payload.claimed {
         let claimed = clarification::Entity::update_many()
             .col_expr(
@@ -1187,21 +1207,32 @@ pub async fn claim_clarification(
             .col_expr(clarification::Column::UpdatedAt, Expr::value(now))
             .filter(clarification::Column::Id.eq(existing.id))
             .filter(clarification::Column::Resolved.eq(false))
+            .filter(
+                Condition::any()
+                    .add(Expr::value(payload.take_over))
+                    .add(clarification::Column::ClaimedBy.is_null())
+                    .add(clarification::Column::ClaimedBy.eq(auth_user.user_id))
+                    .add(
+                        clarification::Column::ClaimedAt
+                            .lte(now - chrono::Duration::seconds(CLAIM_LAPSE_SECS)),
+                    ),
+            )
             .exec(&state.db)
             .await?;
-        if claimed.rows_affected == 0 {
-            return Err(AppError::Validation(
-                "Only an unresolved question can be claimed".into(),
-            ));
-        }
-        find_active_child::<contest::Entity, clarification::Entity, _, _>(
+        let row = find_active_child::<contest::Entity, clarification::Entity, _, _>(
             &state.db,
             clarification::Column::ContestId,
             contest_id,
             clarification_id,
             "Clarification",
         )
-        .await?
+        .await?;
+        if claimed.rows_affected == 0 && row.resolved {
+            return Err(AppError::Validation(
+                "Only an unresolved question can be claimed".into(),
+            ));
+        }
+        row
     } else {
         clarification::Entity::update_many()
             .col_expr(
@@ -1718,7 +1749,7 @@ pub async fn list_clarification_judges(
         }
     }
     let candidates = judge_candidates(&state.db, None).await?;
-    let can_assign = mine.is_empty();
+    let can_assign = mine.is_empty() || auth_user.has_permission(perm::SYSTEM_ADMIN);
     Ok(Json(ClarificationJudgesResponse {
         problems,
         candidates,
@@ -1734,7 +1765,7 @@ pub async fn list_clarification_judges(
     operation_id = "setProblemJudges",
     summary = "Set who answers the questions about a problem",
     description = "Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, \
-                   so a judge cannot widen their own scope. Replaces the problem's judges with those named, at most 50, \
+                   so a judge cannot widen their own scope, or holds `system:admin`. Only a caller with `system:admin` may name themself. Replaces the problem's judges with those named, at most 50, \
                    each an account holding `contest:manage`; an empty list clears them. \
                    A judge assigned to any problem answers only the questions about their problems and the general ones.",
     params(
@@ -1775,11 +1806,20 @@ pub async fn set_problem_judges(
     require_contest_problem(&state.db, contest_id, problem_id).await?;
 
     let txn = state.db.begin().await?;
-    if !JudgeScope::of(&txn, &auth_user, contest_id)
-        .await?
-        .assigns()
+    let assigns_always = auth_user.has_permission(perm::SYSTEM_ADMIN);
+    if !assigns_always
+        && !JudgeScope::of(&txn, &auth_user, contest_id)
+            .await?
+            .assigns()
     {
         return Err(AppError::PermissionDenied);
+    }
+    // Their own assignment would take this page away from them, with no way
+    // back but another judge.
+    if !assigns_always && user_ids.contains(&auth_user.user_id) {
+        return Err(AppError::Validation(
+            "Another judge or an administrator has to assign you: an assigned judge cannot change who answers what".into(),
+        ));
     }
     if !user_ids.is_empty() {
         let found = judge_candidates(&txn, Some(&user_ids)).await?;
