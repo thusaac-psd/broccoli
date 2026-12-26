@@ -13,18 +13,28 @@ import type {
 export const STANDINGS: MockRoute = [
   'GET',
   /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/standings$/,
-  (url) =>
+  (url, viewer) =>
     listedPage(
       {
         phase: 'during',
         live: true,
         frozen: false,
+        frozen_since_ms: null,
         revealed: false,
         can_reveal: false,
         contestants_frozen_since_ms: null,
         tries_shown: false,
         penalty_minutes: 20,
         problem_labels: ['A', 'B', 'C'],
+        // Whoever takes part in the contest may open its problems.
+        problems:
+          viewer === 'guest'
+            ? null
+            : [
+                { id: 1, title: 'Warm Up' },
+                { id: 2, title: 'Cold Down' },
+                { id: 3, title: 'Long Way Home' },
+              ],
         full_board: true,
         // Over the whole board: solved teams over teams that tried.
         problem_stats: {

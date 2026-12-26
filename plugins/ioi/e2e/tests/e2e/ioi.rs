@@ -550,6 +550,15 @@ async fn ioi_feedback_none_shows_a_submissions_scores_only_by_token_or_after_the
         }
     };
 
+    // The level the problem's config names is the one its result pages render.
+    let level = || async {
+        let config = app
+            .get_with_token(&format!("{base}/problems/{problem_id}/config"), &plain)
+            .await;
+        assert_eq!(config.status, 200, "{}", config.text);
+        config.body["feedback_level"].clone()
+    };
+    assert_eq!(level().await, "none");
     for (who, sub_id) in [(&tokened, subs[0]), (&plain, subs[1])] {
         assert_eq!(shown(who, sub_id).await, (false, false), "withheld");
         // The owner's own submission says it is withheld, never "judged"
@@ -618,6 +627,7 @@ async fn ioi_feedback_none_shows_a_submissions_scores_only_by_token_or_after_the
         (true, true),
         "after the contest"
     );
+    assert_eq!(level().await, "full", "after the contest");
 }
 
 /// An IOI contest scored by the sum of best subtasks, with one problem of two

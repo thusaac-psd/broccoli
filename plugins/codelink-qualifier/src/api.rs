@@ -165,6 +165,9 @@ pub fn handle_standings(
         .collect();
     let mut standings = calculate(participants, problems, submissions, &config)?;
     standings.rank_by(ranking);
+    if !req.is_staff() {
+        standings.hide_submissions();
+    }
     let advancement = standings.advancement(info.phase.has_ended());
     Ok(Answer(StandingsView {
         standings,

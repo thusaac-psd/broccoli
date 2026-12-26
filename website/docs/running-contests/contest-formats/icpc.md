@@ -65,7 +65,7 @@ cancelled run and every submission after the first accepted one cost
 nothing. A rejudge changes the board once its new judgement is final. Until
 then the board keeps the earlier result.
 
-The team that solves a problem first is highlighted on the board. The
+The team that solves a problem first has a solid green cell on the board. The
 highlight waits while another team's earlier submission on that problem is
 still being judged, since that one may turn out to be the first solve, as in
 DOMjudge. On a frozen board only solves before the freeze count for it, until
@@ -83,7 +83,12 @@ whole board whatever page you are on, and on a frozen board a try after the
 freeze counts as a try and never as a solve. A contestant who sees only their
 own row sees no counts.
 
-Click a team's name to see its members, rank, solved problems and penalty.
+Each team's school stands beside its name, and the search box finds a team by
+its name, username or school. A problem's letter links to the problem for
+anyone in the contest.
+
+Click a team's name to see its school, members, rank, solved problems and
+penalty.
 Organizers, and anyone on the public ranklist, can also click a cell to list
 that team's tries on the problem, each with its minute and verdict. On a
 frozen board, tries since the freeze stay pending until the reveal.
@@ -91,7 +96,8 @@ frozen board, tries since the freeze stay pending until the reveal.
 ## Freezing the standings
 
 With `freeze_minutes` set, the standings a contestant sees stop updating that
-many minutes before the contest ends. A submission made during that window
+many minutes before the contest ends. The contest page says how long the freeze
+is, and a frozen board says since when. A submission made during that window
 shows as pending rather than its real verdict, until the board is revealed.
 The pending count covers every such submission, whatever its result. A
 compile error counts even while `count_compile_error` is off, as in DOMjudge,

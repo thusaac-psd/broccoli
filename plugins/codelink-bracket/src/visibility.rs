@@ -26,6 +26,10 @@
 //! > | During preparation, game breaks, or after a match ends | `Deny` |
 //! > | otherwise | `Deny` |
 //!
+//! Once the contest is over for everyone its matches no longer hide anything:
+//! a problem read through it is decided as one read outside every contest,
+//! hidden only while another bracket that has not ended holds it.
+//!
 //! `Resource::Submission`: `Allow` iff the viewer owns it; otherwise `Deny`.
 //! This single rule also delivers
 //! "eliminated players see only their own past matches" with no separate
@@ -47,7 +51,7 @@ use crate::model::{MatchState, PhaseName, RoundDef};
 // ungated import here would be flagged unused in exactly that pass. Mirrors
 // `plugins/icpc/src/lib.rs`'s per-item cfg gating.
 #[cfg(any(target_arch = "wasm32", test))]
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[cfg(any(target_arch = "wasm32", test))]
 use serde::Deserialize;
@@ -261,7 +265,7 @@ fn decide_visibility_decisions(
     problem_contest_ids.sort_unstable();
     problem_contest_ids.dedup();
 
-    let mut bracket_contests: HashMap<i32, ()> = HashMap::new();
+    let mut bracket_types: HashSet<i32> = HashSet::new();
     if !problem_contest_ids.is_empty() {
         let mut p = Params::new();
         let placeholders: Vec<String> = problem_contest_ids.iter().map(|id| p.bind(*id)).collect();
@@ -272,10 +276,18 @@ fn decide_visibility_decisions(
         let rows: Vec<ContestTypeRow> = host.db.query_with_args(&sql, &p.into_args())?;
         for row in rows {
             if row.contest_type.as_deref() == Some("codelink-bracket") {
-                bracket_contests.insert(row.contest_id, ());
+                bracket_types.insert(row.contest_id);
             }
         }
     }
+
+    // A problem read through a bracket that is over: no match of it decides
+    // any more, so it is a context-free read below.
+    let deciding_contest = |r: &QueryResource| {
+        r.contest_id.filter(|id| {
+            !(bracket_types.contains(id) && r.contest_phase.is_some_and(ContestPhase::has_ended))
+        })
+    };
 
     // -- Context-free problem parts (`contest_id: None`): resolve which of
     // THIS plugin's own bracket contests that have not ended hold each
@@ -295,7 +307,7 @@ fn decide_visibility_decisions(
     let mut context_free_problem_ids: Vec<i32> = req
         .resources
         .iter()
-        .filter(|r| is_problem_part(&r.kind) && r.contest_id.is_none())
+        .filter(|r| is_problem_part(&r.kind) && deciding_contest(r).is_none())
         .filter_map(|r| r.problem_id)
         .collect();
     context_free_problem_ids.sort_unstable();
@@ -303,18 +315,25 @@ fn decide_visibility_decisions(
 
     let context_free_bracket_contests =
         storage::unended_bracket_contests(host, &context_free_problem_ids)?;
+    let mut bracket_contests: HashSet<i32> = req
+        .resources
+        .iter()
+        .filter(|r| is_problem_part(&r.kind))
+        .filter_map(deciding_contest)
+        .filter(|id| bracket_types.contains(id))
+        .collect();
     // Fold into `bracket_contests` too so the setup+matches batch load just
     // below covers contests discovered here, not just ones an explicit
     // `contest_id` resource already named.
     for contest_ids in context_free_bracket_contests.values() {
         for &contest_id in contest_ids {
-            bracket_contests.insert(contest_id, ());
+            bracket_contests.insert(contest_id);
         }
     }
 
     let mut setups: HashMap<i32, crate::model::Setup> = HashMap::new();
     let mut matches: HashMap<i32, Vec<(u8, MatchState)>> = HashMap::new();
-    for &contest_id in bracket_contests.keys() {
+    for &contest_id in &bracket_contests {
         if let Some(setup) = storage::load_setup(host, contest_id)? {
             setups.insert(contest_id, setup);
         }
@@ -360,9 +379,9 @@ fn decide_visibility_decisions(
                 let Some(problem_id) = resource.problem_id else {
                     return WireDecision::Allow {};
                 };
-                match resource.contest_id {
+                match deciding_contest(resource) {
                     Some(contest_id) => {
-                        if !bracket_contests.contains_key(&contest_id) {
+                        if !bracket_contests.contains(&contest_id) {
                             return WireDecision::Allow {};
                         }
                         // From here on this plugin DOES have an opinion: a
@@ -641,6 +660,67 @@ mod tests {
             tiebreak_seconds: 1_800,
             break_before_seconds: 0,
         }
+    }
+
+    /// A bracket that is over hides its problems no more, from its own
+    /// players or anyone else who may read the contest, unless another
+    /// bracket that still runs holds the same problem.
+    #[test]
+    fn an_ended_brackets_problems_are_readable_in_it_unless_a_running_one_holds_them() {
+        for (phase, held_by, expected) in [
+            (ContestPhase::Running, None, WireDecision::Deny {}),
+            (ContestPhase::Ended, None, WireDecision::Allow {}),
+            (ContestPhase::Ended, Some(8), WireDecision::Deny {}),
+        ] {
+            let host = Host::mock();
+            seed_bracket_contest(&host, 7);
+            if phase == ContestPhase::Ended {
+                host.db.queue_query_result(match held_by {
+                    Some(id) => serde_json::json!([{ "problem_id": 101, "contest_id": id }]),
+                    None => serde_json::json!([]),
+                });
+            }
+            let decisions = decide_visibility_decisions(
+                &host,
+                &VisibilityQueryInput {
+                    // A's own problem, during the ranking of A's match.
+                    subject: subject(Some(10)),
+                    action: "read".to_string(),
+                    context: QueryContext { contest_id: None },
+                    resources: vec![QueryResource {
+                        contest_phase: Some(phase),
+                        ..problem_resource(7, 101)
+                    }],
+                },
+            )
+            .unwrap();
+            assert_eq!(decisions, [expected], "{phase:?} {held_by:?}");
+        }
+    }
+
+    /// Only a bracket's own end matters: another contest that has ended goes
+    /// on showing a problem a running bracket also holds.
+    #[test]
+    fn an_ended_contest_of_another_type_still_shows_a_problem_a_bracket_holds() {
+        let host = Host::mock();
+        host.db.queue_query_result(serde_json::json!([
+            { "contest_id": 5, "contest_type": "other" }
+        ]));
+        let decisions = decide_visibility_decisions(
+            &host,
+            &VisibilityQueryInput {
+                subject: subject(Some(10)),
+                action: "read".to_string(),
+                context: QueryContext { contest_id: None },
+                resources: vec![QueryResource {
+                    contest_phase: Some(ContestPhase::Ended),
+                    ..problem_resource(5, 101)
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(decisions, [WireDecision::Allow {}]);
+        assert_eq!(host.db.queries().len(), 1);
     }
 
     fn seed_bracket_contest(host: &Host, contest_id: i32) {

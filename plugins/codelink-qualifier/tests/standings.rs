@@ -10,6 +10,7 @@ fn ac(id: i32, user: i32, problem: i32) -> Submission {
         submitted_at_us: i64::from(id) * 1_000_000,
         accepted: true,
         pending: false,
+        system_error: false,
     }
 }
 
@@ -880,7 +881,30 @@ fn a_submission_is_pending_until_the_host_shows_a_terminal_status() {
     ] {
         let s = projected(status, verdict.clone());
         assert!(!s.pending && !s.accepted, "{status:?} {verdict:?}");
+        assert_eq!(s.system_error, verdict == Some(Verdict::SystemError));
     }
+}
+
+/// A standing system error counts for nothing, but a rejudge may still turn
+/// it into an AC that takes a slot, so the board reports it. One to a problem
+/// its contestant had already solved can change nothing.
+#[test]
+fn a_standing_system_error_is_reported_while_it_could_still_take_a_slot() {
+    let error = |id, user, problem| Submission {
+        accepted: false,
+        system_error: true,
+        ..ac(id, user, problem)
+    };
+    let result = board(vec![
+        error(1, 1, 1),
+        ac(2, 2, 1),
+        ac(3, 3, 2),
+        error(4, 3, 2),
+    ]);
+    assert_eq!(result.system_errors, 1);
+    assert_eq!(result.pending_submissions, 0);
+    assert_eq!(result.rows[0].user_id, 2, "it earns nothing");
+    assert_eq!(board(vec![ac(1, 1, 1)]).system_errors, 0);
 }
 
 fn ranked(board: &Standings) -> Vec<(i32, usize)> {
@@ -964,17 +988,24 @@ fn a_disqualified_contestant_takes_no_slot_no_place_and_holds_nothing_up() {
         solves_to_qualify: 2,
         ..default_config()
     };
-    // The cheat solves A first, and has a submission to B still being judged.
+    // The cheat solves A first, and has submissions to B still being judged
+    // and standing as a system error.
+    let error = Submission {
+        accepted: false,
+        system_error: true,
+        ..ac(4, 1, 2)
+    };
     let mut result = calculate(
         vec![cheat, participant(2, "honest")],
         vec![problem(1), problem(2)],
-        vec![ac(1, 1, 1), ac(2, 2, 1), pending(3, 1, 2)],
+        vec![ac(1, 1, 1), ac(2, 2, 1), pending(3, 1, 2), error],
         &config,
     )
     .unwrap();
 
     assert_eq!(result.problems[0].awards.len(), 1);
     assert_eq!(result.problems[0].awards[0].user_id, 2, "the slot moves on");
+    assert_eq!(result.system_errors, 0);
     let advancement = result.advancement(true).expect("nothing holds it up");
     assert_eq!(advancement.direct_user_ids, [2]);
     assert!(advancement.reserve_user_ids.is_empty());

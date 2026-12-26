@@ -3,7 +3,7 @@ import { QueryView } from '@broccoli/web-sdk/ui';
 import { useParams } from 'react-router';
 
 import { useIoiContestInfo } from './hooks/useIoiContestInfo';
-import type { ContestInfoResponse, ScoringMode } from './types';
+import type { ContestInfoResponse, FeedbackLevel, ScoringMode } from './types';
 
 const SCORING_MODE_KEYS: Record<
   ScoringMode,
@@ -23,11 +23,30 @@ const SCORING_MODE_KEYS: Record<
   },
 };
 
-const FEEDBACK_KEYS: Record<string, string> = {
-  full: 'ioi.contestInfo.feedback.full',
-  subtask_scores: 'ioi.contestInfo.feedback.subtaskScores',
-  total_only: 'ioi.contestInfo.feedback.totalOnly',
-  none: 'ioi.contestInfo.feedback.none',
+/**
+ * What a submission shows during the contest: `plain` in a contest without
+ * tokens, `untokened` where a token shows more.
+ */
+const FEEDBACK_KEYS: Record<
+  FeedbackLevel,
+  { plain: string; untokened: string }
+> = {
+  full: {
+    plain: 'ioi.contestInfo.feedback.plain.full',
+    untokened: 'ioi.contestInfo.feedback.full',
+  },
+  subtask_scores: {
+    plain: 'ioi.contestInfo.feedback.plain.subtaskScores',
+    untokened: 'ioi.contestInfo.feedback.subtaskScores',
+  },
+  total_only: {
+    plain: 'ioi.contestInfo.feedback.plain.totalOnly',
+    untokened: 'ioi.contestInfo.feedback.totalOnly',
+  },
+  none: {
+    plain: 'ioi.contestInfo.feedback.plain.none',
+    untokened: 'ioi.contestInfo.feedback.none',
+  },
 };
 
 /** The contest format's proper name, shown as is in every language. */
@@ -50,17 +69,13 @@ export function IoiContestInfo() {
   );
 }
 
-/** One line of the contest's rules; the scoring mode's meaning is its tooltip. */
+/** One line of the contest's rules, and under it how a problem is scored. */
 function IoiContestLine({ contestInfo }: { contestInfo: ContestInfoResponse }) {
   const { t } = useTranslation();
-  const modeKeys = SCORING_MODE_KEYS[contestInfo.scoring_mode as ScoringMode];
-  const mode = modeKeys
-    ? { title: t(modeKeys.title), description: t(modeKeys.description) }
-    : { title: contestInfo.scoring_mode, description: '' };
+  const mode = SCORING_MODE_KEYS[contestInfo.scoring_mode];
+  const feedback = FEEDBACK_KEYS[contestInfo.feedback_level];
   const items = [
-    FEEDBACK_KEYS[contestInfo.feedback_level]
-      ? t(FEEDBACK_KEYS[contestInfo.feedback_level])
-      : contestInfo.feedback_level,
+    t(contestInfo.token_mode === 'none' ? feedback.plain : feedback.untokened),
     ...(contestInfo.token_mode === 'none'
       ? []
       : [
@@ -71,18 +86,19 @@ function IoiContestLine({ contestInfo }: { contestInfo: ContestInfoResponse }) {
   ];
 
   return (
-    <p className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      <span className="font-semibold text-foreground">{FORMAT_NAME}</span>
-      <span aria-hidden>·</span>
-      <span title={mode.description || undefined} className="text-foreground">
-        {mode.title}
-      </span>
-      {items.map((item) => (
-        <span key={item} className="contents">
-          <span aria-hidden>·</span>
-          <span>{item}</span>
-        </span>
-      ))}
-    </p>
+    <div className="mb-3 space-y-1 text-xs text-muted-foreground">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-semibold text-foreground">{FORMAT_NAME}</span>
+        <span aria-hidden>·</span>
+        <span className="text-foreground">{t(mode.title)}</span>
+        {items.map((item) => (
+          <span key={item} className="contents">
+            <span aria-hidden>·</span>
+            <span>{item}</span>
+          </span>
+        ))}
+      </p>
+      <p>{t(mode.description)}</p>
+    </div>
   );
 }

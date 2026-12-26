@@ -28,7 +28,9 @@ test('the export table holds each score as a number, and nothing a viewer may no
           display_name: 'Alice',
           total_score: 140,
           total_time_seconds: 600,
-          problems: [{ problem_id: 7, score: 100, max_score: 100 }],
+          problems: [
+            { problem_id: 7, score: 100, max_score: 100, tried: true },
+          ],
         },
         { rank: null, user_id: 3, username: 'bob', display_name: 'Bob' },
       ],

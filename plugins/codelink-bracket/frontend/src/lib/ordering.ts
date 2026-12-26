@@ -27,6 +27,21 @@ export function isPermutationOf(
 }
 
 /**
+ * Whether the arrangement on screen is the one the server holds. `submitted`
+ * is null until this player has sent one.
+ */
+export function isSubmittedOrder(
+  order: readonly number[],
+  submitted: readonly (number | null)[] | null,
+): boolean {
+  return (
+    submitted !== null &&
+    submitted.length === order.length &&
+    order.every((id, index) => id === submitted[index])
+  );
+}
+
+/**
  * Whether a ranking-in-progress is complete and valid enough to submit: it
  * must be a full-length permutation of the opponent's group. A partial
  * ranking cannot be submitted. Every problem must appear exactly once.

@@ -19,12 +19,14 @@ const board = (order: number[]) =>
     phase: 'during',
     live: true,
     frozen: false,
+    frozen_since_ms: null,
     revealed: false,
     can_reveal: false,
     contestants_frozen_since_ms: null,
     tries_shown: false,
     penalty_minutes: 20,
     problem_labels: ['A', 'B'],
+    problems: null,
     full_board: true,
     problem_stats: null,
     rows: order.map((id, i) => ({
@@ -223,11 +225,13 @@ test('a team climbing onto the page comes in from below it', async ({
     });
   const [climber, last] = [await edges(55), await edges(49)];
   expect(climber.top).toBeGreaterThanOrEqual(last.bottom - 2);
-  // Clipped there: the board does not grow a scrollbar for it.
+  // Clipped there: the board grows nothing to scroll for it.
   const region = page.getByRole('region', { name: 'Scoreboard' });
-  expect(await region.evaluate((el) => getComputedStyle(el).overflowY)).toBe(
-    'hidden',
-  );
+  expect(
+    await region.evaluate(
+      (el) => el.scrollHeight - el.querySelector('table')!.offsetHeight,
+    ),
+  ).toBeLessThanOrEqual(1);
   await moveTo(page, await movesMs(page));
   expect((await placesShown(page))[55]).toBeCloseTo(0, 1);
 });

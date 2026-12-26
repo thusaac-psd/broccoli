@@ -539,6 +539,54 @@ mod tests {
     }
 
     #[test]
+    fn a_submission_still_unresolved_when_its_game_is_decided_frees_its_players_slot() {
+        // Player 10 won game 0; player 20's later submission to it ended in
+        // a standing system error. Game 1 is open and must admit player 20.
+        for status in [
+            SubmissionLifecycle::SystemError,
+            SubmissionLifecycle::Running,
+        ] {
+            let host = Host::mock();
+            let mut m = match_in_progress();
+            m.xiaoju[0].decided = true;
+            m.xiaoju[0].winner = Some(10);
+            m.xiaoju.push(XiaojuState {
+                index: 1,
+                opened_at_ms: 40_000,
+                deadline_ms: 1_000_000,
+                base_deadline_ms: 1_000_000,
+                ..Default::default()
+            });
+            seed(&host, 7, &setup_two_rounds(), 0, &m);
+            let stuck = |id: i32, game: u8| SubmissionFeedbackRecord {
+                submission_id: id,
+                user_id: id,
+                problem_id: 203,
+                status,
+                verdict: None,
+                slot_key: Some(feedback::player_slot(7, id)),
+                ..feedback_record(game)
+            };
+            // Player 10's own unresolved submission to the open game keeps
+            // its slot: its result still counts there.
+            host.submission
+                .set_feedback(vec![stuck(20, 0), stuck(10, 1)]);
+            queue_now(&host, 41_000);
+            queue_subs(&host, vec![]);
+            drive(&host, 7, 0, Event::Tick).unwrap();
+            let free = |user: i32| {
+                host.submission
+                    .observe_slot(&feedback::player_slot(7, user))
+                    .unwrap()
+                    .pending
+                    .is_none()
+            };
+            assert!(free(20), "{status:?}");
+            assert!(!free(10), "{status:?}");
+        }
+    }
+
+    #[test]
     fn a_ranked_unscheduled_match_starts_once_the_contest_is_running() {
         let host = Host::mock();
         let mut m = match_in_progress();

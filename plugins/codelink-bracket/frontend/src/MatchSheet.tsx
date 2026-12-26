@@ -216,6 +216,7 @@ function MatchDetail({
         <AttentionBanner
           match={match}
           contestId={contestId}
+          staff={staff}
           canRejudge={canRejudge}
           busy={busy}
           onRejudge={(id) =>
@@ -404,18 +405,20 @@ function Scoreline({
 function AttentionBanner({
   match,
   contestId,
+  staff,
   canRejudge,
   busy,
   onRejudge,
 }: {
   match: MatchView;
   contestId: number;
+  staff: boolean;
   canRejudge: boolean;
   busy: boolean;
   onRejudge: (submissionId: number) => void;
 }) {
   const { t } = useTranslation();
-  const id = match.awaiting_submission_id;
+  const id = staff ? match.awaiting_submission_id : null;
   if (
     match.state !== 'awaiting_judge' &&
     match.state !== 'needs_adjudication'
@@ -427,7 +430,9 @@ function AttentionBanner({
   const message =
     match.state === 'awaiting_judge'
       ? t('codelink-bracket.match.awaitingJudge')
-      : t(adjudication.key, adjudication.params);
+      : staff
+        ? t(adjudication.key, adjudication.params)
+        : t('codelink-bracket.match.staffDeciding');
   return (
     <div
       role="status"
@@ -533,13 +538,18 @@ function ProblemLink({
     return <span className="text-muted-foreground">—</span>;
   }
   const p = problems.get(problemId);
+  // A problem missing from the viewer's own list is one they may not open.
+  if (!p)
+    return (
+      <span className="font-mono text-muted-foreground">#{problemId}</span>
+    );
   return (
     <Link
       to={problemPath(contestId, problemId)}
       className="font-mono font-medium text-primary hover:underline"
-      title={p?.title}
+      title={p.title}
     >
-      {hideLabels ? (p?.title ?? '…') : (p?.label ?? `#${problemId}`)}
+      {hideLabels ? p.title : p.label}
     </Link>
   );
 }
@@ -779,8 +789,7 @@ function StaffControls({
     match.state === 'in_progress' ||
     match.state === 'tiebreak' ||
     match.state === 'awaiting_judge';
-  const canAward = live || match.state === 'needs_adjudication';
-  if (match.state !== 'ordering' && !canAward) return null;
+  if (match.state === 'decided') return null;
   const award = (winner: number, name: string) => (
     <ConfirmButton
       size="sm"
@@ -832,8 +841,8 @@ function StaffControls({
             {t('codelink-bracket.staff.forceExpiry')}
           </ConfirmButton>
         )}
-        {canAward && award(match.player_a, nameA)}
-        {canAward && award(match.player_b, nameB)}
+        {award(match.player_a, nameA)}
+        {award(match.player_b, nameB)}
       </div>
     </Section>
   );

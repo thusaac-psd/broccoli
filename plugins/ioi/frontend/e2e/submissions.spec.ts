@@ -3,9 +3,12 @@ import {
   expect,
   judgement,
   mockApi,
+  NOW,
   opened,
   type Page,
   problem,
+  runClockUntil,
+  RUNNING,
   submission,
   SYSTEM_ERROR_DETAIL,
   test,
@@ -149,6 +152,8 @@ test('a token unlocks a hidden IOI result where the problem page shows it, witho
   await expect(page.getByText('Result hidden')).toHaveCount(0);
   await expect(page.getByText('Accepted').first()).toBeVisible();
 });
+
+const IOI_CONTEST = '**/api/v1/p/ioi/api/plugins/ioi/contests/1';
 
 /** Whether the viewer spent its token on submission 9. */
 type TokenState = { tokened: boolean };
@@ -482,4 +487,111 @@ test('a test case chip at full feedback names its verdict, never its raw points'
   const failedChip = page.getByText('#3', { exact: true }).locator('..');
   await expect(failedChip).toContainText('Wrong Answer');
   await expect(failedChip).not.toContainText('Partial credit');
+});
+
+test('the end of the contest opens a result its feedback level hid, on a page already open', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await serveTokenAt(page, { tokened: false }, 'subtask_scores');
+  let ended = false;
+  await page.route(/\/api\/v1\/contests\/1$/, (route) =>
+    route.fulfill({
+      json: {
+        ...RUNNING,
+        contest_type: 'ioi',
+        phase: ended ? 'ended' : 'running',
+      },
+    }),
+  );
+  await page.route(`${IOI_CONTEST}/problems/1/config`, (route) =>
+    route.fulfill({
+      json: {
+        scoring_mode: 'max_submission',
+        feedback_level: ended ? 'full' : 'total_only',
+        max_score: 100,
+        ...(ended && {
+          subtasks: [
+            {
+              name: 'Small',
+              scoring_method: 'sum',
+              max_score: 100,
+              test_cases: ['a'],
+              depends_on: [],
+            },
+          ],
+          label_map: { a: 101 },
+          test_case_max_scores: { a: 1 },
+        }),
+      } satisfies TaskInfo,
+    }),
+  );
+  await page.route(`${IOI_CONTEST}/submissions/9/subtask-scores`, (route) =>
+    route.fulfill({
+      json: {
+        subtasks: ended
+          ? [
+              {
+                name: 'Small',
+                scoring_method: 'sum',
+                score: 100,
+                max_score: 100,
+                gated: false,
+              },
+            ]
+          : null,
+        max_score: 100,
+      } satisfies SubtaskScores,
+    }),
+  );
+  await page.goto('/contests/1/submissions/9');
+  await expect(page.getByText('Total score', { exact: true })).toBeVisible();
+  await expect(page.getByText('Small', { exact: true })).toHaveCount(0);
+
+  ended = true;
+  await runClockUntil(page, () =>
+    expect(page.getByText('Small', { exact: true })).toBeVisible({
+      timeout: 500,
+    }),
+  );
+  await expect(page.getByText('#1', { exact: true })).toBeVisible();
+});
+
+test('a subtask breakdown that cannot load shows no zero, and a retry', async ({
+  page,
+}) => {
+  await serveTokenAt(page, { tokened: false });
+  let down = true;
+  await page.route(`${IOI_CONTEST}/submissions/9/subtask-scores`, (route) =>
+    down
+      ? route.fulfill({
+          status: 503,
+          json: { code: 'SERVICE_UNAVAILABLE', message: 'unavailable' },
+        })
+      : route.fallback(),
+  );
+  await page.goto('/contests/1/submissions/9');
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  // Enabled once the page has given up asking on its own.
+  await expect(retry).toBeEnabled({ timeout: 15_000 });
+  await expect(page.getByText('—/100', { exact: true })).toBeVisible();
+  await expect(page.getByText('0/100', { exact: true })).toHaveCount(0);
+
+  down = false;
+  await retry.click();
+  await expect(page.getByText('100/100', { exact: true })).toHaveCount(2);
+});
+
+test('a submission being judged shows no score yet, never 0', async ({
+  page,
+}) => {
+  await serveTokenAt(page, { tokened: false });
+  await page.route(`${IOI_CONTEST}/submissions/9/subtask-scores`, (route) =>
+    route.fulfill({
+      json: { subtasks: null, max_score: null } satisfies SubtaskScores,
+    }),
+  );
+  await page.goto('/contests/1/submissions/9');
+  await expect(page.getByText('—/100', { exact: true })).toBeVisible();
+  await expect(page.getByText('0/100', { exact: true })).toHaveCount(0);
 });

@@ -8,7 +8,7 @@ use serde::de::IgnoredAny;
 
 use crate::config::{ContestConfig, FeedbackLevel, ShownLevel};
 use crate::load_token_state;
-use crate::scoreboard::full_scoreboard_visible_for_phase;
+use crate::scoreboard::peer_level;
 use crate::tokens::TokenState;
 
 pub(crate) fn viewer_has_token_feedback_for_submission(
@@ -147,26 +147,15 @@ pub fn decide_visibility_decisions(
                 return mask_for_level(level);
             }
 
-            // Peer: scoreboard-integrity gate. When the full scoreboard is
-            // not visible to a non-owner in this phase -- e.g. the default
-            // `admins_only` during the live contest -- a peer must not read
-            // another contestant's verdict/score/per-test-case results
-            // through the submission endpoint. `feedback_level` alone would
-            // leak exactly the data the scoreboard withholds, so force the
-            // None-level mask regardless of the configured feedback_level.
+            // Peer: another contestant's result shows only as far as the
+            // board shows it in this phase (`peer_level`), or the submission
+            // endpoint would tell what the scoreboard withholds.
             // The host stamps the phase of every contest it resolved; one it
             // did not resolve fails hidden.
             let Some(phase) = submission.resource.contest_phase else {
                 return mask_for_level(ShownLevel::NOTHING);
             };
-            if !full_scoreboard_visible_for_phase(
-                phase.stage(),
-                false,
-                config.scoreboard_visibility,
-            ) {
-                return mask_for_level(ShownLevel::NOTHING);
-            }
-            mask_for_level(config.feedback_level.for_scores(false, phase.stage()))
+            mask_for_level(peer_level(config, phase.stage()))
         },
     )
 }
@@ -660,6 +649,41 @@ mod visibility_tests {
                 assert_eq!(got, want);
             }
             other => panic!("expected Redact, got {other:?}"),
+        }
+    }
+
+    /// A board of totals tells no problem's score, and a peer's submission
+    /// would: its verdict and score stay withheld until the contest ends.
+    #[test]
+    fn decide_visibility_withholds_a_peers_result_where_the_board_shows_totals_alone() {
+        for (phase, withheld) in [(ContestPhase::Running, true), (ContestPhase::Ended, false)] {
+            let host = Host::mock();
+            seed_ioi_config(
+                &host,
+                10,
+                serde_json::json!({
+                    "feedback_level": "total_only",
+                    "scoreboard_visibility": "all_contest_viewers",
+                }),
+            );
+            seed_row(&host, 7, 2, "ioi");
+            let mut resource = submission_resource(7, 10);
+            resource.contest_phase = Some(phase);
+            let req = VisibilityQueryInput {
+                subject: subject(Some(99)),
+                action: "view".to_string(),
+                context: QueryContext {
+                    contest_id: Some(10),
+                },
+                resources: vec![resource],
+            };
+            let decisions = decide_visibility_decisions(&host, &req).unwrap();
+            let want = if withheld {
+                hide_outcome()
+            } else {
+                WireDecision::Allow {}
+            };
+            assert_eq!(decisions[0], want);
         }
     }
 

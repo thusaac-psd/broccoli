@@ -28,14 +28,17 @@ import {
   type Side,
   type Step,
 } from './lib/stage';
+import { NextStage } from './NextStage';
 import { OrderingPanel } from './OrderingPanel';
 import { useGameClock, useStartsIn } from './parts';
-import type { MatchView } from './types';
+import type { MatchView, StageView } from './types';
 
 interface MyMatchPanelProps {
   contestId: number;
   match: MatchView;
   side: Side;
+  /** The bracket's schedule, one stage a round. */
+  stages: StageView[];
   onOpenDetails: () => void;
 }
 
@@ -47,6 +50,7 @@ export function MyMatchPanel({
   contestId,
   match,
   side,
+  stages,
   onOpenDetails,
 }: MyMatchPanelProps) {
   const { t } = useTranslation();
@@ -88,7 +92,12 @@ export function MyMatchPanel({
       </div>
       <div className="space-y-5 px-5 py-4">
         <Stepper steps={matchSteps(match, side)} />
-        <CurrentTask contestId={contestId} match={match} side={side} />
+        <CurrentTask
+          contestId={contestId}
+          match={match}
+          side={side}
+          nextStage={stages[match.round]}
+        />
       </div>
     </section>
   );
@@ -168,10 +177,12 @@ function CurrentTask({
   contestId,
   match,
   side,
+  nextStage,
 }: {
   contestId: number;
   match: MatchView;
   side: Side;
+  nextStage: StageView | undefined;
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -257,9 +268,14 @@ function CurrentTask({
         }),
       );
     case 'third_place_pending':
-      return note(
-        <Swords className="h-4 w-4 text-amber-500" />,
-        t('codelink-bracket.my.thirdPlacePending'),
+      return (
+        <div className="space-y-1">
+          {note(
+            <Swords className="h-4 w-4 text-amber-500" />,
+            t('codelink-bracket.my.thirdPlacePending'),
+          )}
+          <NextStage stage={nextStage} />
+        </div>
       );
     case 'play': {
       const p =
@@ -310,16 +326,21 @@ function CurrentTask({
         t('codelink-bracket.my.staff'),
       );
     case 'advanced':
-      return note(
-        <PartyPopper className="h-4 w-4 text-amber-500" />,
-        place === 3
-          ? t('codelink-bracket.my.placement', { place })
-          : match.round >= match.stage_count
-            ? t('codelink-bracket.my.champion')
-            : t('codelink-bracket.my.advanced', {
-                round: t(roundNameKey(match.round + 1, match.stage_count)),
-              }),
-        'font-medium',
+      return (
+        <div className="space-y-1">
+          {note(
+            <PartyPopper className="h-4 w-4 text-amber-500" />,
+            place === 3
+              ? t('codelink-bracket.my.placement', { place })
+              : match.round >= match.stage_count
+                ? t('codelink-bracket.my.champion')
+                : t('codelink-bracket.my.advanced', {
+                    round: t(roundNameKey(match.round + 1, match.stage_count)),
+                  }),
+            'font-medium',
+          )}
+          <NextStage stage={nextStage} />
+        </div>
       );
     case 'eliminated':
       return note(

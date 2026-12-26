@@ -4,6 +4,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { ArrowRight, Swords } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { problemPath } from './lib/links';
 import { playerLabel } from './lib/player';
 import { matchNameKey } from './lib/rounds';
 import { gameLabel } from './lib/stage';
@@ -12,9 +13,9 @@ import { useGameClock, useStartsIn } from './parts';
 import type { MatchView } from './types';
 
 /**
- * One line above the bracket pointing a player back to their match. The
- * full panel (ranking, current problem) lives on the contest homepage, where
- * contestants land; the ranking page stays the shared bracket view.
+ * One line pointing a player back to their match: to the problem they play
+ * now, else to the contest homepage, whose full panel (ranking, schedule)
+ * says what comes next.
  */
 export function MyMatchStrip({
   contestId,
@@ -46,6 +47,7 @@ export function MyMatchStrip({
           : t('codelink-bracket.my.startsIn', { time: startsIn })
         : t(`codelink-bracket.strip.${stage.kind}`);
   const urgent = stage.kind === 'rank' || stage.kind === 'play';
+  const problemId = stage.kind === 'play' ? stage.problemId : null;
   return (
     <div
       className={cn(
@@ -68,8 +70,18 @@ export function MyMatchStrip({
         variant={urgent ? 'default' : 'outline'}
         className="ml-auto"
       >
-        <Link to={`/contests/${contestId}`}>
-          {t('codelink-bracket.strip.go')}
+        <Link
+          to={
+            problemId === null
+              ? `/contests/${contestId}`
+              : problemPath(contestId, problemId)
+          }
+        >
+          {t(
+            problemId === null
+              ? 'codelink-bracket.strip.go'
+              : 'codelink-bracket.my.solve',
+          )}
           <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
         </Link>
       </Button>

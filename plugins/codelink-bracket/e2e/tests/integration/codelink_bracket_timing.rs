@@ -2284,6 +2284,64 @@ async fn system_errors_remain_pending_without_penalizing_the_player() {
     );
 }
 
+/// A player has one submission slot for all their games. A submission left as
+/// a system error when its game is decided must not keep it, or the player
+/// could submit nothing for the rest of the match.
+#[tokio::test]
+async fn a_system_error_left_by_a_decided_game_does_not_block_the_next_game() {
+    let fx = setup_fixture_with_timing(120, 0, 120).await;
+    order_match_0(&fx).await;
+    let (a, b) = (&fx.players[0], &fx.players[1]);
+    let stuck = submit(
+        &fx.app,
+        fx.contest_id,
+        fx.rounds[0].group_b[0],
+        &b.token,
+        "SYSTEM_ERROR",
+    )
+    .await;
+    assert_eq!(stuck.status, 201, "{}", stuck.text);
+    wait_raw_judgement(&fx, stuck.id()).await;
+    let accepted = submit(
+        &fx.app,
+        fx.contest_id,
+        fx.rounds[0].group_a[0],
+        &a.token,
+        "ACCEPT",
+    )
+    .await;
+    assert_eq!(accepted.status, 201, "{}", accepted.text);
+    wait_raw_judgement(&fx, accepted.id()).await;
+    // The error came after the accepted submission, so it holds nothing up.
+    fx.app
+        .db
+        .execute_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            "UPDATE submission SET created_at = (SELECT created_at FROM submission WHERE id = $2) \
+             + INTERVAL '1 millisecond' WHERE id = $1",
+            [stuck.id().into(), accepted.id().into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(force_decide(&fx, 0, None).await.status, 200);
+    let view = get_match(&fx.app, fx.contest_id, 0, &b.token).await;
+    assert_eq!(view["games"][0]["winner"], a.id, "{view}");
+    assert_eq!(view["current_xiaoju_index"], 1, "{view}");
+    assert!(
+        view["own_feedback"]["pending_submission_id"].is_null(),
+        "{view}"
+    );
+    let next = submit(
+        &fx.app,
+        fx.contest_id,
+        fx.rounds[0].group_b[1],
+        &b.token,
+        "WRONG",
+    )
+    .await;
+    assert_eq!(next.status, 201, "{}", next.text);
+}
+
 #[tokio::test]
 async fn staff_force_decision_retires_stuck_admissions_and_unblocks_the_next_stage() {
     let fx = setup_fixture_with_timing(120, 0, 120).await;

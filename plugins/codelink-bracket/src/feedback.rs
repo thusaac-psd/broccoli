@@ -119,10 +119,12 @@ pub fn effective_time(row: &SubmissionFeedbackRecord) -> Result<i64, SdkError> {
 }
 
 /// Called after the match CAS commits, including on duplicate callbacks.
-/// Admissions still being judged are retired once the match is closed
-/// ([`crate::model::Phase::is_closed`]), even if judging is stuck: retired
-/// results remain withheld until judging finishes, but no longer own the
-/// contestant's admission slot. Published outcomes never transition again.
+/// Admissions still being judged are retired once their own game is decided or
+/// the match is closed ([`crate::model::Phase::is_closed`]), even if judging is
+/// stuck: their result can no longer matter, and a contestant has one slot for
+/// all their games, so keeping it would shut them out of the next one. Retired
+/// results remain withheld until judging finishes. Published outcomes never
+/// transition again.
 /// Returns the effective-time wakeups of settled submissions, to cancel only
 /// after all post-commit work succeeds (see `MatchTimer::Effective` for the
 /// time-named ones it cannot name).
@@ -145,7 +147,8 @@ pub fn publish(
             .xiaoju
             .iter()
             .find(|g| game_scope(contest, match_id, g.index) == metadata.scope_key);
-        if let Some(game) = game.filter(|g| m.phase.is_closed() || g.decided) {
+        let settled = m.phase.is_closed() || game.is_some_and(|g| g.decided);
+        if let Some(game) = game.filter(|_| settled) {
             completed_timers.push(MatchTimer::Effective {
                 game: game.index,
                 submission_id: row.submission_id,
@@ -162,7 +165,7 @@ pub fn publish(
             status: row.status,
         };
         if submission_in_flight(&record) {
-            if !m.phase.is_closed() {
+            if !settled {
                 continue;
             }
             host.submission.release_slot(record.submission_id)?;

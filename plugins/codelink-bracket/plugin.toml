@@ -74,6 +74,10 @@ path = "/api/plugins/codelink-bracket/contests/{contest_id}/bracket"
 contest = "{contest_id}"
 contest_type = "codelink-bracket"
 handler = "api_get_bracket"
+# Readable by anyone, signed in or not, while the contest publishes its
+# results: a spectator sees who plays whom, the scores and the clocks, and no
+# problem or submission.
+access = "spectator"
 
 [[server.routes]]
 method = "GET"
@@ -81,6 +85,7 @@ path = "/api/plugins/codelink-bracket/contests/{contest_id}/matches/{match_id}"
 contest = "{contest_id}"
 contest_type = "codelink-bracket"
 handler = "api_get_match"
+access = "spectator"
 
 [web]
 root = "frontend/dist"
