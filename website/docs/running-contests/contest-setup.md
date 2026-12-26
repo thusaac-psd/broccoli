@@ -91,8 +91,9 @@ them under `attachments/`.
 
 The contest page shows administrators whether the contest is ready to run.
 When it is not, the line opens the contest's problems, where everything still
-missing is listed. That covers a contest with no problems, a contest type no enabled
-plugin provides, settings the plugins find wrong, and, problem by problem,
+missing is listed. That covers a contest with no problems, a contest without an
+activate time (it stays a draft no contestant sees, even past its start), a
+contest type no enabled plugin provides, settings the plugins find wrong, and, problem by problem,
 what each one lacks. A problem lacks test cases, a plugin for its problem
 type or checker format (none installed, disabled, or loaded on no server), or
 a checker source its checker can compile. The same list for one problem shows
