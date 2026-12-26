@@ -1820,8 +1820,12 @@ pub fn handle_resolver(
     let judging = contest::results_may_change(host, contest_id, info.phase)?;
     let (frozen_since_ms, problem_labels, teams, resolution, ceremony) = match ceremony {
         Some(c) => {
-            let board_changed = c.pinned.resolution != computed.resolution
-                || c.pinned.frozen_since_ms != computed.frozen_since_ms;
+            let board_changed = c.pinned.differs(
+                computed.frozen_since_ms,
+                &computed.pinned_teams(),
+                &computed.problem_ids(),
+                &computed.resolution,
+            );
             (
                 c.pinned.frozen_since_ms,
                 c.pinned.problem_labels,
@@ -1877,6 +1881,11 @@ impl Computed {
                 display_name: p.identity.display_label().to_string(),
             })
             .collect()
+    }
+
+    /// The contest's problems, which its steps name by index.
+    fn problem_ids(&self) -> Vec<i32> {
+        self.problems.iter().map(|p| p.problem_id).collect()
     }
 }
 
@@ -2191,7 +2200,7 @@ pub fn handle_ceremony_write(
                     generation: held_generation + 1,
                     frozen_since_ms: computed.frozen_since_ms,
                     teams: computed.pinned_teams(),
-                    problem_ids: computed.problems.iter().map(|p| p.problem_id).collect(),
+                    problem_ids: computed.problem_ids(),
                     problem_labels: computed.problems.iter().map(|p| p.label.clone()).collect(),
                     resolution: computed.resolution,
                     medals,

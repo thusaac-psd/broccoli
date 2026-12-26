@@ -80,9 +80,11 @@
 'icpc.apiError.CEREMONY_TAKEN' = '另一个发布端正在主持颁奖。'
 'icpc.apiError.CEREMONY_MOVED' = '颁奖进度刚被更新，正在重新发送。'
 'icpc.apiError.NO_CEREMONY' = '当前没有进行中的颁奖。'
+'icpc.ceremony.award.champion' = '冠军'
 'icpc.ceremony.award.gold' = '金牌'
 'icpc.ceremony.award.silver' = '银牌'
 'icpc.ceremony.award.bronze' = '铜牌'
+'icpc.ceremony.award.first_solve' = '一血'
 'icpc.apiError.INVALID_PATH_PARAMETER' = '此链接无效。'
 'icpc.apiError.SIGN_IN_REQUIRED' = '请先登录。'
 
@@ -120,6 +122,7 @@
 'icpc.results.check.judgingDetail' = "结果可能还会变化。"
 'icpc.results.check.again' = "刷新"
 'icpc.results.options.medals' = "奖牌"
+'icpc.results.options.medalsPinned' = "直播滚榜期间不能修改。"
 'icpc.results.options.gold' = "金牌"
 'icpc.results.options.silver' = "银牌"
 'icpc.results.options.bronze' = "铜牌"
@@ -184,6 +187,11 @@
 'icpc.results.present.blocked' = "弹出窗口被拦截，请允许本站弹窗。"
 'icpc.results.present.here' = "在本屏滚榜"
 'icpc.results.present.restart' = "从头开始"
+'icpc.results.restart.title' = "直播从头开始？"
+'icpc.results.restart.detail' = "直播画面会回到封榜时的榜单，并按当前结果重新揭晓。"
+'icpc.results.restart.failed' = "未能从头开始，请重试。"
+'icpc.results.changed.title' = "滚榜开始后，比赛结果有变动。"
+'icpc.results.changed.detail' = "本次滚榜仍按开始时的榜单进行。如需按最新结果揭晓，请退出后从头开始。"
 'icpc.results.preview.title' = "最终排名"
 'icpc.results.preview.private' = "仅管理员可见"
 'icpc.results.preview.change' = "名次变化"
