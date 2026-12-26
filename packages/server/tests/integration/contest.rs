@@ -1206,6 +1206,91 @@ mod contest_deletion {
 mod contest_problems {
     use super::*;
 
+    /// Adding a problem while a deletion of it commits waits for the deletion,
+    /// then finds no such problem: a contest never holds a deleted one.
+    #[tokio::test]
+    async fn adding_a_problem_waits_for_its_deletion_and_is_refused() {
+        use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+        use std::time::Duration;
+
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Deleted").await;
+        let contest_id = app
+            .create_contest(&admin, "Test Contest", true, false)
+            .await;
+        let other = Database::connect(&app.state.config.database.url)
+            .await
+            .unwrap();
+        for (route, body) in [
+            (
+                routes::contest_problems(contest_id),
+                json!({"problem_id": problem_id, "label": "A"}),
+            ),
+            (
+                format!("{}/bulk", routes::contest_problems(contest_id)),
+                json!({"problem_ids": [problem_id]}),
+            ),
+        ] {
+            app.db
+                .execute_unprepared("UPDATE problem SET deleted_at = NULL")
+                .await
+                .unwrap();
+            let deletion = other.begin().await.unwrap();
+            deletion
+                .execute_unprepared(&format!(
+                    "UPDATE problem SET deleted_at = NOW() WHERE id = {problem_id}"
+                ))
+                .await
+                .unwrap();
+            let add = app.post_with_token(&route, &body, &admin);
+            tokio::pin!(add);
+            let waiting = async {
+                loop {
+                    let blocked: bool = other
+                        .query_one_raw(Statement::from_string(
+                            DbBackend::Postgres,
+                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                             WHERE wait_event_type = 'Lock' \
+                               AND datname = current_database()) AS blocked",
+                        ))
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .try_get("", "blocked")
+                        .unwrap();
+                    if blocked {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::select! {
+                res = &mut add => panic!("the add did not wait: {}", res.text),
+                r = tokio::time::timeout(Duration::from_secs(15), waiting) => {
+                    r.expect("the add waits for the problem's lock");
+                }
+            }
+            deletion.commit().await.unwrap();
+            let res = add.await;
+            assert!(res.text.contains("NOT_FOUND"), "{route}: {}", res.text);
+        }
+        let held: i64 = app
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT COUNT(*) AS n FROM contest_problem",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "n")
+            .unwrap();
+        assert_eq!(held, 0);
+    }
+
     #[tokio::test]
     async fn admin_can_add_problem_to_contest() {
         let app = TestApp::spawn().await;
