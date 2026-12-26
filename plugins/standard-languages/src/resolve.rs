@@ -22,7 +22,8 @@ pub struct LanguageMeta {
 /// like. Tool paths and flags come from the plugin config (see [`Tools`]).
 pub enum Kind {
     /// gcc-style: `tool flags... ./primary ./others... -o <bin> libs...`, run
-    /// `./<bin>`.
+    /// `./<bin>`. In every kind, `others` are the other files of the program
+    /// that [`LanguageMeta::compiles`].
     Gcc { libs: &'static [&'static str] },
     /// `tool flags... ./primary -o <bin>`, run `./<bin>`. rustc reads the other
     /// files itself, through the `mod` items of the crate root.
@@ -381,6 +382,37 @@ impl LanguageMeta {
         })
     }
 
+    /// Whether `file` goes on the compile command as a source of its own, by
+    /// its extension. The rest (a header, a data file) only lies beside the
+    /// sources and in the compile's cache key: a header compiled by itself
+    /// fails when it relies on what its includer declares, and gcc hands a
+    /// file it does not know to the linker.
+    ///
+    /// A problem may hold a grader in C and one in C++, so a submission
+    /// compiles its own language's only. The problem's own program
+    /// (`trusted`) is one bundle, whose C and C++ files link together.
+    fn compiles(&self, file: &str, trusted: bool) -> bool {
+        let is_gcc = |language: &LanguageMeta| matches!(language.kind, Kind::Gcc { .. });
+        self.has_source_extension(file)
+            || (trusted
+                && is_gcc(self)
+                && LANGUAGES
+                    .iter()
+                    .any(|language| is_gcc(language) && language.has_source_extension(file)))
+    }
+
+    /// Whether `file` has one of the language's extensions, in any case.
+    fn has_source_extension(&self, file: &str) -> bool {
+        Path::new(file)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                self.extensions
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(ext))
+            })
+    }
+
     /// How `req`'s files compile and run, without the signs of a failure to
     /// start.
     fn resolve_files(
@@ -394,7 +426,7 @@ impl LanguageMeta {
         let others = || {
             all_files
                 .iter()
-                .filter(move |file| **file != primary)
+                .filter(move |file| **file != primary && self.compiles(file, req.trusted))
                 .map(|file| as_path(file))
         };
         let configured = || {
@@ -750,12 +782,9 @@ fn resolve_primary<'a>(
                 .find(|file| **file == language.default_filename)
         })
         .or_else(|| {
-            all_files.iter().find(|file| {
-                Path::new(file)
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| language.extensions.contains(&ext))
-            })
+            all_files
+                .iter()
+                .find(|file| language.has_source_extension(file))
         })
         .or(all_files.first())
         .copied()

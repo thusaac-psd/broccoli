@@ -324,7 +324,7 @@ fn cpp_with_grader_stubs() {
     let compile = result.compile.unwrap();
     assert!(compile.command.contains(&"./solution.cpp".to_string()));
     assert!(compile.command.contains(&"./grader.cpp".to_string()));
-    assert!(compile.command.contains(&"./grader.h".to_string()));
+    assert!(!compile.command.contains(&"./grader.h".to_string()));
     assert_eq!(
         compile.cache_inputs,
         vec!["solution.cpp", "grader.cpp", "grader.h"]
@@ -542,7 +542,7 @@ fn java_prefixes_sources_to_block_argfile_injection() {
     // javac reads it as a path, not an argfile -- otherwise a contestant injects
     // javac flags into the trusted grader compile. `validate_flat_filename`
     // rejects a leading `-` but not a leading `@`, so this is the real guard.
-    let mut input = req("java", vec!["Main.java"]);
+    let mut input = req("java", vec!["Main.java", "@opts.java"]);
     input.additional_files = vec![FileRef {
         filename: "@opts".into(),
         content_type: None,
@@ -552,9 +552,8 @@ fn java_prefixes_sources_to_block_argfile_injection() {
     let compile = resolve_java(&input, None, "javac", "java", &[], &[])
         .compile
         .unwrap();
-    // The `@opts` file is neutralized to `./@opts`, never a bare `@opts`.
     assert!(
-        compile.command.contains(&"./@opts".to_string()),
+        compile.command.contains(&"./@opts.java".to_string()),
         "argfile-shaped name must be path-prefixed: {:?}",
         compile.command
     );
@@ -562,6 +561,60 @@ fn java_prefixes_sources_to_block_argfile_injection() {
         !compile.command.iter().any(|a| a.starts_with('@')),
         "no argv token may start with `@`: {:?}",
         compile.command
+    );
+}
+
+/// Only sources of the submission's language go on its compile command. The
+/// rest is mounted beside them and part of the compile's cache key.
+#[test]
+fn a_compile_command_names_only_the_languages_sources() {
+    let problem_files = [
+        "grader.h",
+        "grader.c",
+        "grader.cpp",
+        "Grader.java",
+        "grader.kt",
+        "grader.go",
+        "grader.py",
+        "data.txt",
+    ];
+    for (language, main, grader) in [
+        ("c", "main.c", "./grader.c"),
+        ("cpp", "main.CPP", "./grader.cpp"),
+        ("java", "Main.java", "./Grader.java"),
+        ("kotlin", "main.kt", "./grader.kt"),
+        ("go", "main.go", "./grader.go"),
+    ] {
+        let mut files = vec![main];
+        files.extend(problem_files);
+        let compile = resolve_default(language, files.clone()).compile.unwrap();
+        // Behind the source guard's own arguments, where there are any.
+        let command = compile.command.iter().position(|arg| arg == "--");
+        let named: Vec<_> = compile.command[command.unwrap_or(0)..]
+            .iter()
+            .filter(|arg| arg.starts_with("./"))
+            .collect();
+        assert_eq!(
+            named,
+            [&format!("./{main}"), &grader.to_string()],
+            "{language}"
+        );
+        assert_eq!(compile.cache_inputs, files, "{language}");
+    }
+}
+
+/// A checker or a manager is one program, whose C and C++ files link
+/// together.
+#[test]
+fn a_trusted_bundle_links_its_c_and_cpp_files() {
+    let bundle = ResolveLanguageInput {
+        trusted: true,
+        ..req("cpp", vec!["checker.cpp", "helper.c", "testlib.h"])
+    };
+    let compile = resolve_cpp(&bundle, None, "g++", &[], &[]).compile.unwrap();
+    assert_eq!(
+        compile.command,
+        ["g++", "./checker.cpp", "./helper.c", "-o", "checker"]
     );
 }
 
@@ -656,7 +709,7 @@ fn cpp_with_additional_file_refs() {
     let result = resolve_cpp(&input, None, "/usr/bin/g++", &default_cpp_flags(), &[]);
     let compile = result.compile.unwrap();
     assert!(compile.command.contains(&"./grader.cpp".to_string()));
-    assert!(compile.command.contains(&"./grader.h".to_string()));
+    assert!(!compile.command.contains(&"./grader.h".to_string()));
     assert_eq!(
         compile.cache_inputs,
         vec!["solution.cpp", "grader.cpp", "grader.h"]
