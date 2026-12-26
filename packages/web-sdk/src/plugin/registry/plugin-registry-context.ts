@@ -3,6 +3,7 @@ import { createContext } from 'react';
 import type {
   ActivePluginManifest,
   ComponentBundle,
+  PluginFailure,
   PluginModule,
   RouteConfig,
   SlotConfig,
@@ -24,6 +25,10 @@ export interface PluginRegistryContextValue {
   reloadAllPlugins: () => Promise<void>;
   getSlots: (slotName: string) => SlotConfig[];
   errors: Map<string, Error>;
+  /** The plugins that did not load, one being tried again included. */
+  failedPlugins: ActivePluginManifest[];
+  /** Tell the host app something of a plugin's broke. */
+  reportFailure: (failure: PluginFailure) => void;
 }
 
 export const PluginRegistryContext =

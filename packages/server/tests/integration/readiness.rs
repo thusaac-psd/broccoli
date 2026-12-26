@@ -390,3 +390,29 @@ async fn a_contest_judges_its_problems_under_its_own_type() {
         "{body}"
     );
 }
+
+/// A contest with no activate time is a draft at any hour: its start comes
+/// and no contestant sees it, so it is not ready however good its problems.
+#[tokio::test]
+async fn a_contest_never_activated_is_not_ready() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ready_draft", "password123", "admin")
+        .await;
+    let contest_id = app.create_contest(&admin, "Draft", true, false).await;
+    let lists_draft = async || {
+        let res = app
+            .get_with_token(&routes::contest_readiness(contest_id), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        codes(&res.body).contains(&"not_activated")
+    };
+    assert!(!lists_draft().await);
+
+    exec(
+        &app,
+        &format!("UPDATE contest SET activate_time = NULL WHERE id = {contest_id}"),
+    )
+    .await;
+    assert!(lists_draft().await);
+}

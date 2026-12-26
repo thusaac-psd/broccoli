@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-import { expect, mockApi, test } from './api';
+import { expect, mockApi, REPORT, test } from './api';
 
 // The post-contest report: one button saves the report as a ZIP, built in
 // the browser so it works on a closed network, and starts an archive.
@@ -49,5 +49,37 @@ test('a contestant cannot open the report', async ({ page }) => {
   await page.goto('/contests/1/report');
   await expect(page.getByRole('button', { name: /Export report/ })).toHaveCount(
     0,
+  );
+});
+
+// Counts that leave someone out, and submissions with no verdict yet, are
+// said to be what they are: never read as missing people or as failures.
+test('the report says who it leaves out and what is still being judged', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const [first, ...rest] = REPORT.timeline.buckets;
+  await page.route('**/api/v1/contests/1/report', (route) =>
+    route.fulfill({
+      json: {
+        ...REPORT,
+        timeline: {
+          ...REPORT.timeline,
+          buckets: [{ ...first, pending: 4 }, ...rest],
+        },
+      },
+    }),
+  );
+  await page.goto('/contests/1/report');
+  await expect(
+    page.getByText('2 disqualified contestants are left out of every number.'),
+  ).toBeVisible();
+  await expect(page.locator('figcaption')).toContainText('Judging');
+
+  const table = page.getByRole('region', { name: 'Verdicts by problem' });
+  const sum = (pick: (p: (typeof REPORT.problems)[number]) => number) =>
+    REPORT.problems.reduce((n, p) => n + pick(p), 0);
+  await expect(table.getByRole('row', { name: /^Total/ })).toContainText(
+    `${sum((p) => p.solved_users)} / ${sum((p) => p.attempted_users)}`,
   );
 });

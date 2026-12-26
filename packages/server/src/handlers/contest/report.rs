@@ -4,7 +4,8 @@
 //! (`models::contest_report`).
 //!
 //! It counts what a scoreboard counts: participants' submissions to the
-//! contest's problems, whatever the contest type. Each submission is placed
+//! contest's problems, whatever the contest type, and nothing of a
+//! disqualified participant, whom it counts apart. Each submission is placed
 //! on its contestant's own contest clock, so a late start, a pause or extra
 //! time puts it where the contestant saw it.
 
@@ -22,7 +23,7 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::path::AppPath;
 use crate::models::contest_report::*;
 use crate::state::AppState;
-use crate::utils::contest::{contest_phase, find_contest};
+use crate::utils::contest::{closes_sql, contest_phase, ends_at, find_contest};
 
 /// The most slices the timeline cuts a contest into.
 const MAX_BUCKETS: i64 = 60;
@@ -59,12 +60,19 @@ const OUTCOME_SQL: &str = "CASE WHEN s.status = 'Judged' THEN COALESCE(s.verdict
 
 const ACCEPTED_SQL: &str = "(s.status = 'Judged' AND s.verdict = 'Accepted')";
 
-/// Participants' submissions to the contest's problems, with the contest
-/// row as `c`, the registration as `cu` and the contest problem as `cp`.
-const PARTICIPANT_SUBMISSIONS: &str = "submission s \
-     JOIN contest c ON c.id = s.contest_id \
-     JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
-     JOIN contest_problem cp ON cp.contest_id = s.contest_id AND cp.problem_id = s.problem_id";
+/// Ranked participants' submissions to the contest's problems, sent before
+/// it closed for its last contestant, with the contest row as `c`, the
+/// registration as `cu` and the contest problem as `cp`.
+fn participant_submissions() -> String {
+    format!(
+        "submission s \
+         JOIN contest c ON c.id = s.contest_id AND s.created_at <= {closes} \
+         JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
+           AND cu.disqualified_at IS NULL \
+         JOIN contest_problem cp ON cp.contest_id = s.contest_id AND cp.problem_id = s.problem_id",
+        closes = closes_sql("c", "now()"),
+    )
+}
 
 #[derive(Debug, FromQueryResult)]
 struct ProblemRow {
@@ -87,6 +95,7 @@ struct CountRow {
 #[derive(Debug, FromQueryResult)]
 struct HeadRow {
     participants: i64,
+    disqualified: i64,
     submitters: i64,
     generated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -107,6 +116,7 @@ fn assemble(
             start_ms: i * bucket_ms,
             submissions: 0,
             accepted: 0,
+            pending: 0,
         })
         .collect();
     for row in counts {
@@ -120,8 +130,10 @@ fn assemble(
             .and_then(|i| buckets.get_mut(i))
         {
             bucket.submissions += row.n;
-            if row.outcome == "Accepted" {
-                bucket.accepted += row.n;
+            match row.outcome.as_str() {
+                "Accepted" => bucket.accepted += row.n,
+                "Pending" => bucket.pending += row.n,
+                _ => {}
             }
         }
     }
@@ -159,7 +171,7 @@ fn assemble(
     tag = "Contests",
     operation_id = "getContestReport",
     summary = "Read a contest's post-contest report",
-    description = "Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. Works for every contest type. Requires `contest:manage`.",
+    description = "Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. A disqualified participant is counted in `disqualified` and in nothing else. Works for every contest type. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "The contest's report", body = ContestReport),
@@ -182,12 +194,16 @@ pub async fn get_contest_report(
         .max(0);
     let bucket = bucket_ms(length_ms);
     let elapsed = participant_elapsed_ms_sql("c", "cu", "s.created_at");
+    let submissions = participant_submissions();
 
     let head = HeadRow::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
         format!(
-            "SELECT (SELECT count(*) FROM contest_user WHERE contest_id = $1) AS participants, \
-                    (SELECT count(DISTINCT s.user_id) FROM {PARTICIPANT_SUBMISSIONS} \
+            "SELECT (SELECT count(*) FROM contest_user \
+                     WHERE contest_id = $1 AND disqualified_at IS NULL) AS participants, \
+                    (SELECT count(*) FROM contest_user \
+                     WHERE contest_id = $1 AND disqualified_at IS NOT NULL) AS disqualified, \
+                    (SELECT count(DISTINCT s.user_id) FROM {submissions} \
                      WHERE s.contest_id = $1) AS submitters, \
                     now() AS generated_at"
         ),
@@ -206,7 +222,7 @@ pub async fn get_contest_report(
                     (min({elapsed}) FILTER (WHERE {ACCEPTED_SQL}))::bigint AS first_solve_ms \
              FROM contest_problem own \
              JOIN problem p ON p.id = own.problem_id \
-             LEFT JOIN ({PARTICIPANT_SUBMISSIONS}) \
+             LEFT JOIN ({submissions}) \
                ON s.contest_id = own.contest_id AND s.problem_id = own.problem_id \
              WHERE own.contest_id = $1 \
              GROUP BY own.problem_id, own.label, p.title, own.position \
@@ -223,7 +239,7 @@ pub async fn get_contest_report(
             "SELECT problem_id, outcome, bucket, count(*) AS n FROM ( \
                SELECT s.problem_id, {OUTCOME_SQL} AS outcome, \
                       GREATEST(0, floor(({elapsed}) / $2::float8))::bigint AS bucket \
-               FROM {PARTICIPANT_SUBMISSIONS} WHERE s.contest_id = $1) t \
+               FROM {submissions} WHERE s.contest_id = $1) t \
              GROUP BY problem_id, outcome, bucket"
         ),
         [contest_id.into(), bucket.into()],
@@ -237,10 +253,11 @@ pub async fn get_contest_report(
         title: contest.title.clone(),
         phase: contest_phase(&contest, head.generated_at),
         start_time: contest.start_time,
-        end_time: contest.end_time,
+        end_time: ends_at(&contest, head.generated_at),
         length_ms,
         generated_at: head.generated_at,
         participants: head.participants,
+        disqualified: head.disqualified,
         submitters: head.submitters,
         problems,
         timeline,

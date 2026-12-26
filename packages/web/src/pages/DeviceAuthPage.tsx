@@ -15,6 +15,14 @@ import {
 } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
+import {
+  type CodeBoxes,
+  codeBoxes,
+  DEVICE_CODE_LENGTH as CODE_LENGTH,
+  editCodeBox,
+  insertCode,
+} from '@/lib/device-code';
+
 function TerminalIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -76,11 +84,13 @@ function LinkIcon({ className }: { className?: string }) {
   );
 }
 
-const CODE_LENGTH = 8;
 const SEGMENT_SIZE = 4;
 
-/** The CLI binary's name, as typed in a terminal. */
-const CLI_NAME = 'broccoli';
+/**
+ * The CLI that signs in with a device code, as typed in a terminal. The
+ * contestants' CLI signs in through the browser instead (`/auth/cli`).
+ */
+const CLI_NAME = 'broccoli-dev';
 const CLI_LOGIN = `${CLI_NAME} login`;
 
 const SUCCESS_KEYFRAMES = `
@@ -132,9 +142,7 @@ export function DeviceAuthPage() {
   const [searchParams] = useSearchParams();
   const apiClient = useApiClient();
 
-  const [codeChars, setCodeChars] = useState<string[]>(
-    Array(CODE_LENGTH).fill(''),
-  );
+  const [codeChars, setCodeChars] = useState<string[]>(() => codeBoxes(''));
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isAuthorized, setIsAuthorized] = useState(false);
@@ -146,11 +154,9 @@ export function DeviceAuthPage() {
   useEffect(() => {
     const code = searchParams.get('code');
     if (code) {
-      const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const chars = clean.slice(0, CODE_LENGTH).split('');
-      while (chars.length < CODE_LENGTH) chars.push('');
+      const chars = codeBoxes(code);
       setCodeChars(chars);
-      if (clean.length >= CODE_LENGTH) {
+      if (chars.every((char) => char !== '')) {
         setFocusedIndex(CODE_LENGTH - 1);
       }
     }
@@ -183,18 +189,11 @@ export function DeviceAuthPage() {
     return `${raw.slice(0, SEGMENT_SIZE)}-${raw.slice(SEGMENT_SIZE)}`;
   };
 
-  const handleCharInput = (index: number, value: string) => {
-    const char = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (!char) return;
-
-    const newChars = [...codeChars];
-    newChars[index] = char[0];
-    setCodeChars(newChars);
-
-    if (index < CODE_LENGTH - 1) {
-      setFocusedIndex(index + 1);
-      inputRefs.current[index + 1]?.focus();
-    }
+  const showBoxes = (boxes: CodeBoxes | null) => {
+    if (!boxes) return;
+    setCodeChars(boxes.chars);
+    setFocusedIndex(boxes.focus);
+    inputRefs.current[boxes.focus]?.focus();
   };
 
   const handleKeyDown = (index: number, e: KeyboardEvent<HTMLInputElement>) => {
@@ -219,20 +218,9 @@ export function DeviceAuthPage() {
     }
   };
 
-  const handlePaste = (e: React.ClipboardEvent) => {
+  const handlePaste = (index: number, e: React.ClipboardEvent) => {
     e.preventDefault();
-    const pasted = e.clipboardData
-      .getData('text')
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '');
-    const chars = pasted.slice(0, CODE_LENGTH).split('');
-    while (chars.length < CODE_LENGTH) chars.push('');
-    setCodeChars(chars);
-    const lastFilledIndex = Math.min(pasted.length, CODE_LENGTH) - 1;
-    if (lastFilledIndex >= 0) {
-      setFocusedIndex(lastFilledIndex);
-      inputRefs.current[lastFilledIndex]?.focus();
-    }
+    showBoxes(insertCode(codeChars, index, e.clipboardData.getData('text')));
   };
 
   // Step 1 -> 2: the code entry never authorizes on its own. It moves to an
@@ -548,12 +536,13 @@ export function DeviceAuthPage() {
                     type="text"
                     inputMode="text"
                     autoComplete="off"
-                    maxLength={1}
                     value={char}
-                    onChange={(e) => handleCharInput(i, e.target.value)}
+                    onChange={(e) =>
+                      showBoxes(editCodeBox(codeChars, i, e.target.value))
+                    }
                     onKeyDown={(e) => handleKeyDown(i, e)}
                     onFocus={() => setFocusedIndex(i)}
-                    onPaste={i === 0 ? handlePaste : undefined}
+                    onPaste={(e) => handlePaste(i, e)}
                     autoFocus={i === 0}
                     className={`h-10 min-w-0 flex-1 rounded-lg border bg-background text-center font-mono text-base font-semibold transition-all duration-150 focus:outline-hidden sm:h-12 sm:max-w-10 sm:text-lg ${
                       focusedIndex === i

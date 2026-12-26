@@ -8,7 +8,9 @@
 //! advances it with this node's monotonic clock; a `RequestTimeTooSkewed`
 //! refusal re-learns it from that refusal and the request is sent once more.
 
-use std::sync::Mutex;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -20,10 +22,10 @@ use sha2::{Digest, Sha256};
 
 /// Opening a connection to the storage server.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-/// The longest the storage server may stay silent within one response (a
-/// header, or the next bytes of a body). A stalled or paused server fails
-/// the request after this, well inside an HTTP request's deadline, however
-/// large the object. Room for the seconds SeaweedFS takes to grow a volume on
+/// The longest a request may go without moving: the server taking no more of
+/// the upload, or sending no header or no next bytes of its response. A
+/// stalled or paused server fails the request after this, well inside an HTTP
+/// request's deadline, however large the object and slow the link. Room for the seconds SeaweedFS takes to grow a volume on
 /// a write.
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -82,6 +84,11 @@ fn server_date(headers: &HeaderMap) -> Option<DateTime<Utc>> {
 /// Where the bucket is and who signs for it.
 pub(crate) struct S3Client {
     http: reqwest::Client,
+    /// For requests that send a body. The client's own read timeout counts
+    /// from the start of the request until its response, the upload included,
+    /// so a large object on a slow link would never finish: these requests
+    /// are held to [`READ_TIMEOUT`] by [`unless_stalled`] instead.
+    uploads: reqwest::Client,
     /// `scheme://host[:port]`, no trailing slash.
     endpoint: String,
     bucket: String,
@@ -154,8 +161,12 @@ impl S3Client {
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
             .build()?;
+        let uploads = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()?;
         Ok(Self {
             http,
+            uploads,
             endpoint: endpoint.trim_end_matches('/').to_string(),
             bucket,
             region,
@@ -259,7 +270,7 @@ impl S3Client {
         request: &S3Request<'_>,
         body: reqwest::Body,
         at: DateTime<Utc>,
-    ) -> Result<S3Response, reqwest::Error> {
+    ) -> Result<S3Response, S3TransportError> {
         let (url, host) = self.url_and_host(request.key);
         let amz_date = at.format("%Y%m%dT%H%M%SZ").to_string();
         let mut headers = request.headers.clone();
@@ -278,21 +289,102 @@ impl S3Client {
             });
             headers.insert(reqwest::header::AUTHORIZATION, header(&authorization));
         }
-        let response = self
-            .http
-            .request(request.method.clone(), url)
-            .headers(headers)
-            .body(body)
-            .send()
-            .await?;
-        let status = response.status().as_u16();
-        let headers = response.headers().clone();
-        let body = response.bytes().await?;
-        Ok(S3Response {
-            status,
-            headers,
+        if request.method != Method::PUT {
+            let sent = self.http.request(request.method.clone(), url);
+            return Ok(read(sent.headers(headers).body(body)).await?);
+        }
+        let moved = LastMoved::now();
+        let body = reqwest::Body::wrap(WatchedBody {
             body,
-        })
+            moved: moved.clone(),
+        });
+        let sent = self.uploads.request(request.method.clone(), url);
+        unless_stalled(&moved, READ_TIMEOUT, read(sent.headers(headers).body(body)))
+            .await
+            .ok_or(S3TransportError::Stalled)?
+            .map_err(Into::into)
+    }
+}
+
+/// Send `request` and read its whole response.
+async fn read(request: reqwest::RequestBuilder) -> Result<S3Response, reqwest::Error> {
+    let response = request.send().await?;
+    Ok(S3Response {
+        status: response.status().as_u16(),
+        headers: response.headers().clone(),
+        body: response.bytes().await?,
+    })
+}
+
+/// When an upload last moved: the connection took the next piece of its body.
+#[derive(Clone)]
+struct LastMoved(Arc<Mutex<tokio::time::Instant>>);
+
+impl LastMoved {
+    fn now() -> Self {
+        Self(Arc::new(Mutex::new(tokio::time::Instant::now())))
+    }
+
+    fn mark(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = tokio::time::Instant::now();
+    }
+
+    fn at(&self) -> tokio::time::Instant {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// A request body that marks each piece the connection takes.
+struct WatchedBody {
+    body: reqwest::Body,
+    moved: LastMoved,
+}
+
+impl http_body::Body for WatchedBody {
+    type Data = Bytes;
+    type Error = reqwest::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, reqwest::Error>>> {
+        let frame = Pin::new(&mut self.body).poll_frame(cx);
+        if frame.is_ready() {
+            self.moved.mark();
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    /// The body's own: a length known here is sent as `Content-Length`.
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
+/// What `request` returns, or `None` once `limit` passes with `moved` standing
+/// still.
+async fn unless_stalled<T>(
+    moved: &LastMoved,
+    limit: Duration,
+    request: impl Future<Output = T>,
+) -> Option<T> {
+    let stalled = async {
+        loop {
+            let deadline = moved.at() + limit;
+            tokio::time::sleep_until(deadline).await;
+            if moved.at() + limit <= deadline {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        done = request => Some(done),
+        () = stalled => None,
     }
 }
 
@@ -307,6 +399,8 @@ pub(crate) enum S3TransportError {
     Http(#[from] reqwest::Error),
     #[error("reading the upload: {0}")]
     Body(#[from] std::io::Error),
+    #[error("the storage server took nothing and answered nothing for {} s", READ_TIMEOUT.as_secs())]
+    Stalled,
 }
 
 /// Whether a response status is the server failing rather than refusing.
@@ -465,6 +559,30 @@ mod tests {
             path_style.url_and_host("ab/cd").0,
             "https://cos.ap-guangzhou.myqcloud.com/broccoli-1250000000/ab/cd"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_lasts_as_long_as_it_keeps_moving() {
+        const LIMIT: Duration = Duration::from_secs(15);
+        let moved = LastMoved::now();
+        let upload = async {
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                moved.mark();
+            }
+            "stored"
+        };
+        assert_eq!(unless_stalled(&moved, LIMIT, upload).await, Some("stored"));
+
+        let started = tokio::time::Instant::now();
+        moved.mark();
+        let stuck = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            moved.mark();
+            std::future::pending::<()>().await;
+        };
+        assert_eq!(unless_stalled(&moved, LIMIT, stuck).await, None);
+        assert_eq!(started.elapsed(), Duration::from_secs(25));
     }
 
     #[test]

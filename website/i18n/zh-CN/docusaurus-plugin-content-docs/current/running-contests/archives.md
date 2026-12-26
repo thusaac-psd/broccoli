@@ -24,14 +24,14 @@ sidebar_position: 6
 
 ## 关停比赛服务器之前
 
-比赛工作人员侧边栏中的 **赛后报告** 汇总了选手的提交情况：每道题的尝试人数、通过人数、首杀时间、各评测结果的提交数，以及比赛期间的提交趋势。线上赛和线下机房赛均可使用，适用于所有赛制。查看报告需要比赛管理权限。
+比赛工作人员侧边栏中的 **赛后报告** 汇总了选手的提交情况：每道题的尝试人数、通过人数、首杀时间、各评测结果的提交数，以及比赛期间的提交趋势。仍在评测的提交单独显示，被取消资格的选手只单独计数，不计入其他数据。线上赛和线下机房赛均可使用，适用于所有赛制。查看报告需要比赛管理权限。
 
 点击 **导出报告并归档**，会保存 `contest-<id>-report.zip`，同时开始归档这场比赛。报告包含：
 
 ```text
 summary.csv                   比赛信息、时间和总计
 verdicts.csv                  各题按评测结果统计的提交数，含合计行
-submissions-over-time.csv     每个时段的提交数和通过数
+submissions-over-time.csv     每个时段的提交数，分为通过、未通过和评测中
 submissions-over-time.svg     提交趋势图，另附 .png 版本
 ranking.csv                   最终排行榜（赛制提供榜单时）
 ```
@@ -49,6 +49,8 @@ contests/<id>-<title>/
     submissions.csv           one line per submission, as it was judged last
     clarifications.jsonl      questions and announcements, with their replies
     pauses.jsonl              each pause: when, who paused and resumed it, and why
+    participant_pauses.jsonl  each pause of one contestant's own clock
+    time_adjustments.jsonl    each change of a contestant's time
     disqualifications.jsonl   each disqualification and reinstatement: who, when and why
     data/participants.jsonl   every participant's full record
     data/submissions.jsonl    every submission's full record

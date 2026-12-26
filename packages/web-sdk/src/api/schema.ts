@@ -686,7 +686,7 @@ export interface paths {
     };
     /**
      * What needs the caller now
-     * @description Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`. Requires `system:view` or `contest:manage` permission.
+     * @description Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`; and, with `submission:rejudge`, the judging holds in force. Requires `system:view` or `contest:manage` permission.
      */
     get: operations['listStaffAlerts'];
     put?: never;
@@ -2214,7 +2214,7 @@ export interface paths {
     post?: never;
     /**
      * Remove a participant from a contest
-     * @description Removes a participant from the contest (admin action). Requires `contest:manage` permission.
+     * @description Removes a participant from the contest (admin action). A disqualified participant is refused: their registration holds the disqualification, which removing and adding them again would undo. Requires `contest:manage` permission.
      */
     delete: operations['removeParticipant'];
     options?: never;
@@ -2742,7 +2742,7 @@ export interface paths {
     };
     /**
      * Read a contest's post-contest report
-     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. Works for every contest type. Requires `contest:manage`.
+     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. A disqualified participant is counted in `disqualified` and in nothing else. Works for every contest type. Requires `contest:manage`.
      */
     get: operations['getContestReport'];
     put?: never;
@@ -3254,7 +3254,7 @@ export interface paths {
     };
     /**
      * List problems with pagination and search
-     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
+     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create`, `problem:edit` or `contest:manage` permission: who runs a contest picks its problems from this list. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
      */
     get: operations['listProblems'];
     put?: never;
@@ -3695,7 +3695,7 @@ export interface paths {
     };
     /**
      * List all roles
-     * @description Returns a list of all roles. Requires `role:manage` permission.
+     * @description Returns the name of every role. Requires `role:manage` or `user:manage` permission: who assigns roles picks from them.
      */
     get: operations['listRoles'];
     put?: never;
@@ -4066,7 +4066,7 @@ export interface paths {
     };
     /**
      * Find users by name or id
-     * @description Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.
+     * @description Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter or a contest's roster to pick from. Requires `user:manage`, `contest:manage` or `submission:view_all` permission.
      */
     get: operations['lookUpUsers'];
     put?: never;
@@ -6025,7 +6025,15 @@ export interface components {
     ContestReport: {
       /** Format: int32 */
       contest_id: number;
-      /** Format: date-time */
+      /**
+       * Format: int64
+       * @description Disqualified participants, whom no other number here counts.
+       */
+      disqualified: number;
+      /**
+       * Format: date-time
+       * @description When it ended, or will: its scheduled end moved by its pauses.
+       */
       end_time: string;
       /**
        * Format: date-time
@@ -6039,7 +6047,7 @@ export interface components {
       length_ms: number;
       /**
        * Format: int64
-       * @description Registered participants.
+       * @description Registered participants, the disqualified ones left out.
        */
       participants: number;
       phase: components['schemas']['ContestPhase'];
@@ -8784,10 +8792,7 @@ export interface components {
       /** @description A page of the queues matching the search. */
       queues: components['schemas']['QueueInfo'][];
     };
-    /**
-     * @description One thing that keeps a problem or contest from being judged as set up, or
-     *     a contest from being entered.
-     */
+    /** @description One thing that keeps a problem or contest from running as set up. */
     ReadinessIssue:
       | {
           /** @enum {string} */
@@ -8976,6 +8981,11 @@ export interface components {
     ReportBucket: {
       /** Format: int64 */
       accepted: number;
+      /**
+       * Format: int64
+       * @description Those still queued or being judged.
+       */
+      pending: number;
       /**
        * Format: int64
        * @description The slice's start, in milliseconds of contest time.
@@ -9565,6 +9575,11 @@ export interface components {
     StaffAlertsResponse: {
       /** @description The alerts the caller's permissions cover, critical first. */
       alerts: components['schemas']['OpsAlert'][];
+      /**
+       * @description The judging holds in force, for a caller who may release them; empty
+       *     for anyone else.
+       */
+      holds: components['schemas']['JudgingHold'][];
     };
     /** @description A package to stage. */
     StagePackageRequest: {
@@ -18067,6 +18082,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description Participant is disqualified (PARTICIPANT_DISQUALIFIED) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
     };
   };
   getParticipantDisqualification: {
@@ -20105,6 +20129,15 @@ export interface operations {
       };
       /** @description Not registered or contest not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The caller is disqualified (PARTICIPANT_DISQUALIFIED) */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -25303,17 +25336,6 @@ export interface operations {
          */
         role?: string;
         /**
-         * @description Only users not taking part in this contest.
-         * @example 3
-         */
-        not_in_contest?: number;
-        /**
-         * @description Only users with these usernames, comma-separated and matched in any
-         *     case: at most 100, as a page holds.
-         * @example alice,bob
-         */
-        usernames?: string;
-        /**
          * @description `created_at` (the default), `id`, `username` or `display_name`.
          * @example username
          */
@@ -25592,6 +25614,17 @@ export interface operations {
       query?: {
         /** @example ali */
         search?: string;
+        /**
+         * @description Only users not taking part in this contest.
+         * @example 3
+         */
+        not_in_contest?: number;
+        /**
+         * @description Only users with these usernames, comma-separated and matched in any
+         *     case: at most 100, as an answer holds.
+         * @example alice,bob
+         */
+        usernames?: string;
         /**
          * @description How many to answer: 20 by default, at most 100.
          * @example 20

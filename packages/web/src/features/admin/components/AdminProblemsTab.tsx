@@ -15,7 +15,11 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
-import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
+import {
+  CONTEST_MANAGE,
+  PROBLEM_CREATE,
+  PROBLEM_DELETE,
+} from '@broccoli/web-sdk/permissions';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
   Badge,
@@ -228,7 +232,8 @@ function ProblemActionsMenu({
   /** In a contest: opens the problem's settings in that contest. */
   onContestSettings?: () => void;
   destructiveLabel: string;
-  onDestructive: () => void;
+  /** Left out for a viewer who may not. */
+  onDestructive?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -256,14 +261,18 @@ function ProblemActionsMenu({
             {t('admin.contestProblemSettings')}
           </DropdownMenuItem>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          className="text-destructive focus:text-destructive"
-          onClick={onDestructive}
-        >
-          <Trash2 className="h-4 w-4" />
-          {destructiveLabel}
-        </DropdownMenuItem>
+        {onDestructive && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="text-destructive focus:text-destructive"
+              onClick={onDestructive}
+            >
+              <Trash2 className="h-4 w-4" />
+              {destructiveLabel}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -274,7 +283,8 @@ function ProblemActionsMenu({
 function useProblemColumns({
   onDelete,
 }: {
-  onDelete: (problem: ProblemSummary) => void;
+  /** Left out for a viewer who may not delete problems. */
+  onDelete?: (problem: ProblemSummary) => void;
 }): DataTableColumn<ProblemSummary>[] {
   const { t } = useTranslation();
   const label = useIdentifierLabel();
@@ -354,7 +364,7 @@ function useProblemColumns({
         <ProblemActionsMenu
           problemId={row.original.id}
           destructiveLabel={t('admin.delete')}
-          onDestructive={() => onDelete(row.original)}
+          onDestructive={onDelete && (() => onDelete(row.original))}
         />
       ),
     },
@@ -374,8 +384,9 @@ function useContestProblemColumns({
   onContestSettings,
 }: {
   contestId: number;
-  onDetach: (row: ContestProblem) => void;
-  onContestSettings: (row: ContestProblem) => void;
+  /** Left out, with the settings, for a viewer who may not manage contests. */
+  onDetach?: (row: ContestProblem) => void;
+  onContestSettings?: (row: ContestProblem) => void;
 }): DataTableColumn<ContestProblem>[] {
   const { t } = useTranslation();
   return [
@@ -408,9 +419,11 @@ function useContestProblemColumns({
       cell: ({ row }) => (
         <ProblemActionsMenu
           problemId={row.original.problem_id}
-          onContestSettings={() => onContestSettings(row.original)}
+          onContestSettings={
+            onContestSettings && (() => onContestSettings(row.original))
+          }
           destructiveLabel={t('admin.removeFromContest')}
-          onDestructive={() => onDetach(row.original)}
+          onDestructive={onDetach && (() => onDetach(row.original))}
         />
       ),
     },
@@ -566,27 +579,30 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
     setConfigDialogOpen(true);
   }
 
-  const columns = useProblemColumns({ onDelete: handleDeleteProblem });
+  const canManageContests = !!user?.permissions.includes(CONTEST_MANAGE);
+  const canDelete = !!user?.permissions.includes(PROBLEM_DELETE);
+  const columns = useProblemColumns({
+    onDelete: canDelete ? handleDeleteProblem : undefined,
+  });
 
   const contestColumns = useContestProblemColumns({
     contestId: contestId ?? 0,
-    onDetach: handleDetachProblem,
-    onContestSettings: handleContestSettings,
+    onDetach: canManageContests ? handleDetachProblem : undefined,
+    onContestSettings: canManageContests ? handleContestSettings : undefined,
   });
 
   // Importing sits beside creating: both add problems, one from scratch and
   // one from another system's package. It shows only when a plugin reads
   // some package format and the user may create problems.
   const canCreate = !!user?.permissions.includes(PROBLEM_CREATE);
-  // Importing into a contest also adds each problem to it.
-  const canImport =
-    canCreate && (!contestId || !!user?.permissions.includes(CONTEST_MANAGE));
+  // Creating or importing one in a contest also adds it to the contest.
+  const canAdd = canCreate && (!contestId || canManageContests);
   const formats = loadedData(
-    useQueryState(usePackageFormats({ enabled: canImport })),
+    useQueryState(usePackageFormats({ enabled: canAdd })),
   );
-  const createButton = (
+  const createButton = canAdd && (
     <div className="flex items-center gap-2">
-      {canImport && formats && formats.length > 0 && (
+      {formats && formats.length > 0 && (
         <Button size="sm" variant="outline" asChild>
           <Link
             to={
@@ -625,11 +641,16 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
           onSearchChange={table.setSearch}
           onSortChange={table.setSort}
           actions={createButton}
-          selection={{
-            getRowId: (row) => row.problem_id,
-            selected,
-            onSelectedChange: (next) => setSelected(next as Set<number>),
-          }}
+          // Taking them out of the contest is all a selection is for.
+          selection={
+            canManageContests
+              ? {
+                  getRowId: (row) => row.problem_id,
+                  selected,
+                  onSelectedChange: (next) => setSelected(next as Set<number>),
+                }
+              : undefined
+          }
           rowLabel={(row) => contestProblemTitle(row, t)}
           bulkActions={bulkActions}
         />
@@ -701,11 +722,15 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
             setSearchParams(params, { replace: true });
           }}
           actions={createButton}
-          selection={{
-            getRowId: (row) => row.id,
-            selected,
-            onSelectedChange: (next) => setSelected(next as Set<number>),
-          }}
+          selection={
+            canManageContests || canDelete
+              ? {
+                  getRowId: (row) => row.id,
+                  selected,
+                  onSelectedChange: (next) => setSelected(next as Set<number>),
+                }
+              : undefined
+          }
           rowLabel={(row) => row.title}
           bulkActions={bulkActions}
         />

@@ -44,7 +44,7 @@ broccoli-dev plugin new my-plugin --full
 ```
 
 使用 `--backend`、`--frontend` 或 `--full` 选择要生成的内容。若不带这些标志，命令会进行
-询问。骨架默认生成在 `./my-plugin`，也可通过 `-o <DIR>` 写入其他位置。
+询问。骨架默认生成在 `./my-plugin`，也可通过 `-o plugins/my-plugin` 写入其他位置。插件 id 就是目录名，因此目录必须与插件同名，否则命令会拒绝执行。
 
 骨架通过本地目录依赖 Broccoli SDK，因此从不从任何地方获取 SDK。`--sdk <DIR>` 指定该目录：
 Broccoli 源码仓库的 `packages/` 目录，或发布包的 `sdk/` 目录。不带 `--sdk` 时，CLI 先在插件

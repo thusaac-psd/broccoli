@@ -13,6 +13,7 @@ export { ResourceConfigDialog } from './ResourceConfigDialog';
 export { SchemaField } from './SchemaField';
 export { SchemaFields } from './SchemaFields';
 export type { ConfigScope, JsonSchema, JsonSchemaProperty } from './types';
+export { useUnsavedEdits } from './unsaved-edits';
 export {
   deepMerge,
   defaultForType,

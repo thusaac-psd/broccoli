@@ -45,19 +45,26 @@ export function minutes(ms: number): number {
   return Math.floor(ms / 60_000);
 }
 
-/** The contest's totals, over every problem. */
+/**
+ * The contest's totals, over every problem. `solved` and `tried` add up each
+ * problem's people, so they count someone once for every problem.
+ */
 export function reportTotals(report: Pick<ContestReport, 'problems'>) {
   let submissions = 0;
   let accepted = 0;
   let pending = 0;
   let solvedProblems = 0;
+  let solved = 0;
+  let tried = 0;
   for (const p of report.problems) {
     submissions += p.submissions;
     accepted += outcomeCount(p, 'Accepted');
     pending += outcomeCount(p, PENDING);
     if (p.solved_users > 0) solvedProblems++;
+    solved += p.solved_users;
+    tried += p.attempted_users;
   }
-  return { submissions, accepted, pending, solvedProblems };
+  return { submissions, accepted, pending, solvedProblems, solved, tried };
 }
 
 /** The breakdown table's column names, in the viewer's language. */
@@ -78,7 +85,7 @@ export interface BreakdownHeaders {
  * minutes, then its submissions by outcome), then a row of totals.
  */
 export function breakdownTable(
-  report: Pick<ContestReport, 'problems' | 'submitters'>,
+  report: Pick<ContestReport, 'problems'>,
   headers: BreakdownHeaders,
 ): CsvTable {
   const outcomes = reportOutcomes(report);
@@ -91,12 +98,13 @@ export function breakdownTable(
     p.first_solve_ms == null ? null : minutes(p.first_solve_ms),
     ...outcomes.map((o) => outcomeCount(p, o)),
   ]);
+  const sums = reportTotals(report);
   const totals = [
     headers.total,
     null,
-    reportTotals(report).submissions,
-    report.submitters,
-    null,
+    sums.submissions,
+    sums.tried,
+    sums.solved,
     null,
     ...outcomes.map((o) =>
       report.problems.reduce((n, p) => n + outcomeCount(p, o), 0),
@@ -122,11 +130,24 @@ export interface TimelineHeaders {
   submissions: string;
   accepted: string;
   rejected: string;
+  pending: string;
+}
+
+/** The slices, each split by how its submissions stand. */
+export function timelinePoints(report: Pick<ContestReport, 'timeline'>) {
+  return report.timeline.buckets.map((b) => ({
+    minute: minutes(b.start_ms),
+    submissions: b.submissions,
+    accepted: b.accepted,
+    rejected: b.submissions - b.accepted - b.pending,
+    pending: b.pending,
+  }));
 }
 
 /**
  * Submissions over time as a table: each slice's start in minutes of
- * contest time, its submissions, the accepted ones and the rest.
+ * contest time, its submissions, and how many of them were
+ * accepted, were not, and are still being judged.
  */
 export function timelineTable(
   report: Pick<ContestReport, 'timeline'>,
@@ -138,12 +159,14 @@ export function timelineTable(
       headers.submissions,
       headers.accepted,
       headers.rejected,
+      headers.pending,
     ],
-    rows: report.timeline.buckets.map((b) => [
-      minutes(b.start_ms),
-      b.submissions,
-      b.accepted,
-      b.submissions - b.accepted,
+    rows: timelinePoints(report).map((p) => [
+      p.minute,
+      p.submissions,
+      p.accepted,
+      p.rejected,
+      p.pending,
     ]),
   };
 }
@@ -153,6 +176,7 @@ export interface ChartText {
   title: string;
   accepted: string;
   rejected: string;
+  pending: string;
   /** The x axis's name. */
   axis: string;
 }
@@ -183,13 +207,29 @@ export function niceTicks(max: number, count = 5): number[] {
   return ticks;
 }
 
-/** The chart's colours: an accepted green and a neutral slate, which read
- * apart for every kind of colour vision and print in greyscale. */
-export const CHART_COLORS = { accepted: '#16a34a', rejected: '#94a3b8' };
+/** The chart's colours: an accepted green, a neutral slate and a pale amber,
+ * which read apart for every kind of colour vision and print in greyscale. */
+export const CHART_COLORS = {
+  accepted: '#16a34a',
+  rejected: '#94a3b8',
+  pending: '#fcd34d',
+};
+
+/**
+ * The parts a bar is stacked from, from the bottom. Submissions still being
+ * judged have a part only while there are some.
+ */
+export function chartParts(
+  points: ReturnType<typeof timelinePoints>,
+): (keyof typeof CHART_COLORS)[] {
+  return points.some((p) => p.pending > 0)
+    ? ['accepted', 'rejected', 'pending']
+    : ['accepted', 'rejected'];
+}
 
 /**
  * The submissions-over-time chart as a standalone SVG document: a stacked
- * bar per slice (accepted on the bottom, the rest above), a y axis of round
+ * bar per slice (accepted on the bottom, the rest above, see `chartParts`), a y axis of round
  * counts, an x axis in minutes of contest time and a legend. Light and
  * self-contained, so it reads the same in a file viewer, a slide or print.
  */
@@ -205,12 +245,13 @@ export function timelineSvg(
   const bottom = 56;
   const plotW = width - left - right;
   const plotH = height - top - bottom;
-  const buckets = report.timeline.buckets;
-  const max = Math.max(0, ...buckets.map((b) => b.submissions));
+  const points = timelinePoints(report);
+  const stack = chartParts(points);
+  const max = Math.max(0, ...points.map((p) => p.submissions));
   const ticks = niceTicks(max);
   const yMax = ticks.at(-1)!;
   const y = (v: number) => top + plotH - (v / yMax) * plotH;
-  const slot = plotW / Math.max(1, buckets.length);
+  const slot = plotW / Math.max(1, points.length);
   const barW = Math.max(1, slot * 0.8);
   const font = 'font-family="system-ui, sans-serif"';
 
@@ -221,15 +262,12 @@ export function timelineSvg(
   ];
   // Legend.
   let lx = left;
-  for (const [color, label] of [
-    [CHART_COLORS.accepted, text.accepted],
-    [CHART_COLORS.rejected, text.rejected],
-  ] as const) {
+  for (const part of stack) {
     parts.push(
-      `<rect x="${lx}" y="40" width="10" height="10" fill="${color}"/>`,
-      `<text x="${lx + 14}" y="49" ${font} font-size="12" fill="#334155">${escapeXml(label)}</text>`,
+      `<rect x="${lx}" y="40" width="10" height="10" fill="${CHART_COLORS[part]}"/>`,
+      `<text x="${lx + 14}" y="49" ${font} font-size="12" fill="#334155">${escapeXml(text[part])}</text>`,
     );
-    lx += 32 + textWidth(label, 12);
+    lx += 32 + textWidth(text[part], 12);
   }
   for (const v of ticks) {
     parts.push(
@@ -237,23 +275,21 @@ export function timelineSvg(
       `<text x="${left - 8}" y="${y(v) + 4}" ${font} font-size="11" fill="#64748b" text-anchor="end">${v}</text>`,
     );
   }
-  const labelEvery = Math.max(1, Math.ceil(buckets.length / 12));
-  buckets.forEach((b, i) => {
+  const labelEvery = Math.max(1, Math.ceil(points.length / 12));
+  points.forEach((p, i) => {
     const x = left + i * slot + (slot - barW) / 2;
-    const rejected = b.submissions - b.accepted;
-    if (b.accepted > 0) {
+    let base = 0;
+    for (const part of stack) {
+      if (p[part] === 0) continue;
+      const top = base + p[part];
       parts.push(
-        `<rect x="${x}" y="${y(b.accepted)}" width="${barW}" height="${y(0) - y(b.accepted)}" fill="${CHART_COLORS.accepted}"/>`,
+        `<rect x="${x}" y="${y(top)}" width="${barW}" height="${y(base) - y(top)}" fill="${CHART_COLORS[part]}"/>`,
       );
-    }
-    if (rejected > 0) {
-      parts.push(
-        `<rect x="${x}" y="${y(b.submissions)}" width="${barW}" height="${y(b.accepted) - y(b.submissions)}" fill="${CHART_COLORS.rejected}"/>`,
-      );
+      base = top;
     }
     if (i % labelEvery === 0) {
       parts.push(
-        `<text x="${left + i * slot}" y="${top + plotH + 18}" ${font} font-size="11" fill="#64748b">${minutes(b.start_ms)}</text>`,
+        `<text x="${left + i * slot}" y="${top + plotH + 18}" ${font} font-size="11" fill="#64748b">${p.minute}</text>`,
       );
     }
   });

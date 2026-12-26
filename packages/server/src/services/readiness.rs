@@ -1,6 +1,5 @@
-//! Readiness: everything a problem or contest still lacks before it can be
-//! judged as set up, and a contest before anyone can enter it, read when asked
-//! for, off the judging path.
+//! Readiness: everything a problem or contest still lacks before it can run
+//! as set up, read when asked for, off the judging path.
 //!
 //! A problem is checked by what judging itself needs: test cases to judge
 //! against, a plugin for each key its unit needs (`PluginLifecycle::needs`),

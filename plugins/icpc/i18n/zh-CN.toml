@@ -100,6 +100,8 @@
 # Results presentation (the awards-ceremony reveal of a frozen board)
 'icpc.results.title' = "滚榜"
 'icpc.results.action' = "滚榜"
+'icpc.results.waiting' = "最终成绩尚未公布"
+'icpc.results.waitingDetail' = "选手看到的仍是封榜状态"
 'icpc.results.backToScoreboard' = "返回排行榜"
 'icpc.results.forbidden' = "仅比赛管理员可以滚榜。"
 'icpc.results.notFound' = "比赛不存在。"

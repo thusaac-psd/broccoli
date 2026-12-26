@@ -14,6 +14,7 @@ import { DocumentTitle } from '@/components/DocumentTitle';
 import { appConfig } from '@/config';
 import { reloadForFreshChunks, waitUntilReachable } from '@/lib/chunk-reload';
 import { embeddedCatalogs } from '@/lib/i18n/packs.gen';
+import { reportPluginFailure } from '@/lib/plugin-failures';
 import { queryClient } from '@/lib/query-client';
 import type { RouteHandle } from '@/lib/route-title';
 import { reportError } from '@/lib/telemetry';
@@ -88,7 +89,10 @@ export default function Screen() {
           embeddedCatalogs={embeddedCatalogs}
           locale={locale}
         >
-          <PluginRegistryProvider backendUrl={appConfig.plugin.backendUrl}>
+          <PluginRegistryProvider
+            backendUrl={appConfig.plugin.backendUrl}
+            onPluginFailure={reportPluginFailure}
+          >
             <DocumentTitle />
             <ScreenPage />
           </PluginRegistryProvider>

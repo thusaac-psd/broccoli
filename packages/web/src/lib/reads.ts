@@ -39,7 +39,10 @@ export const READS = {
     changedBy: ['contests'],
     heardOn: ['contest'],
   },
-  'contest-attendance': { scope: ['contest'], changedBy: ['participants'] },
+  'contest-attendance': {
+    scope: ['contest'],
+    changedBy: ['participants', 'disqualifications'],
+  },
   'contest-has-submissions': {
     scope: ['contest'],
     changedBy: ['submissions'],

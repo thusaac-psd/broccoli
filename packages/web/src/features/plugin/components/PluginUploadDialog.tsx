@@ -19,6 +19,8 @@ import { Loader2, ShieldAlert, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { ConfigIssueList } from '@/features/admin/components/ConfigIssueList';
+
 /** The upload endpoints read the archive from this multipart field. */
 function archiveForm(file: File, replaces?: string): FormData {
   const form = new FormData();
@@ -141,7 +143,7 @@ export function PluginUploadDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t('plugins.upload.title')}</DialogTitle>
           <DialogDescription>
@@ -253,6 +255,27 @@ export function PluginUploadDialog({
                       </Badge>
                     ))}
                   </div>
+                </div>
+              )}
+              {current && !current.enabled && (
+                <p className="text-xs" data-testid="plugin-upload-enables">
+                  {t('plugins.upload.enables')}
+                </p>
+              )}
+              {summary.incompatible_configs.length > 0 && (
+                <div
+                  className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+                  data-testid="plugin-incompatible-configs"
+                >
+                  <p>
+                    {t('plugins.upload.incompatible', {
+                      count: summary.incompatible_configs.length,
+                    })}
+                  </p>
+                  <ConfigIssueList
+                    issues={summary.incompatible_configs}
+                    of="plugin"
+                  />
                 </div>
               )}
               {summary.language_pack_taken && (
