@@ -531,7 +531,7 @@ pub fn participant_gate(
 /// their own time, so the window costs no statement beyond the registration
 /// check it replaces. Call it after [`require_contest_running`].
 /// `contest:manage` always may.
-pub async fn require_participant_window<C: sea_orm::ConnectionTrait>(
+async fn require_participant_window<C: sea_orm::ConnectionTrait>(
     db: &C,
     auth_user: &AuthUser,
     contest: &contest::Model,
@@ -548,6 +548,27 @@ pub async fn require_participant_window<C: sea_orm::ConnectionTrait>(
     participant_gate(auth_user, contest, registration.is_some())?;
     let time = registration.map(|r| r.time()).unwrap_or_default();
     participant_window(contest, &time, now)
+}
+
+/// Whether a contestant may act in a contest now (submit, run code): it runs
+/// for them and they take part in it. A handler asks this before it looks the
+/// problem up, since which problems a contest holds is as hidden before the
+/// start as the problems themselves, and a found-or-not answer would tell.
+/// `contest:manage` always may.
+pub async fn require_open_to_participant<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    auth_user: &AuthUser,
+    contest: &contest::Model,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    if let Err(closed) = require_contest_running(auth_user, contest, now) {
+        // Someone outside a private contest is not told that it exists.
+        if !contest.is_public {
+            require_contest_participant(db, auth_user, contest).await?;
+        }
+        return Err(closed);
+    }
+    require_participant_window(db, auth_user, contest, now).await
 }
 
 /// [`participant_window`] again inside the transaction that writes the
