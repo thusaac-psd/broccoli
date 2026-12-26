@@ -2453,6 +2453,8 @@ test.describe('program overlay', () => {
             screen.locator(`.board .row ${cell}`).first(),
           ).toHaveText('');
         }
+        // The runs beside it name no place either.
+        await expect(screen.locator('.ticker .rank').first()).toHaveText('');
       } else if (scene === 'split') {
         await expect(screen.locator('.split .plate')).toHaveCount(4);
         // No place yet: the plate's rank is empty and draws no box.
