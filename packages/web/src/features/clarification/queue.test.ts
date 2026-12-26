@@ -17,6 +17,7 @@ import {
   parseProblemFilter,
   publishedAbout,
   rankByRelevance,
+  showsAnswer,
   viewCounts,
   waitingSince,
   waitLevel,
@@ -85,6 +86,34 @@ test('a question waits on a judge until a judge has the last word', () => {
     needsAnswer(question(5, { clarification_type: 'announcement' })),
     false,
   );
+});
+
+test('a contestant writing back to a judge’s message waits on a judge', () => {
+  const message = (...replies: ReturnType<typeof reply>[]) =>
+    question(6, {
+      author_id: JUDGE,
+      recipient_id: ASKER,
+      clarification_type: 'direct_message',
+      replies,
+    });
+  const back = reply(1, ASKER, '2026-06-01T10:20:00Z');
+  const more = reply(2, ASKER, '2026-06-01T10:21:00Z');
+  const judge = reply(3, JUDGE, '2026-06-01T10:22:00Z');
+  assert.equal(needsAnswer(message()), false);
+  assert.equal(needsAnswer(message(back, more)), true);
+  assert.equal(waitingSince(message(back, more)), back.created_at);
+  assert.equal(needsAnswer(message(back, more, judge)), false);
+  assert.equal(needsAnswer({ ...message(back), resolved: true }), false);
+});
+
+test('a public question whose answer was made private again shows no answer', () => {
+  const c = question(4, { author_id: null, is_public: true });
+  assert.equal(showsAnswer(c), false);
+  const answered = {
+    ...c,
+    replies: [reply(1, JUDGE, '2026-06-01T10:05:00Z', true)],
+  };
+  assert.equal(showsAnswer(answered), true);
 });
 
 test('an asker adding detail before any answer keeps their place in the queue', () => {
