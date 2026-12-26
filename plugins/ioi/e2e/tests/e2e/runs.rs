@@ -1023,3 +1023,74 @@ async fn a_problem_nobody_opened_is_untried_under_every_scoring_mode() {
         );
     }
 }
+
+/// While the contest runs, another contestant's submission and its subtask
+/// scores show together, and only where the open board shows each problem's
+/// score: a board of totals alone would otherwise be rebuilt from them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peers_submission_shows_its_scores_only_where_the_board_does() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("peer_admin", "password", "admin")
+        .await;
+    for (level, shown) in [
+        ("full", true),
+        ("subtask_scores", true),
+        ("total_only", false),
+    ] {
+        let prefix = format!("peer_{level}");
+        let (contest, problem, peer) = contest_of_mode(
+            &app,
+            &admin,
+            &prefix,
+            json!({
+                "feedback_level": level,
+                "scoreboard_visibility": "all_contest_viewers",
+            }),
+        )
+        .await;
+        let sub = judged_with_ratios(
+            &app,
+            &format!("{prefix}_ben"),
+            problem,
+            contest,
+            40.0,
+            &[("a", 1.0), ("b", 0.0)],
+        )
+        .await;
+
+        let detail = app
+            .get_with_token(&format!("/api/v1/submissions/{sub}"), &peer)
+            .await;
+        assert_eq!(detail.status, 200, "{level}: {}", detail.text);
+        let list = app
+            .get_with_token(&format!("/api/v1/contests/{contest}/submissions"), &peer)
+            .await;
+        assert_eq!(list.status, 200, "{level}: {}", list.text);
+        let listed = &list.body["data"][0];
+        assert_eq!(listed["id"], json!(sub), "{level}: {}", list.text);
+        for row in [&detail.body, listed] {
+            assert_eq!(row["withheld"].is_null(), shown, "{level}: {row}");
+        }
+        assert_eq!(listed["score"].is_null(), !shown, "{level}: {}", list.text);
+
+        let scores = app
+            .get_with_token(
+                &format!("{IOI}/{contest}/submissions/{sub}/subtask-scores"),
+                &peer,
+            )
+            .await;
+        if shown {
+            assert_eq!(scores.status, 200, "{level}: {}", scores.text);
+            assert_eq!(scores.body["max_score"], 100.0, "{}", scores.text);
+            assert!(scores.body["subtasks"].is_array(), "{}", scores.text);
+        } else {
+            assert_eq!(scores.status, 403, "{level}: {}", scores.text);
+            assert_eq!(
+                scores.body["code"], "ioi.NOT_YOUR_SUBMISSION",
+                "{}",
+                scores.text
+            );
+        }
+    }
+}

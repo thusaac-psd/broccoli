@@ -14,7 +14,7 @@ use crate::refusal::Refusal;
 use crate::score::{SubtaskScoreDetail, load_current_judged_subtasks};
 use crate::scoreboard::{
     BoardView, board_cell, combined_score_time_seconds, compare_scoreboard_entries,
-    competition_ranks,
+    competition_ranks, peer_level,
 };
 use crate::scoreboard::{ScoreboardCells, load_scoreboard_cells};
 use crate::subtasks::{member_ids_and_weights, problem_max_score, shown_members};
@@ -963,15 +963,20 @@ pub(crate) fn subtask_scores_access_decision(
     submission_owner_id: i32,
     can_view_all_submissions: bool,
     tokened_feedback: bool,
-    feedback_level: FeedbackLevel,
+    config: &ContestConfig,
     peer_may_view: bool,
 ) -> SubtaskScoresAccess {
-    // Another person's submission shows only to staff, or, once the contest
-    // has ended, to a viewer the host would show the submission itself
-    // (`peer_may_view`: a participant of a contest whose submissions are
-    // visible). Scores never reach further than the submission does.
+    // Another person's submission shows only to staff, or, at the level its
+    // result shows to a peer (`peer_level`), to a viewer the host would show
+    // the submission itself (`peer_may_view`: a participant of a contest
+    // whose submissions are visible). Scores never reach further than the
+    // submission does.
     let owner = viewer_id == Some(submission_owner_id);
-    if !owner && !can_view_all_submissions && !(phase == ContestStage::After && peer_may_view) {
+    if !owner && !can_view_all_submissions {
+        let level = peer_level(config, phase);
+        if peer_may_view && level.shows(&ScoreDetail::Total) {
+            return SubtaskScoresAccess::Allowed { level };
+        }
         return match viewer_id {
             Some(_) => SubtaskScoresAccess::Denied {
                 status: 403,
@@ -987,7 +992,7 @@ pub(crate) fn subtask_scores_access_decision(
     }
 
     SubtaskScoresAccess::Allowed {
-        level: feedback_level.for_submission_scores(
+        level: config.feedback_level.for_submission_scores(
             can_view_all_submissions,
             phase,
             tokened_feedback,
@@ -1042,7 +1047,7 @@ pub fn handle_submission_subtask_scores(
         sub_info.user_id,
         can_view_all_submissions,
         tokened_feedback,
-        contest_config.feedback_level,
+        &contest_config,
         info.participant && sub_info.submissions_visible,
     );
 
@@ -1098,12 +1103,73 @@ mod subtask_scores_access_tests {
     #[test]
     fn subtask_scores_are_visible_at_subtask_scores_level_but_not_total_only() {
         let subtask_scores = subtask_scores_access_decision(
+    /// The default contest at feedback `level`: its board is the staff's
+    /// alone while it runs.
+    fn at(level: FeedbackLevel) -> ContestConfig {
+        ContestConfig {
+            feedback_level: level,
+            ..ContestConfig::schema_defaults()
+        }
+    }
+
+    /// While the contest runs, a peer the host shows the submission reads its
+    /// subtask scores exactly where the submission itself shows its result:
+    /// on a contest whose open board shows every problem's score.
+    #[test]
+    fn a_peer_reads_subtask_scores_while_the_board_shows_problem_scores() {
+        for (level, visibility, reaches) in [
+            (
+                FeedbackLevel::Full,
+                ScoreboardVisibility::AllContestViewers,
+                true,
+            ),
+            (
+                FeedbackLevel::SubtaskScores,
+                ScoreboardVisibility::AllContestViewers,
+                true,
+            ),
+            (
+                FeedbackLevel::TotalOnly,
+                ScoreboardVisibility::AllContestViewers,
+                false,
+            ),
+            (
+                FeedbackLevel::None,
+                ScoreboardVisibility::AllContestViewers,
+                false,
+            ),
+            (FeedbackLevel::Full, ScoreboardVisibility::AdminsOnly, false),
+        ] {
+            let config = ContestConfig {
+                scoreboard_visibility: visibility,
+                ..at(level)
+            };
+            let decide = |peer_may_view| {
+                subtask_scores_access_decision(
+                    ContestStage::During,
+                    Some(99),
+                    2,
+                    false,
+                    false,
+                    &config,
+                    peer_may_view,
+                )
+            };
+            assert_eq!(
+                reads(&decide(true)),
+                reaches.then_some((true, true)),
+                "{level:?} {visibility:?}"
+            );
+            assert_eq!(reads(&decide(false)), None, "{level:?} {visibility:?}");
+        }
+    }
+
             ContestStage::During,
             Some(2),
             2,
             false,
             false,
-            FeedbackLevel::SubtaskScores,
+            &at(FeedbackLevel::SubtaskScores),
             false,
         );
         assert_eq!(
@@ -1118,7 +1184,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             false,
-            FeedbackLevel::TotalOnly,
+            &at(FeedbackLevel::TotalOnly),
             false,
         );
         assert_eq!(
@@ -1136,7 +1202,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             false,
-            FeedbackLevel::Full,
+            &at(FeedbackLevel::Full),
             false,
         );
         assert_eq!(reads(&decision), Some((true, true)));
@@ -1150,7 +1216,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             false,
-            FeedbackLevel::None,
+            &at(FeedbackLevel::None),
             false,
         );
         assert_eq!(reads(&decision), Some((false, false)));
@@ -1167,7 +1233,7 @@ mod subtask_scores_access_tests {
             2,
             true,
             false,
-            FeedbackLevel::TotalOnly,
+            &at(FeedbackLevel::TotalOnly),
             false,
         );
         assert_eq!(reads(&decision), Some((true, true)));
@@ -1181,7 +1247,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             true, // tokened_feedback
-            FeedbackLevel::TotalOnly,
+            &at(FeedbackLevel::TotalOnly),
             false,
         );
         assert_eq!(reads(&decision), Some((true, true)));
@@ -1197,7 +1263,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             false,
-            FeedbackLevel::TotalOnly,
+            &at(FeedbackLevel::TotalOnly),
             true,
         );
         assert_eq!(reads(&decision), Some((true, true)));
@@ -1214,7 +1280,7 @@ mod subtask_scores_access_tests {
                 2,
                 false,
                 false,
-                FeedbackLevel::Full,
+                &at(FeedbackLevel::Full),
                 false,
             );
             assert!(
@@ -1232,7 +1298,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             false,
-            FeedbackLevel::None,
+            &at(FeedbackLevel::None),
             false,
         );
         assert_eq!(reads(&decision), Some((true, true)));
@@ -1246,7 +1312,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             false,
-            FeedbackLevel::Full,
+            &at(FeedbackLevel::Full),
             false,
         );
         assert_eq!(
@@ -1267,7 +1333,7 @@ mod subtask_scores_access_tests {
             2,
             false,
             false,
-            FeedbackLevel::Full,
+            &at(FeedbackLevel::Full),
             false,
         );
         assert_eq!(

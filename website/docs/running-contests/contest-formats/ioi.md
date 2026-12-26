@@ -158,6 +158,12 @@ submission's subtask scores and in a problem's last submission status. A
 token a contestant spent on a submission shows them that submission's scores
 in both places at any level.
 
+Another contestant's submission shows its result only as far as the board
+does: while the contest runs, only when `scoreboard_visibility` is
+`all_contest_viewers` and the level is `full` or `subtask_scores`. At
+`total_only` it reads as withheld, since its score would tell the problem
+score the board leaves out.
+
 ## Tokens
 
 A token unlocks full feedback on one submission regardless of

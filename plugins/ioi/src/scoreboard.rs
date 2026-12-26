@@ -6,7 +6,7 @@ use broccoli_server_sdk::sealed::Sealed;
 use serde::Deserialize;
 
 use crate::case_ratios::{CaseRatios, JOIN_JUDGED_RATIOS, JUDGED_MAX_SCORE};
-use crate::config::{ContestConfig, ScoringMode, SubtaskDef};
+use crate::config::{ContestConfig, ScoringMode, ShownLevel, SubtaskDef};
 use crate::config::{ScoreboardTiebreaker, ScoreboardVisibility};
 use crate::scoring::score_best_tokened_or_last;
 use crate::subtasks::score_all_subtasks;
@@ -59,6 +59,24 @@ impl BoardView {
     pub(crate) fn shows_problem_scores(self) -> bool {
         use broccoli_server_sdk::sealed::ResultsGate;
         self.level.shows(&crate::config::ScoreDetail::Parts)
+    }
+}
+
+/// The level a contestant reads another contestant's results at in `phase`,
+/// in every view of them: the board's own ([`BoardView::for_viewer`]), and
+/// nothing where that board withholds the row or each problem's score, since
+/// one submission's score tells its problem's.
+pub(crate) fn peer_level(config: &ContestConfig, phase: ContestStage) -> ShownLevel {
+    let view = BoardView::for_viewer(
+        phase,
+        false,
+        config.scoreboard_visibility,
+        config.feedback_level,
+    );
+    if view.full && view.shows_problem_scores() {
+        view.level
+    } else {
+        ShownLevel::NOTHING
     }
 }
 
@@ -465,6 +483,10 @@ fn load_best_tokened_or_last_scoreboard_cells(
     for &user_id in user_ids.iter().filter(|id| !undecided.contains(id)) {
         for &problem_id in problem_ids {
             let key = (user_id, problem_id);
+            // A tokened run stands, so the last standing one exists too.
+            if !last_by_cell.contains_key(&key) {
+                continue;
+            }
             let tokened_best = tokened_by_cell
                 .get(&key)
                 .and_then(|rows| rows.iter().map(|row| row.score).reduce(f64::max))
@@ -483,10 +505,6 @@ fn load_best_tokened_or_last_scoreboard_cells(
             cells.insert(
                 key,
                 ScoreboardCell {
-            // A tokened run stands, so the last standing one exists too.
-            if !last_by_cell.contains_key(&key) {
-                continue;
-            }
                     score,
                     score_time_seconds: holder.filter(|_| score > 0.0).map_or(0, |row| {
                         elapsed_seconds(&clock, row.user_id, row.created_ms)
@@ -682,24 +700,6 @@ mod tests {
         assert_eq!(board_cell(true, 0.0, 0.0).status, CellStatus::Rejected);
     }
 
-    #[test]
-    fn elapsed_seconds_leave_a_pause_out_and_round_half_to_even() {
-        use broccoli_server_sdk::types::{ContestClock, ContestPause};
-        let start = 1_700_000_000_000;
-        let clock = ContestClock::new(
-            start,
-            start + 3_600_000,
-            vec![ContestPause {
-                started_ms: start + 600_000,
-                ended_ms: Some(start + 1_800_000),
-            }],
-        );
-        // Contestant 2 starts thirty minutes late; contestant 3 stood
-        // paused alone for five minutes from forty minutes in.
-        let times = HashMap::from([
-            (
-                2,
-                broccoli_server_sdk::types::ParticipantTime {
     /// A cell stands for a run the board counted, whatever the scoring mode:
     /// a problem nobody opened has none, so the board on air draws it untried,
     /// never as tried and failed.
@@ -743,6 +743,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn elapsed_seconds_leave_a_pause_out_and_round_half_to_even() {
+        use broccoli_server_sdk::types::{ContestClock, ContestPause};
+        let start = 1_700_000_000_000;
+        let clock = ContestClock::new(
+            start,
+            start + 3_600_000,
+            vec![ContestPause {
+                started_ms: start + 600_000,
+                ended_ms: Some(start + 1_800_000),
+            }],
+        );
+        // Contestant 2 starts thirty minutes late; contestant 3 stood
+        // paused alone for five minutes from forty minutes in.
+        let times = HashMap::from([
+            (
+                2,
+                broccoli_server_sdk::types::ParticipantTime {
                     start_offset_ms: 1_800_000,
                     ..Default::default()
                 },
