@@ -196,7 +196,7 @@ pub struct AgentReport {
     /// The name the machine goes by now, whatever name it enrolled under.
     pub hostname: String,
     /// A hash of the machine's own id. It is compared with the enrolment's
-    /// ([`AgentReport::identity`]) and kept out of the stored report.
+    /// (`AgentReport::identity`) and kept out of the stored report.
     #[serde(skip_serializing)]
     #[cfg_attr(test, ts(skip))]
     pub machine_id: String,
