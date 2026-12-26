@@ -87,6 +87,13 @@ async fn anonymous_standings_follow_public_results_and_public_standings() {
     let rows = res.body["rows"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["username"], "anon_team");
+    // The problem list is not public with the results: labels only.
+    assert_eq!(
+        res.body["problems"],
+        serde_json::json!(null),
+        "{}",
+        res.text
+    );
 
     let config_path = format!("/api/v1/contests/{contest}/config/icpc/contest");
     let res = app

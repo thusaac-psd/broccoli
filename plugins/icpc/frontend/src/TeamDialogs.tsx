@@ -53,8 +53,8 @@ function Stat({ label, value }: { label: string; value: string | number }) {
 }
 
 /**
- * A team as a board row knows it: its name, its account, the people it
- * stands for, and its place. Opened from the team's name on the board.
+ * A team as a board row knows it: its name, its account, its school, the
+ * people it stands for, and its place. Opened from the team's name on the board.
  */
 export function TeamDialog({
   entry,
@@ -73,8 +73,9 @@ export function TeamDialog({
               <DialogTitle className="break-words">
                 {getUserDisplayName(entry)}
               </DialogTitle>
-              <DialogDescription className="font-mono">
-                {entry.username}
+              <DialogDescription className="break-words">
+                <span className="font-mono">{entry.username}</span>
+                {entry.organization && ` · ${entry.organization}`}
               </DialogDescription>
             </DialogHeader>
             <section className="space-y-2">

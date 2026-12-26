@@ -17,7 +17,13 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
-import { Button, Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Label,
+  QueryView,
+  Switch,
+  WithTooltip,
+} from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { keepPreviousData } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +36,7 @@ import { useRevealFinalBoard } from './hooks/useRevealFinalBoard';
 import { presentationPath } from './results/links';
 import { AttemptsDialog, type OpenCell, TeamDialog } from './TeamDialogs';
 import type {
+  NamedProblem,
   ProblemCell,
   ProblemStat,
   StandingsEntry,
@@ -39,8 +46,6 @@ import type {
 interface IcpcScoreboardProps {
   contestId?: number;
 }
-
-const MEDAL_COLORS = ['#D4AF37', '#A8A8A8', '#CD7F32'] as const;
 
 // Inline lucide "lock" glyph - a real vector icon (no emoji), no extra dep so the
 // plugin bundle stays self-contained.
@@ -65,15 +70,41 @@ function LockIcon({ className }: { className?: string }) {
   );
 }
 
+// Lucide's "refresh-cw", inline for the same reason.
+function RefreshIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+      <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+      <path d="M8 16H3v5" />
+    </svg>
+  );
+}
+
 function PhaseBar({ phase, frozen }: { phase: string; frozen?: boolean }) {
   const { t } = useTranslation();
-  // While frozen, the freeze state replaces the phase (e.g. "Frozen" instead of
-  // "In progress"), since a frozen board is the salient status for the viewer.
+  // A frozen board says so first. "In progress" adds nothing to it; that the
+  // contest is over does, since the board is then not the final one.
   if (frozen) {
     return (
       <div className="flex items-center gap-2 py-2 px-4 rounded-md text-sm font-medium bg-muted text-foreground">
         <LockIcon />
-        {t('icpc.scoreboard.frozen')}
+        {phase === 'after'
+          ? t('icpc.scoreboard.frozenAfter')
+          : t('icpc.scoreboard.frozen')}
       </div>
     );
   }
@@ -104,24 +135,25 @@ function PhaseBar({ phase, frozen }: { phase: string; frozen?: boolean }) {
   );
 }
 
-function MedalBadge({ rank }: { rank: number | null }) {
+/**
+ * A team's rank. The first three stand out, in no medal's colour: the board
+ * does not know how many medals of each kind the contest awards. A team that
+ * has solved nothing leads nobody, whatever rank it shares.
+ */
+function RankBadge({ rank, solved }: { rank: number | null; solved: number }) {
   // A board restricted to the viewer's own row carries no rank.
   if (rank === null) {
     return <span className="text-sm text-muted-foreground">—</span>;
   }
-  if (rank > 3) {
+  if (rank > 3 || solved === 0) {
     return (
       <span className="font-mono tabular-nums text-sm text-muted-foreground">
         {rank}
       </span>
     );
   }
-  const color = MEDAL_COLORS[rank - 1];
   return (
-    <span
-      className="inline-flex items-center justify-center w-6 h-6 rounded-full text-white text-xs font-bold"
-      style={{ background: color }}
-    >
+    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-foreground/10 text-xs font-bold tabular-nums text-foreground">
       {rank}
     </span>
   );
@@ -153,6 +185,9 @@ function CellOpener({
   );
 }
 
+/** A problem's first solve: solid, so it stands apart on a projector too. */
+const FIRST_SOLVE = 'bg-emerald-700 text-white';
+
 function ProblemCellView({
   cell,
   onOpen,
@@ -163,6 +198,7 @@ function ProblemCellView({
   onOpen?: () => void;
   openLabel: string;
 }) {
+  const { t } = useTranslation();
   if (!cell) {
     // No attempts
     return (
@@ -177,23 +213,32 @@ function ProblemCellView({
       <td
         className={cn(
           'py-1.5 px-1 text-center border-b border-border',
-          cell.first_solve ? 'bg-emerald-500/20' : 'bg-emerald-500/10',
+          cell.first_solve ? FIRST_SOLVE : 'bg-emerald-500/10',
         )}
+        title={cell.first_solve ? t('icpc.scoreboard.firstSolve') : undefined}
       >
         <CellOpener onOpen={onOpen} label={openLabel}>
           <div
             className={cn(
               'font-mono text-sm leading-tight',
               cell.first_solve
-                ? 'font-bold text-emerald-800 dark:text-emerald-400'
+                ? 'font-bold'
                 : 'font-semibold text-emerald-700 dark:text-emerald-400',
             )}
           >
             {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
           </div>
-          <div className="font-mono text-xs text-muted-foreground">
+          <div
+            className={cn(
+              'font-mono text-xs',
+              !cell.first_solve && 'text-muted-foreground',
+            )}
+          >
             {cell.time}
           </div>
+          {cell.first_solve && (
+            <span className="sr-only">{t('icpc.scoreboard.firstSolve')}</span>
+          )}
         </CellOpener>
       </td>
     );
@@ -303,6 +348,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
                   disqualified: t('contest.disqualification.short'),
                   username: t('icpc.export.username'),
                   displayName: t('icpc.export.displayName'),
+                  organization: t('icpc.export.organization'),
                   members: t('icpc.export.members'),
                   solved: t('icpc.export.solved'),
                   penalty: t('icpc.export.penalty'),
@@ -355,6 +401,8 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
           updated={updated}
           autoRefresh={autoRefresh}
           setAutoRefresh={setAutoRefresh}
+          refresh={() => void refetch()}
+          refreshing={query.isFetching}
           onReveal={handleReveal}
           confirmDialog={confirmDialog}
           contestId={contestId}
@@ -371,6 +419,8 @@ function Standings({
   updated,
   autoRefresh,
   setAutoRefresh,
+  refresh,
+  refreshing,
   onReveal,
   confirmDialog,
   contestId,
@@ -382,6 +432,8 @@ function Standings({
   updated: string;
   autoRefresh: boolean;
   setAutoRefresh: (on: boolean) => void;
+  refresh: () => void;
+  refreshing: boolean;
   onReveal: () => void;
   confirmDialog: ReactNode;
 }) {
@@ -392,8 +444,10 @@ function Standings({
     can_reveal,
     contestants_frozen_since_ms,
     problem_labels,
+    problems,
     problem_stats,
     tries_shown,
+    full_board,
     rows,
   } = standings;
   const [team, setTeam] = useState<StandingsEntry | null>(null);
@@ -406,6 +460,21 @@ function Standings({
     firstPage: standings.pagination.page === 1,
     loading,
   });
+
+  const since =
+    standings.frozen_since_ms != null
+      ? formatDateTime(standings.frozen_since_ms, locale)
+      : '';
+  // Only someone on the board has results of their own to look up.
+  const onBoard = standings.pinned !== null;
+  const frozenHint =
+    phase === 'after'
+      ? onBoard
+        ? t('icpc.scoreboard.frozenHint.afterOwn', { since })
+        : t('icpc.scoreboard.frozenHint.after', { since })
+      : onBoard
+        ? t('icpc.scoreboard.frozenHint.duringOwn', { since })
+        : t('icpc.scoreboard.frozenHint.during', { since });
 
   // The board never widens its container: a narrow screen scrolls the
   // table inside its border instead of clipping its last columns.
@@ -443,7 +512,22 @@ function Standings({
             </Button>
           )}
           <span className="text-xs text-muted-foreground">{updated}</span>
-          {phase === 'during' && (
+          <WithTooltip content={t('icpc.scoreboard.refresh')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="-mx-2 h-8 w-8"
+              onClick={refresh}
+              disabled={refreshing}
+              aria-label={t('icpc.scoreboard.refresh')}
+            >
+              <RefreshIcon />
+            </Button>
+          </WithTooltip>
+          {/* For as long as the board may change, so that whoever turned it
+              off can turn it on again for the reveal. */}
+          {standings.live && (
             <Label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer font-normal">
               <Switch
                 checked={autoRefresh}
@@ -457,8 +541,14 @@ function Standings({
       </div>
 
       {frozen && (
+        <p className="mb-3 text-sm text-muted-foreground">{frozenHint}</p>
+      )}
+
+      {!full_board && rows.length > 0 && (
         <p className="mb-3 text-sm text-muted-foreground">
-          {t('icpc.scoreboard.frozenHint')}
+          {phase === 'during'
+            ? t('icpc.scoreboard.ownRowUntilEnd')
+            : t('icpc.scoreboard.ownRow')}
         </p>
       )}
 
@@ -484,7 +574,7 @@ function Standings({
         userId={(entry) => entry.user_id}
         empty={
           <div className="py-12 text-center text-muted-foreground">
-            {!standings.full_board
+            {!full_board
               ? t('icpc.scoreboard.hidden')
               : phase === 'before'
                 ? t('icpc.scoreboard.empty.before')
@@ -495,90 +585,149 @@ function Standings({
         }
       >
         {(page) => (
-          <div
-            // Clipped below, where a team climbing onto the page comes from.
-            className="overflow-x-auto overflow-y-hidden rounded-lg border border-border"
-            // Scrolls sideways on a narrow screen: reachable by keyboard.
-            tabIndex={0}
-            role="region"
-            aria-label={t('icpc.scoreboard.table')}
-          >
-            {/* Its lines are the cells' own, so a moving row takes its line
-                along. */}
-            <table className="relative w-full border-separate border-spacing-0 min-w-[500px]">
-              <thead>
-                <tr>
-                  <th
-                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
-                    style={{ width: 50 }}
-                  >
-                    {t('icpc.scoreboard.header.rank')}
-                  </th>
-                  <th className="sticky left-0 z-[1] w-full min-w-36 py-2 px-3 text-left text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap">
-                    {t('icpc.scoreboard.header.team')}
-                  </th>
-                  <th
-                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
-                    style={{ width: 76 }}
-                  >
-                    {t('icpc.scoreboard.header.solved')}
-                  </th>
-                  <th
-                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
-                    style={{ width: 70 }}
-                  >
-                    {t('icpc.scoreboard.header.penalty')}
-                  </th>
-                  {problem_labels.map((label) => (
-                    <th
-                      key={label}
-                      className="min-w-11 py-2 px-1 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
-                    >
-                      {label}
-                    </th>
-                  ))}
-                </tr>
-                {problem_stats && (
-                  <ProblemStatsRow
-                    labels={problem_labels}
-                    stats={problem_stats}
-                  />
-                )}
-              </thead>
-              <tbody ref={body}>
-                {page.pinned && (
-                  <RankRow
-                    key={`pinned-${page.pinned.user_id}`}
-                    entry={page.pinned}
-                    problemLabels={problem_labels}
-                    viewer={page.viewerDescriptionId}
-                    pinned
-                    onOpenTeam={setTeam}
-                    onOpenCell={onOpenCell}
-                  />
-                )}
-                {page.rows.map((entry) => (
-                  <RankRow
-                    key={entry.user_id}
-                    entry={entry}
-                    problemLabels={problem_labels}
-                    viewer={
-                      page.isViewer(entry)
-                        ? page.viewerDescriptionId
-                        : undefined
-                    }
-                    onOpenTeam={setTeam}
-                    onOpenCell={onOpenCell}
-                  />
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-2">
+            <div
+              // Scrolls inside a window's height, so the problem letters stay
+              // over the cells of a long board, and sideways on a narrow
+              // screen: reachable by keyboard.
+              className="max-h-[85dvh] scroll-pt-20 overflow-auto rounded-lg border border-border print:max-h-none"
+              tabIndex={0}
+              role="region"
+              aria-label={t('icpc.scoreboard.table')}
+            >
+              {/* Its lines are the cells' own, so a moving row takes its line
+                along. Clipped below, where a team climbing onto the page
+                comes from, so its way there adds nothing to scroll. */}
+              <div className="w-fit min-w-full overflow-y-clip">
+                <table className="relative w-full border-separate border-spacing-0 min-w-[500px]">
+                  <thead className="sticky top-0 z-[4]">
+                    <tr>
+                      <th className={cn(HEAD, RANK_COLUMN, 'text-center')}>
+                        {t('icpc.scoreboard.header.rank')}
+                      </th>
+                      <th
+                        className={cn(
+                          HEAD,
+                          TEAM_COLUMN,
+                          'w-full min-w-36 px-3 text-left',
+                        )}
+                      >
+                        {t('icpc.scoreboard.header.team')}
+                      </th>
+                      <th
+                        className={cn(HEAD, 'px-3 text-center')}
+                        style={{ width: 76 }}
+                      >
+                        {t('icpc.scoreboard.header.solved')}
+                      </th>
+                      <th
+                        className={cn(HEAD, 'px-3 text-center')}
+                        style={{ width: 70 }}
+                      >
+                        {t('icpc.scoreboard.header.penalty')}
+                      </th>
+                      {problem_labels.map((label, i) => (
+                        <th
+                          key={label}
+                          className={cn(HEAD, 'min-w-11 px-1 text-center')}
+                        >
+                          <ProblemLetter
+                            label={label}
+                            problem={problems?.[i]}
+                            contestId={contestId}
+                          />
+                        </th>
+                      ))}
+                    </tr>
+                    {problem_stats && (
+                      <ProblemStatsRow
+                        labels={problem_labels}
+                        stats={problem_stats}
+                      />
+                    )}
+                  </thead>
+                  <tbody ref={body}>
+                    {page.pinned && (
+                      <RankRow
+                        key={`pinned-${page.pinned.user_id}`}
+                        entry={page.pinned}
+                        problemLabels={problem_labels}
+                        viewer={page.viewerDescriptionId}
+                        pinned
+                        onOpenTeam={setTeam}
+                        onOpenCell={onOpenCell}
+                      />
+                    )}
+                    {page.rows.map((entry) => (
+                      <RankRow
+                        key={entry.user_id}
+                        entry={entry}
+                        problemLabels={problem_labels}
+                        viewer={
+                          page.isViewer(entry)
+                            ? page.viewerDescriptionId
+                            : undefined
+                        }
+                        onOpenTeam={setTeam}
+                        onOpenCell={onOpenCell}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            {[...page.rows, ...(page.pinned ? [page.pinned] : [])].some(
+              (entry) =>
+                Object.values(entry.problems).some((cell) => cell.first_solve),
+            ) && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span
+                  aria-hidden
+                  className={cn('h-3 w-3 rounded-sm', FIRST_SOLVE)}
+                />
+                {t('icpc.scoreboard.firstSolve')}
+              </p>
+            )}
           </div>
         )}
       </ScoreboardPager>
     </div>
   );
 }
+
+const HEAD =
+  'py-2 text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap';
+
+// The rank and the team stay in view, side by side, over the problems a
+// narrow screen scrolls.
+const RANK_COLUMN = 'sticky left-0 z-[1] w-12 min-w-12 px-1';
+const TEAM_COLUMN = 'sticky left-12 z-[1]';
+
+/** A problem's letter, a link to the problem for a viewer who may open it. */
+function ProblemLetter({
+  label,
+  problem,
+  contestId,
+}: {
+  label: string;
+  problem: NamedProblem | undefined;
+  contestId?: number;
+}) {
+  if (!problem || contestId === undefined) return <>{label}</>;
+  return (
+    <Link
+      to={`/contests/${contestId}/problems/${problem.id}`}
+      title={problem.title}
+      className="-mx-1 -my-2 block px-1 py-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {label}
+    </Link>
+  );
+}
+
+// Opaque: the rows scroll under it.
+const STATS_CELL =
+  'py-1 border-b border-border whitespace-nowrap bg-[color-mix(in_oklab,hsl(var(--muted))_60%,hsl(var(--background)))]';
 
 /**
  * The row under the problem letters: for each problem, the teams that solved
@@ -597,17 +746,24 @@ function ProblemStatsRow({
     <tr>
       <th
         scope="row"
-        colSpan={4}
-        className="py-1 px-3 text-right text-xs font-normal text-muted-foreground border-b border-border bg-muted/60 whitespace-nowrap"
+        colSpan={2}
+        className={cn(
+          STATS_CELL,
+          'sticky left-0 z-[1] px-3 text-right text-xs font-normal text-muted-foreground',
+        )}
       >
         {t('icpc.scoreboard.problemStats')}
       </th>
+      <td colSpan={2} aria-hidden className={STATS_CELL} />
       {labels.map((label) => {
         const stat = stats[label] ?? { solved: 0, attempted: 0 };
         return (
           <td
             key={label}
-            className="py-1 px-1 text-center border-b border-border bg-muted/60 whitespace-nowrap font-mono tabular-nums text-xs leading-tight"
+            className={cn(
+              STATS_CELL,
+              'px-1 text-center font-mono tabular-nums text-xs leading-tight',
+            )}
             title={t('icpc.scoreboard.problemStatsCell', {
               label,
               solved: stat.solved,
@@ -669,32 +825,47 @@ function RankRow({
       )}
     >
       <td
-        className="py-1.5 px-3 border-b border-border text-center"
-        style={{ width: 50 }}
+        className={cn(
+          RANK_COLUMN,
+          'py-1.5 border-b border-border bg-(--icpc-row) text-center transition-colors duration-150',
+        )}
       >
         {disqualified ? (
           <DisqualifiedRank reason={entry.disqualified_reason} />
         ) : (
-          <MedalBadge rank={entry.rank} />
+          <RankBadge rank={entry.rank} solved={entry.solved} />
         )}
       </td>
       <td
         className={cn(
-          'sticky left-0 z-[1] max-w-0 py-1.5 px-3 border-b border-border bg-(--icpc-row) text-sm font-medium transition-colors duration-150',
+          TEAM_COLUMN,
+          'max-w-0 py-1.5 px-3 border-b border-border bg-(--icpc-row) text-sm font-medium transition-colors duration-150',
           disqualified && 'line-through decoration-muted-foreground/60',
         )}
-        title={`${name} (${entry.username})`}
+        title={
+          entry.organization
+            ? `${name} (${entry.username}) · ${entry.organization}`
+            : `${name} (${entry.username})`
+        }
       >
-        {/* One line per team: a long name is cut, and the cell's tooltip
-            holds it whole with the username. A click shows the team. */}
-        <button
-          type="button"
-          onClick={() => onOpenTeam(entry)}
-          aria-haspopup="dialog"
-          className="block max-w-full truncate text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          {name}
-        </button>
+        {/* One line per team: its school gives way first, then a long name
+            is cut, and the cell's tooltip holds both whole with the
+            username. A click shows the team. */}
+        <div className="flex items-baseline gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenTeam(entry)}
+            aria-haspopup="dialog"
+            className="min-w-0 truncate text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {name}
+          </button>
+          {entry.organization && (
+            <span className="hidden min-w-0 shrink-[9999] truncate text-xs font-normal text-muted-foreground sm:inline">
+              {entry.organization}
+            </span>
+          )}
+        </div>
       </td>
       <td
         className="py-1.5 px-3 border-b border-border text-center font-bold font-mono tabular-nums text-sm"

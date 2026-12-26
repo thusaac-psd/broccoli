@@ -36,6 +36,16 @@ export function IcpcContestInfo() {
               ? t('icpc.contestInfo.ceCount')
               : t('icpc.contestInfo.ceNoCount')}
           </span>
+          {contestInfo.freeze_minutes > 0 && (
+            <>
+              <span aria-hidden>·</span>
+              <span>
+                {t('icpc.contestInfo.freeze', {
+                  minutes: contestInfo.freeze_minutes,
+                })}
+              </span>
+            </>
+          )}
           {contestInfo.show_test_details && (
             <>
               <span aria-hidden>·</span>
