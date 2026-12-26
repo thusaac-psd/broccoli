@@ -102,7 +102,9 @@ listed last, with **DQ** in place of a rank, and their results count toward no
 rank, medal, first solve, scoring slot or problem total, so the contestants
 below them move up. Contestants and the public ranklist see the mark; only
 organizers see the reason. They take no part in the results presentation, and
-the balloon desk is asked to fetch back balloons they already have.
+the balloon desk is asked to fetch back balloons they already have. The contest
+report counts them apart. They can't be removed from the contest, so the mark
+stays until someone reinstates them.
 
 **Reinstate** undoes it, again with a reason. Every disqualification and
 reinstatement is kept with who made it and when, and the contest's archive

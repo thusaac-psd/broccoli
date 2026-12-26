@@ -271,7 +271,9 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
     },
     live: {
       channel: autoRefresh ? contestChannel(contestId) : null,
-      topics: 'icpc.board',
+      // The contest itself changes the board too: a disqualification, a new
+      // end or a pause.
+      topics: ['icpc.board', 'contest'],
       invalidates: ['icpc-standings', contestId],
       spreadMs: SEAT_PACE.liveBoardPollMs,
       minIntervalMs: SEAT_PACE.liveBoardPollMs,

@@ -6,7 +6,7 @@ edition = "2024"
 [features]
 default = []
 sea-orm = ["dep:sea-orm", "dep:sea-query-sqlx", "broccoli-api-types/sea-orm"]
-object-storage = ["dep:reqwest", "dep:bytes", "dep:hmac", "dep:httpdate", "dep:tokio-util"]
+object-storage = ["dep:reqwest", "dep:bytes", "dep:http-body", "dep:hmac", "dep:httpdate", "dep:tokio-util"]
 # `storage::object_storage::testing`: a SeaweedFS testcontainer for other
 # crates' tests.
 testing = ["object-storage", "dep:testcontainers"]
@@ -30,6 +30,7 @@ config.workspace = true
 rand.workspace = true
 reqwest = { workspace = true, optional = true }
 bytes = { version = "1", optional = true }
+http-body = { version = "1", optional = true }
 hmac = { version = "0.12", optional = true }
 httpdate = { version = "1", optional = true }
 sea-orm = { workspace = true, optional = true, features = ["runtime-tokio-rustls", "sqlx-postgres"] }

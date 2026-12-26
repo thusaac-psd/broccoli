@@ -598,6 +598,7 @@ export const REPORT = {
   length_ms: 300 * 60_000,
   generated_at: at(0),
   participants: 512,
+  disqualified: 2,
   submitters: 497,
   problems: REPORT_PROBLEMS,
   timeline: {
@@ -611,6 +612,7 @@ export const REPORT = {
         start_ms: i * 5 * 60_000,
         submissions,
         accepted: Math.round(submissions * (0.18 + 0.12 * Math.sin(i))),
+        pending: 0,
       };
     }),
   },

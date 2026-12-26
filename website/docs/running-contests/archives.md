@@ -37,7 +37,8 @@ started are not in it, so export once judging has finished.
 **Contest report**, in the contest's staff sidebar, shows what the contest's
 participants submitted. It shows how many people tried and solved each problem, its
 first solve, its submissions by verdict, and the submissions over the
-contest's time. It works for every contest format, online or onsite. You need
+contest's time. Submissions still being judged are shown apart, and disqualified
+contestants are left out of every number but their own count. It works for every contest format, online or onsite. You need
 the contest manage permission.
 
 **Export report and archive** saves `contest-<id>-report.zip` and starts an
@@ -46,7 +47,7 @@ archive of the contest in the same click. The report holds:
 ```text
 summary.csv                   the contest, its times and its totals
 verdicts.csv                  each problem's submissions by verdict, with a totals row
-submissions-over-time.csv     submissions and accepted submissions per slice of contest time
+submissions-over-time.csv     submissions per slice of contest time: accepted, not accepted, judging
 submissions-over-time.svg     the chart, and a .png of it
 ranking.csv                   the final scoreboard, when the contest format has one
 ```
@@ -67,6 +68,8 @@ contests/<id>-<title>/
     submissions.csv           one line per submission, as it was judged last
     clarifications.jsonl      questions and announcements, with their replies
     pauses.jsonl              each pause: when, who paused and resumed it, and why
+    participant_pauses.jsonl  each pause of one contestant's own clock
+    time_adjustments.jsonl    each change of a contestant's time
     disqualifications.jsonl   each disqualification and reinstatement: who, when and why
     data/participants.jsonl   every participant's full record
     data/submissions.jsonl    every submission's full record

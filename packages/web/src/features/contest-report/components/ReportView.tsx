@@ -12,11 +12,13 @@ import {
 
 import {
   CHART_COLORS,
+  chartParts,
   type ContestReport,
   minutes,
   outcomeCount,
   reportOutcomes,
   reportTotals,
+  timelinePoints,
 } from '../report-model';
 import { useOutcomeLabel } from '../use-outcome-label';
 
@@ -70,26 +72,22 @@ export function ReportCounters({ report }: { report: ContestReport }) {
 /** Submissions per slice of contest time, accepted ones at the bottom. */
 export function TimelineChart({ report }: { report: ContestReport }) {
   const { t } = useTranslation();
-  const points = report.timeline.buckets.map((b) => ({
-    minute: minutes(b.start_ms),
-    accepted: b.accepted,
-    rejected: b.submissions - b.accepted,
-  }));
-  const peak = Math.max(0, ...points.map((p) => p.accepted + p.rejected));
+  const points = timelinePoints(report);
+  const names = {
+    accepted: t('contestReport.timeline.accepted'),
+    rejected: t('contestReport.timeline.rejected'),
+    pending: t('contestReport.pending'),
+  };
+  const stack = chartParts(points);
+  const peak = Math.max(0, ...points.map((p) => p.submissions));
   const bucketMinutes = minutes(report.timeline.bucket_ms);
   return (
     <ChartCard
       title={t('contestReport.timeline.title', { minutes: bucketMinutes })}
-      legend={[
-        {
-          name: t('contestReport.timeline.accepted'),
-          color: CHART_COLORS.accepted,
-        },
-        {
-          name: t('contestReport.timeline.rejected'),
-          color: CHART_COLORS.rejected,
-        },
-      ]}
+      legend={stack.map((part) => ({
+        name: names[part],
+        color: CHART_COLORS[part],
+      }))}
       summary={t('contestReport.timeline.summary', { peak })}
       height="h-56"
     >
@@ -107,32 +105,27 @@ export function TimelineChart({ report }: { report: ContestReport }) {
                   to: Number(label) + bucketMinutes,
                 })}
               >
-                <TooltipRow
-                  color={CHART_COLORS.accepted}
-                  name={t('contestReport.timeline.accepted')}
-                  value={String(payload[0]?.payload.accepted ?? 0)}
-                />
-                <TooltipRow
-                  color={CHART_COLORS.rejected}
-                  name={t('contestReport.timeline.rejected')}
-                  value={String(payload[0]?.payload.rejected ?? 0)}
-                />
+                {stack.map((part) => (
+                  <TooltipRow
+                    key={part}
+                    color={CHART_COLORS[part]}
+                    name={names[part]}
+                    value={String(payload[0]?.payload[part] ?? 0)}
+                  />
+                ))}
               </TooltipCard>
             ) : null
           }
         />
-        <Bar
-          dataKey="accepted"
-          stackId="s"
-          fill={CHART_COLORS.accepted}
-          isAnimationActive={false}
-        />
-        <Bar
-          dataKey="rejected"
-          stackId="s"
-          fill={CHART_COLORS.rejected}
-          isAnimationActive={false}
-        />
+        {stack.map((part) => (
+          <Bar
+            key={part}
+            dataKey={part}
+            stackId="s"
+            fill={CHART_COLORS[part]}
+            isAnimationActive={false}
+          />
+        ))}
       </BarChart>
     </ChartCard>
   );
@@ -225,7 +218,9 @@ export function VerdictBreakdown({ report }: { report: ContestReport }) {
                 {t('contestReport.breakdown.total')}
               </td>
               <td className={NUM}>{totals.submissions}</td>
-              <td className={NUM}>{report.submitters}</td>
+              <td className={NUM}>
+                {totals.solved} / {totals.tried}
+              </td>
               <td className={NUM} />
               {outcomes.map((o) => (
                 <td key={o} className={NUM}>

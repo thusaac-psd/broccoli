@@ -84,11 +84,13 @@ export default function ContestReportPage() {
         submissions: t('contestReport.breakdown.submissions'),
         accepted: t('contestReport.timeline.accepted'),
         rejected: t('contestReport.timeline.rejected'),
+        pending: t('contestReport.pending'),
       },
       chart: {
         title: t('contestReport.timeline.chartTitle'),
         accepted: t('contestReport.timeline.accepted'),
         rejected: t('contestReport.timeline.rejected'),
+        pending: t('contestReport.pending'),
         axis: t('contestReport.timeline.axis'),
       },
       summary: {
@@ -105,6 +107,7 @@ export default function ContestReportPage() {
             format.dateTime(report.generated_at),
           ],
           [t('contestReport.participants'), report.participants],
+          [t('contestReport.disqualified'), report.disqualified],
           [t('contestReport.submitters'), report.submitters],
           [t('contestReport.submissions'), totals.submissions],
           [t('contestReport.accepted'), totals.accepted],
@@ -150,11 +153,8 @@ export default function ContestReportPage() {
         await reportBundle(report, bundleText(report), ranking),
         `contest-${contestId}-report.zip`,
       );
-      toast.success(
-        ranking
-          ? t('contestReport.export.done')
-          : t('contestReport.export.doneNoRanking'),
-      );
+      if (ranking) toast.success(t('contestReport.export.done'));
+      else toast.warning(t('contestReport.export.doneNoRanking'));
     } catch (error) {
       toast.error(errorMessage(error, t('contestReport.export.failed')));
       setExporting(false);
@@ -227,6 +227,13 @@ function ReportBody({ report }: { report: ContestReport }) {
         </p>
       )}
       <ReportCounters report={report} />
+      {report.disqualified > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t('contestReport.disqualifiedLeftOut', {
+            count: report.disqualified,
+          })}
+        </p>
+      )}
       <Tabs defaultValue="summary">
         <TabsList>
           <TabsTrigger value="summary">
