@@ -81,3 +81,5 @@
 'config.codelink-qualifier.problem.description' = '本比赛题目每个计分名额获得的分数。请将二十道题中的四道设为 2 分。'
 'config.codelink-qualifier.problem.points.title' = '每个计分名额的分数'
 'config.codelink-qualifier.problem.points.description' = '每位获得计分名额的有资格解题者获得的分数。'
+'codelink-qualifier.cell.disqualified' = 'AC · 已取消资格'
+'codelink-qualifier.status.disqualified' = '已取消资格'

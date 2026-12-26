@@ -1,5 +1,6 @@
 import {
   allScoreboardRows,
+  DisqualifiedRank,
   ScoreboardPager,
   useScoreboardExport,
   useScoreboardPaging,
@@ -98,6 +99,7 @@ function qualificationStatus(data: StandingsResponse) {
   const reserveIds = new Set(data.advancement?.reserve_user_ids ?? []);
   const directIds = new Set(data.advancement?.direct_user_ids ?? []);
   return (row: Standing) => {
+    if (row.disqualified) return 'disqualified';
     if (!data.advancement) return row.qualification_verdict;
     if (directIds.has(row.user_id)) return 'qualified';
     return reserveIds.has(row.user_id) ? 'reserve' : 'not_advanced';
@@ -450,7 +452,11 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
                   >
                     {acceptedView && (
                       <td className="border-b border-border px-3 py-3 text-center font-mono">
-                        {row.rank}
+                        {row.disqualified ? (
+                          <DisqualifiedRank reason={row.disqualified_reason} />
+                        ) : (
+                          row.rank
+                        )}
                       </td>
                     )}
                     <th
@@ -462,7 +468,9 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
                     </th>
                     {!acceptedView && (
                       <td className="whitespace-nowrap border-b border-border px-3 py-3 text-center">
-                        {statusFor(row) ? (
+                        {row.disqualified ? (
+                          <DisqualifiedRank reason={row.disqualified_reason} />
+                        ) : statusFor(row) ? (
                           <Badge
                             variant={
                               statusFor(row) === 'qualified'

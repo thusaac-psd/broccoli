@@ -52,7 +52,7 @@ export type ContestInfo = {
  */
 export type ContestStage = "before" | "during" | "after";
 
-export type CreditStatus = "credited" | "slots_full" | "after_qualification";
+export type CreditStatus = "credited" | "slots_full" | "after_qualification" | "disqualified";
 
 export type ProblemCell = {
   status: CreditStatus;
@@ -89,9 +89,10 @@ export type SlotAward = {
 
 export type Standing = {
   /**
-   * The row's place under the board's [`Ranking`].
+   * The row's place under the board's [`Ranking`]; null for a disqualified
+   * contestant, listed last.
    */
-  rank: number;
+  rank: number | null;
   user_id: number;
   username: string;
   display_name: string;
@@ -113,6 +114,11 @@ export type Standing = {
   problems: {
     [key in number]: ProblemCell
   };
+  disqualified?: boolean;
+  /**
+   * Why, for viewers who may read every submission.
+   */
+  disqualified_reason?: string;
 };
 
 /**
