@@ -45,6 +45,10 @@ Select **Enable desktop notifications** on an afternoon contest page and allow
 notifications in your browser. Select **Test notification** before playing to
 check your desktop notification settings. The site must use HTTPS or localhost.
 
+You are told when a ranking opens, with the time it closes, and when each game
+starts. The message opens the page you need: the contest homepage to rank, or
+the game's problem.
+
 Both players receive a result when each regular game or tiebreak game ends.
 The message says whether you won, your opponent won, or time expired without
 either player scoring. It also shows the score after that game.
@@ -168,7 +172,7 @@ Open **Schedule and seeding** from the contest's management actions to change
 any stage that has not opened. You can change its BO, FT, problem lists, game durations
 and breaks. Select **Save changes** to apply the edit. At the configured start,
 the preceding stage must be fully decided and its minimum rest completed. If
-either condition was unmet, the stage shows **Reschedule required** and stays
+either condition was unmet, the stage shows **To be rescheduled** and stays
 closed until you assign a new future time. It never silently shifts its clock.
 A delayed or duplicate timer keeps the stage's schedule when prerequisites
 were satisfied at the configured instant. A game that opens late, because the
@@ -253,24 +257,35 @@ speeds within an open stage, so run the contest in a supervised room.
 
 Players work from the **Contest Homepage**. It opens with their own match,
 showing where they are, the ranking list when it is their turn to rank, and
-their current problem with its clock once a game is live. A player sees only
+their current problem with its clock once a game is live. If the contest ends
+before the game's own deadline, the clock counts down to the contest's end.
+A player who is waiting sees when the next stage starts, or that it is to be
+rescheduled. The stage schedule stands below, and before the first stage each
+player sees whom they meet in it. A ranking counts only once it is submitted.
+The list says when it holds changes that are not. A player sees only
 the opponent's group during ordering. During play, only the current own problem
 is visible, or the shared tiebreak. Problem letters are hidden. Preparation,
 breaks and decided matches expose no statements. Previous URLs, samples and
 attachments are denied by the server too. Statement caches are cleared when
-the phase changes while editor drafts remain. The **Rankings** page shows them a short link
-back to their match.
+the phase changes while editor drafts remain. The **Rankings** page and the page
+of a problem that is not open to them show a link back to their match.
+
+Turn on **Public results** in the contest's settings to let anyone read the
+bracket without signing in. Guests see the players, scores and schedule, never
+a problem or a submission.
 
 A bracket problem can also sit in other contests, such as the qualifier.
 Participants of those contests read and submit it there as usual. Outside every
 contest, the problem stays hidden and cannot be submitted until each bracket
-holding it has ended.
+holding it has ended. Once a bracket's contest is over for everyone, its
+participants can read all of its problems in the contest again, unless another
+bracket that is still running holds them.
 
 The **Rankings** page shows mirrored left and right halves expanding outward
 from the center. The championship sits above the bronze match in the middle.
 Solid lines carry winners and dashed lines carry semifinal losers. The header
-shows only the current stage and its remaining matches. The schedule overview
-and editing controls are on **Tournament management**. Each match card shows the
+shows only the current stage and its remaining matches. The schedule's
+editing controls are on **Tournament management**. Each match card shows the
 seeds, one dot per game, and the clock of the live game. A waiting match shows
 when it will start. **Present** puts the bracket full screen for an audience
 and hides the staff counts. Select a match to open its panel with the score,
@@ -283,7 +298,7 @@ Staff can act from the match panel. Every action asks for confirmation first.
 | --- | --- | --- |
 | **Start now** | A match in an unscheduled stage is waiting for rankings | Starts that match within an open stage. Scheduled stages have no individual start override. |
 | **Force expiry** | A game is live or waiting on judging | Checks the current game again right away, for example after a rejudge. It never ends a game before its time is up. |
-| **Award to** | A game is live, waiting on judging, or the match needs a staff decision | Gives the match to that player, who moves into the next round. This cannot be undone. |
+| **Award to** | The match is not decided yet, whatever its phase | Gives the match to that player, who moves into the next round. This cannot be undone. |
 
 Both **Force expiry** and **Award to** use the match's `force-decide` route.
 Called without a winner, the route checks the match again at the current time
@@ -294,10 +309,12 @@ exist, the route returns 404.
 
 ### Game reminders
 
-Game results appear as persistent web notifications until dismissed. Select
+Game results appear as persistent web notifications until dismissed. A ranking
+or a game that opened is one notification per match, replaced by the next and
+gone with the result. Select
 **Enable desktop notifications**, then **Test notification** to check browser
-and system permissions. When the contest window is in the background, game
-results also request a desktop notification that remains available in the
+and system permissions. When the contest window is in the background, each
+notification is also requested on the desktop and remains available in the
 system notification center. The operating system controls banner duration.
 The reminders reconnect automatically and do not replay already seen results.
 
