@@ -77,7 +77,10 @@ export function OnAirStatus({
       />
       <span>{text}</span>
       {action && (
+        // Each action is a control of its own: the focus a click leaves on
+        // "Go on air" must not put the presenter's next Space on "Off air".
         <button
+          key={action.label}
           type="button"
           onClick={action.run}
           className="rounded-md px-2.5 py-1 text-sm font-medium text-sky-300 hover:bg-white/10"

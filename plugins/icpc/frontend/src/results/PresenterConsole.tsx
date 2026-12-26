@@ -53,6 +53,8 @@ export interface PresenterConsoleProps {
   seek?: Seek | null;
   /** How the stream stands with the presses, for the header. */
   onAir: ReactNode;
+  /** What the presenter should know, under the header. */
+  notice?: ReactNode;
   /** Opens the audience screen again, from a click. */
   onReopen: () => void;
   onExit: () => void;
@@ -76,6 +78,7 @@ export function PresenterConsole({
   onBeat,
   seek,
   onAir,
+  notice,
   onReopen,
   onExit,
   onPublish,
@@ -231,6 +234,7 @@ export function PresenterConsole({
         <AudienceStatus connected={audience !== null} onReopen={onReopen} />
         {onAir}
       </header>
+      {notice && <div className="px-5 pt-3">{notice}</div>}
 
       <div className="grid min-h-0 flex-1 gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <section

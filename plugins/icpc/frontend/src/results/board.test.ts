@@ -7,6 +7,7 @@ import {
   beatOfTeam,
   boardFingerprint,
   buildBeats,
+  carriedBeat,
   createBoard,
   displayRanks,
   finalStandings,
@@ -175,14 +176,17 @@ test('a presentation can start above a position, or at a team', () => {
   assert.equal(beatOfTeam(beats, DATA.steps, 1), 2);
 });
 
-test('medals follow the final rank', () => {
+// The same cases as `the_medals_are_the_stages` in `src/ceremony.rs`.
+test('medals go by final rank', () => {
   const medals = { gold: 1, silver: 2, bronze: 1 };
   assert.equal(medalFor(1, 3, medals), 'gold');
+  assert.equal(medalFor(2, 3, medals), 'silver');
   assert.equal(medalFor(3, 3, medals), 'silver');
   assert.equal(medalFor(4, 1, medals), 'bronze');
   assert.equal(medalFor(5, 1, medals), null);
   // A team that solved nothing earns no medal, whatever its rank.
   assert.equal(medalFor(1, 0, medals), null);
+  assert.equal(medalFor(4, 0, medals), null);
 });
 
 test('pending cells are counted per cell and per team', () => {
@@ -283,6 +287,11 @@ test('the fingerprint tells two ceremonies apart by their steps', () => {
   };
   assert.notEqual(boardFingerprint(DATA), boardFingerprint(swapped));
   assert.equal(boardFingerprint(DATA), boardFingerprint({ ...DATA }));
+  // The same steps about another team are another ceremony.
+  assert.notEqual(
+    boardFingerprint(DATA),
+    boardFingerprint({ ...DATA, teams: [team(0), team(1), team(7)] }),
+  );
 });
 
 test('a medal line follows the medals: teams without a solve get none', () => {
@@ -376,4 +385,53 @@ test('a tier nobody wins goes once the teams that could have won it are shown', 
       assert.ok(isFinal || line.places <= open);
     }
   }
+});
+
+test('a show carried to a changed board waits before the team it is on', () => {
+  const options = {
+    medals: { gold: 1, silver: 0, bronze: 0 },
+    honourFirstSolves: false,
+  };
+  const show = (data: ResolverResponse, opening: number) => ({
+    data,
+    beats: buildBeats(data.steps, finalTally(data), options),
+    opening,
+  });
+  // t2 is out, and the teams are listed in another order.
+  const changed: ResolverResponse = {
+    ...DATA,
+    teams: [team(1), team(0)],
+    initial: [
+      { ...DATA.initial[0], team: 1 },
+      { ...DATA.initial[1], team: 0 },
+    ],
+    steps: [
+      {
+        kind: 'reveal',
+        team: 0,
+        problem: 1,
+        from: 1,
+        to: 1,
+        cell: { attempts: 1, solved: false },
+        score: score(0, 0),
+      },
+      { kind: 'finalize', team: 0, position: 1, rank: 2 },
+      { kind: 'finalize', team: 1, position: 0, rank: 1 },
+    ],
+  };
+  const from = show(DATA, -1);
+  const to = show(changed, 0);
+  // At the opening it opens the new board at its own.
+  assert.equal(carriedBeat(from, -1, to), 0);
+  // On t0, it waits before t0's first beat.
+  const onT0 = beatOfTeam(from.beats, DATA.steps, 0);
+  assert.equal(
+    carriedBeat(from, onT0, to),
+    beatOfTeam(to.beats, changed.steps, 1) - 1,
+  );
+  // On t2, who left the board, it opens afresh.
+  const onT2 = beatOfTeam(from.beats, DATA.steps, 2);
+  assert.equal(carriedBeat(from, onT2, to), 0);
+  // At the end it stays there.
+  assert.equal(carriedBeat(from, from.beats.length, to), to.beats.length);
 });

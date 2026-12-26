@@ -349,10 +349,15 @@ export function useShow({
     [next, back],
   );
 
+  // Moved while it renders, not after: a board that changes together with
+  // the beat never shows, or reports, the old beat of the new board.
+  const [sought, setSought] = useState(seek?.id);
+  if (seek && seek.id !== sought) {
+    setSought(seek.id);
+    go(seek.beat, false, true);
+  }
+
   useEffect(() => onBeat(beat), [beat, onBeat]);
-  useEffect(() => {
-    if (seek) go(seek.beat, false, true);
-  }, [seek, go]);
 
   useEffect(() => {
     if (!playing || hold || blackout) return;
@@ -715,6 +720,8 @@ export interface StageProps {
   onBeat: (beat: number) => void;
   /** Moves the show to a beat from outside the presses. */
   seek?: Seek | null;
+  /** What the presenter should know, shown with the controls. */
+  notice?: ReactNode;
   onExit: () => void;
   onPublish: () => void;
 }
@@ -734,6 +741,7 @@ export function Stage({
   revealed,
   onBeat,
   seek,
+  notice,
   onExit,
   onPublish,
 }: StageProps) {
@@ -786,12 +794,13 @@ export function Stage({
       >
         <div
           className={cn(
-            'absolute inset-x-0 bottom-0 z-[6] flex justify-center pb-4 transition-opacity duration-300',
+            'absolute inset-x-0 bottom-0 z-[6] flex flex-col items-center gap-2 px-4 pb-4 transition-opacity duration-300',
             // Out of the way whenever the pointer rests, so it never sits
             // on the board's last row; a move brings it back.
             hudHidden || idle ? 'pointer-events-none opacity-0' : 'opacity-100',
           )}
         >
+          {notice}
           <Hud
             show={show}
             revealed={revealed}
