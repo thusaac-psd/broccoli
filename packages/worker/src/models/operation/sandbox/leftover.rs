@@ -123,7 +123,7 @@ mod tests {
         let file = dir.join("out.txt");
         std::fs::write(&file, "output").unwrap();
         for path in [&file, &dir, &base] {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0)).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o0)).unwrap();
         }
 
         let left = left_at(&base, Path::new("sub/out.txt")).await.unwrap();
@@ -143,7 +143,7 @@ mod tests {
         std::fs::create_dir(&base).unwrap();
         let outside = root.path().join("outside");
         std::fs::write(&outside, "host").unwrap();
-        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o0)).unwrap();
         std::os::unix::fs::symlink(&outside, base.join("out.txt")).unwrap();
 
         let left = left_at(&base, Path::new("out.txt")).await.unwrap();
