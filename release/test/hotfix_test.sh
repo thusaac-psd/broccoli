@@ -7,6 +7,7 @@
 # turn healthy back on what it ran, and --rollback restores the previous
 # image and plugins. Skips unless a busybox image is local or can be pulled.
 set -euo pipefail
+unset HOTFIX_TEST_FAILURES
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$(cd "$here/.." && pwd)/hotfix.sh"
 fail() { echo "FAIL: $*"; exit 1; }
@@ -29,6 +30,7 @@ trap cleanup EXIT
 
 # Images: /plugins holds the default plugins a and b, /plugins-available the
 # optional plugin opt; each file names its image.
+declare -A images previous
 for v in v1 v2 bad; do
   d="$work/img/$v"
   mkdir -p "$d/plugins/a" "$d/plugins/b" "$d/plugins-available/opt"
@@ -43,6 +45,7 @@ HEALTHCHECK --interval=1s --timeout=1s --retries=2 CMD $check
 CMD ["sleep", "100000"]
 DOCKERFILE
   docker build -q -t "$tag:$v" "$d" >/dev/null
+  images[$v]="$(docker image inspect -f '{{.Id}}' "$tag:$v")"
 done
 
 # Nodes on v1, with plugin a and the optional plugin opt enabled.
@@ -59,13 +62,36 @@ YAML
   (cd "$work/$n" && docker compose -p "$tag-$n" --env-file .env.server up -d --wait >/dev/null 2>&1)
 done
 
+# Look up the original project independently of the compose command under test.
+# Include stopped containers so a stale server cannot hide behind a healthy one.
+server_state() {
+  local cid format
+  cid="$(docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$1" \
+    --filter label=com.docker.compose.service=server)" || return 1
+  [ -n "$cid" ] || { echo "$1: no server container" >&2; return 1; }
+  [[ "$cid" != *$'\n'* ]] || { echo "$1: multiple servers: $cid" >&2; return 1; }
+  format='{{.Id}} {{.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'
+  format+=' {{.State.StartedAt}} {{range .Mounts}}{{if eq .Destination "/plugins"}}{{.Type}} {{.RW}} {{.Source}}{{end}}{{end}}'
+  docker container inspect -f "$format" "$cid"
+}
+
 # ssh runs the script it is sent in the node's directory; curl answers like
 # a ready server.
 mkdir -p "$work/bin"
 cat > "$work/bin/ssh" <<SSH
 #!/usr/bin/env bash
-host="\$1"; shift
-if [ "\$*" = "bash -s" ]; then sed "s#/srv/node#$work/\$host#g" | bash -s; else bash -c "\$*"; fi
+$(declare -f server_state)
+n="\$1"; shift
+if [ "\$*" != "bash -s" ]; then exec bash -c "\$*"; fi
+sed "s#/srv/node#$work/\$n#g;s#NODE_PROJECT#$tag-\$n#g" | bash -s || {
+  rc=\$?
+  # The next ssh call can replace the unhealthy container during rollback.
+  if [ -n "\${HOTFIX_TEST_FAILURES:-}" ]; then
+    state="\$(server_state "$tag-\$n")" || state=error
+    echo "\$n \$state" >> "\$HOTFIX_TEST_FAILURES"
+  fi
+  exit "\$rc"
+}
 SSH
 cat > "$work/bin/curl" <<'CURL'
 #!/usr/bin/env bash
@@ -75,7 +101,7 @@ chmod +x "$work/bin/ssh" "$work/bin/curl"
 cat > "$work/hotfix.env" <<ENV
 HOTFIX_HOSTS="node1 node2"
 HOTFIX_DIR=/srv/node
-HOTFIX_COMPOSE="docker compose -p $tag-\$(basename \$PWD) --env-file .env.server -f docker-compose.yaml"
+HOTFIX_COMPOSE="docker compose -p NODE_PROJECT --env-file .env.server -f docker-compose.yaml"
 HOTFIX_ENV_FILE=.env.server
 HOTFIX_DELIVERY=copy
 HOTFIX_HEALTH_TIMEOUT=30
@@ -84,11 +110,48 @@ export PATH="$work/bin:$PATH"
 image_of() { sed -n 's/^BROCCOLI_SERVER_IMAGE=//p' "$work/$1/.env.server"; }
 ver() { cat "$work/$1/plugins/$2/ver"; }
 
+assert_node() {
+  local stage="$1" n="$2" version="$3" state cid image status health started mount plugin actual
+  local label="$stage $tag-$n" plugins=(a opt)
+  local log="${out:+: $out}"
+  state="$(server_state "$tag-$n")" || fail "$label: expected one inspectable server$log"
+  read -r cid image status health started mount <<<"$state"
+  [ "$image" = "${images[$version]}" ] \
+    || fail "$label: expected $version (${images[$version]}), got $image on $cid$log"
+  [ "$status $health" = "running healthy" ] || fail "$label: expected running healthy, got $status $health$log"
+  [ "$mount" = "bind false $work/$n/plugins" ] \
+    || fail "$label: expected read-only bind from $work/$n/plugins, got '${mount:-<none>}'$log"
+
+  if [ "${4:-}" = unchanged ]; then
+    [ "$cid $started" = "${previous[$n]}" ] \
+      || fail "$label: expected unchanged server ${previous[$n]}, got $cid $started$log"
+  fi
+  if [ "$version" = v2 ]; then
+    plugins+=(b)
+  else
+    docker exec "$cid" test ! -e /plugins/b || fail "$label: expected /plugins/b absent, test exited $?$log"
+  fi
+  for plugin in "${plugins[@]}"; do
+    actual="$(docker exec "$cid" cat "/plugins/$plugin/ver")" \
+      || fail "$label: expected plugin $plugin $version, read failed (exit $?)$log"
+    [ "$actual" = "$version" ] || fail "$label: expected plugin $plugin $version, got '$actual'$log"
+  done
+  previous[$n]="$cid $started"
+  echo "$label: $version $image $status $health server=$cid started=$started plugins=${plugins[*]}"
+}
+
+out=''
+assert_node initial node1 v1
+assert_node initial node2 v1
+
 # Without a token, a roll that changes plugins stops after the first node.
-HOTFIX_ADMIN_TOKEN='' "$script" -c "$work/hotfix.env" "$tag:v2" >/dev/null 2>&1 \
-  && fail "a plugin change without a token rolled every node"
+out="$(HOTFIX_ADMIN_TOKEN='' "$script" -c "$work/hotfix.env" "$tag:v2" 2>&1)" \
+  && fail "a plugin change without a token rolled every node: $out"
+grep -q '\[node1\].*press Reload All' <<<"$out" || fail "expected node1 to pause for reload: $out"
 [ "$(image_of node1)" = "$tag:v2" ] || fail "node1 not on v2"
 [ "$(image_of node2)" = "$tag:v1" ] || fail "node2 moved without the plugins published"
+assert_node pause node1 v2
+assert_node pause node2 v1 unchanged
 
 # With one, it finishes, and node1 is not restarted again.
 out="$(HOTFIX_ADMIN_TOKEN=t "$script" -c "$work/hotfix.env" "$tag:v2" 2>&1)" || fail "roll to v2: $out"
@@ -99,20 +162,40 @@ for n in node1 node2; do
   [ "$(ver "$n" b)" = v2 ] || fail "$n did not get the new default plugin b"
   [ "$(ver "$n" opt)" = v2 ] || fail "$n lost or kept an old optional plugin"
 done
+assert_node resume node1 v2 unchanged
+assert_node resume node2 v2
 
 # A node that does not turn healthy goes back, and the roll stops.
-HOTFIX_ADMIN_TOKEN=t "$script" -c "$work/hotfix.env" "$tag:bad" >/dev/null 2>&1 \
-  && fail "an unhealthy image rolled"
+out="$(HOTFIX_TEST_FAILURES="$work/failures" HOTFIX_ADMIN_TOKEN=t "$script" -c "$work/hotfix.env" "$tag:bad" 2>&1)" \
+  && fail "an unhealthy image rolled: $out"
+grep -Fq '[node1] did not turn healthy; putting it back' <<<"$out" || fail "expected node1 to roll back: $out"
+grep -Fq '[node1] going back failed too' <<<"$out" && fail "unhealthy $tag-node1: automatic rollback failed: $out"
+# A version mismatch also returns nonzero, so require the failed health check itself.
+failures="$(cat "$work/failures")" || fail "unhealthy $tag-node1: expected server state before rollback, got no record: $out"
+grep -q ' error$' <<<"$failures" && fail "unhealthy $tag-node1: cannot inspect server before rollback: $failures: $out"
+grep -E "^node1 [0-9a-f]+ ${images[bad]} running unhealthy " <<<"$failures" \
+  || fail "unhealthy $tag-node1: expected bad (${images[bad]}) running unhealthy, got $failures: $out"
 [ "$(image_of node1)" = "$tag:v2" ] || fail "node1 not put back on v2"
 [ "$(ver node1 a)" = v2 ] || fail "node1 plugins not put back"
+actual="$(ver node1 b)" || actual='<unreadable>'
+[ "$actual" = v2 ] || fail "unhealthy $tag-node1: expected host plugin b v2, got '$actual': $out"
+actual="$(ver node1 opt)" || actual='<unreadable>'
+[ "$actual" = v2 ] || fail "unhealthy $tag-node1: expected host plugin opt v2, got '$actual': $out"
 [ "$(image_of node2)" = "$tag:v2" ] || fail "node2 touched after node1 failed"
+assert_node unhealthy node1 v2
+assert_node unhealthy node2 v2 unchanged
 
 # --rollback returns to what ran before the last completed roll.
-HOTFIX_ADMIN_TOKEN=t "$script" -c "$work/hotfix.env" --rollback >/dev/null 2>&1 || fail "rollback"
+out="$(HOTFIX_ADMIN_TOKEN=t "$script" -c "$work/hotfix.env" --rollback 2>&1)" || fail "rollback: $out"
 for n in node1 node2; do
   [ "$(image_of "$n")" = "$tag:v1" ] || fail "$n not rolled back to v1"
   [ "$(ver "$n" a)" = v1 ] || fail "$n plugins not rolled back"
+  actual="$(ver "$n" opt)" || actual='<unreadable>'
+  [ "$actual" = v1 ] || fail "rollback $tag-$n: expected host plugin opt v1, got '$actual': $out"
+  [ ! -e "$work/$n/plugins/b" ] || fail "rollback $tag-$n: expected host plugin b absent, found $work/$n/plugins/b: $out"
 done
+assert_node rollback node1 v1
+assert_node rollback node2 v1
 
 # A node whose env file install.sh wrote (the image single-quoted) is seen as
 # already on that image, not restarted.
@@ -121,6 +204,8 @@ out="$(HOTFIX_ADMIN_TOKEN=t "$script" -c "$work/hotfix.env" "$tag:v1" 2>&1)" || 
 for n in node1 node2; do
   grep -q "\[$n\] already on this image" <<<"$out" || fail "$n's quoted image was not recognised"
 done
+assert_node quoted node1 v1 unchanged
+assert_node quoted node2 v1 unchanged
 
 # What this machine lacks is said before any node is touched.
 sed 's/^HOTFIX_DELIVERY=.*/HOTFIX_DELIVERY=scp/' "$work/hotfix.env" > "$work/bad.env"
