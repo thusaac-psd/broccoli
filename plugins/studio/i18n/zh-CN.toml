@@ -409,7 +409,6 @@
 'studio.slates.editor.createFailed' = '新建图文页失败。'
 'studio.slates.editor.loadFailed' = '图文页加载失败。'
 'studio.slates.editor.unreadable' = '这个图文页由更新的版本保存，这里无法打开。'
-'studio.slates.editor.toConsole' = '返回导播台'
 'studio.slates.editor.discardTitle' = '放弃未保存的改动？'
 'studio.slates.editor.discardBody' = '你对这个图文页的改动还没有保存。'
 'studio.slates.editor.discard' = '放弃'

@@ -45,6 +45,7 @@ import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { StudioLinks } from '../StudioLinks.tsx';
 import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
@@ -149,6 +150,7 @@ function Setup({ contestId }: { contestId: number }) {
         label: t('studio.setup.back'),
         link: <Link to={`/contests/${contestId}/studio`} />,
       }}
+      subtitle={<StudioLinks contestId={contestId} />}
       actions={
         <div className="flex flex-wrap gap-2">
           <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />

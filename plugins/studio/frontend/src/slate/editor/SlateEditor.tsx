@@ -59,6 +59,9 @@ import { KeyFailed } from '../../console/StudioConsole.tsx';
 import { LIMITS } from '../../contract.gen.ts';
 import type { Show } from '../../feed/types.ts';
 import { useScreenFeed } from '../../feed/use-screen-feed.ts';
+import { StudioLinks } from '../../StudioLinks.tsx';
+import { useVenue } from '../../venue/api.ts';
+import { screensShowing } from '../../venue/usage.ts';
 import { floorRooms } from '../floor.ts';
 import {
   type Block,
@@ -640,6 +643,9 @@ function Workbench({
 
   return (
     <div className="flex h-svh min-h-[36rem] flex-col">
+      <div className="border-b px-3 py-1.5">
+        <StudioLinks contestId={contestId} />
+      </div>
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <h1 className="text-sm font-semibold">{t('studio.slates.title')}</h1>
         <div
@@ -779,11 +785,6 @@ function Workbench({
               {t('studio.slates.editor.save')}
             </Button>
           ) : null}
-          <Button asChild variant="ghost" size="sm">
-            <Link to={`/contests/${contestId}/studio`}>
-              {t('studio.slates.editor.toConsole')}
-            </Link>
-          </Button>
         </div>
       </div>
 

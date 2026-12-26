@@ -44,6 +44,7 @@ import { LIMITS } from '../contract.gen.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { useSlatesApi } from '../slate/editor/api.ts';
 import type { SlateSummary } from '../slate/model.ts';
+import { StudioLinks } from '../StudioLinks.tsx';
 import {
   useVenueApi,
   type Venue,
@@ -134,6 +135,7 @@ function Screens({ contestId }: { contestId: number }) {
         label: t('studio.setup.back'),
         link: <Link to={`/contests/${contestId}/studio`} />,
       }}
+      subtitle={<StudioLinks contestId={contestId} />}
       actions={
         <div className="flex flex-wrap gap-2">
           <Button

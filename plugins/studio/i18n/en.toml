@@ -409,7 +409,6 @@
 'studio.slates.editor.createFailed' = "Couldn't make a new slate."
 'studio.slates.editor.loadFailed' = "Couldn't load the slate."
 'studio.slates.editor.unreadable' = 'This slate was saved by a newer version and cannot be opened here.'
-'studio.slates.editor.toConsole' = 'Back to the console'
 'studio.slates.editor.discardTitle' = 'Discard unsaved changes?'
 'studio.slates.editor.discardBody' = 'Your changes to this slate are not saved yet.'
 'studio.slates.editor.discard' = 'Discard'
