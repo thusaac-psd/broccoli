@@ -254,6 +254,8 @@ export default function ContestantActivityPage() {
             downloadCsv(
               timelineCsv(entries, users, devices, window, t, lookupText),
               exportName(contestId, users),
+              // A signed clock, "+1:05:09", is no formula.
+              { verbatim: [t('integrity.csv.offset')] },
             );
           } catch (err) {
             toast.error(errorMessage(err, t('integrity.exportFailed')));
@@ -282,12 +284,23 @@ export default function ContestantActivityPage() {
                     setParam('scope', next === 'all' ? 'all' : null)
                   }
                 />
-                {!comparing && a.user.is_participant && (
-                  <DisqualifyButton
-                    contestId={contestId}
-                    userId={a.user.id}
-                    name={names[0]}
-                  />
+                {[a, b].map(
+                  (person, i) =>
+                    person?.user.is_participant && (
+                      <span
+                        key={person.user.id}
+                        className="inline-flex items-center gap-2 text-sm"
+                      >
+                        {comparing && (
+                          <span className="max-w-40 truncate">{names[i]}</span>
+                        )}
+                        <DisqualifyButton
+                          contestId={contestId}
+                          userId={person.user.id}
+                          name={names[i]}
+                        />
+                      </span>
+                    ),
                 )}
                 {comparing ? (
                   <Button

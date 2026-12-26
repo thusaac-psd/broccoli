@@ -7,8 +7,8 @@ root = "{{web_root}}"
 entry = "index.js"
 css = ["styles.css"]
 
-# Map exported component names to their identifiers.
-# Keys must match exports from your entry file; values are used in slots/routes.
+# Components, by the name slots and routes use for them. Each value is the name
+# your entry file exports the component under.
 [web.components]
 HelloPage = "HelloPage"
 
@@ -20,7 +20,8 @@ position = "append"
 component = "HelloPage"
 priority = 10
 
-# Register client-side routes.
+# Add a page. `title` is the key of its name in your translations.
 # [[web.routes]]
 # path = "/{{plugin_name}}"
 # component = "HelloPage"
+# title = "{{plugin_name}}.hello"

@@ -6,7 +6,7 @@ import {
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import type { PluginFullDetail, UploadRemoval } from '@broccoli/web-sdk/plugin';
+import type { PluginFullDetail } from '@broccoli/web-sdk/plugin';
 import {
   Badge,
   Button,
@@ -29,7 +29,6 @@ import {
   Server,
   ServerCog,
 } from 'lucide-react';
-import { useState } from 'react';
 
 import { failureText, type PluginFleet, type PluginReplica } from '../fleet';
 import { PluginFleetBadge } from './PluginFleetBadge';
@@ -203,11 +202,10 @@ function SourceSection({
   removingUpload,
 }: {
   plugin: PluginFullDetail;
-  onRemoveUpload?: (pluginId: string, expect: UploadRemoval) => void;
+  onRemoveUpload?: (plugin: PluginFullDetail) => void;
   removingUpload: boolean;
 }) {
   const { t } = useTranslation();
-  const [confirming, setConfirming] = useState(false);
   const { source } = plugin;
   const uploaded = source.kind === 'upload';
 
@@ -231,57 +229,17 @@ function SourceSection({
           {t('plugins.archiveHash', { hash: source.archive_hash })}
         </p>
       )}
-      {uploaded && onRemoveUpload && !confirming && (
+      {uploaded && onRemoveUpload && (
         <Button
           variant="outline"
           size="sm"
           className="h-7 text-xs"
           disabled={removingUpload}
-          onClick={() => setConfirming(true)}
+          onClick={() => onRemoveUpload(plugin)}
         >
+          {removingUpload && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
           {t('plugins.detail.removeUpload')}
         </Button>
-      )}
-      {uploaded && onRemoveUpload && confirming && (
-        <div className="rounded-md border border-destructive/50 p-2 space-y-2">
-          <p className="text-xs">
-            {t(
-              source.bundled
-                ? 'plugins.detail.removeUploadToBundle'
-                : 'plugins.detail.removeUploadDeletes',
-            )}
-          </p>
-          <div className="flex gap-2">
-            <Button
-              variant="destructive"
-              size="sm"
-              className="h-7 text-xs"
-              disabled={removingUpload}
-              onClick={() => {
-                setConfirming(false);
-                // The outcome this confirmation described: the server refuses
-                // if it would do the other.
-                onRemoveUpload(
-                  plugin.id,
-                  source.bundled ? 'bundle_restored' : 'removed',
-                );
-              }}
-            >
-              {removingUpload && (
-                <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-              )}
-              {t('plugins.detail.removeUploadConfirm')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={() => setConfirming(false)}
-            >
-              {t('plugins.detail.removeUploadCancel')}
-            </Button>
-          </div>
-        </div>
       )}
     </Section>
   );
@@ -295,7 +253,7 @@ function PluginDetailContent({
   removingUpload,
 }: {
   plugin: PluginFullDetail;
-  onRemoveUpload?: (pluginId: string, expect: UploadRemoval) => void;
+  onRemoveUpload?: (plugin: PluginFullDetail) => void;
   removingUpload: boolean;
 }) {
   const { t } = useTranslation();
@@ -471,8 +429,8 @@ export function PluginDetailDialog({
   /** Reload the plugin on every server (the retry for a failed load). */
   onRetry?: (pluginId: string) => void;
   retrying?: boolean;
-  /** Remove the plugin's uploaded version on every server. */
-  onRemoveUpload?: (pluginId: string, expect: UploadRemoval) => void;
+  /** Asks, then removes the plugin's uploaded version on every server. */
+  onRemoveUpload?: (plugin: PluginFullDetail) => void;
   removingUpload?: boolean;
 }) {
   const { t } = useTranslation();

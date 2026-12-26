@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import { mockApi, RUNNING } from './api';
 import plugin from './fixture-plugin.json' with { type: 'json' };
@@ -440,4 +440,119 @@ test("a contest's results are made public from its details, with the link to han
   );
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => saves).toEqual([{ public_results: true }]);
+});
+
+const NAMESPACES = ['first', 'second'];
+
+/** Opens the plugin's settings: two namespaces, one integer field in each. */
+async function openTwoNamespaces(page: Page) {
+  await page.route('**/api/v1/admin/plugins', (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...plugin,
+          config_schemas: NAMESPACES.map((namespace) => ({
+            namespace,
+            description: `${namespace} settings`,
+            scopes: ['plugin'],
+            json_schema: {
+              type: 'object',
+              properties: {
+                max_pages: {
+                  type: 'integer',
+                  title: 'Max pages',
+                  maximum: 100,
+                },
+              },
+            },
+          })),
+        },
+      ],
+    }),
+  );
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/admin/plugins');
+  await page.getByRole('button', { name: 'Configure' }).click();
+}
+
+// Leaving a form with edits not saved asks first, whether for another
+// namespace or by closing the sheet; one without edits just goes.
+test('unsaved settings are not dropped without asking', async ({ page }) => {
+  await mockApi(page, 'admin');
+  await openTwoNamespaces(page);
+  const sheet = page.getByRole('dialog', { name: /^Configuration/ });
+  const ask = page.getByRole('dialog', { name: 'Leave without saving?' });
+  const field = sheet.locator('#cfg-max_pages');
+
+  await sheet.getByRole('tab', { name: 'second' }).click();
+  await expect(sheet.getByText('second settings')).toBeVisible();
+  await expect(ask).toHaveCount(0);
+
+  await field.fill('7');
+  await sheet.getByRole('tab', { name: 'first' }).click();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(field).toHaveValue('7');
+  await page.keyboard.press('Escape');
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(field).toHaveValue('7');
+
+  await sheet.getByRole('tab', { name: 'first' }).click();
+  await ask.getByRole('button', { name: 'Leave' }).click();
+  await expect(sheet.getByText('first settings')).toBeVisible();
+  await expect(field).toHaveValue('');
+
+  await field.fill('8');
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await ask.getByRole('button', { name: 'Leave' }).click();
+  await expect(sheet).toHaveCount(0);
+});
+
+// A field a plugin draws itself shows no error of the form's, so the form
+// says beside Save which fields stopped it.
+test('a save the form refuses names the fields, a plugin-drawn one included', async ({
+  page,
+}) => {
+  await page.route('**/assets/sample-plugin/index.js', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: `import { createElement } from 'react';
+export const Editor = ({ onChange }) =>
+  createElement('button', { type: 'button', onClick: () => onChange(500) }, 'Set 500');`,
+    }),
+  );
+  await mockApi(page, 'admin', {
+    pluginRoutes: [
+      [
+        'GET',
+        /^\/plugins\/active$/,
+        () => [
+          {
+            id: 'sample-plugin',
+            name: 'sample-plugin',
+            entry: '/assets/sample-plugin/index.js',
+            components: { 'sample.editor': 'Editor' },
+            slots: [
+              {
+                name: 'config.field.sample-plugin.first.max_pages',
+                position: 'replace',
+                component: 'sample.editor',
+              },
+            ],
+            css: [],
+            routes: [],
+          },
+        ],
+      ],
+    ],
+  });
+  await openTwoNamespaces(page);
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('button', { name: 'Set 500' }).click();
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  const refusal = sheet.getByRole('alert');
+  await expect(refusal).toContainText('Failed to save configuration.');
+  await expect(refusal).toContainText('Max pages');
 });

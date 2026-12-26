@@ -237,7 +237,9 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
     },
     live: {
       channel: autoRefresh ? contestChannel(contestId) : null,
-      topics: 'ioi.board',
+      // The contest itself changes the board too: a disqualification, a new
+      // end or a pause.
+      topics: ['ioi.board', 'contest'],
       invalidates: ioiKeys.scoreboard(contestId),
       spreadMs: SEAT_PACE.liveBoardPollMs,
       minIntervalMs: SEAT_PACE.liveBoardPollMs,

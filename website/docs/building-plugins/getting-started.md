@@ -51,8 +51,10 @@ broccoli-dev plugin new my-plugin --full
 ```
 
 Use `--backend`, `--frontend`, or `--full` to pick what gets generated. Without
-one of those flags the command asks. The scaffold lands in `./my-plugin`, or
-pass `-o <DIR>` to write it elsewhere.
+one of those flags the command asks. The scaffold lands in `./my-plugin`; pass
+`-o plugins/my-plugin` to create it elsewhere. The directory is always named
+after the plugin, since a plugin's id is its directory's name, and the command
+refuses any other.
 
 The scaffold depends on the Broccoli SDKs through a local directory, so they
 are never fetched from anywhere. `--sdk <DIR>` names it: the `packages/`

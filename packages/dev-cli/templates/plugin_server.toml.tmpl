@@ -8,4 +8,6 @@ permissions = ["logger", "plugin:register"]
 method = "GET"
 path = "/api/plugins/{{plugin_name}}/hello"
 handler = "hello"
-# permission = "{{plugin_name_snake}}:read"    # omit for public routes
+# Any signed-in user may call the route. For more or fewer callers, set one of:
+# access = "public"                # anyone, signed in or not
+# permission = "contest:manage"    # only who holds the permission

@@ -26,6 +26,17 @@ export type PluginArchiveSummary =
 /** What removing a plugin's upload does: the `expect` the server checks. */
 export type UploadRemoval = components['schemas']['UploadRemoval'];
 
+/** Something of a plugin's that broke in this page. */
+export interface PluginFailure {
+  pluginId: string;
+  /** `load`: its bundle or its `onInit`; `render`: a component of its. */
+  stage: 'load' | 'render';
+  /** The component that threw, for `render`. */
+  component?: string;
+  error: Error;
+  componentStack?: string;
+}
+
 export interface ComponentBundle {
   [key: string]: ElementType;
 }

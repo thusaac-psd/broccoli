@@ -128,7 +128,63 @@ async fn the_report_counts_participants_submissions_by_problem_and_outcome() {
         .iter()
         .map(|b| b["accepted"].as_i64().unwrap())
         .sum();
-    assert_eq!((total, accepted), (5, 1));
+    let pending: i64 = buckets.iter().map(|b| b["pending"].as_i64().unwrap()).sum();
+    assert_eq!((total, accepted, pending), (5, 1, 1));
+
+    // Disqualified, alice counts in nothing but the number of the disqualified.
+    let me = app
+        .get_with_token(&format!("{}/{cid}/me", routes::CONTESTS), &alice)
+        .await;
+    let res = app
+        .post_with_token(
+            &format!("{}/{cid}/participants/disqualification", routes::CONTESTS),
+            &json!({"user_ids": [me.body["user_id"]], "disqualified": true, "reason": "Copied"}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(&report(cid), &admin).await;
+    let body = &res.body;
+    assert_eq!(body["participants"], 2, "{}", res.text);
+    assert_eq!(body["disqualified"], 1);
+    assert_eq!(body["submitters"], 1);
+    let a = &body["problems"][0];
+    assert_eq!(a["submissions"], 1);
+    assert_eq!(a["attempted_users"], 1);
+    assert_eq!(a["solved_users"], 0);
+    assert!(a["first_solve_ms"].is_null());
+
+    // A pause moves the end the report gives.
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE contest SET start_time = t.at, end_time = t.at + interval '2 hours', \
+               pauses = jsonb_build_array(jsonb_build_object( \
+                 'started_ms', (extract(epoch FROM t.at) * 1000)::bigint + 60000, \
+                 'ended_ms', (extract(epoch FROM t.at) * 1000)::bigint + 660000)) \
+             FROM (SELECT date_trunc('second', now()) - interval '1 hour' AS at) t \
+             WHERE id = {cid}"
+        ))
+        .await
+        .unwrap();
+    let res = app.get_with_token(&report(cid), &admin).await;
+    let at = |field: &str| {
+        chrono::DateTime::parse_from_rfc3339(res.body[field].as_str().unwrap()).unwrap()
+    };
+    assert_eq!((at("end_time") - at("start_time")).num_minutes(), 130);
+    assert_eq!(res.body["length_ms"], 2 * 60 * 60 * 1000);
+
+    // Sent long after everyone's end, as staff who take part can: no board
+    // time of the contest, so neither a count nor a slice.
+    let bobs_before = res.body["problems"][0]["submissions"].as_i64().unwrap();
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE submission SET created_at = now() + interval '30 days' WHERE id = {b1}"
+        ))
+        .await
+        .unwrap();
+    let res = app.get_with_token(&report(cid), &admin).await;
+    assert_eq!(res.body["problems"][0]["submissions"], bobs_before - 1);
+    assert!(res.body["timeline"]["buckets"].as_array().unwrap().len() <= 61);
 
     let denied = app.get_with_token(&report(cid), &alice).await;
     assert_eq!(denied.status, 403, "{}", denied.text);

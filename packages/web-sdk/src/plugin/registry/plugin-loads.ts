@@ -28,7 +28,12 @@ export type PluginLoad = {
   manifest: ActivePluginManifest;
   source: PluginSource;
 } & (
-  | { status: 'loading'; promise: Promise<void> }
+  | {
+      status: 'loading';
+      promise: Promise<void>;
+      /** Why the load before this one failed, when this one tries again. */
+      lastError?: Error;
+    }
   | { status: 'loaded'; module: PluginModule }
   | { status: 'failed'; error: Error }
 );
@@ -58,6 +63,11 @@ export interface PluginRegistryDeps {
     load: (attempt: number) => Promise<T>,
     shouldRetry: (error: unknown) => boolean,
   ) => Promise<T>;
+  /**
+   * A plugin's tries are spent. Called once however often the next syncs
+   * fail to load it too, until it loads or is unloaded.
+   */
+  onLoadFailed?: (manifest: ActivePluginManifest, error: Error) => void;
   /** Refetch translations once the set of plugins has changed. */
   refreshI18n: () => Promise<void>;
 }
@@ -94,7 +104,9 @@ export function createPluginRegistry(deps: PluginRegistryDeps) {
    * retries are spent the plugin is `failed`. The module is imported once: a
    * failed `onInit` runs again on the same module, since a second copy would
    * not share state with the chunks the first one loaded. `importModule` is
-   * told to bypass caches only after an import failed.
+   * told to bypass caches only after an import failed, the previous load's
+   * included: a browser fails a URL it could not import for as long as the
+   * page lives, without asking again.
    */
   const load = (
     manifest: ActivePluginManifest,
@@ -104,6 +116,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps) {
     const existing = loads.get(manifest.id);
     if (existing?.status === 'loading') return existing.promise;
     if (existing?.status === 'loaded') return Promise.resolve();
+    const lastError = existing?.error;
 
     const isCurrent = () => {
       const entry = loads.get(manifest.id);
@@ -113,7 +126,7 @@ export function createPluginRegistry(deps: PluginRegistryDeps) {
       // Lets the entry below be in place before the first attempt starts.
       await Promise.resolve();
       let imported: PluginModule | null = null;
-      let importFailed = false;
+      let importFailed = lastError !== undefined;
       try {
         const module = await deps.retry(
           async () => {
@@ -153,10 +166,17 @@ export function createPluginRegistry(deps: PluginRegistryDeps) {
             status: 'failed',
             error: toError(error),
           });
+          if (!lastError) deps.onLoadFailed?.(manifest, toError(error));
         }
       }
     })();
-    put(manifest.id, { manifest, source, status: 'loading', promise });
+    put(manifest.id, {
+      manifest,
+      source,
+      status: 'loading',
+      promise,
+      lastError,
+    });
     return promise;
   };
 
@@ -242,6 +262,12 @@ export interface RegistryView {
   components: ComponentBundle;
   routes: RouteConfig[];
   errors: Map<string, Error>;
+  /**
+   * The plugins that did not load, one being tried again included: what a
+   * page says in place of what they would have shown.
+   */
+  failed: ActivePluginManifest[];
+  /** A plugin is loading for the first time. */
   loading: boolean;
 }
 
@@ -251,11 +277,22 @@ export function registryView(loads: PluginLoads): RegistryView {
   const owners = new Map<string, string>();
   const routes: RouteConfig[] = [];
   const errors = new Map<string, Error>();
+  const failed: ActivePluginManifest[] = [];
   let loading = false;
 
   for (const [id, entry] of loads) {
-    if (entry.status === 'loading') loading = true;
-    if (entry.status === 'failed') errors.set(id, entry.error);
+    const error =
+      entry.status === 'loading'
+        ? entry.lastError
+        : entry.status === 'failed'
+          ? entry.error
+          : undefined;
+    if (error) {
+      errors.set(id, error);
+      failed.push(entry.manifest);
+    } else if (entry.status === 'loading') {
+      loading = true;
+    }
     if (entry.status !== 'loaded') continue;
     const { manifest, module } = entry;
     plugins.set(id, manifest);
@@ -278,5 +315,5 @@ export function registryView(loads: PluginLoads): RegistryView {
     }
     routes.push(...(manifest.routes ?? []));
   }
-  return { plugins, components, routes, errors, loading };
+  return { plugins, components, routes, errors, failed, loading };
 }

@@ -1,19 +1,58 @@
-import { usePluginText, useTranslation } from '@broccoli/web-sdk/i18n';
-import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
-import { Skeleton } from '@broccoli/web-sdk/ui';
+import {
+  pluginName,
+  usePluginText,
+  useTranslation,
+} from '@broccoli/web-sdk/i18n';
+import {
+  type ActivePluginManifest,
+  PluginErrorBoundary,
+  type RouteConfig,
+  usePluginRegistry,
+} from '@broccoli/web-sdk/plugin';
+import { Button, Skeleton } from '@broccoli/web-sdk/ui';
+import { isChunkLoadError } from '@broccoli/web-sdk/utils';
+import { Loader2, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
 import { matchPath, useLocation } from 'react-router';
 
 import { ErrorCatcher } from '@/components/ErrorCatcher';
 import { ContestFrame } from '@/features/contest/components/ContestFrame';
 import type { RouteHandle } from '@/lib/route-title';
 
-/** The registered plugin route the current URL matches, if any. */
-function useMatchedPluginRoute() {
-  const { routes } = usePluginRegistry();
+interface PluginPage {
+  route: RouteConfig;
+  pluginId: string;
+}
+
+/** The page among `plugins` that `pathname` matches, if any. */
+function matchPage(
+  plugins: Iterable<ActivePluginManifest>,
+  pathname: string,
+): PluginPage | undefined {
+  for (const plugin of plugins) {
+    const route = plugin.routes?.find((candidate) =>
+      matchPath(
+        { path: candidate.path, caseSensitive: false, end: true },
+        pathname,
+      ),
+    );
+    if (route) return { route, pluginId: plugin.id };
+  }
+  return undefined;
+}
+
+/**
+ * The plugin page the current URL matches: of a loaded plugin (`page`), or
+ * of one whose bundle did not load (`failed`).
+ */
+function useMatchedPluginPage() {
+  const { plugins, failedPlugins } = usePluginRegistry();
   const { pathname } = useLocation();
-  return routes.find((route) =>
-    matchPath({ path: route.path, caseSensitive: false, end: true }, pathname),
-  );
+  const page = matchPage(plugins.values(), pathname);
+  return {
+    page,
+    failed: page ? undefined : matchPage(failedPlugins, pathname),
+  };
 }
 
 /**
@@ -36,23 +75,80 @@ function useRouteContestId(path: string | undefined): number | null {
 export const handle: RouteHandle = {
   useTitle: function usePluginPageTitle() {
     const pluginText = usePluginText();
-    const route = useMatchedPluginRoute();
+    const { page, failed } = useMatchedPluginPage();
+    const route = (page ?? failed)?.route;
     return route ? pluginText(route.title, route.title) : undefined;
   },
 };
 
+/** What stands in a plugin page's place when the plugin broke. */
+function BrokenPluginPage({
+  pluginId,
+  problem,
+  retry,
+}: {
+  pluginId: string;
+  problem: 'crashed' | 'loadFailed';
+  retry: () => unknown;
+}) {
+  const { t, lookup } = useTranslation();
+  const [retrying, setRetrying] = useState(false);
+  return (
+    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4 px-4 text-center">
+      <div role="alert" className="space-y-2">
+        <h1 className="text-xl font-semibold tracking-tight">
+          {t(`extension.${problem}.title`)}
+        </h1>
+        <p className="max-w-[600px] text-sm text-muted-foreground">
+          {t(`extension.${problem}.description`, {
+            plugin: pluginName(lookup, pluginId),
+          })}
+        </p>
+      </div>
+      <Button
+        disabled={retrying}
+        onClick={async () => {
+          setRetrying(true);
+          await retry();
+          setRetrying(false);
+        }}
+      >
+        {retrying ? (
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        ) : (
+          <RotateCcw className="mr-2 h-4 w-4" />
+        )}
+        {t('error.action.retry')}
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Renders the plugin page whose registered route matches the current URL,
- * or a 404 when none does.
+ * what went wrong with it when its plugin did not load or it crashed, or a
+ * 404 when no plugin has it.
  */
 export default function ExtensionPage() {
   const { t } = useTranslation();
-  const { components, isLoading } = usePluginRegistry();
-  const matchedRoute = useMatchedPluginRoute();
-  const contestId = useRouteContestId(matchedRoute?.path);
+  const { components, isLoading, loadAllPlugins } = usePluginRegistry();
+  const { pathname } = useLocation();
+  const { page, failed } = useMatchedPluginPage();
+  const contestId = useRouteContestId(page?.route.path);
 
-  // Show loading state while plugins are still being loaded
-  if (isLoading) {
+  if (failed) {
+    return (
+      <BrokenPluginPage
+        pluginId={failed.pluginId}
+        problem="loadFailed"
+        retry={loadAllPlugins}
+      />
+    );
+  }
+
+  // A plugin still loading may have the page; one already here stays while
+  // another loads.
+  if (!page && isLoading) {
     return (
       <div className="flex flex-col gap-6 p-6">
         <Skeleton className="h-8 w-48" />
@@ -61,11 +157,11 @@ export default function ExtensionPage() {
     );
   }
 
-  if (!matchedRoute) {
+  if (!page) {
     return <ErrorCatcher code="404" />;
   }
 
-  const Component = components[matchedRoute.component];
+  const Component = components[page.route.component];
 
   if (!Component) {
     return (
@@ -73,21 +169,42 @@ export default function ExtensionPage() {
         <h1 className="text-xl font-bold">{t('extension.componentError')}</h1>
         <p>
           {t('extension.componentMissing', {
-            component: matchedRoute.component,
+            component: page.route.component,
           })}
         </p>
       </div>
     );
   }
 
+  // A page that crashes leaves the app around it standing. Code that did not
+  // load is the app's error page's to recover from: it waits for the server
+  // and reloads.
+  const content = (
+    <PluginErrorBoundary
+      pluginName={page.pluginId}
+      componentName={page.route.component}
+      resetKey={pathname}
+      passOn={isChunkLoadError}
+      fallback={(retry) => (
+        <BrokenPluginPage
+          pluginId={page.pluginId}
+          problem="crashed"
+          retry={retry}
+        />
+      )}
+    >
+      <Component />
+    </PluginErrorBoundary>
+  );
+
   // A page under a contest gets what every contest page gets: its banners,
   // and the not-found page when the contest is gone.
   if (contestId !== null) {
     return (
       <ContestFrame contestId={contestId} pluginPage>
-        <Component />
+        {content}
       </ContestFrame>
     );
   }
-  return <Component />;
+  return content;
 }
