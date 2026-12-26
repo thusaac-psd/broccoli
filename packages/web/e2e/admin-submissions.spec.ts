@@ -76,3 +76,48 @@ test('all submissions filter by contest, problem and user by name, and a bulk re
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(page).not.toHaveURL(/contest=|problem=|user=/);
 });
+
+// A contest has thousands of submissions, so the matching ones are read only
+// when they are all asked for, never while the list is just looked at.
+test('selecting every match reads them only when asked', async ({ page }) => {
+  await mockApi(page, 'admin');
+  const reads: URL[] = [];
+  await page.route(/\/api\/v1\/contests\/1\/submissions\?/, (route) => {
+    const url = new URL(route.request().url());
+    reads.push(url);
+    const next = url.searchParams.get('cursor') === 'next';
+    return route.fulfill({
+      json: {
+        data: [submission(next ? 3 : 2, 2, 'WrongAnswer')],
+        pagination: {
+          ...cursorPage([]).pagination,
+          has_more: !next,
+          next_cursor: next ? null : 'next',
+          total: 2,
+        },
+      },
+    });
+  });
+  const rejudged: unknown[] = [];
+  await page.route(/\/api\/v1\/submissions\/bulk-rejudge$/, (route) => {
+    rejudged.push(route.request().postDataJSON());
+    return route.fulfill({ json: { queued: 2 } });
+  });
+  await page.goto('/contests/1/submissions');
+  await page
+    .getByRole('checkbox', { name: 'Toggle selection for submission #2' })
+    .click();
+  const bar = page.getByRole('region', { name: 'Selection' });
+  await expect(
+    bar.getByRole('button', { name: 'Select all 2 matches' }),
+  ).toBeVisible();
+  expect(reads.some((url) => url.searchParams.has('cursor'))).toBe(false);
+  await bar.getByRole('button', { name: 'Select all 2 matches' }).click();
+  await bar.getByRole('button', { name: 'Rejudge', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Rejudge 2 submissions' })
+    .click();
+  await expect.poll(() => rejudged).toHaveLength(1);
+  expect(rejudged[0]).toMatchObject({ submission_ids: [2, 3] });
+});

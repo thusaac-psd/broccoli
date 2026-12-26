@@ -408,6 +408,7 @@ async fn load_result_page(
 /// its author, problem, contest and current judgement, in one statement.
 struct SubmissionContext {
     username: String,
+    display_name: String,
     problem_title: String,
     problem_type: String,
     checker_format: String,
@@ -423,7 +424,7 @@ impl SubmissionContext {
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 format!(
-                    r#"SELECT u.username, p.title, p.problem_type, p.checker_format,
+                    r#"SELECT u.username, u.display_name, p.title, p.problem_type, p.checker_format,
                           {checker_language} AS checker_language,
                           p.show_test_details,
                           CASE WHEN c.id IS NULL THEN NULL ELSE to_jsonb(c) END AS contest,
@@ -455,6 +456,7 @@ impl SubmissionContext {
         }
         Ok(Self {
             username: row.try_get("", "username")?,
+            display_name: row.try_get("", "display_name")?,
             problem_title: row.try_get("", "title")?,
             problem_type: row.try_get("", "problem_type")?,
             checker_format: row.try_get("", "checker_format")?,
@@ -581,6 +583,7 @@ pub(super) async fn build_submission_response_with_cases(
         status: Some(status),
         user_id: sub.user_id,
         username: context.username,
+        display_name: context.display_name,
         problem_id: sub.problem_id,
         problem_title: context.problem_title,
         contest_id: sub.contest_id,

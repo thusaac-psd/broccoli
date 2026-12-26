@@ -83,6 +83,7 @@ mod submission_creation {
 
         assert_eq!(res.status, 201);
         assert_eq!(res.body["username"], "user1");
+        assert_eq!(res.body["display_name"], "user1");
         assert_eq!(res.body["problem_title"], "Test Problem");
     }
 

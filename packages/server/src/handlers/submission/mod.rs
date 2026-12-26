@@ -1025,7 +1025,7 @@ pub async fn list_contest_submissions(
                 .eq(verdict.as_str()),
         );
     }
-    if let Some(text) = query.q.as_deref().and_then(text_match) {
+    if let Some(text) = query.q.as_deref().and_then(contest_text_match) {
         base_select = base_select.filter(text);
     }
 
@@ -1067,18 +1067,40 @@ pub fn submission_body_limit(max_size: usize) -> usize {
     crate::upload_limits::source_request_limit_bytes(max_size)
 }
 
-/// What a submission list's search text `raw` matches: submissions whose
-/// user's username or display name, problem's title or contest's title
-/// contains it (any case); `None` for blank text.
+/// The `LIKE` pattern of search text `raw`; `None` for blank text.
+fn text_pattern(raw: &str) -> Option<String> {
+    let escaped = escape_like(raw.trim());
+    (!escaped.is_empty()).then(|| format!("%{}%", escaped.to_lowercase()))
+}
+
+/// What the search text `raw` of a list across contests matches: what
+/// [`contest_text_match`] does, and submissions whose contest's title
+/// contains it.
 fn text_match(raw: &str) -> Option<Condition> {
     use sea_orm::prelude::Expr;
     use sea_orm::sea_query::{Func, LikeExpr, Query as SeaQuery};
 
-    let escaped = escape_like(raw.trim());
-    if escaped.is_empty() {
-        return None;
-    }
-    let pattern = format!("%{}%", escaped.to_lowercase());
+    let pattern = text_pattern(raw)?;
+    let contest_subq = SeaQuery::select()
+        .column(contest::Column::Id)
+        .from(contest::Entity)
+        .and_where(
+            Expr::expr(Func::lower(Expr::col(contest::Column::Title)))
+                .like(LikeExpr::new(&pattern).escape('\\')),
+        )
+        .to_owned();
+    Some(contest_text_match(raw)?.add(submission::Column::ContestId.in_subquery(contest_subq)))
+}
+
+/// What the search text `raw` of one contest's list matches: submissions
+/// whose user's username or display name or problem's title contains it (any
+/// case); `None` for blank text. The contest's title is left out: every row
+/// shares it, so a word of it would match them all.
+fn contest_text_match(raw: &str) -> Option<Condition> {
+    use sea_orm::prelude::Expr;
+    use sea_orm::sea_query::{Func, LikeExpr, Query as SeaQuery};
+
+    let pattern = text_pattern(raw)?;
     let user_subq = SeaQuery::select()
         .column(user::Column::Id)
         .from(user::Entity)
@@ -1102,19 +1124,10 @@ fn text_match(raw: &str) -> Option<Condition> {
                 .like(LikeExpr::new(&pattern).escape('\\')),
         )
         .to_owned();
-    let contest_subq = SeaQuery::select()
-        .column(contest::Column::Id)
-        .from(contest::Entity)
-        .and_where(
-            Expr::expr(Func::lower(Expr::col(contest::Column::Title)))
-                .like(LikeExpr::new(&pattern).escape('\\')),
-        )
-        .to_owned();
     Some(
         Condition::any()
             .add(submission::Column::UserId.in_subquery(user_subq))
-            .add(submission::Column::ProblemId.in_subquery(problem_subq))
-            .add(submission::Column::ContestId.in_subquery(contest_subq)),
+            .add(submission::Column::ProblemId.in_subquery(problem_subq)),
     )
 }
 

@@ -344,19 +344,15 @@ export const numberedPage = <T>(data: T[]) => ({
 
 /**
  * A row of a submissions list as its own page reads it: the verdict and the
- * score come with the result, and the author is the username alone.
+ * score come with the result.
  */
 export const opened = <
-  T extends Record<
-    'verdict' | 'score' | 'time_used' | 'memory_used' | 'display_name',
-    unknown
-  >,
+  T extends Record<'verdict' | 'score' | 'time_used' | 'memory_used', unknown>,
 >({
   verdict: _verdict,
   score: _score,
   time_used: _time,
   memory_used: _memory,
-  display_name: _name,
   ...row
 }: T) => row;
 

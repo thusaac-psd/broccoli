@@ -103,7 +103,8 @@ export function ManageUserRolesDialog({
   useEffect(() => {
     if (!open) return;
     setManualRole('');
-    setSelectedRole(assignableRoles[0] ?? '');
+    // Nothing is picked for them: the first role is often administrator.
+    setSelectedRole('');
   }, [open, assignableRoles]);
 
   async function handleAssignRole() {

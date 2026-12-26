@@ -34,10 +34,20 @@ export function SubmissionSelectionBar({
     <>
       <BulkActionBar
         selectedCount={count}
-        matchingCount={selection.matchingIds?.length}
-        onSelectAllMatching={selection.selectMatching}
+        matchingCount={selection.matchingCount}
+        onSelectAllMatching={
+          selection.selectingMatching ? undefined : selection.selectMatching
+        }
         onClear={selection.clear}
       >
+        {selection.selectingMatching && (
+          <span role="status" className="flex items-center gap-1 text-xs">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {t('submissions.selectingMatching', {
+              count: selection.matchingCount ?? 0,
+            })}
+          </span>
+        )}
         <Button
           variant="outline"
           className="h-8"
@@ -65,7 +75,7 @@ export function SubmissionSelectionBar({
             </label>
             <Button
               className="h-8"
-              disabled={selection.pending}
+              disabled={selection.pending || selection.selectingMatching}
               onClick={() =>
                 confirm({
                   title: t('submissions.bulkRejudge.confirmTitle', { count }),

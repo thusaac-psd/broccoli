@@ -64,6 +64,7 @@ pub fn submission_json(id: i32, status: SubmissionStatus, verdict: Option<Verdic
         "status": status,
         "user_id": 1,
         "username": "admin",
+        "display_name": "admin",
         "problem_id": 100,
         "problem_title": "stress-test",
         "contest_id": null,

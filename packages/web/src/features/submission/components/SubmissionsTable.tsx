@@ -97,6 +97,8 @@ export interface SubmissionsTableProps {
   columns?: SubmissionsTableColumn[];
   /** If true, rows are expandable and show full submission detail. Default true. */
   expandable?: boolean;
+  /** The label a problem has in the contest listed, shown ahead of its title. */
+  problemLabel?: (problemId: number) => string | undefined;
   /** Builds a link URL for the #id badge. If omitted, #id is plain text. */
   linkBuilder?: (submission: SubmissionSummary) => string;
   /** Render custom verdict node instead of default badge (used by session entries). */
@@ -134,6 +136,7 @@ export function SubmissionsTable({
   submissions,
   columns,
   expandable = true,
+  problemLabel,
   linkBuilder,
   renderVerdict,
   className,
@@ -251,6 +254,7 @@ export function SubmissionsTable({
             onToggleSelection={(checked) =>
               onToggleSubmissionSelection?.(sub.id, checked)
             }
+            problemLabel={problemLabel?.(sub.problem_id)}
             linkBuilder={linkBuilder}
             renderVerdict={renderVerdict}
             renderExpandedDetail={renderExpandedDetail}
@@ -282,6 +286,7 @@ function SubmissionRow({
   onToggle,
   isSelected,
   onToggleSelection,
+  problemLabel,
   linkBuilder,
   renderVerdict,
   renderExpandedDetail,
@@ -297,6 +302,7 @@ function SubmissionRow({
   onToggle: () => void;
   isSelected: boolean;
   onToggleSelection?: (checked: boolean) => void;
+  problemLabel?: string;
   linkBuilder?: (submission: SubmissionSummary) => string;
   renderVerdict?: (submission: SubmissionSummary) => React.ReactNode;
   renderExpandedDetail?: (
@@ -325,6 +331,9 @@ function SubmissionRow({
     problem: () => (
       <td key="problem" className={`${px} ${py}`}>
         <div className="flex min-w-0 items-center gap-2">
+          {problemLabel && (
+            <span className="shrink-0 font-semibold">{problemLabel}</span>
+          )}
           {/* One line on any screen; the full title on hover. */}
           <span
             className="max-w-48 truncate font-medium sm:max-w-56 2xl:max-w-xs"
