@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -16,6 +17,7 @@ import {
 import { PluginRegistryContext } from '@/plugin/registry/plugin-registry-context';
 import type {
   ActivePluginManifest,
+  PluginFailure,
   PluginModule,
   SlotConfig,
 } from '@/plugin/types';
@@ -34,6 +36,11 @@ const PLUGIN_LOAD_ATTEMPTS = 4;
 interface PluginRegistryProviderProps {
   children: ReactNode;
   backendUrl: string;
+  /**
+   * Hears what of a plugin's broke: a bundle that did not load, a component
+   * that threw. The host app logs it.
+   */
+  onPluginFailure?: (failure: PluginFailure) => void;
 }
 
 /** A unique query string, so a fresh load bypasses the HTTP and module caches. */
@@ -79,6 +86,7 @@ function removePluginCss(pluginId: string) {
 export function PluginRegistryProvider({
   children,
   backendUrl,
+  onPluginFailure,
 }: PluginRegistryProviderProps) {
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -91,6 +99,14 @@ export function PluginRegistryProvider({
       return new URL(backendUrl, window.location.origin).toString();
     }
   }, [backendUrl]);
+
+  const failureListener = useRef(onPluginFailure);
+  useEffect(() => {
+    failureListener.current = onPluginFailure;
+  }, [onPluginFailure]);
+  const reportFailure = useCallback((failure: PluginFailure) => {
+    failureListener.current?.(failure);
+  }, []);
 
   const [registry] = useState(() =>
     createPluginRegistry({
@@ -124,6 +140,8 @@ export function PluginRegistryProvider({
       // registry does not rule out is worth another try.
       retry: (load, shouldRetry) =>
         retryLoad(load, { attempts: PLUGIN_LOAD_ATTEMPTS, shouldRetry }),
+      onLoadFailed: (manifest, error) =>
+        reportFailure({ pluginId: manifest.id, stage: 'load', error }),
       refreshI18n: async () => {
         await queryClient.refetchQueries({
           queryKey: ['i18n'],
@@ -178,7 +196,7 @@ export function PluginRegistryProvider({
     await registry.sync();
   }, [registry]);
 
-  const { plugins, components, routes, errors, loading } = view;
+  const { plugins, components, routes, errors, failed, loading } = view;
 
   const getSlots = useCallback(
     (slotName: string): SlotConfig[] => {
@@ -209,6 +227,8 @@ export function PluginRegistryProvider({
       reloadAllPlugins: registry.reloadAll,
       getSlots,
       errors,
+      failedPlugins: failed,
+      reportFailure,
     }),
     [
       plugins,
@@ -221,6 +241,8 @@ export function PluginRegistryProvider({
       registry,
       getSlots,
       errors,
+      failed,
+      reportFailure,
     ],
   );
 

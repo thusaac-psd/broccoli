@@ -66,7 +66,9 @@ Use `--backend`, `--frontend`, or `--full` to make the command non-interactive.
 
 Useful flags:
 
-- `-o, --output <DIR>` writes the scaffold somewhere other than `./<name>`.
+- `-o, --output <DIR>` creates the plugin somewhere other than `./<name>`. `DIR`
+  is the plugin's own directory and must end in its name, since a plugin's id is
+  its directory's name: `-o plugins/my-plugin`.
 - `--sdk <DIR>` takes the SDKs from a local directory: the `packages/` of a
   Broccoli checkout or the `sdk/` of a release bundle.
 

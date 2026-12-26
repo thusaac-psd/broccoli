@@ -158,6 +158,51 @@ test('users filter by role and take a role together, never the admin themselves'
   ]);
 });
 
+// An admin's own account is not theirs to delete, and changing its password
+// or roles ends their session, so both say so. A password is set as typed.
+test('an admin is not offered to delete themselves, and is told what signs them out', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const saved: unknown[] = [];
+  await page.route(/\/api\/v1\/users\/2$/, (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    saved.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: {
+        id: 2,
+        username: 'alice',
+        display_name: 'Alice',
+        roles: ['contestant'],
+        has_password: true,
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    });
+  });
+  await page.goto('/admin/users');
+  const actions = (name: string) =>
+    page
+      .getByRole('row')
+      .filter({ has: page.getByLabel(`Select ${name}`) })
+      .getByRole('button', { name: 'Actions' });
+
+  await actions('admin').click();
+  await expect(page.getByRole('menuitem', { name: 'Edit user' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Edit user' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Changing its password signs you out.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await actions('alice').click();
+  await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Edit user' }).click();
+  await expect(dialog).not.toContainText('signs you out');
+  await dialog.getByLabel('New password (optional)').fill(' spaced pass ');
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => saved).toEqual([{ password: ' spaced pass ' }]);
+});
+
 // The plugin list narrows by name and status, and enables the plugins picked
 // one after another, saying how many it changed and which it could not.
 test('plugins filter by name and status and enable picked plugins together', async ({

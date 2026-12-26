@@ -40,10 +40,13 @@ import type { ManagedUserRow } from '@/features/user-management/types';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 
 function useUserColumns({
+  ownId,
   onEdit,
   onManageRoles,
   onDelete,
 }: {
+  /** The signed-in admin, who is not offered to delete their own account. */
+  ownId: number | undefined;
   onEdit: (user: ManagedUserRow) => void;
   onManageRoles: (user: ManagedUserRow) => void;
   onDelete: (user: ManagedUserRow) => void;
@@ -147,21 +150,25 @@ function useUserColumns({
                   <Pencil className="h-4 w-4" />
                   {t('users.users.editUser')}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-destructive focus:text-destructive"
-                  onClick={() => onDelete(row.original)}
-                >
-                  <Trash2 className="h-4 w-4" />
-                  {t('admin.delete')}
-                </DropdownMenuItem>
+                {row.original.id !== ownId && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onClick={() => onDelete(row.original)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      {t('admin.delete')}
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         ),
       },
     ],
-    [label, onDelete, onEdit, onManageRoles, t],
+    [label, onDelete, onEdit, onManageRoles, ownId, t],
   );
 }
 
@@ -249,6 +256,7 @@ export function UsersManagementTab() {
   };
 
   const columns = useUserColumns({
+    ownId: viewer?.id,
     onEdit: handleEditUser,
     onManageRoles: handleManageRoles,
     onDelete: handleDeleteUser,
