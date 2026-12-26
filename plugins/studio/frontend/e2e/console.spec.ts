@@ -85,6 +85,10 @@ class FakeShow {
   previous: Shot | null = null;
   held = false;
   pinned_run: number | null = null;
+  /** Who made the last move. */
+  by = 'admin';
+  /** Epoch milliseconds of the last move by hand. */
+  manualAt: number | null = null;
   moves: { action: string; version: number }[] = [];
   slates: { id: number; name: string; version: number }[] = [];
   presets: Presets = { version: 0, lower_thirds: [], notices: [] };
@@ -113,10 +117,10 @@ class FakeShow {
       previous: this.previous,
       held: this.held,
       pinned_run: this.pinned_run,
-      changed_by: 'admin',
+      changed_by: this.by,
       auto: this.auto,
       on_air_at_ms: this.onAirAt,
-      manual_at_ms: null,
+      manual_at_ms: this.manualAt,
       ...(this.replayOffer ? { replay_offer: this.replayOffer } : {}),
       ...(!this.replayOffer && this.replayUnoffered
         ? { replay_unoffered: this.replayUnoffered }
@@ -1307,6 +1311,13 @@ test.describe('director console', () => {
       .getByRole('button', { name: 'Forget “Lunch is served”' })
       .click();
     await expect.poll(() => state.presets.notices).toEqual([]);
+    // It is forgotten for every console, so one press brings it back.
+    await page
+      .getByRole('listitem')
+      .filter({ hasText: 'Forgot “Lunch is served”' })
+      .getByRole('button', { name: 'Undo' })
+      .click();
+    await expect.poll(() => state.presets.notices).toEqual(['Lunch is served']);
     expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
@@ -1409,12 +1420,27 @@ test.describe('director console', () => {
     await expect(brief).not.toContainText('Judging');
   });
 
-  test('a silent or behind overlay is impossible to miss', async ({ page }) => {
+  test('a silent or behind overlay is impossible to miss, and pages the stream does not draw raise no alarm', async ({
+    page,
+  }) => {
+    const forgotten: string[] = [];
     await open(page, {
       sources: [
         source('program@obs-main', 'live'),
         source('program@obs-backup', 'silent'),
-        source('mc@desk', 'behind'),
+        source('program@obs-cam', 'behind'),
+        { ...source('mc@desk', 'silent'), kind: 'mc' },
+        { ...source('dock@old', 'silent'), kind: 'dock' },
+      ],
+      routes: [
+        [
+          'DELETE',
+          /^\/contests\/1\/broadcast\/sources\/dock%40old$/,
+          () => {
+            forgotten.push('dock@old');
+            return new ErrorReply(204);
+          },
+        ],
       ],
     });
     const cell = page.getByTestId('sources-cell');
@@ -1424,6 +1450,11 @@ test.describe('director console', () => {
     const rows = page.locator('[data-standing]');
     await expect(rows.first()).toContainText('program@obs-backup');
     await expect(rows.nth(1)).toContainText('Behind 7s');
+    const others = page.getByRole('list', { name: 'Other pages' });
+    await expect(others.getByRole('listitem')).toHaveCount(2);
+    await expect(others).toContainText('MC tablet');
+    await others.getByRole('button', { name: 'Forget dock@old' }).click();
+    await expect.poll(() => forgotten).toEqual(['dock@old']);
   });
 
   test('two consoles on one show follow each other without sending preview back', async ({
@@ -1450,6 +1481,171 @@ test.describe('director console', () => {
       scene: 'lower-third',
       params: { name: 'Li Hua' },
     });
+  });
+
+  test('a preview another console set names who set it', async ({ page }) => {
+    const { state } = await open(page);
+    const setBy = page.getByTestId('preview-set-by');
+    // This console's own edit says nothing.
+    await page.locator('[role="radio"][data-scene="hold"]').click();
+    await expect.poll(() => state.preview.scene).toBe('hold');
+    await showReads(page, 2);
+    await expect(setBy).toHaveCount(0);
+    state.by = 'lee';
+    state.preview = { scene: 'paused', params: {} };
+    state.version += 1;
+    await expect(setBy).toHaveText('Preview set by lee');
+    await expect(pane(page, 'preview').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'paused',
+    );
+  });
+
+  test('a Take the server never answers is told once, and the Takes pressed behind it never air', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.locator('[role="radio"][data-scene="hold"]').click();
+    await expect.poll(() => state.preview.scene).toBe('hold');
+    let asked = 0;
+    await page.route(/\/contests\/1\/take$/, () => {
+      asked += 1;
+    });
+    const take = page.getByTestId('take');
+    await take.click();
+    await expect(take).toContainText('Taking…');
+    await take.click();
+    await take.click();
+    await page.clock.runFor(6_000);
+    await expect(
+      page.getByText('No answer from the server. Check Program'),
+    ).toHaveCount(1);
+    await expect(take).toContainText('Take');
+    await expect(take).not.toContainText('Taking…');
+    expect(asked).toBe(1);
+    expect(state.program.scene).toBe('board');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
+  test('a scene’s key and a suggestion keep the notice on the bar, as a click does', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [NEW_LEADER];
+    await open(page, { state });
+    const notice = page.getByLabel('Notice on the bar');
+    await notice.fill('Lunch at noon');
+    // Enter leaves the field, so the keys direct again.
+    await notice.press('Enter');
+    await page.keyboard.press('Shift+4');
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'stats', params: { notice: 'Lunch at noon' } });
+    await page.keyboard.press('1');
+    await expect
+      .poll(() => state.preview)
+      .toEqual({
+        scene: 'team',
+        params: { team: 1001, notice: 'Lunch at noon' },
+      });
+  });
+
+  test('a team’s brief reads its own runs, and names no place before its first result', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const team = rows[30]!;
+    const fresh = rows[31]!;
+    const { user_id, username, display_name } = team;
+    await open(page, {
+      routes: [
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () => ({
+            ...board(false),
+            // Every team level at nothing shares the first place.
+            rows: rows.map((row) =>
+              row === fresh
+                ? { ...row, rank: 1, solved: 0, penalty_minutes: 0 }
+                : row,
+            ),
+          }),
+        ],
+        [
+          'GET',
+          at(`${FEED}/runs`),
+          (url) => {
+            const all = runs(false);
+            // The contest's latest runs hold none of the team's.
+            const others = all.runs.filter((run) => run.user_id !== user_id);
+            if (url.searchParams.get('user_id') !== String(user_id)) {
+              return { ...all, runs: others };
+            }
+            return {
+              ...all,
+              runs: [
+                {
+                  ...others[1]!,
+                  id: 7,
+                  user_id,
+                  username,
+                  display_name,
+                  label: 'K',
+                  contest_seconds: 60 * 25,
+                },
+              ],
+            };
+          },
+        ],
+      ],
+    });
+    const standings = page.getByTestId('standings');
+    const brief = page.getByTestId('team-brief');
+    await standings.locator(`tr[data-team="${user_id}"]`).click();
+    await expect(brief).toContainText('K 0:25');
+    await standings.locator(`tr[data-team="${fresh.user_id}"]`).click();
+    await expect(brief).toContainText('Nothing scored yet');
+    await expect(brief).not.toContainText('#1 ');
+  });
+
+  test('the log names what each move showed, and leaves Preview edits out until asked', async ({
+    page,
+  }) => {
+    const entry = (id: number, action: string, shot: Shot) => ({
+      id,
+      version: id,
+      action,
+      shot,
+      held: false,
+      at_ms: NOW - 1_000,
+      by: 'admin',
+      note: null,
+    });
+    await open(page, {
+      routes: [
+        studio('GET /log', (url) => ({
+          entries: [
+            ...(url.searchParams.get('previews') === 'false'
+              ? []
+              : [
+                  entry(3, 'preview', {
+                    scene: 'first-solve',
+                    params: { problem: 'C' },
+                  }),
+                ]),
+            entry(2, 'take', { scene: 'team', params: { team: 1003 } }),
+          ],
+        })),
+      ],
+    });
+    await page.getByRole('tab', { name: 'Log' }).click();
+    const rows = page.getByTestId('show-log').getByRole('listitem');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Team card · 今天也要AC');
+    await page.getByTestId('log-previews').click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText('First solve · C');
   });
 
   test('Space is one Take, wherever the focus is and however long it is held', async ({
@@ -1949,7 +2145,7 @@ test.describe('Auto', () => {
     expect(state.preview).toEqual({ scene: 'board', params: {} });
 
     // Pin this shot holds it; Undo puts back what it replaced.
-    await banner.getByTestId('auto-keep').click();
+    await page.getByTestId('auto-keep').click();
     await expect
       .poll(() => state.autoMoves.find((m) => m.action === 'pause')?.body)
       .toMatchObject({ paused: true });
@@ -1964,15 +2160,43 @@ test.describe('Auto', () => {
     ).toEqual([]);
   });
 
+  test('Pin stays at hand while Auto is on, and the switch says why Auto waits', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.auto.driver = { by: 'lee', on_at_ms: NOW - 600_000 };
+    await open(page, { state });
+    const said = page.getByTestId('auto-cut-state');
+    await expect(said).toHaveText('On, turned on by lee');
+    await expect(page.getByTestId('auto-banner')).toHaveCount(0);
+    await page.getByTestId('auto-keep').click();
+    await expect(said).toHaveText('Pinned to this shot');
+    await page.getByRole('button', { name: 'Unpin' }).click();
+    await expect(said).toHaveText('On, turned on by lee');
+    state.manualAt = NOW - 5_000;
+    state.version += 1;
+    await expect(said).toHaveText('Waiting 15 s after a move by hand');
+    state.program = { scene: 'hold', params: {} };
+    state.version += 1;
+    await expect(said).toHaveText('Waiting: it never leaves Hold card');
+    state.held = true;
+    state.version += 1;
+    await expect(said).toHaveText('Waiting: frame held');
+  });
+
   test('Esc turns it off, but never from a text field', async ({ page }) => {
     const { state } = await open(page);
     await page.getByTestId('auto-cut').click();
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
       'On, turned on by admin',
     );
-    await page.keyboard.press('/');
-    await page.keyboard.press('Escape');
-    await page.getByTestId('auto-cut-state').click();
+    // In a field Esc leaves the field, and only that.
+    for (const field of ['Filter teams', 'Notice on the bar']) {
+      await page.getByLabel(field).focus();
+      await page.keyboard.press('Escape');
+      await expect(page.getByLabel(field)).not.toBeFocused();
+    }
+    expect(state.autoMoves.filter((m) => m.action === 'off')).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('auto-banner')).toContainText(
       'Auto off: admin turned it off',
@@ -2292,11 +2516,11 @@ test.describe('feed wall', () => {
     await expect(standings).toBeVisible();
     await expect(wall(page)).toBeVisible();
     // One search box, the standings', for both.
-    await expect(page.getByPlaceholder('Team, school or seat')).toBeHidden();
-    await page.getByPlaceholder('Team, school or member').fill('Team 150');
+    await expect(page.getByLabel('Find a team')).toBeHidden();
+    await page.getByLabel('Filter teams').fill('Team 150');
     await expect(standings.locator('tbody tr')).toHaveCount(1);
     await expect(wall(page).locator('li[data-team]')).toHaveCount(1);
-    await page.getByPlaceholder('Team, school or member').fill('');
+    await page.getByLabel('Filter teams').fill('');
     // A row far down the standings: its tile scrolls into view on the wall.
     const team = board(false).rows[149]!;
     await standings.locator(`tr[data-team="${team.user_id}"]`).click();
@@ -2377,13 +2601,11 @@ test.describe('feed wall', () => {
       .getByTestId('wall-filter')
       .getByRole('radio', { name: 'Top 13' })
       .click();
-    await page.getByPlaceholder('Team, school or seat').fill('Zhejiang');
+    await page.getByLabel('Find a team').fill('Zhejiang');
     const shown = await wall(page).locator('li[data-team]').count();
     expect(shown).toBeLessThan(12);
     await lower.getByRole('radio', { name: 'Standings' }).click();
-    await expect(page.getByPlaceholder('Team, school or member')).toHaveValue(
-      'Zhejiang',
-    );
+    await expect(page.getByLabel('Filter teams')).toHaveValue('Zhejiang');
     await lower.getByRole('radio', { name: 'Feed wall' }).click();
     await expect(
       page.getByTestId('wall-filter').getByRole('radio', { name: 'Top 13' }),
@@ -2409,6 +2631,32 @@ test.describe('feed wall', () => {
       'data-team',
       '1056',
     );
+  });
+
+  test('keys typed in the school picker stay in it, and direct again after the pick', async ({
+    page,
+  }) => {
+    const { state } = await openWall(page);
+    await page.getByTestId('auto-cut').click();
+    await expect.poll(() => state.auto.driver).not.toBeNull();
+    const picker = page.getByTestId('wall-school');
+    await picker.click();
+    await expect(page.getByRole('listbox')).toBeVisible();
+    for (const key of ['h', 'u', '1', 'Escape']) {
+      await page.keyboard.press(key);
+    }
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await picker.click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    expect(state.moves).toEqual([]);
+    expect(state.auto.driver).not.toBeNull();
+    // The pick leaves the picker: the next key directs, once.
+    await expect(picker).not.toBeFocused();
+    await page.keyboard.press('h');
+    await expect.poll(() => state.held).toBe(true);
+    expect(state.moves.map((move) => move.action)).toEqual(['hold']);
   });
 
   test('a suggested team’s tile says why it is worth a cut', async ({

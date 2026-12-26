@@ -1,37 +1,75 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
-import { Button, QueryView, Timestamp } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Label,
+  QueryView,
+  Switch,
+  Timestamp,
+} from '@broccoli/web-sdk/ui';
 import { Download } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
-import type { BoardFeed } from '../feed/types.ts';
+import type { BoardFeed, Shot } from '../feed/types.ts';
 import { useStudioApi } from './api.ts';
 import { useNoteText } from './AutoCut.tsx';
 import { type CsvWords, logCsv } from './log-csv.ts';
+import { shotDetail } from './shot-detail.ts';
 
 /** How many moves the log shows. */
 const LOG_LIMIT = 50;
 const LOG_POLL_MS = 10_000;
 
-/** The show's last moves, newest first: who put what on air, and when. */
+/** Names slates in the log, as the console lists them. */
+type Slates = readonly { id: number; name: string }[] | null;
+
+/** What a logged move put up: its scene, and the team, problem, person or
+    slate it shows. */
+function useShotText(board: BoardFeed | null, slates: Slates) {
+  const { t } = useTranslation();
+  return (shot: Shot): string =>
+    [
+      t(`studio.console.scenes.${shot.scene}`, { defaultValue: shot.scene }),
+      shotDetail(shot, board, slates),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+}
+
+/**
+ * The show's last moves, newest first: who put what on air, and when. Edits
+ * of Preview are left out until asked for: a minute's typing would fill the
+ * list.
+ */
 export function ShowLog({
   contestId,
   version,
   board,
+  slates,
 }: {
   contestId: number;
   /** The show's version, so a move re-reads the log at once. */
   version: number;
-  /** Names the teams in Auto's reasons. */
+  /** Names the teams in the shots and in Auto's reasons. */
   board: BoardFeed | null;
+  slates: Slates;
 }) {
   const { t } = useTranslation();
+  const id = useId();
   const studio = useStudioApi(contestId);
   const noteText = useNoteText(board);
+  const shotText = useShotText(board, slates);
+  const [previews, setPreviews] = useState(false);
   const query = useLiveQuery({
-    queryKey: ['studio', String(contestId), 'log', String(version)],
-    queryFn: () => studio.log(LOG_LIMIT),
+    queryKey: [
+      'studio',
+      String(contestId),
+      'log',
+      String(version),
+      String(previews),
+    ],
+    queryFn: () => studio.log(LOG_LIMIT, previews),
     pace: LOG_POLL_MS,
     // Every move the log lists is announced as it is made, on air or in
     // preview, by this console or another.
@@ -45,7 +83,20 @@ export function ShowLog({
   });
   return (
     <div className="flex flex-col gap-2">
-      <ExportLog contestId={contestId} board={board} />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <ExportLog contestId={contestId} board={board} slates={slates} />
+        <span className="flex items-center gap-2">
+          <Switch
+            id={id}
+            checked={previews}
+            onCheckedChange={setPreviews}
+            data-testid="log-previews"
+          />
+          <Label htmlFor={id} className="text-sm font-normal">
+            {t('studio.console.log.showPreviews')}
+          </Label>
+        </span>
+      </div>
       <QueryView
         query={query}
         isEmpty={(data) => data.entries.length === 0}
@@ -56,7 +107,7 @@ export function ShowLog({
         }
       >
         {(data) => (
-          <ul className="max-h-80 divide-y overflow-y-auto rounded-md border">
+          <ul className="divide-y rounded-md border" data-testid="show-log">
             {data.entries.map((entry) => (
               <li
                 key={entry.id}
@@ -71,12 +122,10 @@ export function ShowLog({
                   {entry.note
                     ? noteText(entry.note)
                     : entry.shot
-                      ? t(`studio.console.scenes.${entry.shot.scene}`, {
-                          defaultValue: entry.shot.scene,
-                        })
+                      ? shotText(entry.shot)
                       : null}
                 </span>
-                <span className="truncate text-xs text-muted-foreground">
+                <span className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
                   {entry.by}
                 </span>
                 <Timestamp
@@ -97,13 +146,16 @@ export function ShowLog({
 function ExportLog({
   contestId,
   board,
+  slates,
 }: {
   contestId: number;
   board: BoardFeed | null;
+  slates: Slates;
 }) {
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
   const noteText = useNoteText(board);
+  const shotText = useShotText(board, slates);
   const errorMessage = useErrorMessage();
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -122,13 +174,7 @@ function ExportLog({
     action: (action) =>
       t(`studio.console.log.${action}`, { defaultValue: action }),
     what: (move) =>
-      move.note
-        ? noteText(move.note)
-        : move.shot
-          ? t(`studio.console.scenes.${move.shot.scene}`, {
-              defaultValue: move.shot.scene,
-            })
-          : '',
+      move.note ? noteText(move.note) : move.shot ? shotText(move.shot) : '',
   };
   const download = async () => {
     setBusy(true);

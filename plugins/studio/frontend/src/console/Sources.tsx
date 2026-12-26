@@ -1,4 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Button } from '@broccoli/web-sdk/ui';
 
 import type { Source, Standing } from './model.ts';
 
@@ -18,35 +19,71 @@ const ROW: Record<Standing, string> = {
   silent: 'bg-red-600/10',
 };
 
-interface Props {
-  sources: { source: Source; standing: Standing }[];
-}
+type Row = { source: Source; standing: Standing };
 
 /**
- * Every overlay and screen that reports, the troubled first: a silent one
- * shows its last frame, a behind one old data, a lagging one not what is
- * on air.
+ * Every page that reports, the troubled first: a silent one shows its last
+ * frame, a behind one old data, a lagging overlay not what is on air. The
+ * overlays the stream draws come first, the desk's and the hall's pages
+ * apart below. One gone for good is forgotten.
  */
-export function Sources({ sources }: Props) {
+export function Sources({
+  overlays,
+  others,
+  onForget,
+}: {
+  overlays: Row[];
+  others: Row[];
+  onForget: (source: string) => void;
+}) {
   const { t } = useTranslation();
-  if (sources.length === 0) {
-    return (
-      <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-        {t('studio.console.sources.none')}
-      </p>
-    );
-  }
   return (
-    <ul
-      className="max-h-80 divide-y overflow-y-auto rounded-md border"
-      aria-label={t('studio.console.sources.title')}
-    >
-      {sources.map(({ source, standing }) => (
+    <div className="flex flex-col gap-3">
+      {overlays.length === 0 ? (
+        <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+          {t('studio.console.sources.none')}
+        </p>
+      ) : (
+        <List
+          label={t('studio.console.sources.title')}
+          rows={overlays}
+          onForget={onForget}
+        />
+      )}
+      {others.length > 0 ? (
+        <section className="flex flex-col gap-1">
+          <h3 className="text-xs font-medium text-muted-foreground">
+            {t('studio.console.sources.others')}
+          </h3>
+          <List
+            label={t('studio.console.sources.others')}
+            rows={others}
+            onForget={onForget}
+          />
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function List({
+  label,
+  rows,
+  onForget,
+}: {
+  label: string;
+  rows: Row[];
+  onForget: (source: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ul className="divide-y rounded-md border" aria-label={label}>
+      {rows.map(({ source, standing }) => (
         <li
           key={source.source}
           data-standing={standing}
           className={
-            'flex items-center gap-2 px-3 py-1.5 text-sm ' + ROW[standing]
+            'flex min-h-8 items-center gap-2 px-3 py-1 text-sm ' + ROW[standing]
           }
         >
           <span
@@ -60,7 +97,11 @@ export function Sources({ sources }: Props) {
             {source.source}
           </span>
           <span className="truncate text-xs text-muted-foreground">
-            {source.showing}
+            {source.kind === 'overlay'
+              ? source.showing
+              : t(`studio.console.sources.kind.${source.kind}`, {
+                  defaultValue: source.kind,
+                })}
           </span>
           <span className="shrink-0 text-xs font-semibold">
             {standing === 'behind' && source.data_age_ms !== null
@@ -69,6 +110,20 @@ export function Sources({ sources }: Props) {
                 })
               : t(`studio.console.sources.${standing}`)}
           </span>
+          {standing === 'silent' ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="-mr-1 h-6 shrink-0 px-2 text-xs"
+              aria-label={t('studio.console.sources.forgetOne', {
+                source: source.source,
+              })}
+              onClick={() => onForget(source.source)}
+            >
+              {t('studio.console.sources.forget')}
+            </Button>
+          ) : null}
         </li>
       ))}
     </ul>

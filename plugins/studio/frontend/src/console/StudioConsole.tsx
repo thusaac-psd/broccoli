@@ -29,6 +29,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import {
+  type KeyboardEvent as ReactKeyboardEvent,
   type SetStateAction,
   useCallback,
   useEffect,
@@ -42,6 +43,7 @@ import { contestClock } from '../clock.ts';
 import { chatOf, DanmakuPanel } from '../danmaku/DanmakuPanel.tsx';
 import { useDanmaku } from '../danmaku/use-danmaku.ts';
 import { notUpdatingFor } from '../feed/stale.ts';
+import type { Seats } from '../feed/team-search.ts';
 import type { BoardRow, Shot, Show } from '../feed/types.ts';
 import {
   ceremonyOffered,
@@ -72,7 +74,6 @@ import {
   type MoveFailure,
   moveFailure,
   type Presets,
-  type PresetsEdit,
   useBroadcastApi,
   useMoveQueue,
   useStudioApi,
@@ -82,12 +83,14 @@ import { AutoBanner, AutoSwitch } from './AutoCut.tsx';
 import {
   Composer,
   CONSOLE_SCENES,
+  type SavePresets,
   SlateCards,
   WITH_NOTICE,
 } from './Composer.tsx';
 import { useConsoleKey } from './console-key.ts';
 import { Choice, FeedWall, useWallLook } from './FeedWall.tsx';
 import { consoleKeyLabel } from './key-label.ts';
+import { keyTaken } from './keyboard.ts';
 import {
   bySeverity,
   cleanParams,
@@ -118,6 +121,8 @@ const PREVIEW_DEBOUNCE_MS = 250;
 /** How long a preview the server did not answer, or was too busy for, waits
     before it is sent again. */
 const PREVIEW_RETRY_MS = 2_000;
+/** How long the preview pane names another console that set it. */
+const SET_BY_SHOWN_MS = 8_000;
 /** A monitor's share of the row, never taller than a third of the window,
     so the picker below keeps its height. */
 const MONITOR = 'flex-1 sm:max-w-[calc(36svh*16/9)]';
@@ -272,17 +277,23 @@ function Desk({
     );
   }, [studio]);
 
+  /** The newest show a move of this console answered: a change of preview
+      by that version is its own. */
+  const ownVersion = useRef(0);
+  /** Moves on their way: what the show changed to may be theirs. */
+  const [moving, setMoving] = useState(0);
   const queue = useMoveQueue(
     studio.move,
     useCallback(() => latest.current, []),
-    useCallback(
-      (next: Show) => setMoved((current) => newer(current, next)),
-      [],
-    ),
+    useCallback((next: Show) => {
+      ownVersion.current = next.version;
+      setMoved((current) => newer(current, next));
+    }, []),
   );
   /**
    * Makes `mv`, unless the move it `needs` failed (`dropped`, which the
-   * caller tells of), and says when it did not go: a `repeat` of one that
+   * caller tells of) or one ahead of it went unanswered (`stalled`, which
+   * that one told of), and says when it did not go: a `repeat` of one that
    * failed before says nothing again.
    */
   const make = useCallback(
@@ -290,27 +301,33 @@ function Desk({
       mv: Move,
       needs?: Promise<boolean>,
       repeat = false,
-    ): Promise<'made' | 'dropped' | MoveFailure> =>
-      queue(mv, needs).then(
-        (outcome) => {
-          if ('dropped' in outcome) return 'dropped';
-          if ('unknown' in outcome) {
-            if (!repeat) toast.warning(t('studio.console.moveUnknown'));
+    ): Promise<'made' | 'dropped' | 'stalled' | MoveFailure> => {
+      setMoving((n) => n + 1);
+      return queue(mv, needs)
+        .then(
+          (outcome) => {
+            if ('dropped' in outcome) {
+              return outcome.dropped === 'needs' ? 'dropped' : 'stalled';
+            }
+            if ('unknown' in outcome) {
+              if (!repeat) toast.warning(t('studio.console.moveUnknown'));
+              reread();
+              return 'unanswered';
+            }
+            return 'made';
+          },
+          (error: unknown) => {
+            const failure = moveFailure(error);
+            // A preview that another move came before goes again by itself.
+            if (!repeat && !(mv.kind === 'preview' && failure === 'changed')) {
+              toast.error(errorMessage(error, t('studio.console.moveFailed')));
+            }
             reread();
-            return 'unanswered';
-          }
-          return 'made';
-        },
-        (error: unknown) => {
-          const failure = moveFailure(error);
-          // A preview that another move came before goes again by itself.
-          if (!repeat && !(mv.kind === 'preview' && failure === 'changed')) {
-            toast.error(errorMessage(error, t('studio.console.moveFailed')));
-          }
-          reread();
-          return failure;
-        },
-      ),
+            return failure;
+          },
+        )
+        .finally(() => setMoving((n) => n - 1));
+    },
     [errorMessage, queue, reread, t],
   );
   /** `make`; true when the server made the move. */
@@ -338,16 +355,21 @@ function Desk({
     }
   }, [differs, dirty, draft, serverPreview]);
 
-  // Another console changed preview while this one has edits not yet sent:
-  // the local edits stay, and the director is told.
+  // Another console changed preview: this one follows it and says who set
+  // it, or, with edits not yet sent, keeps them and says so.
   const [overridden, setOverridden] = useState(false);
+  const [setBy, setSetBy] = useState<{ name: string; at: number } | null>(null);
   const seenPreview = useRef<Shot | null>(null);
   useEffect(() => {
     const before = seenPreview.current;
     seenPreview.current = serverPreview;
     if (!before || !serverPreview || sameShot(before, serverPreview)) return;
-    if (dirty && differs) setOverridden(true);
-  }, [differs, dirty, serverPreview]);
+    if (!differs) return;
+    if (dirty) setOverridden(true);
+    else if (moving === 0 && show && show.version > ownVersion.current) {
+      setSetBy({ name: show.changed_by ?? '', at: performance.now() });
+    }
+  }, [differs, dirty, moving, serverPreview, show]);
   useEffect(() => {
     if (!dirty) setOverridden(false);
   }, [dirty]);
@@ -372,7 +394,7 @@ function Desk({
           // A refused shot never goes to preview: the draft lets go of it
           // and shows what is ready.
           if (outcome === 'made' || outcome === 'refused') ack(upTo);
-          if (outcome === 'unanswered') {
+          if (outcome === 'unanswered' || outcome === 'stalled') {
             failed.current = {
               edit: upTo,
               againAt: performance.now() + PREVIEW_RETRY_MS,
@@ -433,6 +455,8 @@ function Desk({
 
   /** The last Take, until the server answers it. */
   const taking = useRef<Promise<boolean> | null>(null);
+  /** Takes on their way, which the Take button shows. */
+  const [takes, setTakes] = useState(0);
   const take = useCallback(() => {
     if (!show || !cleanDraft) return;
     if (timer.current !== null) {
@@ -446,6 +470,7 @@ function Desk({
       sending > 0 || !sameShot(cleanDraft, show.preview)
         ? sendPreview(cleanDraft, edits.made)
         : undefined;
+    setTakes((n) => n + 1);
     const taken = make(
       { kind: 'take' },
       ready?.then((outcome) => outcome === 'made'),
@@ -464,6 +489,7 @@ function Desk({
       })
       .finally(() => {
         if (taking.current === taken) taking.current = null;
+        setTakes((n) => n - 1);
       });
     taking.current = taken;
   }, [cleanDraft, edits.made, make, sendPreview, sending, show, t]);
@@ -478,7 +504,15 @@ function Desk({
     [send],
   );
 
-  // Hotkeys, never while typing in a field. Space is Take wherever else the
+  /** A shot picked whole: a scene's key, a suggestion. */
+  const pickShot = useCallback(
+    ({ scene, params }: Shot) =>
+      setDraft((current) => withNotice(current, scene as Scene, params)),
+    [setDraft],
+  );
+
+  // Hotkeys, never while typing in a field, nor while a menu, a picker or a
+  // dialog has the keys. Space is Take wherever else the
   // focus is, a console button included (it never also presses the
   // button), and a held Space takes once.
   useEffect(() => {
@@ -488,7 +522,7 @@ function Desk({
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (typing(event.target)) return;
+      if (typing(event.target) || keyTaken(event)) return;
       if (event.code === 'Space') {
         event.preventDefault();
         if (!event.repeat) take();
@@ -496,11 +530,7 @@ function Desk({
       }
       if (event.repeat) return;
       if (event.key === 'Escape') {
-        // Esc closes an open dialog, and only that.
-        const dialog = document.querySelector(
-          '[role="dialog"], [role="alertdialog"]',
-        );
-        if (!dialog && latest.current?.auto?.driver) autoSwitch.current(false);
+        if (latest.current?.auto?.driver) autoSwitch.current(false);
       } else if (event.key === 'u' || event.key === 'U') {
         undo();
       } else if (event.key === 'h' || event.key === 'H') {
@@ -518,10 +548,10 @@ function Desk({
         // ready the scene of that number.
         if (event.shiftKey) {
           const scene = scenesRef.current[n - 1];
-          if (scene) setDraft({ scene, params: {} });
+          if (scene) pickShot({ scene, params: {} });
         } else {
           const suggestion = suggestionsRef.current[n - 1];
-          if (suggestion) setDraft(suggestion.shot);
+          if (suggestion) pickShot(suggestion.shot);
         }
       }
     };
@@ -537,7 +567,7 @@ function Desk({
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [hold, setDraft, take, undo]);
+  }, [hold, pickShot, setDraft, take, undo]);
 
   // Auto's switch, for Esc, read when the key lands.
   const autoSwitch = useRef<(on: boolean) => void>(() => undefined);
@@ -606,19 +636,33 @@ function Desk({
   const presetsState = useQueryState(presetsQuery);
   const presets =
     presetsState.status === 'data' ? (presetsState.data as Presets) : null;
-  const savePresets = useCallback(
-    (edit: PresetsEdit) => {
-      if (!presets) return;
-      studio.editPresets(presets, edit).then(
-        (saved) => queryClient.setQueryData(presetsKey, saved),
+  const savePresets = useCallback<SavePresets>(
+    (edit, forgot) => {
+      const from = queryClient.getQueryData<Presets>(presetsKey);
+      if (!from) return;
+      studio.editPresets(from, edit).then(
+        (saved) => {
+          queryClient.setQueryData(presetsKey, saved);
+          // Forgotten for every console with one press: so is the way back.
+          if (forgot) {
+            toast(t('studio.console.presets.forgot', { what: forgot.what }), {
+              action: {
+                label: t('studio.console.undo'),
+                onClick: () => savePresetsRef.current(forgot.back),
+              },
+            });
+          }
+        },
         (error: unknown) =>
           toast.error(
             errorMessage(error, t('studio.console.presets.saveFailed')),
           ),
       );
     },
-    [errorMessage, presets, presetsKey, queryClient, studio, t],
+    [errorMessage, presetsKey, queryClient, studio, t],
   );
+  const savePresetsRef = useRef(savePresets);
+  savePresetsRef.current = savePresets;
 
   // The contest's slates: what the composer picks from, and whether the
   // slate on air has a later save.
@@ -687,7 +731,20 @@ function Desk({
       ),
     [sourcesState, program, show, sinceMs, now],
   );
-  const counts = tally(ranked);
+  // Only the overlays are what viewers see: the tablets, docks and halls'
+  // screens stand apart, and count in no alarm.
+  const overlays = ranked.filter(({ source }) => source.kind === 'overlay');
+  const otherPages = ranked.filter(({ source }) => source.kind !== 'overlay');
+  const counts = tally(overlays);
+  const forgetSource = (source: string) =>
+    void broadcast
+      .forgetSource(source)
+      .catch((error: unknown) =>
+        toast.error(
+          errorMessage(error, t('studio.console.sources.forgetFailed')),
+        ),
+      )
+      .then(() => sourcesQuery.refetch());
 
   // What a pick from the standings, a run or a moment sets: the shot, with
   // the notice the bar already carries.
@@ -755,6 +812,11 @@ function Desk({
   const beside = wallShown && standingsShown;
   const wallLook = useWallLook();
   const [query, setQuery] = useState('');
+  const places = feed.slates.floor;
+  const seats = useMemo<Seats>(
+    () => new Map(places?.map((place) => [place.user_id, place])),
+    [places],
+  );
   const suggestedTeams = useMemo(
     () =>
       suggested.flatMap((suggestion) => {
@@ -792,11 +854,17 @@ function Desk({
     <div
       className="flex min-h-0 flex-col lg:h-svh"
       data-testid="studio-console"
+      onKeyDown={leaveField}
     >
       <StatusStrip
         title={contest?.title ?? ''}
         clock={clock}
         heldBack={feed.board.data?.held_back ?? false}
+        holdsFromSeconds={
+          feed.board.data?.full
+            ? feed.board.data.holds_from_seconds
+            : (feed.board.data?.holds_from_seconds ?? null)
+        }
         live={feed.live}
         liveReason={feed.liveReason}
         pollMs={POLL_MS.show}
@@ -812,7 +880,7 @@ function Desk({
         actions={
           <>
             {show?.changed_by ? (
-              <span className="text-xs text-muted-foreground">
+              <span className="whitespace-nowrap text-xs text-muted-foreground">
                 {t('studio.console.lastMove', { name: show.changed_by })}
               </span>
             ) : null}
@@ -847,7 +915,6 @@ function Desk({
             show?.auto?.own && sameShot(show.auto.own, show.program),
           )}
           onUndo={undo}
-          onKeep={(paused) => void send({ kind: 'auto-pause', paused })}
         />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_26rem]">
           <div className="flex min-w-0 gap-3 max-sm:flex-col">
@@ -881,6 +948,16 @@ function Desk({
                 ) : previewPending ? (
                   <span className="text-xs text-muted-foreground">
                     {t('studio.console.sending')}
+                  </span>
+                ) : setBy &&
+                  !dirty &&
+                  performance.now() - setBy.at < SET_BY_SHOWN_MS ? (
+                  <span
+                    className="truncate text-xs text-amber-700 dark:text-amber-400"
+                    role="status"
+                    data-testid="preview-set-by"
+                  >
+                    {t('studio.console.setBy', { name: setBy.name })}
                   </span>
                 ) : previewLatest ? (
                   <span
@@ -983,9 +1060,12 @@ function Desk({
               }
               disabled={!show || !cleanDraft}
               onClick={take}
+              aria-busy={takes > 0}
               data-testid="take"
             >
-              {t('studio.console.take')}
+              {takes > 0
+                ? t('studio.console.taking')
+                : t('studio.console.take')}
               <kbd
                 className={
                   'rounded border px-1.5 font-mono text-xs font-normal ' +
@@ -1034,13 +1114,16 @@ function Desk({
             ) : null}
             <AutoSwitch
               auto={show?.auto}
-              state={autoState(show, suggestionsState)}
+              state={autoState(show, suggestionsState, now)}
+              scene={show?.program.scene}
               onChange={setAuto}
+              onKeep={(paused) => void send({ kind: 'auto-pause', paused })}
             />
             {inPreview !== null ? (
               <TeamBrief
                 board={feed.board.data}
                 runs={feed.runs.data}
+                teamRuns={feed.teamRuns}
                 team={inPreview}
               />
             ) : null}
@@ -1098,7 +1181,7 @@ function Desk({
                   state={suggestionsState}
                   board={feed.board.data}
                   setupHref={`/contests/${contestId}/studio/setup`}
-                  onPick={(suggestion) => setDraft(suggestion.shot)}
+                  onPick={(suggestion) => pickShot(suggestion.shot)}
                   shotName={(suggestion) => {
                     const shot = t(
                       `studio.console.scenes.${suggestion.shot.scene}`,
@@ -1146,7 +1229,13 @@ function Desk({
               ) : null}
               <TabsContent value="sources" className="min-h-0 overflow-y-auto">
                 <QueryView query={sourcesQuery}>
-                  {() => <Sources sources={ranked} />}
+                  {() => (
+                    <Sources
+                      overlays={overlays}
+                      others={otherPages}
+                      onForget={forgetSource}
+                    />
+                  )}
                 </QueryView>
               </TabsContent>
               <TabsContent value="log" className="min-h-0 overflow-y-auto">
@@ -1154,6 +1243,7 @@ function Desk({
                   contestId={contestId}
                   version={show?.version ?? 0}
                   board={feed.board.data}
+                  slates={slateList}
                 />
               </TabsContent>
               {danmaku ? (
@@ -1193,6 +1283,7 @@ function Desk({
                 filterRef={searchRef}
                 boardView={boardView}
                 query={query}
+                seats={seats}
                 onQuery={setQuery}
                 beside={beside}
                 heading={lowerSwitch}
@@ -1254,7 +1345,16 @@ function useLower(contestId: number): [Lower, (next: Lower) => void] {
   return [lower, setLower];
 }
 
-/** The team a shot is about: a team card's, or the team a board centres on. */
+/**
+ * Enter or Esc in a one-line field leaves it, so Space takes again. Not
+ * while an input method composes: there they pick or drop its words.
+ */
+function leaveField(event: ReactKeyboardEvent) {
+  if (event.key !== 'Enter' && event.key !== 'Escape') return;
+  if (event.nativeEvent.isComposing) return;
+  if (event.target instanceof HTMLInputElement) event.target.blur();
+}
+
 /** `scene` with `params`, keeping the notice of `current` where the scene
     has the bar. */
 function withNotice(
@@ -1272,6 +1372,7 @@ function withNotice(
   };
 }
 
+/** The team a shot is about: a team card's, or the team a board centres on. */
 function teamOf(shot: Shot | null): number | null {
   if (!shot) return null;
   const team =
