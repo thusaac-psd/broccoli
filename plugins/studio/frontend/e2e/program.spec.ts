@@ -945,6 +945,40 @@ test.describe('program overlay', () => {
       .toBe(true);
   });
 
+  test('a contest that hides results its board never says are held plays webcams, until they are public', async ({
+    page,
+  }) => {
+    const rows = board(false, { scored: true }).rows;
+    let results: 'held' | 'open' = 'held';
+    const offers = await serveRelay(page);
+    const screens = () =>
+      offers.filter((offer) => offer.path.endsWith('/screen/whep')).length;
+    await open(page, [
+      studio('GET /show', () => show('team', { team: rows[0]!.user_id })),
+      studio('GET /feeds', () =>
+        feeds({
+          relay_url: RELAY,
+          tokens_enforced: true,
+          results,
+          hold: 'until_end',
+        }),
+      ),
+      ['GET', at(`${FEED}/board`), () => board(false, { scored: true })],
+    ]);
+    await expect.poll(() => offers.length).toBeGreaterThan(0);
+    await page.clock.runFor(5_000);
+    expect(screens()).toBe(0);
+    results = 'open';
+    await page.clock.runFor(5_000);
+    await expect.poll(screens).toBeGreaterThan(0);
+    // Held again: the screen on air gives way to the webcam.
+    await expect(page.locator('.focusbar')).toBeVisible();
+    const webcams = offers.length - screens();
+    results = 'held';
+    await page.clock.runFor(5_000);
+    await expect.poll(() => offers.length - screens()).toBeGreaterThan(webcams);
+  });
+
   test('a team at work on its screen is marked 20 s after it starts and until 20 s after it stops', async ({
     page,
   }) => {

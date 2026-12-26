@@ -48,7 +48,9 @@ export const POLL_MS = {
   crib: 15_000,
   suggestions: 2_000,
   ceremony: 2_000,
-  feeds: 15_000,
+  // As often as the board: what it says of the contest's results decides
+  // whether screens may play, and an answer gone stale takes them off.
+  feeds: 2_000,
   kit: 15_000,
   floor: 60_000,
   activity: 10_000,
@@ -186,6 +188,16 @@ async function failureOf(response: Response): Promise<ReadFailed> {
     typeof code === 'string' ? code : null,
   );
 }
+
+/** What a board says of what it keeps from the public: a change in it asks
+    the server again whether the contest's results are public. */
+const holdOf = (board: BoardFeed): string =>
+  JSON.stringify([
+    board.held_back,
+    board.holds_from_seconds ?? null,
+    board.full,
+    board.problem_results_hidden ?? false,
+  ]);
 
 /**
  * Everything a screen of contest `contestId` reads with broadcast key
@@ -503,6 +515,7 @@ export function useScreenFeed(
         update(name, () => ({ failed: 401 }));
       }
     };
+    let held: string | null = null;
 
     const readers = {} as Record<Name, Coalescer>;
     for (const name of Object.keys(urls) as Name[]) {
@@ -528,6 +541,11 @@ export function useScreenFeed(
                 ? source.dirtySince
                 : null,
           }));
+          if (name === 'board') {
+            const was = held;
+            held = holdOf(data as BoardFeed);
+            if (was !== null && was !== held) heard('feeds');
+          }
         } catch (error) {
           if (
             keyed(name) &&
@@ -589,7 +607,11 @@ export function useScreenFeed(
             ),
           ]
         : []),
-      connection.subscribe(channel, 'contest', () => heard('contest')),
+      connection.subscribe(channel, 'contest', () => {
+        heard('contest');
+        // A new end, or a pause, moves when results are public.
+        heard('feeds');
+      }),
       connection.onState(() => {
         setFeed((current) => ({
           ...current,
@@ -743,9 +765,10 @@ export type ScreenSurface = 'stream' | 'hall';
  * surface that can draw a team's screen asks. At server time `nowMs` and
  * `performance.now()` `perfNow`.
  *
- * On the stream: only while the page's live board read, never a board a
- * held show keeps, says results are not held (`screensAllowed`), so a board
- * that is missing, stale or failed to load counts as held. Staff letting
+ * On the stream: only while the server says the contest's results are public
+ * and the page's live board read, never a board a held show keeps, holds
+ * nothing from the public either (`screensAllowed`), so an answer that is
+ * missing, stale or failed to load counts as held. Staff letting
  * screens on air while results are hidden (`screens_while_held`) allows
  * them throughout.
  *
@@ -768,12 +791,14 @@ export function screensOnAir(
   if (whileHeld) return true;
   const board = feed.board.data;
   if (!board || !contest || feed.board.okAt === null) return false;
-  const current =
-    notUpdatingFor([feed.board], feed.live === 'live', perfNow, perfNow) ===
-    null;
+  const current = [feed.board, feed.feeds].every(
+    (read) =>
+      notUpdatingFor([read], feed.live === 'live', perfNow, perfNow) === null,
+  );
   const clock = contestClock(contest, nowMs, board.holds_from_seconds);
   return screensAllowed(
-    board.held_back,
+    feed.feeds.data?.results ?? null,
+    board.held_back || !board.full || board.problem_results_hidden === true,
     { agoMs: perfNow - feed.board.okAt, current },
     clock.elapsedMs,
     board.holds_from_seconds,
