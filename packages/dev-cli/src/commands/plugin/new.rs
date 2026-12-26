@@ -46,7 +46,8 @@ pub struct NewPluginArgs {
     #[arg(long, conflicts_with_all = ["backend", "frontend"])]
     pub full: bool,
 
-    /// Directory to create the plugin in [default: ./NAME]
+    /// The plugin's own directory, whose name must be NAME, since a plugin's
+    /// id is its directory's name [default: ./NAME]
     #[arg(long, short)]
     pub output: Option<PathBuf>,
 
@@ -76,6 +77,7 @@ pub fn run(args: NewPluginArgs) -> Result<()> {
     let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let kind = determine_kind(&args, interactive)?;
     let output_dir = args.output.unwrap_or_else(|| PathBuf::from(&args.name));
+    check_named_after_plugin(&output_dir, &args.name)?;
 
     if output_dir.exists() {
         bail!(
@@ -139,6 +141,32 @@ pub fn run(args: NewPluginArgs) -> Result<()> {
     print_summary(&args.name, kind, &output_dir, &created_files);
 
     Ok(())
+}
+
+/// Refuse a directory not named after the plugin. Building, uploading and
+/// loading all take a plugin's id from its directory's name, while the
+/// scaffold writes `name` into its routes and message keys, so under another
+/// name none of those would be the plugin's own.
+fn check_named_after_plugin(dir: &Path, name: &str) -> Result<()> {
+    if dir.file_name().is_some_and(|last| last == name) {
+        return Ok(());
+    }
+    bail!(
+        "'{}' is not named '{name}'. A plugin's directory is named after its ID: pass -o '{}' to \
+         create it there.",
+        dir.display(),
+        dir.join(name).display()
+    )
+}
+
+/// The commands that take a new plugin in `dir` to a running server.
+fn next_steps(dir: &Path) -> [String; 3] {
+    let dir = dir.display();
+    [
+        format!("broccoli-dev plugin build {dir}"),
+        "broccoli-dev login --server <URL>".to_string(),
+        format!("broccoli-dev plugin watch {dir}"),
+    ]
 }
 
 /// What to scaffold: the flag given, else what the user picks when there is
@@ -293,25 +321,9 @@ fn print_summary(name: &str, kind: ScaffoldKind, dir: &Path, files: &[String]) {
 
     println!();
 
-    match kind {
-        ScaffoldKind::Backend | ScaffoldKind::Full => {
-            println!("   Next steps:");
-            println!(
-                "     cd {} && cargo build --target wasm32-wasip1 --release",
-                dir.display()
-            );
-        }
-        ScaffoldKind::Frontend => {
-            println!("   Next steps:");
-            println!("     cd {} && pnpm install && pnpm build", dir.display());
-        }
-    }
-
-    if kind == ScaffoldKind::Full {
-        println!(
-            "     cd {}/frontend && pnpm install && pnpm build",
-            dir.display()
-        );
+    println!("   Next steps:");
+    for step in next_steps(dir) {
+        println!("     {step}");
     }
 
     println!();
@@ -350,6 +362,23 @@ mod tests {
             determine_kind(&args(false, false, true), false).unwrap(),
             ScaffoldKind::Full
         );
+    }
+
+    #[test]
+    fn the_directory_must_be_named_after_the_plugin() {
+        for dir in ["demo", "plugins/demo", "/srv/plugins/demo/", "./demo"] {
+            check_named_after_plugin(Path::new(dir), "demo").unwrap();
+        }
+        for dir in ["plugins", "demo-plugin", "demo/..", ".", "/"] {
+            let err = check_named_after_plugin(Path::new(dir), "demo")
+                .unwrap_err()
+                .to_string();
+            let instead = Path::new(dir).join("demo");
+            assert!(
+                err.contains(&format!("-o '{}'", instead.display())),
+                "{err}"
+            );
+        }
     }
 
     #[test]
