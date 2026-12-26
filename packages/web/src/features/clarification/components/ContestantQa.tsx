@@ -71,6 +71,7 @@ export function ContestantQa({
   problems,
   problem,
   onProblemChange,
+  awaitingStart,
 }: {
   contestId: number;
   clarifications: readonly Clarification[];
@@ -78,6 +79,8 @@ export function ContestantQa({
   problems: readonly ProblemChoice[];
   problem: ProblemFilter;
   onProblemChange: (problem: ProblemFilter) => void;
+  /** Whether the contestant starts late and has not started: the server lists nothing yet. */
+  awaitingStart: boolean;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -200,7 +203,13 @@ export function ContestantQa({
     return (
       <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
         <MessageCircle className="mx-auto mb-2 h-10 w-10 opacity-20" />
-        <p>{t('clarification.contestant.empty')}</p>
+        <p>
+          {t(
+            awaitingStart
+              ? 'clarification.contestant.emptyBeforeStart'
+              : 'clarification.contestant.empty',
+          )}
+        </p>
       </div>
     );
   }

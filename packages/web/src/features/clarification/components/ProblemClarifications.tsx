@@ -15,13 +15,9 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { AskQuestionDialog } from '@/features/clarification/components/AskQuestionDialog';
+import { AskQuestion } from '@/features/clarification/components/AskQuestion';
 import { ClampedText } from '@/features/clarification/components/ClampedText';
-import {
-  useClarifications,
-  useCreateClarification,
-} from '@/features/clarification/hooks/use-clarifications';
-import { useProblemChoices } from '@/features/clarification/hooks/use-problem-choices';
+import { useClarifications } from '@/features/clarification/hooks/use-clarifications';
 import { clarificationsFor, needsAnswer } from '@/features/clarification/queue';
 
 /** The most a statement's panel lists; the rest are a click away in Q&A. */
@@ -47,8 +43,6 @@ export function ProblemClarifications({
   const { user } = useAuth();
   const isStaff = !!user?.permissions?.includes(CONTEST_MANAGE);
   const state = useQueryState(useClarifications(contestId, !!user, false));
-  const create = useCreateClarification(contestId);
-  const { choices } = useProblemChoices(contestId);
   const [open, setOpen] = useState(false);
   // Until the contest's poll has the list there is nothing to tell; a failed
   // poll is shown on the Q&A page, so the statement stays uncluttered.
@@ -119,22 +113,11 @@ export function ProblemClarifications({
             <Link to={qaLink}>{t('clarification.problemPanel.openDesk')}</Link>
           </Button>
         ) : (
-          <AskQuestionDialog
-            problems={choices}
+          <AskQuestion
+            contestId={contestId}
             clarifications={all}
             initialProblem={problemId}
-            onSubmit={(content, problem) =>
-              create.mutateAsync({
-                content,
-                clarification_type: 'question',
-                problem_id: problem,
-              })
-            }
-            trigger={
-              <Button variant="outline" size="sm" className="h-7">
-                {t('clarification.problemPanel.ask')}
-              </Button>
-            }
+            compact
           />
         )}
       </div>
