@@ -1,4 +1,4 @@
-use broccoli_server_sdk::evaluator::{CompileOutcome, RunOutcome, testlib};
+use broccoli_server_sdk::evaluator::{CompileOutcome, RunOutcome, credit, testlib};
 
 use crate::config::ManagerProtocol;
 use broccoli_server_sdk::types::{
@@ -339,26 +339,22 @@ fn manager_outcome(manager: &TaskExecutionResult, protocol: ManagerProtocol) -> 
     match RunOutcome::of(manager) {
         RunOutcome::Exited if protocol == ManagerProtocol::Testlib => interactor(0),
         RunOutcome::NonZeroExit(code) if protocol == ManagerProtocol::Testlib => interactor(code),
-        RunOutcome::Exited => {
-            let score = sandbox.stdout.lines().next().unwrap_or("").trim();
-            match score.parse::<f64>() {
-                Ok(score) if score.is_finite() => {
-                    let score = score.clamp(0.0, 1.0);
-                    let verdict = if score >= 1.0 {
-                        Verdict::Accepted
-                    } else {
-                        Verdict::WrongAnswer
-                    };
-                    let message = sandbox.stderr.trim();
-                    decided(
-                        verdict,
-                        score,
-                        (!message.is_empty()).then(|| truncate(message, "")),
-                    )
-                }
-                _ => failed(format!("Manager stdout is not a valid score: '{score}'")),
+        RunOutcome::Exited => match credit(sandbox.stdout.lines().next().unwrap_or("")) {
+            Ok(score) => {
+                let verdict = if score >= 1.0 {
+                    Verdict::Accepted
+                } else {
+                    Verdict::WrongAnswer
+                };
+                let message = sandbox.stderr.trim();
+                decided(
+                    verdict,
+                    score,
+                    (!message.is_empty()).then(|| truncate(message, "")),
+                )
             }
-        }
+            Err(why) => failed(format!("Manager stdout gives no score: {why}")),
+        },
         RunOutcome::ReaderGone => ManagerOutcome::Left,
         RunOutcome::KilledOutside => ManagerOutcome::KilledOutside,
         RunOutcome::NonZeroExit(code) => failed(format!("Manager exited with code {code}")),
@@ -1359,36 +1355,33 @@ mod tests {
         assert_eq!(verdict.memory_used_kb, Some(4096));
     }
 
+    /// A manager that scores outside 0 to 1 has another scale in mind: the
+    /// problem fails with the value and the scale, and never gives full
+    /// marks.
     #[test]
-    fn score_capped_at_1() {
-        let result = OperationResult {
-            success: true,
-            task_results: HashMap::from([
-                task_result("run_manager", true, mgr_result("1.5\n", "")),
-                task_result("run_contestant_0", true, ok_sandbox(0, 0.1, 1024)),
-            ]),
-            error: None,
-        };
-
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
-        assert_eq!(verdict.verdict, Verdict::Accepted);
-        assert_eq!(verdict.score, 1.0);
-    }
-
-    #[test]
-    fn negative_score_clamped_to_0() {
-        let result = OperationResult {
-            success: true,
-            task_results: HashMap::from([
-                task_result("run_manager", true, mgr_result("-0.5\n", "")),
-                task_result("run_contestant_0", true, ok_sandbox(0, 0.1, 1024)),
-            ]),
-            error: None,
-        };
-
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
-        assert_eq!(verdict.verdict, Verdict::WrongAnswer);
-        assert_eq!(verdict.score, 0.0);
+    fn a_score_outside_0_to_1_is_the_problems_failure() {
+        for (printed, value) in [("30\n", "30"), ("1.5\n", "1.5"), ("-0.5\n", "-0.5")] {
+            let result = manager_run(true, mgr_result(printed, "message"));
+            let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+            assert_eq!(verdict.verdict, Verdict::SystemError, "{printed:?}");
+            assert_eq!(verdict.score, 0.0, "{printed:?}");
+            let failure = verdict.problem_failure.expect(printed);
+            assert!(
+                failure.contains(value) && failure.contains("from 0 to 1"),
+                "{failure}"
+            );
+        }
+        let interactor = interpret_result(
+            42,
+            &manager_run(
+                false,
+                ended(SandboxStatus::NonZeroExit, Some(7), "points 30\n"),
+            ),
+            1,
+            ManagerProtocol::Testlib,
+            1000,
+        );
+        assert!(interactor.problem_failure.is_some(), "{interactor:?}");
     }
 
     /// One rule decides every pairing of the manager's outcome with a

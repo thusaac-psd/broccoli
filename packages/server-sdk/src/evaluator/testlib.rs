@@ -1,7 +1,8 @@
 //! testlib's verdict protocol: what a testlib checker or interactor means
-//! by its exit code and the `points` line it writes to stderr. Every plugin
+//! by its exit code and the outcome line it writes to stderr. Every plugin
 //! that runs a testlib program reads it through this one mapping.
 
+use super::score::credit;
 use crate::types::{CheckerVerdict, Verdict};
 
 /// The verdict a testlib program's exit code and stderr give: a checker's
@@ -59,9 +60,10 @@ pub fn verdict_of_exit(exit_code: i32, stderr: &str) -> CheckerVerdict {
             message: message_of(stderr)
                 .or_else(|| Some("Unexpected end of the participant output".into())),
         },
-        // A partial score; a checker that names no finite score fails itself.
+        // A partial score; a checker that names no score from 0 to 1 fails
+        // itself.
         7 => match parse_partial(stderr) {
-            Some((score, msg)) => CheckerVerdict {
+            Ok((score, msg)) => CheckerVerdict {
                 checker_failure: None,
                 verdict: if score >= 1.0 {
                     Verdict::Accepted
@@ -71,17 +73,8 @@ pub fn verdict_of_exit(exit_code: i32, stderr: &str) -> CheckerVerdict {
                 score,
                 message: msg,
             },
-            None => checker_failure(format!(
-                "Checker exited with code 7 without a finite score: {}",
-                truncate(stderr.trim(), 1024)
-            )),
+            Err(why) => checker_failure(format!("Checker exited with code 7, but {why}")),
         },
-        // Any other code is not a recognized testlib verdict. This deliberately
-        // INCLUDES the _partially band (PARTIALLY_EXIT_CODE = 16 plus a pctype
-        // offset): broccoli's partial-credit path is exit 7 (`points X`), and the
-        // score encoded in the 16+ band is not authoritatively pinned, so we do
-        // not guess a partial score here. Treat it as a judge failure (SystemError
-        // self-heals) rather than silently minting a wrong partial verdict.
         // The checker program itself failed, which every attempt repeats.
         other => checker_failure(format!(
             "Checker exited with code {other}, which testlib gives no meaning"
@@ -109,18 +102,19 @@ fn message_of(stderr: &str) -> Option<String> {
     }
 }
 
-pub fn parse_partial(stderr: &str) -> Option<(f64, Option<String>)> {
+/// The score and the message of a `points` line, or why it gives none.
+fn parse_partial(stderr: &str) -> Result<(f64, Option<String>), String> {
     let line = stderr.lines().next().unwrap_or("").trim();
     let rest = line
         .strip_prefix("points ")
         .or_else(|| line.strip_prefix("points\t"))
         .unwrap_or(line)
         .trim_start();
-    let token = rest.split_whitespace().next()?;
-    let score = token.parse::<f64>().ok().filter(|s| s.is_finite())?;
+    let token = rest.split_whitespace().next().unwrap_or("");
+    let score = credit(token)?;
     let message = rest[token.len()..].trim();
     let message = (!message.is_empty()).then(|| truncate(message, 1024));
-    Some((score.clamp(0.0, 1.0), message))
+    Ok((score, message))
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
@@ -219,9 +213,7 @@ mod tests {
 
     #[test]
     fn unknown_code_stays_system_error() {
-        // Codes with no confident testlib meaning (incl. the 16+ _partially band,
-        // whose score encoding is not pinned) remain a self-healing SystemError
-        // rather than a guessed verdict.
+        // A code testlib gives no meaning is never a guessed verdict.
         for code in [5, 6, 16, 99] {
             let v = verdict_of_exit(code, "");
             assert_eq!(v.verdict, Verdict::SystemError, "code {code}");
@@ -242,5 +234,21 @@ mod tests {
         let v = verdict_of_exit(7, "points 1.0 perfect\n");
         assert_eq!(v.verdict, Verdict::Accepted);
         assert_eq!(v.score, 1.0);
+    }
+
+    /// `quitp(30, ...)` means 30 points on another judge: it fails the
+    /// checker with the value and the scale instead of giving full marks.
+    #[test]
+    fn a_partial_score_outside_0_to_1_is_a_checker_failure() {
+        for (stderr, value) in [("points 30 of 100\n", "30"), ("points -0.5\n", "-0.5")] {
+            let v = verdict_of_exit(7, stderr);
+            assert_eq!(v.verdict, Verdict::SystemError, "{stderr:?}");
+            assert_eq!(v.score, 0.0, "{stderr:?}");
+            let failure = v.checker_failure.expect(stderr);
+            assert!(
+                failure.contains(value) && failure.contains("from 0 to 1"),
+                "{failure}"
+            );
+        }
     }
 }
