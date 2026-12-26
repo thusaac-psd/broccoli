@@ -312,6 +312,9 @@ export function sceneCollection(input: SceneCollectionInput) {
 }
 
 /** A file name OBS and every system accept. */
-export function collectionFileName(contestId: number): string {
-  return `broccoli-contest-${contestId}-broadcast.json`;
+export function collectionFileName(
+  contestId: number,
+  machine: 'main' | 'backup',
+): string {
+  return `broccoli-contest-${contestId}-obs-${machine}.json`;
 }

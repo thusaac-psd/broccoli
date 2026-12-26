@@ -49,7 +49,7 @@ import { StudioLinks } from '../StudioLinks.tsx';
 import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
-  CHECK_SOURCE,
+  CHECK_SOURCES,
   consoleAddress,
   directorInstallCommand,
   directorUninstallCommand,
@@ -437,12 +437,13 @@ function MadeKeyDialog({
   const { t } = useTranslation();
   const origin = window.location.origin;
   const [main, backup] = OVERLAY_SOURCES;
+  const [mainCheck, backupCheck] = CHECK_SOURCES;
   const mainUrl = overlayAddress(origin, contestId, made.key, { source: main });
   const backupUrl = overlayAddress(origin, contestId, made.key, {
     source: backup,
   });
   const checkUrl = overlayAddress(origin, contestId, made.key, {
-    source: CHECK_SOURCE,
+    source: mainCheck,
     check: true,
   });
   const mcUrl = mcAddress(origin, contestId, made.key);
@@ -550,8 +551,16 @@ function MadeKeyDialog({
             <ObsExport
               contestId={contestId}
               label={made.label}
-              programUrl={mainUrl}
-              checkUrl={checkUrl}
+              addresses={{
+                main: { programUrl: mainUrl, checkUrl },
+                backup: {
+                  programUrl: backupUrl,
+                  checkUrl: overlayAddress(origin, contestId, made.key, {
+                    source: backupCheck,
+                    check: true,
+                  }),
+                },
+              }}
             />
           </div>
         )}
