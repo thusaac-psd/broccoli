@@ -64,6 +64,10 @@ export interface SlateData {
   runs: RunFeed | null;
   /** Server time, epoch milliseconds. */
   now: number;
+  /** The moment what turns by the clock is drawn for (a page of tiles, the
+      sponsor shown): `now` where left out. A held show keeps the moment the
+      hold began (`useHeldTime`). */
+  turn?: number;
   /** The contest's brand kit; the empty kit while it loads. */
   kit?: Kit;
   /** Where each team sits, for a floor map; null until read. */
@@ -336,7 +340,7 @@ function BlockBody({
           turnMs={(block.props.seconds ?? SPONSOR_SECONDS.start) * 1000}
           block={block}
           artwork={artwork}
-          now={data.now}
+          now={data.turn ?? data.now}
         />
       );
     case 'floor':

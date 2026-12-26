@@ -3574,6 +3574,43 @@ test.describe('program overlay', () => {
     await expect(first).toContainText('炸鸡块不加辣');
   });
 
+  test('a held rotating split stays on its teams while the clock runs, and turns again once released', async ({
+    page,
+  }) => {
+    let held = false;
+    await open(
+      page,
+      [
+        studio('GET /show', () => ({ ...show('split', { rotate: 4 }), held })),
+        ['GET', at(`${FEED}/board`), () => board(false)],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      true,
+    );
+    const teams = () =>
+      page
+        .locator('.bc-screen .split .slot')
+        .evaluateAll((els) =>
+          els.map((el) => (el as HTMLElement).dataset.team),
+        );
+    const clock = page.locator('.bc-screen .bar .clock').first();
+    await expect(page.locator('.bc-screen .split .slot')).toHaveCount(4);
+    held = true;
+    await page.clock.runFor(2_000);
+    const before = await teams();
+    const time = await clock.textContent();
+    // Server time follows the page's clock: two turns of the split go by.
+    await page.clock.setFixedTime(NOW + 45_000);
+    await page.clock.runFor(2_000);
+    expect(await teams()).toEqual(before);
+    await expect(clock).not.toHaveText(time!);
+    held = false;
+    await page.clock.runFor(2_000);
+    await expect.poll(teams).not.toEqual(before);
+  });
+
   test('an overlay whose key is revoked goes blank and asks for nothing more; one the server fails keeps its frame', async ({
     page,
   }) => {

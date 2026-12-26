@@ -26,3 +26,14 @@ export function useHeldData(held: boolean, live: FrameData): FrameData {
   };
   return kept.current;
 }
+
+/**
+ * The moment what turns by the clock is drawn for (a rotating split's group,
+ * a tile page, the sponsor shown): `now`, or while the show is `held` the
+ * moment the hold began. Clocks read `now` itself and keep running.
+ */
+export function useHeldTime(held: boolean, now: number): number {
+  const kept = useRef(now);
+  if (!held) kept.current = now;
+  return kept.current;
+}
