@@ -23,6 +23,12 @@ not use, such as team feeds or danmaku.
       Ubuntu and Debian). While capture is on, the agent shows a notice on the
       desktop that the screen and webcam are being sent, which stays until the
       contestant closes it.
+- [ ] Copy the image to the machines first, then run the install command on
+      each one. An image copied after it enrolled gives every machine the same
+      enrolment: the page marks it **Now used by another machine, or renamed**,
+      and from the start of the contest it sends nothing until you confirm it.
+      Enrol the copies one by one instead. A machine you renamed shows the same
+      mark, and **It is ours** clears it.
 
 ### Team machines
 
@@ -41,8 +47,15 @@ not use, such as team feeds or danmaku.
 
 3. Give each team its machine's hostname in the contest's seat plan, then
    choose **Assign from seat plan**, so each machine captures its own team.
-   A machine that enrols after that gets its team as it enrols.
-4. Once every machine shows up in the list, choose **Revoke** on the code. A
+   A machine that enrols after that gets its team as it enrols. If you change
+   the seat plan later, a machine whose team it now puts elsewhere says so on
+   its row and in the preflight, and keeps its team until you choose **Assign
+   from seat plan** again.
+4. Running the command again on an enrolled machine only updates the agent:
+   press Enter when it asks for a code. A machine you reinstalled from scratch enrols again under its name, and sends
+   nothing from the start of the contest until you confirm it, on its row or
+   with **Confirm all**.
+5. Once every machine shows up in the list, choose **Revoke** on the code. A
    code left working during the contest lets anyone holding it enrol a machine.
 
 ### Screen activity
@@ -122,13 +135,16 @@ every feed at full rate.
    together: a server older than its relay refuses the relay's suggestions.
    Running the install again restarts the relay: every feed blinks and shows
    its team's photo for a few seconds. Do it before the show or in a break.
+   A machine runs one relay: if a practice contest's relay is still installed
+   there, the install stops and prints the command that removes it.
 2. Under **Team feeds**, set the **Media relay address**, or choose the address
    the relay reports.
 3. Under **Recording**, choose what the relay keeps, from half an hour before
    the start to half an hour after the end. **Replays only**, the default once
    a relay is set, keeps the last 10 minutes of webcams for replays on air.
    **Full** keeps webcams, screens or both for the days you choose. **Off**
-   keeps nothing.
+   keeps nothing. A change that shortens what is kept asks first, since the
+   relay deletes the rest at once.
 
 ### Broadcast machine
 
@@ -212,7 +228,9 @@ Run it with the teams at their machines, before the contest starts.
    no screens until the contest has ended.
 6. For the awards, put the **Ceremony** scene on air and present the results the
    way the contest's format offers, such as **Present results** for an ICPC
-   contest. The stream shows each result as it is revealed on stage.
+   contest. The stream shows each result as it is revealed on stage. If the
+   ceremony shows team feeds, turn on **Keep capturing after the contest** under
+   **Team machines**: otherwise machines stop 30 minutes after the end.
 
 ## When something fails
 
@@ -236,8 +254,20 @@ Run it with the teams at their machines, before the contest starts.
 
 ## After the contest
 
+- Team machines stop capturing 30 minutes after the contest ends, and start
+  again by themselves if you extend it. If you turned on **Keep capturing after
+  the contest**, turn it off after the ceremony.
+- Remove the agent from every contestant machine:
+
+  ```bash
+  sudo /usr/local/lib/broccoli-capture/broccoli-feeds capture uninstall
+  ```
+
 - Revoke the broadcast keys you no longer need.
 - Turn danmaku off, which deletes the danmaku kept.
 - Full recordings are deleted on the date shown under **Recording**. Replays
   keep only their last 10 minutes on the relay, and what team machines keep in
   memory goes when capture stops.
+- Removing the relay leaves its recordings on the relay machine's disk, and
+  prints where they are and how to delete them. If the contest ran on more than
+  one relay, **Recording** names those that still hold recordings.
