@@ -237,6 +237,7 @@ mod tests {
             .limit("REPLAY_READY_MS", show::REPLAY_READY_MS as usize)
             .limit("SUGGESTIONS_SERVED", broccoli_studio_engine::SERVED)
             .limit("SUGGESTIONS_STALE_MS", suggestions::STALE_MS as usize)
+            .limit("MANUAL_QUIET_MS", show::MANUAL_QUIET_MS as usize)
             .limit("SCREEN_NAME_MAX", venue::NAME_MAX)
             .limit("SCREENS_WAITING_MAX", venue::WAITING_MAX as usize)
             .check();

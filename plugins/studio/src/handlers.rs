@@ -158,6 +158,21 @@ fn no_replay(message: &str) -> ApiError {
     PluginHttpResponse::refuse(409, Refusal::NoReplay, message).into()
 }
 
+/// Refuses `shot`, a replay, unless `offer` offers it: as expired once its
+/// time is over or a newer story replaced it.
+fn offered(shot: &show::Shot, offer: Result<show::Offer, show::Unoffered>) -> Result<(), ApiError> {
+    match offer {
+        Ok(offer) if show::replays(shot, &offer) => Ok(()),
+        Ok(_) | Err(show::Unoffered::Expired) => {
+            Err(
+                PluginHttpResponse::refuse(409, Refusal::ReplayExpired, "That replay has expired")
+                    .into(),
+            )
+        }
+        Err(_) => Err(no_replay("That replay can no longer be played")),
+    }
+}
+
 /// The show, for a broadcast key or the contest's staff only. Preview and
 /// a shot's params are typed by a director who sees the live results (a
 /// medal card readied during the freeze), so no contestant or spectator reads
@@ -424,10 +439,7 @@ pub fn handle_preview(
     if body.shot.scene == show::REPLAY {
         let contest_id = contest_id(req)?;
         let (stored, _) = store::read(host, contest_id)?;
-        replay_offer(host, contest_id, &stored)?
-            .ok()
-            .filter(|offer| show::replays(&body.shot, offer))
-            .ok_or_else(|| no_replay("That replay is not offered now"))?;
+        offered(&body.shot, replay_offer(host, contest_id, &stored)?)?;
         // Readied as the server writes it, with nothing else in it.
         body.shot = stored.show.aired.map_or(body.shot, |aired| aired.replay());
     }
@@ -446,10 +458,7 @@ pub fn handle_take(
     let (stored, _) = store::read(host, contest_id)?;
     let preview = &stored.show.preview;
     if preview.scene == show::REPLAY {
-        replay_offer(host, contest_id, &stored)?
-            .ok()
-            .filter(|offer| show::replays(preview, offer))
-            .ok_or_else(|| no_replay("That replay can no longer be played"))?;
+        offered(preview, replay_offer(host, contest_id, &stored)?)?;
         return moved(host, req, body.version, Move::Take);
     }
     let served = suggestions::read(host, contest_id, |_, _| true)?;
@@ -522,7 +531,8 @@ pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Log>, A
         .and_then(|l| l.parse::<i64>().ok())
         .unwrap_or(100)
         .clamp(1, LOG_MAX);
-    let entries = store::log(host, contest_id(req)?, limit)?;
+    let previews = req.query.get("previews").is_none_or(|p| p != "false");
+    let entries = store::log(host, contest_id(req)?, limit, previews)?;
     Ok(Answer(Log { entries }))
 }
 

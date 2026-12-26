@@ -378,12 +378,24 @@ pub struct LogEntry {
     pub note: Option<Note>,
 }
 
-/// The `limit` latest moves on `contest_id`'s show, newest first.
-pub fn log(host: &Host, contest_id: i32, limit: i64) -> Result<Vec<LogEntry>, SdkError> {
+/// The `limit` latest moves on `contest_id`'s show, newest first; without
+/// `previews`, edits of preview are left out, so they push no move out of
+/// the list.
+pub fn log(
+    host: &Host,
+    contest_id: i32,
+    limit: i64,
+    previews: bool,
+) -> Result<Vec<LogEntry>, SdkError> {
     host.db.query_with_args(
         "SELECT id, version, action, shot, held, \
                 (extract(epoch FROM at) * 1000)::bigint AS at_ms, by_name AS by, note \
-         FROM studio_show_log WHERE contest_id = $1 ORDER BY id DESC LIMIT $2",
-        &[Value::from(contest_id), Value::from(limit)],
+         FROM studio_show_log \
+         WHERE contest_id = $1 AND ($3::boolean OR action <> 'preview') ORDER BY id DESC LIMIT $2",
+        &[
+            Value::from(contest_id),
+            Value::from(limit),
+            Value::from(previews),
+        ],
     )
 }

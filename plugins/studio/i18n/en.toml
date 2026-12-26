@@ -39,6 +39,7 @@
 'studio.apiError.SLATE_CHANGED' = 'Someone else saved this slate. Reload them, then make your change again.'
 'studio.apiError.SLATE_NOT_ON_AIR' = 'That slate is not on air.'
 'studio.apiError.NO_REPLAY' = 'No replay is on air or ready in preview.'
+'studio.apiError.REPLAY_EXPIRED' = 'That replay has expired. Only the last big story can be replayed, for two minutes after its verdict.'
 'studio.apiError.INVALID_KIT' = "These logos and colours can't be saved: {reason}"
 'studio.apiError.KIT_CHANGED' = 'Someone else saved the logos and colours. Reload them, then make your change again.'
 'studio.apiError.AUTO_NOT_DRIVER' = 'Auto is off, or another console is driving it.'

@@ -191,6 +191,16 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
     );
     assert_eq!(res.body["entries"][5]["shot"], team);
     assert_eq!(res.body["entries"][5]["by"], "show_admin");
+
+    // Without edits of preview, the same length reaches further back.
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log?limit=5&previews=false"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let entries = res.body["entries"].as_array().unwrap();
+    let actions: Vec<_> = entries.iter().map(|e| e["action"].as_str()).collect();
+    assert_eq!(actions, ["unpin", "pin", "hold", "undo", "take"].map(Some));
 }
 
 #[tokio::test(flavor = "multi_thread")]

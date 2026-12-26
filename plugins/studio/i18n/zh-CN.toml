@@ -39,6 +39,7 @@
 'studio.apiError.SLATE_CHANGED' = '有人刚保存过这个图文页。请重新加载后再修改。'
 'studio.apiError.SLATE_NOT_ON_AIR' = '该图文页不在播出中。'
 'studio.apiError.NO_REPLAY' = '当前没有正在播出或已在预监中的回放。'
+'studio.apiError.REPLAY_EXPIRED' = '这段回放已过期：只能回放最近一个精彩时刻，且须在判题后两分钟内。'
 'studio.apiError.INVALID_KIT' = '标志与配色无法保存：{reason}'
 'studio.apiError.KIT_CHANGED' = '有人刚保存过标志与配色。请重新加载后再修改。'
 'studio.apiError.AUTO_NOT_DRIVER' = '自动切换已关闭，或正由另一台导播台控制。'

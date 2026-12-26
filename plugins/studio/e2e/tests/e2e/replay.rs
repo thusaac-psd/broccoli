@@ -177,7 +177,7 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
         )
         .await;
     assert_eq!(res.status, 409, "{}", res.text);
-    assert_eq!(res.body["code"], "studio.NO_REPLAY", "{}", res.text);
+    assert_eq!(res.body["code"], "studio.REPLAY_EXPIRED", "{}", res.text);
     let res = app
         .post_with_token(
             &studio(contest, "preview"),
