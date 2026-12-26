@@ -5,6 +5,7 @@ import type { RankEntry, ScoreboardView } from './contract.gen';
 export type {
   ContestInfo as ContestInfoResponse,
   FeedbackLevel,
+  ProblemScore,
   RankEntry as ScoreboardEntry,
   ScoreboardTiebreaker,
   ScoreboardVisibility,

@@ -555,7 +555,6 @@ pub struct ProblemScore {
     pub(crate) max_score: f64,
     /// Whether the participant has a judged submission to the problem: a
     /// cell of 0 they tried is rejected, one they did not is untried.
-    #[serde(skip)]
     pub(crate) tried: bool,
 }
 

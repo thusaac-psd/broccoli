@@ -34,6 +34,11 @@ export type ProblemScore = {
    * The maximum this cell's score was judged against.
    */
   max_score: number;
+  /**
+   * Whether the participant has a judged submission to the problem: a
+   * cell of 0 they tried is rejected, one they did not is untried.
+   */
+  tried: boolean;
 };
 
 export type RankEntry = {

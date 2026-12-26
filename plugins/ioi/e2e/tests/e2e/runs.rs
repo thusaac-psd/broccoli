@@ -945,3 +945,81 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     assert_eq!(res.body["full"], false, "{}", res.text);
     assert_eq!(res.body["rows"], json!([]), "{}", res.text);
 }
+
+/// A problem a contestant never opened is untried, on air and on the
+/// scoreboard, under every scoring mode, while one they failed is rejected:
+/// an overlay counts only the teams that tried a problem.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_nobody_opened_is_untried_under_every_scoring_mode() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("untried_admin", "password", "admin")
+        .await;
+    for (mode, tokens) in [
+        ("max_submission", "none"),
+        ("sum_best_subtask", "none"),
+        ("best_tokened_or_last", "fixed_budget"),
+    ] {
+        let prefix = format!("untried_{mode}");
+        let (contest, problem, _) = contest_of_mode(
+            &app,
+            &admin,
+            &prefix,
+            json!({
+                "scoring_mode": mode,
+                "scoreboard_visibility": "all_contest_viewers",
+                "tokens": { "mode": tokens },
+            }),
+        )
+        .await;
+        judged_with_ratios(
+            &app,
+            &format!("{prefix}_ana"),
+            problem,
+            contest,
+            0.0,
+            &[("a", 0.0), ("b", 0.0)],
+        )
+        .await;
+
+        let key = broadcast_key(&app, contest, &admin).await;
+        let board = read_on_air(&app, &key, &format!("{IOI}/{contest}/board")).await;
+        assert_eq!(board.status, 200, "{mode}: {}", board.text);
+        let on_air: Vec<_> = board_rows(&board.body)
+            .into_iter()
+            .map(|(who, _, _, cells)| (who, cells))
+            .collect();
+        assert_eq!(
+            on_air,
+            vec![
+                (
+                    format!("{prefix}_ana"),
+                    vec![("rejected".to_owned(), json!(0.0))]
+                ),
+                (
+                    format!("{prefix}_ben"),
+                    vec![("untried".to_owned(), Value::Null)]
+                ),
+            ],
+            "{mode}: {}",
+            board.text
+        );
+
+        let page = app
+            .get_with_token(&format!("{IOI}/{contest}/scoreboard"), &admin)
+            .await;
+        assert_eq!(page.status, 200, "{mode}: {}", page.text);
+        let tried: Vec<_> = page.body["rankings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["problems"][0]["tried"].clone())
+            .collect();
+        assert_eq!(
+            tried,
+            vec![json!(true), json!(false)],
+            "{mode}: {}",
+            page.text
+        );
+    }
+}
