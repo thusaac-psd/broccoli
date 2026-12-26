@@ -26,7 +26,7 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import {
@@ -39,12 +39,12 @@ import { useConsoleKey } from '../console/console-key.ts';
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import { bySeverity, type Source } from '../console/model.ts';
 import { KeyFailed } from '../console/StudioConsole.tsx';
+import { useOnAir } from '../console/use-on-air.ts';
 import { DanmakuSetup } from '../danmaku/DanmakuSetup.tsx';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
-import { shotName } from '../ShotFrame.tsx';
 import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
@@ -751,15 +751,10 @@ function Preflight({
   });
   const sourcesState = useQueryState(sourcesQuery);
   const show = feed.show.data;
-  const onAir = useMemo(
-    () =>
-      show
-        ? {
-            showing: shotName(resolveShot(show.program, { scene: 'blank' })),
-            sinceMs: show.changed_at_ms ?? null,
-          }
-        : null,
-    [show],
+  const onAir = useOnAir(
+    show ?? null,
+    resolveShot(show?.program, { scene: 'blank' }),
+    now,
   );
   const sources: Source[] | null =
     sourcesState.status === 'data' ? sourcesState.data : null;

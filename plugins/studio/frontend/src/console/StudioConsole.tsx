@@ -58,7 +58,7 @@ import {
   type SceneShot,
   withoutChat,
 } from '../shot.ts';
-import { chatUp, shotName } from '../ShotFrame.tsx';
+import { chatUp } from '../ShotFrame.tsx';
 import type { SlateSummary } from '../slate/model.ts';
 import { toggleTeam } from '../split.ts';
 import {
@@ -104,6 +104,7 @@ import { Sources } from './Sources.tsx';
 import { Standings } from './Standings.tsx';
 import { StatusStrip } from './StatusStrip.tsx';
 import { TeamBrief } from './TeamBrief.tsx';
+import { useOnAir } from './use-on-air.ts';
 
 /** How often the console asks how the sources stand. */
 const SOURCES_POLL_MS = 2_000;
@@ -677,15 +678,15 @@ function Desk({
     },
   });
   const sourcesState = useQueryState(sourcesQuery);
-  const sinceMs = show?.changed_at_ms ?? null;
+  const airing = useOnAir(show, program, now);
   const ranked = useMemo(
     () =>
       bySeverity(
         sourcesState.status === 'data' ? (sourcesState.data as Source[]) : [],
-        show ? { showing: shotName(program), sinceMs } : null,
+        airing,
         now,
       ),
-    [sourcesState, program, show, sinceMs, now],
+    [sourcesState, airing, now],
   );
   const counts = tally(ranked);
 
