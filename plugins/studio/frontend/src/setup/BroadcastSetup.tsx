@@ -629,7 +629,11 @@ function KeyList({
   const revoke = (key: BroadcastKey) =>
     confirm({
       title: t('studio.setup.keys.revokeTitle', { label: keyName(key.label) }),
-      description: t('studio.setup.keys.revokeHint'),
+      description: t(
+        `studio.setup.keys.revokeHint.${
+          consoleKeyOwner(key.label) !== null ? 'console' : key.scope
+        }`,
+      ),
       confirmLabel: t('studio.setup.keys.revoke'),
       destructive: true,
       onConfirm: async () => {
