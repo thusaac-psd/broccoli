@@ -1825,7 +1825,7 @@
 'clarification.desk.answerPlaceholder' = "Write your answer..."
 'clarification.desk.sendShortcut' = "Ctrl+Enter to send"
 'clarification.desk.publishLabel' = "Publish to all contestants"
-'clarification.desk.privateHint' = "Off: only the asker sees the answer."
+'clarification.desk.privateHint' = "Off: only the contestant you answer sees it."
 'clarification.desk.publishHint' = "Everyone sees it and gets notified."
 'clarification.desk.publishMessageHint' = "Everyone sees it."
 'clarification.desk.publishBulkHint' = "Published once, under the earliest question. Each asker also gets it."

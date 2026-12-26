@@ -150,6 +150,13 @@ export function DeskThread({
     onClaim(true, takeOver);
   };
 
+  // Beside the contestant's name: the recipient of a message, else the author.
+  const seat = place && (
+    <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+      {place}
+    </span>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3">
@@ -171,10 +178,12 @@ export function DeskThread({
           <Badge variant="outline" className="shrink-0 gap-1 whitespace-nowrap">
             <Mail className="h-3 w-3" />
             {t('clarification.desk.messageTo', {
-              name: c.recipient_name ?? '',
+              name:
+                c.recipient_display_name?.trim() || (c.recipient_name ?? ''),
             })}
           </Badge>
         ) : null}
+        {isMessage && seat}
         {problem ? (
           <WithTooltip content={problem.long}>
             <Link
@@ -198,11 +207,7 @@ export function DeskThread({
             {t('clarification.contestant.askedByOther')}
           </span>
         )}
-        {place && (
-          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
-            {place}
-          </span>
-        )}
+        {!isMessage && seat}
         <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
           <Timestamp value={c.created_at} format="time" />
         </span>

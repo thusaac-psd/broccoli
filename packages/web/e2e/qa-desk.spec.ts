@@ -88,6 +88,13 @@ test('a reply to a judge message waits on the desk', async ({ page }) => {
     }),
   ]);
   await page.goto('/contests/1/QA?id=1');
+  // On a phone the open thread takes the list's place.
+  const list = page.getByRole('region', { name: 'Questions' });
+  if (await list.isVisible()) {
+    await expect(
+      list.getByText('The screen is broken, please come.'),
+    ).toBeVisible();
+  }
   const open = page.getByRole('region', { name: 'Selected question' });
   await expect(open.getByText('The contestant wrote back')).toBeVisible();
   await expect(open.getByText('Hall B · B12')).toBeVisible();
