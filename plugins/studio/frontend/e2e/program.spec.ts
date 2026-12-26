@@ -3810,6 +3810,42 @@ test.describe('program overlay', () => {
     await expect(frame.locator('.board')).toBeVisible();
     await expect(frame.locator('.stage')).toHaveCount(0);
   });
+
+  test('a ceremony the plugin could not serve is asked for again, slowly', async ({
+    page,
+  }) => {
+    const team = board(true).rows[0]!;
+    let up = false;
+    let asked = 0;
+    await open(page, [
+      studio('GET /show', () => show('ceremony')),
+      [
+        'GET',
+        at(`${FEED}/ceremony`),
+        () => {
+          asked += 1;
+          return up
+            ? ceremony({
+                focus: {
+                  user_id: team.user_id,
+                  moment: 'armed',
+                  problem: 0,
+                },
+              })
+            : new ErrorReply(404, { code: 'NOT_FOUND', message: '' });
+        },
+      ],
+    ]);
+    const frame = page.locator('.bc-screen[data-scene="ceremony"]');
+    await expect(frame.locator('.board')).toBeVisible();
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    const before = asked;
+    await page.clock.runFor(30_000);
+    expect(asked - before).toBeLessThanOrEqual(1);
+    up = true;
+    await page.clock.runFor(65_000);
+    await expect(frame.locator('.stage')).toHaveCount(1);
+  });
 });
 
 /** What a board's rows did, frame by frame, from its next move until

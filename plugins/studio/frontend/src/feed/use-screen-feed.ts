@@ -55,6 +55,9 @@ export const POLL_MS = {
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
+/** How often a ceremony the contest's plugin answered it does not serve is
+    asked for again: the plugin may be updated, or restarting, mid-show. */
+const ABSENT_POLL_MS = 60_000;
 /**
  * Reads whose change a key never hears of (the topic goes to staff alone):
  * they keep their pace while the stream is up.
@@ -605,14 +608,17 @@ export function useScreenFeed(
       void (async () => {
         while (!controller.signal.aborted && !(refused && keyed(name))) {
           const live = connection.getState() === 'live';
-          await sleep(
-            live && !UNHEARD.has(name) ? LIVE_POLL_MS : POLL_MS[name],
-            controller.signal,
-          );
-          // A plugin that serves no ceremony is not asked again.
           const absent =
             name === 'ceremony' && latest.current.ceremony.failed === 404;
-          if (!controller.signal.aborted && !absent) readers[name].request();
+          await sleep(
+            absent
+              ? ABSENT_POLL_MS
+              : live && !UNHEARD.has(name)
+                ? LIVE_POLL_MS
+                : POLL_MS[name],
+            controller.signal,
+          );
+          if (!controller.signal.aborted) readers[name].request();
         }
       })();
     }
