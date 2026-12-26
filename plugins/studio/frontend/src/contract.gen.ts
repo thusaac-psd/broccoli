@@ -1282,7 +1282,8 @@ export type Show = {
    */
   changed_at_ms: number | null;
   /**
-   * Who made the last move. Staff only.
+   * Who made the last move: `auto:` and who turned Auto on for one of
+   * Auto's. Staff only.
    */
   changed_by?: string;
   /**

@@ -60,7 +60,8 @@ pub struct ShowView {
     pub replay: Option<ReplayOnAir>,
     /// Epoch milliseconds of the last move; null before the first.
     pub changed_at_ms: Option<i64>,
-    /// Who made the last move. Staff only.
+    /// Who made the last move: `auto:` and who turned Auto on for one of
+    /// Auto's. Staff only.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub changed_by: Option<String>,

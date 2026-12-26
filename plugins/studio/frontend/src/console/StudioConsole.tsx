@@ -813,7 +813,9 @@ function Desk({
           <>
             {show?.changed_by ? (
               <span className="text-xs text-muted-foreground">
-                {t('studio.console.lastMove', { name: show.changed_by })}
+                {show.changed_by.startsWith('auto:')
+                  ? t('studio.console.lastMoveAuto')
+                  : t('studio.console.lastMove', { name: show.changed_by })}
               </span>
             ) : null}
             <Button asChild variant="ghost" size="sm">

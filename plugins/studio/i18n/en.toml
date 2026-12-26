@@ -625,6 +625,7 @@
 'studio.console.release' = 'Release frame'
 'studio.console.keys.space' = 'Space'
 'studio.console.lastMove' = 'Last move by {name}'
+'studio.console.lastMoveAuto' = 'Last move by Auto'
 'studio.console.next' = 'Next shot'
 'studio.console.scene' = 'Scene'
 'studio.console.moveFailed' = 'The move did not go through.'

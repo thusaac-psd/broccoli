@@ -989,7 +989,6 @@ pub fn apply(
                         on_at_ms: now_ms,
                     }),
                     shown: show.auto.shown.clone(),
-                    last: show.auto.last.clone(),
                     ..Auto::default()
                 };
             }
@@ -1477,6 +1476,7 @@ mod tests {
         let on = apply(&off, off.version, Move::AutoOn, 21_000, "lee").unwrap();
         assert_eq!(on.auto.shown_at(7), Some(15_000));
         assert_eq!(on.auto.driver.as_ref().map(|d| d.on_at_ms), Some(21_000));
+        assert_eq!(on.auto.last, None, "it is on, so no word of why it was off");
     }
 
     #[test]

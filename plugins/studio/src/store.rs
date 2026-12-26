@@ -154,7 +154,15 @@ pub fn make_move<R>(
     };
     let json = |shot: &Shot| serde_json::to_value(shot).unwrap_or(Value::Null);
     // A read answers SELECTs only: write, then read the row back.
-    write_show(&txn, contest_id, &next, by.name)?;
+    // Auto's own moves carry its name, in the log and as the last move.
+    let auto_name;
+    let by_name = if mv.by_auto() {
+        auto_name = format!("auto:{}", by.name);
+        auto_name.as_str()
+    } else {
+        by.name
+    };
+    write_show(&txn, contest_id, &next, by_name)?;
     let updated: Option<Row> = txn.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1"),
         &[Value::from(contest_id)],
@@ -177,13 +185,6 @@ pub fn make_move<R>(
         _ if current.auto.driver.is_some() && next.auto.driver.is_none() => next.auto.last.as_ref(),
         _ => None,
     };
-    let auto_name;
-    let by_name = if mv.by_auto() {
-        auto_name = format!("auto:{}", by.name);
-        auto_name.as_str()
-    } else {
-        by.name
-    };
     insert_log(
         &txn,
         contest_id,
@@ -197,7 +198,7 @@ pub fn make_move<R>(
     Ok(Ok(updated.map(Stored::from).unwrap_or(Stored {
         show: next,
         changed_at_ms: None,
-        changed_by: Some(by.name.to_owned()),
+        changed_by: Some(by_name.to_owned()),
         heard_at_ms,
         auto_next: None,
         now_ms,
