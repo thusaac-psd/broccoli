@@ -7,7 +7,7 @@
 //! own rules still apply to reads and submissions outside every contest,
 //! until the bracket has ended.
 
-use crate::codelink_bracket::{Player, player, spawn_bracket_app};
+use crate::codelink_bracket::{PRACTICE_TYPE, Player, player, spawn_bracket_app};
 use crate::common::{TestApp, routes};
 use broccoli_server_sdk::permissions as perm;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
@@ -29,26 +29,6 @@ struct Fixture {
 
 async fn setup_fixture() -> Fixture {
     let (app, plugins_tmp) = spawn_bracket_app().await;
-    // The loaded plugins register only the bracket's contest type, so the
-    // harness's stub "standard" type is not there; add it for the ordinary
-    // contest.
-    app.state
-        .registries
-        .contest_type_registry
-        .write()
-        .await
-        .insert(
-            "standard".into(),
-            server::registry::ContestTypeHandlers {
-                plugin_id: "stand-in".into(),
-                submission_fn: "noop".into(),
-                code_run_fn: "noop".into(),
-                submission_admission: false,
-                follows_contest_clock: false,
-                pass_fail: false,
-            },
-        );
-
     let staff_token = app
         .create_user_with_permissions(
             "shared_staff",
@@ -73,7 +53,7 @@ async fn setup_fixture() -> Fixture {
                 "memory_limit": 262144,
                 "problem_type": "codelink-bracket-judge-fixture",
                 "checker_format": "none",
-                "default_contest_type": "standard",
+                "default_contest_type": PRACTICE_TYPE,
                 "is_public": false,
             }),
             &staff_token,

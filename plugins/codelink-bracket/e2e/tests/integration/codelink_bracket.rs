@@ -120,6 +120,11 @@ fn merged_plugins_dir() -> tempfile::TempDir {
     tmp
 }
 
+/// The contest type every problem here defaults to. The bracket's own judges no
+/// practice, so a problem cannot default to it. It is also the type
+/// `TestApp::create_contest` makes.
+pub(crate) const PRACTICE_TYPE: &str = "standard";
+
 pub(crate) async fn spawn_bracket_app() -> (TestApp, tempfile::TempDir) {
     spawn_bracket_app_with(Timers::Background).await
 }
@@ -149,6 +154,22 @@ pub(crate) async fn spawn_bracket_app_with(timers: Timers) -> (TestApp, tempfile
         ..Default::default()
     })
     .await;
+    app.state
+        .registries
+        .contest_type_registry
+        .write()
+        .await
+        .insert(
+            PRACTICE_TYPE.into(),
+            server::registry::ContestTypeHandlers {
+                plugin_id: "stand-in".into(),
+                submission_fn: "noop".into(),
+                code_run_fn: "noop".into(),
+                submission_admission: false,
+                follows_contest_clock: false,
+                pass_fail: false,
+            },
+        );
     (app, tmp)
 }
 
@@ -190,7 +211,7 @@ async fn create_and_attach_problem(
                 "memory_limit": 262144,
                 "problem_type": "codelink-bracket-judge-fixture",
                 "checker_format": "none",
-                "default_contest_type": "codelink-bracket",
+                "default_contest_type": PRACTICE_TYPE,
                 "is_public": true,
             }),
             staff_token,

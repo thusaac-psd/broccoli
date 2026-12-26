@@ -31,6 +31,14 @@ test('problemFormProblem names the first missing field', () => {
     'validation.contentRequired',
   );
   assert.equal(
+    problemFormProblem({ ...complete, timeLimit: undefined }),
+    'validation.timeLimitRequired',
+  );
+  assert.equal(
+    problemFormProblem({ ...complete, memoryLimit: undefined }),
+    'validation.memoryLimitRequired',
+  );
+  assert.equal(
     problemFormProblem({ ...complete, problemType: '' }),
     'validation.problemTypeRequired',
   );

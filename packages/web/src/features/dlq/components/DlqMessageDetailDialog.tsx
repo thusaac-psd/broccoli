@@ -1,5 +1,5 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
-import { useQueryState } from '@broccoli/web-sdk/hooks';
+import { useApiClient } from '@broccoli/web-sdk/api';
+import { useAsyncSubmit, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
@@ -15,7 +15,6 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useMutation } from '@tanstack/react-query';
 import { CheckCheck, Loader2, RotateCw } from 'lucide-react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -30,7 +29,6 @@ interface Props {
 
 export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
   const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
   const open = messageId !== null;
@@ -42,36 +40,37 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
     ? messageTypeMeta(data.message_type, data.error_code)
     : null;
 
+  const retrying = useAsyncSubmit();
+  const busy = retrying.submitting;
   const [confirm, confirmDialog] = useConfirmDialog();
 
-  const retry = useMutation({
-    mutationFn: async (id: number) => {
+  async function handleRetry() {
+    if (!messageId) return;
+    await retrying.submit(async () => {
       const { error } = await apiClient.POST('/dlq/{id}/retry', {
-        params: { path: { id } },
+        params: { path: { id: messageId } },
       });
       if (error) throw error;
       toast.success(t('dlq.detail.retrySuccess'));
+      // A stuck submission is judged again, so what shows it is read again.
+      void announceChange('judgements');
       await announceChange('dlq');
       onOpenChange(false);
-    },
-    onError: (error) =>
-      toast.error(errorMessage(error, t('dlq.detail.retryError'))),
-  });
-  const busy = retry.isPending;
+    }, t('dlq.detail.retryError'));
+  }
 
-  function handleDelete() {
+  function handleResolve() {
     if (!messageId) return;
     confirm({
-      title: t('dlq.detail.deleteConfirm'),
-      confirmLabel: t('dlq.detail.deleteAction'),
-      destructive: true,
-      failureMessage: t('dlq.detail.deleteError'),
+      title: t('dlq.detail.resolveConfirm'),
+      confirmLabel: t('dlq.detail.resolveAction'),
+      failureMessage: t('dlq.detail.resolveError'),
       onConfirm: async () => {
         const { error } = await apiClient.DELETE('/dlq/{id}', {
           params: { path: { id: messageId } },
         });
         if (error) throw error;
-        toast.success(t('dlq.detail.deleteSuccess'));
+        toast.success(t('dlq.detail.resolveSuccess'));
         await announceChange('dlq');
         onOpenChange(false);
       },
@@ -187,15 +186,15 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
         <DialogFooter className="gap-2 sm:gap-2">
           <Button
             variant="outline"
-            onClick={handleDelete}
+            onClick={handleResolve}
             disabled={busy || !data || data.resolved}
           >
             <CheckCheck className="h-4 w-4 mr-2" />
-            {t('dlq.detail.deleteAction')}
+            {t('dlq.detail.resolveAction')}
           </Button>
           {meta?.retryable && (
             <Button
-              onClick={() => messageId && retry.mutate(messageId)}
+              onClick={handleRetry}
               disabled={busy || !data || data.resolved}
             >
               {busy ? (

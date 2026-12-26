@@ -27,7 +27,11 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { NEW_PROBLEM } from '@/features/admin/problem-form-values';
+import {
+  NEW_PROBLEM_MEMORY_LIMIT_KB,
+  NEW_PROBLEM_TIME_LIMIT_MS,
+} from '@/features/admin/problem-form-values';
+import { problemEditorPath } from '@/features/problem/editor-sections';
 import {
   formatName,
   type PackageFormatRef,
@@ -176,13 +180,15 @@ function Facts({
     {
       term: t('packageImport.fact.time'),
       text: t('result.timeValue', {
-        value: preview.time_limit_ms ?? NEW_PROBLEM.timeLimit,
+        value: preview.time_limit_ms ?? NEW_PROBLEM_TIME_LIMIT_MS,
       }),
       muted: preview.time_limit_ms == null,
     },
     {
       term: t('packageImport.fact.memory'),
-      text: formatKibibytes(preview.memory_limit_kb ?? NEW_PROBLEM.memoryLimit),
+      text: formatKibibytes(
+        preview.memory_limit_kb ?? NEW_PROBLEM_MEMORY_LIMIT_KB,
+      ),
       muted: preview.memory_limit_kb == null,
     },
     {
@@ -401,9 +407,17 @@ export function StageBadge({ entry }: { entry: PackageEntry }) {
       );
     case 'unreadable':
     case 'importFailed':
-    case 'unsettled':
       return (
         <Badge variant="destructive">{t('packageImport.stage.failed')}</Badge>
+      );
+    case 'unsettled':
+      return (
+        <Badge
+          variant="outline"
+          className="border-amber-500/50 text-amber-700 dark:text-amber-400"
+        >
+          {t('packageImport.stage.unknown')}
+        </Badge>
       );
     case 'importing':
       return (
@@ -517,7 +531,8 @@ export function PackageDetail({
             </p>
           )}
           <Button size="sm" asChild>
-            <Link to={`/problems/${stage.problemId}?tab=edit`}>
+            {/* In a new tab: this page holds the batch and its warnings. */}
+            <Link to={problemEditorPath(stage.problemId)} target="_blank">
               {t('packageImport.openEditor')}
               <ArrowRight className="ml-1 h-3.5 w-3.5" />
             </Link>

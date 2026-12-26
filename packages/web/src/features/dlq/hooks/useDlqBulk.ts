@@ -43,6 +43,8 @@ export function useDlqBulk() {
       const { data, error } = await apiClient.POST('/dlq/bulk-retry', {
         body: body(selection),
       });
+      // Stuck submissions are judged again, so what shows them is read again.
+      void announceChange('judgements');
       if (error) {
         toast.error(errorMessage(error, t('dlq.bulk.retryError')));
         return false;

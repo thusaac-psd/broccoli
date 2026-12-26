@@ -1,3 +1,5 @@
+import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { useAsyncSubmit } from '@broccoli/web-sdk/hooks';
 import {
   pluginKeys,
   usePluginText,
@@ -18,6 +20,7 @@ import { Info, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 
 import { RecordLoader } from '@/components/RecordLoader';
+import { useSavedJudgingToast } from '@/features/submission/hooks/use-saved-judging-toast';
 
 import { configIds } from './queries';
 import { SchemaFields } from './SchemaFields';
@@ -102,6 +105,8 @@ function ConfigFormFields({
 }: ConfigFormProps & { initialStored: Record<string, unknown> }) {
   const announceChange = useAnnounceChange();
   const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const toastSaved = useSavedJudgingToast();
   const [confirm, confirmDialog] = useConfirmDialog();
   const problemText = useFieldProblemText();
   const pluginText = usePluginText();
@@ -146,11 +151,13 @@ function ConfigFormFields({
   }, [defaults, storedValues, fromDefaults, edits]);
 
   const [errors, setErrors] = useState<Record<string, FieldProblem>>({});
-  const [loading, setLoading] = useState(false);
+  // A failed save is told in the form's message, beside the fields it names.
+  const saving = useAsyncSubmit({ silent: true });
+  const loading = saving.submitting;
   const [message, setMessage] = useState<{
     type: 'success' | 'error';
     text: string;
-    /** The fields a refusal names, by path. A field a plugin's slot
+    /** The fields at fault, by path. A field a plugin's slot
      * component renders shows no inline error, so they are listed here too. */
     fields?: [string, FieldProblem][];
   } | null>(null);
@@ -206,26 +213,29 @@ function ConfigFormFields({
     );
   }
 
-  /** Says which fields stopped the save, on each field and in one list. */
-  function refuse(problems: Record<string, FieldProblem>) {
-    setErrors(problems);
-    setMessage({
-      type: 'error',
-      text: t('plugins.config.saveError'),
-      fields: Object.entries(problems),
-    });
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
     const validationErrors = validateAll(values, jsonSchema);
     if (Object.keys(validationErrors).length > 0) {
-      refuse(validationErrors);
+      setErrors(validationErrors);
+      setMessage({
+        type: 'error',
+        text: t('plugins.config.fixFields'),
+        fields: Object.entries(validationErrors),
+      });
       return;
     }
 
-    setLoading(true);
+    void saving.submit(() =>
+      save().catch((error: unknown) => {
+        showRefusal(error);
+        throw error;
+      }),
+    );
+  }
+
+  async function save() {
     setMessage(null);
 
     const dirtyTopKeys = new Set<string>();
@@ -242,39 +252,49 @@ function ConfigFormFields({
 
     const written = forWrite(payload, jsonSchema) as Record<string, unknown>;
     const { error, config: saved } = await putConfig(written);
+    if (error) throw error;
 
-    setLoading(false);
-    if (error) {
-      const fieldErrors = serverFieldErrors(error);
-      // A secret the write never read the stored value of has none to keep:
-      // its field is entered again.
-      const forgotten = notStoredSecrets(error);
-      if (forgotten.length > 0) {
-        setStoredValues(
-          (prev) =>
-            forgetStoredSecrets(prev, values, forgotten) as Record<
-              string,
-              unknown
-            >,
-        );
-        setEdits((prev) => {
-          const next = new Map(prev);
-          for (const path of forgotten) next.delete(path.join('.'));
-          return next;
-        });
-      }
-      refuse(fieldErrors);
-    } else {
-      // The server's answer: each secret it stores shows the ref it now
-      // holds, which the next save sends back to keep it.
+    // The server's answer: each secret it stores shows the ref it now holds,
+    // which the next save sends back to keep it.
+    setStoredValues(
+      markSaved(saved ?? {}, jsonSchema) as Record<string, unknown>,
+    );
+    setFromDefaults(false);
+    setEdits(new Map());
+    const message = t('plugins.config.saveSuccess');
+    if (scope?.scope === 'problem') toastSaved(scope.problemId, message);
+    else toast.success(message);
+    void announceChange('configs', configIds(scope));
+  }
+
+  function showRefusal(error: unknown) {
+    const fieldErrors = serverFieldErrors(error);
+    const fields = Object.entries(fieldErrors);
+    // A secret the write never read the stored value of has none to keep:
+    // its field is entered again.
+    const forgotten = notStoredSecrets(error);
+    if (forgotten.length > 0) {
       setStoredValues(
-        markSaved(saved ?? {}, jsonSchema) as Record<string, unknown>,
+        (prev) =>
+          forgetStoredSecrets(prev, values, forgotten) as Record<
+            string,
+            unknown
+          >,
       );
-      setFromDefaults(false);
-      setEdits(new Map());
-      toast.success(t('plugins.config.saveSuccess'));
-      void announceChange('configs', configIds(scope));
+      setEdits((prev) => {
+        const next = new Map(prev);
+        for (const path of forgotten) next.delete(path.join('.'));
+        return next;
+      });
     }
+    setErrors(fieldErrors);
+    // The fields say what is wrong with them; any other failure says why.
+    const failure = t('plugins.config.saveError');
+    setMessage({
+      type: 'error',
+      text: fields.length > 0 ? failure : errorMessage(error, failure),
+      fields,
+    });
   }
 
   function handleReset() {
@@ -291,27 +311,22 @@ function ConfigFormFields({
       description: t('plugins.config.deleteHint'),
       confirmLabel: t('plugins.config.delete'),
       destructive: true,
+      failureMessage: t('plugins.config.deleteError'),
       onConfirm: deleteStored,
     });
   }
 
   async function deleteStored() {
-    setLoading(true);
     setMessage(null);
-
     const { error } = await deleteConfig();
+    if (error) throw error;
 
-    setLoading(false);
-    if (error) {
-      setMessage({ type: 'error', text: t('plugins.config.deleteError') });
-    } else {
-      setStoredValues({});
-      setFromDefaults(false);
-      setEdits(new Map());
-      setErrors({});
-      toast.success(t('plugins.config.deleteSuccess'));
-      void announceChange('configs', configIds(scope));
-    }
+    setStoredValues({});
+    setFromDefaults(false);
+    setEdits(new Map());
+    setErrors({});
+    toast.success(t('plugins.config.deleteSuccess'));
+    void announceChange('configs', configIds(scope));
   }
 
   return (

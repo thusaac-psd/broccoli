@@ -14,8 +14,8 @@
 //! documented there.
 
 use crate::codelink_bracket::{
-    Player, RoundProblems, bracket_route, create_all_round_problems, player, setup_body,
-    spawn_bracket_app, submit, visible_problem_ids,
+    PRACTICE_TYPE, Player, RoundProblems, bracket_route, create_all_round_problems, player,
+    setup_body, spawn_bracket_app, submit, visible_problem_ids,
 };
 use crate::common::{TestApp, routes};
 use broccoli_server_sdk::permissions as perm;
@@ -352,23 +352,6 @@ async fn contest_scoped_samples_and_attachments_follow_their_problem() {
 #[tokio::test]
 async fn standalone_submission_cannot_bypass_bracket_admission() {
     let fx = setup_fixture().await;
-    fx.app
-        .state
-        .registries
-        .contest_type_registry
-        .write()
-        .await
-        .insert(
-            "practice".into(),
-            server::registry::ContestTypeHandlers {
-                plugin_id: "codelink-bracket-judge-fixture".into(),
-                submission_fn: "unused".into(),
-                code_run_fn: "unused".into(),
-                submission_admission: false,
-                follows_contest_clock: false,
-                pass_fail: false,
-            },
-        );
     order_match_0(&fx).await;
     start_match_0(&fx).await;
 
@@ -395,7 +378,7 @@ async fn standalone_submission_cannot_bypass_bracket_admission() {
     // Hidden opponent problems stay hidden on standalone submission routes;
     // the readable current problem still requires its contest context.
     for problem in [opponents_current_problem, fx.rounds[0].group_a[0]] {
-        for contest_type in [None, Some("practice")] {
+        for contest_type in [None, Some(PRACTICE_TYPE)] {
             let mut body = json!({
                 "files": [{"filename": "main.cpp", "content": "ACCEPT"}],
                 "language": "cpp",
@@ -783,4 +766,35 @@ async fn a_guest_reads_a_bracket_that_publishes_its_results_and_no_problem_of_it
         .get_without_token(&bracket_route(fx.contest_id, "/setup"))
         .await;
     assert_eq!(res.status, 401, "{}", res.text);
+}
+
+/// The bracket refuses every submission outside a contest, so a problem that
+/// defaulted to it could never be tried there: creating one is refused.
+#[tokio::test]
+async fn no_problem_defaults_to_the_bracket() {
+    let (app, _plugins_tmp) = spawn_bracket_app().await;
+    let staff = app
+        .create_user_with_permissions("setter", "pass1234", &[perm::PROBLEM_CREATE])
+        .await;
+    let res = app
+        .post_with_token(
+            routes::PROBLEMS,
+            &json!({
+                "title": "Practice",
+                "content": "Solve.",
+                "time_limit": 1000,
+                "memory_limit": 262144,
+                "problem_type": "codelink-bracket-judge-fixture",
+                "checker_format": "none",
+                "default_contest_type": "codelink-bracket",
+            }),
+            &staff,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert!(
+        res.text.contains("judges no practice submissions"),
+        "{}",
+        res.text
+    );
 }

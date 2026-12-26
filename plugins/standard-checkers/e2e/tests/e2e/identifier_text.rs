@@ -14,7 +14,7 @@ async fn every_key_it_provides_is_named_in_every_pack_it_ships() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_testlib_has_a_special_judge_badge() {
     let app = E2eTestApp::start(crate::common::stack()).await;
-    for (locale, name) in [("en", "Testlib checker"), ("zh-CN", "Testlib 校验器")] {
+    for (locale, name) in [("en", "Testlib checker"), ("zh-CN", "Testlib 检查器")] {
         let res = app
             .get_without_token(&format!("/api/v1/i18n/translations/{locale}"))
             .await;

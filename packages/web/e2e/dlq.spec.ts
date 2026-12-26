@@ -114,3 +114,39 @@ test('the DLQ filters by error code, contest and problem by name, and retries ev
     },
   ]);
 });
+
+test('a dead letter opens by keyboard and is marked resolved after a confirm', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const calls: string[] = [];
+  await page.route(/\/api\/v1\/dlq\?/, (route) =>
+    route.fulfill({
+      json: {
+        data: [message(1)],
+        pagination: { page: 1, per_page: 25, total: 1, total_pages: 1 },
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/dlq\/1$/, (route) => {
+    calls.push(route.request().method());
+    return route.request().method() === 'GET'
+      ? route.fulfill({
+          json: { ...message(1), payload: {}, retry_history: [] },
+        })
+      : route.abort();
+  });
+  await page.goto('/admin/dlq');
+  const row = page.getByRole('button', { name: 'stuck-submission-1' });
+  await row.focus();
+  await page.keyboard.press('Enter');
+  const detail = page.getByRole('dialog').first();
+  await detail.getByRole('button', { name: 'Mark resolved' }).click();
+  expect(calls).not.toContain('DELETE');
+  await page
+    .getByRole('dialog', { name: /^Mark this message as resolved/ })
+    .getByRole('button', { name: 'Mark resolved' })
+    .click();
+  await expect(page.getByText('Cannot reach the server.')).toBeVisible();
+  expect(calls).toContain('DELETE');
+});

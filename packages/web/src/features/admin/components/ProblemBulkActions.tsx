@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
@@ -163,6 +163,7 @@ function AddToContestDialog({
   onAdded: (outcome: BulkOutcome) => void;
 }) {
   const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
   const [contestId, setContestId] = useState<number | null>(null);
@@ -203,7 +204,7 @@ function AddToContestDialog({
         <ContestPicker value={contestId} onChange={setContestId} />
         {add.isError && (
           <p role="alert" className="text-sm text-destructive">
-            {t('admin.bulk.addFailed')}
+            {errorMessage(add.error, t('admin.bulk.addFailed'))}
           </p>
         )}
         <DialogFooter>

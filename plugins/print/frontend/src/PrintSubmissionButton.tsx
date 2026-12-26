@@ -26,7 +26,7 @@ export function PrintSubmissionButton({ submission }: Props) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const api = usePrintApi();
-  const dialog = useAsyncDialog();
+  const dialog = useAsyncDialog(undefined, { silent: true });
   const printed = useAnnouncePrinted();
 
   const files = submission?.files ?? [];

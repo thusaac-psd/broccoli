@@ -90,10 +90,10 @@ test('a judge holds one problem from the running contest, and sees and releases 
   await expect(banner.getByRole('link')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Hold judging' }).click();
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('dialog', { name: 'Hold judging' });
   // The contest it was opened from is already chosen.
-  await dialog.getByRole('combobox', { name: 'Problem' }).click();
-  await page.getByRole('option', { name: /^B/ }).click();
+  await dialog.getByRole('button', { name: 'Problem', exact: true }).click();
+  await page.getByRole('option', { name: /B$/ }).click();
   await dialog.getByLabel('Reason').fill('checker rejects valid output');
   await dialog.getByRole('button', { name: 'Hold judging' }).click();
   await expect(dialog).toBeHidden();

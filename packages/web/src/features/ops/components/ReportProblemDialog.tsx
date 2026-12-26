@@ -1,4 +1,9 @@
-import { API_LIMITS, errorKind, useApiClient } from '@broccoli/web-sdk/api';
+import {
+  API_LIMITS,
+  errorKind,
+  TranslatedError,
+  useApiClient,
+} from '@broccoli/web-sdk/api';
 import { useAsyncDialog } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -123,12 +128,9 @@ export function ReportProblemDialog({
       },
     });
     if (error) {
-      toast.error(
-        errorKind(error) === 'rateLimited'
-          ? t('report.tooMany')
-          : t('report.failed'),
-      );
-      throw error;
+      throw errorKind(error) === 'rateLimited'
+        ? new TranslatedError(t('report.tooMany'))
+        : error;
     }
     toast.success(t('report.sent'));
     setMessage('');
@@ -141,7 +143,7 @@ export function ReportProblemDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (message.trim()) void dialog.submit(send);
+            if (message.trim()) void dialog.submit(send, t('report.failed'));
           }}
           className="space-y-4"
         >

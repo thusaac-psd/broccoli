@@ -31,7 +31,7 @@ export function LeaveDialog({
         if (!next && blocker.state === 'blocked') blocker.reset();
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md" fullScreenOnPhone={false}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

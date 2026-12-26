@@ -1,4 +1,4 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import {
   type ContestProblem,
@@ -7,6 +7,7 @@ import {
 import {
   isAlreadyDone,
   loadedData,
+  SubmitEnded,
   useAsyncDialog,
   useIdempotentRequest,
   useQueryState,
@@ -76,6 +77,7 @@ import {
 import { fetchContestProblems } from '@/features/contest/api/fetch-contest-problems';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { fetchProblems } from '@/features/problem/api/fetch-problems';
+import { problemEditorPath } from '@/features/problem/editor-sections';
 import { usePackageFormats } from '@/features/problem-import/api';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
@@ -88,11 +90,6 @@ const ALL = 'all';
 
 function visibilityOf(value: string | null): Visibility {
   return VISIBILITIES.find((v) => v === value) ?? 'all';
-}
-
-/** Where a problem is edited: its one-page editor. */
-function problemEditorPath(problemId: number) {
-  return `/problems/${problemId}?tab=edit`;
 }
 
 // -- Create Problem Dialog --
@@ -142,7 +139,6 @@ function CreateProblemForm({
   dialog: ReturnType<typeof useAsyncDialog>;
 }) {
   const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
   const announceChange = useAnnounceChange();
   const apiClient = useApiClient();
   const navigate = useNavigate();
@@ -169,12 +165,9 @@ function CreateProblemForm({
     // Unsettled: the form stays open, so if the problem is not in the list
     // it can be sent again as it is.
     if (toastUnsettled(result.error, t, { refetch: refetchProblems })) {
-      throw result.error;
+      throw new SubmitEnded();
     }
-    if (result.error && !isAlreadyDone(result.error)) {
-      toast.error(errorMessage(result.error, t('admin.createError')));
-      throw result.error;
-    }
+    if (result.error && !isAlreadyDone(result.error)) throw result.error;
 
     let attached: AttachOutcome = 'attached';
     if (contestId) {
@@ -193,7 +186,13 @@ function CreateProblemForm({
       toast.success(t('toast.problem.created'));
     }
     refetchProblems();
-    if (result.data) navigate(problemEditorPath(result.data.id));
+    if (result.data) {
+      navigate(
+        problemEditorPath(result.data.id, {
+          contestId: attached === 'attached' ? contestId : undefined,
+        }),
+      );
+    }
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -203,7 +202,7 @@ function CreateProblemForm({
       toast.error(t(problem));
       return;
     }
-    void dialog.submit(save);
+    void dialog.submit(save, t('admin.createError'));
   }
 
   return (
@@ -224,11 +223,14 @@ function CreateProblemForm({
 
 function ProblemActionsMenu({
   problemId,
+  contestId,
   onContestSettings,
   destructiveLabel,
   onDestructive,
 }: {
   problemId: number;
+  /** The contest whose list this is, which the editor then stays in. */
+  contestId?: number;
   /** In a contest: opens the problem's settings in that contest. */
   onContestSettings?: () => void;
   destructiveLabel: string;
@@ -250,7 +252,7 @@ function ProblemActionsMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem asChild>
-          <Link to={problemEditorPath(problemId)}>
+          <Link to={problemEditorPath(problemId, { contestId })}>
             <Pencil className="h-4 w-4" />
             {t('admin.editProblem')}
           </Link>
@@ -419,6 +421,7 @@ function useContestProblemColumns({
       cell: ({ row }) => (
         <ProblemActionsMenu
           problemId={row.original.problem_id}
+          contestId={contestId}
           onContestSettings={
             onContestSettings && (() => onContestSettings(row.original))
           }

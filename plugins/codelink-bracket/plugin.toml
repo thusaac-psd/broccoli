@@ -8,8 +8,8 @@ zh-CN = "i18n/zh-CN.toml"
 
 [server]
 entry = "codelink_bracket.wasm"
-# Judges a problem outside any contest too, so a problem may default to it.
-practice_contest_types = ["codelink-bracket"]
+# No `practice_contest_types`: a bracket problem is judged in its match only
+# (`gate::dispatch_submission_gate`), so no problem may default to this type.
 permissions = [
     "logger",
     "plugin:register",

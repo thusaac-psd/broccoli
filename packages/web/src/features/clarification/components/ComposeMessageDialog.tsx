@@ -47,7 +47,7 @@ export function ComposeMessageDialog({
   below?: (content: string) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const dialog = useAsyncDialog();
+  const dialog = useAsyncDialog(undefined, { silent: true });
   const [content, setContent] = useState('');
   const canSend = ready && isSendableMessage(content) && !dialog.submitting;
 

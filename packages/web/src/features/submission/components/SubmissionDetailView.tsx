@@ -239,7 +239,10 @@ export function SubmissionDetailView({
       <div className="rounded-lg border bg-card px-4 py-3">
         <SubmissionResult submission={submission} />
         {judgedWithConfigIssues && (
-          <JudgementConfigIssuesNotice problemId={submission.problem_id} />
+          <JudgementConfigIssuesNotice
+            problemId={submission.problem_id}
+            contestId={submission.contest_id ?? undefined}
+          />
         )}
       </div>
 

@@ -521,11 +521,24 @@ function SubmissionRow({
         )}
         {expandable && (
           <td className={`${px} ${py} text-muted-foreground`}>
-            {isExpanded ? (
-              <ChevronDown className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-            ) : (
-              <ChevronRight className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-expanded={isExpanded}
+              aria-label={t('submissions.showResult', { id: submission.id })}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggle();
+              }}
+              className="-m-1 h-6 w-6"
+            >
+              {isExpanded ? (
+                <ChevronDown className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+              ) : (
+                <ChevronRight className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+              )}
+            </Button>
           </td>
         )}
         {columns.map((col) => cellRenderers[col.key]())}
@@ -596,6 +609,7 @@ function SelectionCheckbox({
 }
 
 function ExpandedDetail({ submissionId }: { submissionId: number }) {
+  // Follows a submission still being judged to its result.
   const query = useSubmissionDetail(submissionId);
 
   return (

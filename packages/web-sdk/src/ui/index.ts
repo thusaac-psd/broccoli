@@ -1,3 +1,4 @@
+export { type NavPage, NavPagesContext, useNavPages } from './nav-pages';
 export * from '@/ui/attention-item';
 export * from '@/ui/back-button';
 export * from '@/ui/badge';
@@ -34,7 +35,6 @@ export * from '@/ui/separator';
 export * from '@/ui/sheet';
 export * from '@/ui/show-more';
 export * from '@/ui/sidebar';
-export { type NavPage, NavPagesContext, useNavPages } from './nav-pages';
 export * from '@/ui/sidebar-nav-item';
 export * from '@/ui/skeleton';
 export * from '@/ui/sonner';

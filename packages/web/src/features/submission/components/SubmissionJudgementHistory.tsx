@@ -1,12 +1,13 @@
 import {
   errorCodeText,
+  parseApiError,
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { useQueryState } from '@broccoli/web-sdk/hooks';
+import { useAsyncSubmit, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useAnnounceChange } from '@broccoli/web-sdk/live';
+import { useAnnounceChange, useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   SUBMISSION_REJUDGE,
   SYSTEM_ADMIN,
@@ -14,6 +15,7 @@ import {
 import type { SubmissionJudgement } from '@broccoli/web-sdk/submission';
 import {
   getVerdictBadge,
+  LIST_POLL_MS,
   submissionViewKeys,
 } from '@broccoli/web-sdk/submission';
 import {
@@ -25,7 +27,6 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Check,
@@ -65,7 +66,7 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
   const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const canRejudge = !!user?.permissions.includes(SUBMISSION_REJUDGE);
-  // Judgement version history (including pending regrade candidates) is a
+  // Judgement version history (including versions not applied yet) is a
   // judging-operations view. Contestants must only ever see the current
   // verdict, so the whole panel is gated behind the rejudge permission.
   const canViewHistory = canRejudge;
@@ -75,7 +76,7 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
     () => new Set(),
   );
 
-  const judgementsQuery = useQuery({
+  const judgementsQuery = useLiveQuery({
     queryKey: submissionViewKeys.judgements(submissionId),
     enabled: canViewHistory,
     queryFn: async () => {
@@ -88,6 +89,10 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
       if (error) throw error;
       return data;
     },
+    // A version being judged is read again until its result is in.
+    pace: (versions: SubmissionJudgement[] | undefined) =>
+      versions?.some((version) => !version.is_finalized) ? LIST_POLL_MS : false,
+    live: { pollOnly: 'a version not applied yet says nothing on the stream' },
   });
   const judgementsState = useQueryState(judgementsQuery);
   const isLoading = judgementsState.status === 'loading';
@@ -113,35 +118,24 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
   const invalidate = () =>
     announceChange('judgements', { submission: submissionId });
 
-  const rejudgeMutation = useMutation({
-    mutationFn: async (applyImmediately: boolean) => {
-      const body = {
+  const rejudge = async (applyImmediately: boolean) => {
+    const { error } = await apiClient.POST('/submissions/{id}/rejudge', {
+      params: { path: { id: submissionId } },
+      body: {
         apply_immediately: applyImmediately,
         ...(canPinWorker && targetWorkerId !== PRESERVE_TARGET_WORKER
           ? { target_worker_id: targetWorkerId }
           : {}),
-      };
-      const { data, error } = await apiClient.POST(
-        '/submissions/{id}/rejudge',
-        {
-          params: { path: { id: submissionId } },
-          body,
-        },
-      );
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: async () => {
-      toast.success(t('submissionDetail.rejudgeQueued'));
-      await invalidate();
-    },
-    onError: (error) => {
-      toast.error(errorMessage(error, t('submissionDetail.rejudgeError')));
-    },
-  });
+      },
+    });
+    if (error) throw error;
+    toast.success(t('submissionDetail.rejudgeQueued'));
+    await invalidate();
+  };
+  const rejudging = useAsyncSubmit();
 
   const apply = async (judgementId: number, force: boolean) => {
-    const { data, error } = await apiClient.POST(
+    const { error } = await apiClient.POST(
       '/submissions/{id}/judgements/{judgement_id}/apply',
       {
         params: {
@@ -153,48 +147,63 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
     if (error) throw error;
     toast.success(t('submissionDetail.judgementApplied'));
     await invalidate();
-    return data;
   };
 
-  const applyMutation = useMutation({
-    mutationFn: (judgementId: number) => apply(judgementId, false),
-    onError: (error, judgementId) => {
-      // Judged against inputs the problem has changed since: applied only
-      // once the user confirms it.
-      if (
-        (error as { code?: string } | null)?.code === 'JUDGED_ON_OTHER_INPUTS'
-      ) {
-        confirm({
-          title: t('submissionDetail.applyOtherInputs'),
-          description: errorMessage(error, t('submissionDetail.applyError')),
-          confirmLabel: t('submissionDetail.applyVersion'),
-          failureMessage: t('submissionDetail.applyError'),
-          onConfirm: () => apply(judgementId, true),
-        });
-        return;
-      }
-      toast.error(errorMessage(error, t('submissionDetail.applyError')));
-    },
-  });
+  // Applying, discarding and rejudging with the result applied at once each
+  // replace or delete a result, so they ask first.
+  const confirmApply = ({ id, version }: SubmissionJudgement) =>
+    confirm({
+      title: t('submissionDetail.applyConfirm', { version }),
+      description: t('submissionDetail.applyConfirmHint'),
+      confirmLabel: t('submissionDetail.applyVersion'),
+      failureMessage: t('submissionDetail.applyError'),
+      onConfirm: () =>
+        apply(id, false).catch((error: unknown) => {
+          // Judged against inputs the problem has changed since: applied only
+          // once the user confirms that too, in a dialog that takes this
+          // one's place.
+          if (parseApiError(error)?.code === 'JUDGED_ON_OTHER_INPUTS') {
+            confirm({
+              title: t('submissionDetail.applyOtherInputs'),
+              description: errorMessage(
+                error,
+                t('submissionDetail.applyError'),
+              ),
+              confirmLabel: t('submissionDetail.applyVersion'),
+              failureMessage: t('submissionDetail.applyError'),
+              onConfirm: () => apply(id, true),
+            });
+          }
+          throw error;
+        }),
+    });
 
-  const discardMutation = useMutation({
-    mutationFn: async (judgementId: number) => {
-      const { error } = await apiClient.POST(
-        '/submissions/{id}/judgements/{judgement_id}/discard',
-        {
-          params: { path: { id: submissionId, judgement_id: judgementId } },
-        },
-      );
-      if (error) throw error;
-    },
-    onSuccess: async () => {
-      toast.success(t('submissionDetail.judgementDiscarded'));
-      await invalidate();
-    },
-    onError: (error) => {
-      toast.error(errorMessage(error, t('submissionDetail.discardError')));
-    },
-  });
+  const confirmDiscard = ({ id, version }: SubmissionJudgement) =>
+    confirm({
+      title: t('submissionDetail.discardConfirm', { version }),
+      description: t('submissionDetail.discardConfirmHint'),
+      confirmLabel: t('submissionDetail.discardVersion'),
+      destructive: true,
+      failureMessage: t('submissionDetail.discardError'),
+      onConfirm: async () => {
+        const { error } = await apiClient.POST(
+          '/submissions/{id}/judgements/{judgement_id}/discard',
+          { params: { path: { id: submissionId, judgement_id: id } } },
+        );
+        if (error) throw error;
+        toast.success(t('submissionDetail.judgementDiscarded'));
+        await invalidate();
+      },
+    });
+
+  const confirmRejudgeNow = () =>
+    confirm({
+      title: t('submissions.bulkRejudge.confirmTitle', { count: 1 }),
+      description: t('submissions.bulkRejudge.confirmImmediately'),
+      confirmLabel: t('submissionDetail.rejudgeNow'),
+      failureMessage: t('submissionDetail.rejudgeError'),
+      onConfirm: () => rejudge(true),
+    });
 
   if (!canViewHistory) return null;
 
@@ -243,20 +252,25 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
             <Button
               size="sm"
               variant="outline"
-              disabled={rejudgeMutation.isPending}
-              onClick={() => rejudgeMutation.mutate(false)}
+              disabled={rejudging.submitting}
+              onClick={() =>
+                void rejudging.submit(
+                  () => rejudge(false),
+                  t('submissionDetail.rejudgeError'),
+                )
+              }
             >
-              {rejudgeMutation.isPending ? (
+              {rejudging.submitting ? (
                 <Loader2 className="mr-1 h-4 w-4 animate-spin" />
               ) : (
                 <RotateCcw className="mr-1 h-4 w-4" />
               )}
-              {t('submissionDetail.regradeCandidate')}
+              {t('submissionDetail.rejudgeLater')}
             </Button>
             <Button
               size="sm"
-              disabled={rejudgeMutation.isPending}
-              onClick={() => rejudgeMutation.mutate(true)}
+              disabled={rejudging.submitting}
+              onClick={confirmRejudgeNow}
             >
               <RotateCcw className="mr-1 h-4 w-4" />
               {t('submissionDetail.rejudgeNow')}
@@ -283,11 +297,9 @@ export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
                 showScores={scoring !== 'pass_fail'}
                 expanded={expandedJudgementIds.has(judgement.id)}
                 canManage={canRejudge}
-                applying={applyMutation.isPending}
-                discarding={discardMutation.isPending}
                 onToggleExpanded={() => toggleExpanded(judgement.id)}
-                onApply={() => applyMutation.mutate(judgement.id)}
-                onDiscard={() => discardMutation.mutate(judgement.id)}
+                onApply={() => confirmApply(judgement)}
+                onDiscard={() => confirmDiscard(judgement)}
               />
             ))}
           </div>
@@ -303,8 +315,6 @@ function JudgementRow({
   showScores,
   expanded,
   canManage,
-  applying,
-  discarding,
   onToggleExpanded,
   onApply,
   onDiscard,
@@ -314,8 +324,6 @@ function JudgementRow({
   showScores: boolean;
   expanded: boolean;
   canManage: boolean;
-  applying: boolean;
-  discarding: boolean;
   onToggleExpanded: () => void;
   onApply: () => void;
   onDiscard: () => void;
@@ -351,6 +359,7 @@ function JudgementRow({
           variant="ghost"
           className="h-7 w-7"
           onClick={onToggleExpanded}
+          aria-expanded={expanded}
           aria-label={t(
             expanded
               ? 'submissionDetail.collapseVersion'
@@ -416,23 +425,13 @@ function JudgementRow({
           judgement.is_finalized &&
           // A superseded judgement never got a result to apply.
           judgement.status !== 'Superseded' && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={applying}
-              onClick={onApply}
-            >
+            <Button size="sm" variant="outline" onClick={onApply}>
               <Check className="mr-1 h-4 w-4" />
               {t('submissionDetail.applyVersion')}
             </Button>
           )}
         {canManage && !judgement.is_current && judgement.is_finalized && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={discarding}
-            onClick={onDiscard}
-          >
+          <Button size="sm" variant="ghost" onClick={onDiscard}>
             <Trash2 className="mr-1 h-4 w-4" />
             {t('submissionDetail.discardVersion')}
           </Button>

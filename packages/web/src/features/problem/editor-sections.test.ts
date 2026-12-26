@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   editorSectionOf,
   editorSectionOfHash,
+  problemEditorPath,
   sectionInView,
   sectionsNeedingWork,
 } from './editor-sections.ts';
@@ -85,4 +86,12 @@ test('the section in view is the last one scrolled to the top, or the last at th
   assert.equal(sectionInView(tops, 1150, false, 80), 'tests');
   assert.equal(sectionInView(tops, 500, true, 80), 'tests');
   assert.equal(sectionInView([], 0, false, 80), null);
+});
+
+test("a problem's editor opens inside the contest it was reached from", () => {
+  assert.equal(problemEditorPath(3), '/problems/3?tab=edit');
+  assert.equal(
+    problemEditorPath(3, { contestId: 7, section: 'settings' }),
+    '/contests/7/problems/3?tab=edit#settings',
+  );
 });

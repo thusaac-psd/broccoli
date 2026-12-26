@@ -1,9 +1,12 @@
 import type { ApiSchemas } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { PROBLEM_EDIT } from '@broccoli/web-sdk/permissions';
 import { QueryErrorState, ShowMoreList } from '@broccoli/web-sdk/ui';
 import { AlertTriangle, ArrowRight, CheckCircle2, Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 
 import {
   ConfigIssueList,
@@ -20,6 +23,7 @@ import {
 import {
   type EditorSection,
   editorSectionOf,
+  problemEditorPath,
 } from '@/features/problem/editor-sections';
 import { useEditorSectionTitles } from '@/features/problem/hooks/use-editor-section-titles';
 
@@ -184,6 +188,31 @@ export function ProblemReadinessPanel({
 }
 
 /**
+ * A problem's name as a link to where its settings are fixed, for someone
+ * who may edit it; its plain name otherwise.
+ */
+function ProblemEditorLink({
+  problemId,
+  contestId,
+  children,
+}: {
+  problemId: number;
+  contestId: number;
+  children: ReactNode;
+}) {
+  const { user } = useAuth();
+  if (!user?.permissions.includes(PROBLEM_EDIT)) return children;
+  return (
+    <Link
+      to={problemEditorPath(problemId, { contestId })}
+      className="underline underline-offset-2 hover:no-underline"
+    >
+      {children}
+    </Link>
+  );
+}
+
+/**
  * Whether the contest can run as set up, and if not, what it and each of its
  * problems still lack, problem by problem in contest order.
  */
@@ -224,10 +253,15 @@ export function ContestReadinessPanel({
           shown.map((problem) => (
             <div key={problem.problem_id}>
               <p className="font-medium">
-                {t('admin.readiness.problemHeading', {
-                  label: problem.label ?? String(problem.problem_id),
-                  title: problem.title,
-                })}
+                <ProblemEditorLink
+                  problemId={problem.problem_id}
+                  contestId={contestId}
+                >
+                  {t('admin.readiness.problemHeading', {
+                    label: problem.label ?? String(problem.problem_id),
+                    title: problem.title,
+                  })}
+                </ProblemEditorLink>
               </p>
               <ProblemFindings readiness={problem} of="contest" />
             </div>

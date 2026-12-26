@@ -86,7 +86,9 @@ function ConfirmDialog({
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const { state, submitting, submit } = useAsyncSubmit();
+  const { state, submitting, submit } = useAsyncSubmit({
+    silent: true,
+  });
 
   const handleConfirm = async () => {
     if (await submit(async () => options.onConfirm())) onClose();

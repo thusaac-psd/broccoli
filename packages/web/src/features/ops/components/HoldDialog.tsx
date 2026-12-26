@@ -1,8 +1,4 @@
-import {
-  API_LIMITS,
-  useApiClient,
-  useErrorMessage,
-} from '@broccoli/web-sdk/api';
+import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import { useAsyncDialog } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
@@ -15,21 +11,13 @@ import {
   DialogHeader,
   DialogTitle,
   Label,
-  QueryView,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Skeleton,
   Textarea,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { Info, Layers, PauseCircle, Target } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { ContestPicker, ProblemPicker } from '@/components/RecordPickers';
 import type { JudgingHold } from '@/features/system/types';
 
 type Scope = 'everything' | 'problem';
@@ -37,8 +25,9 @@ type Scope = 'everything' | 'problem';
 /**
  * Holds judging, of everything or of one problem, with a reason every admin
  * sees. The problem is picked the way an organizer thinks of it on contest
- * day: a contest, then its problem by label and title. Opened from a contest,
- * it starts on one of that contest's problems.
+ * day, a contest and then its problem by label and title, or by its title
+ * alone for one that is in no contest. Opened from a contest, it starts on one
+ * of that contest's problems.
  */
 export function HoldDialog({
   open,
@@ -55,7 +44,6 @@ export function HoldDialog({
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
-  const errorMessage = useErrorMessage();
   const dialog = useAsyncDialog({ open, onOpenChange });
   const everythingHeld = holds.some((h) => h.problem_id == null);
   const [chosenScope, setScope] = useState<Scope>(
@@ -70,28 +58,6 @@ export function HoldDialog({
   const [problemId, setProblemId] = useState<number | null>(null);
   const [reason, setReason] = useState('');
 
-  const contests = useQuery({
-    queryKey: ['ops-hold-contests'],
-    enabled: open,
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET('/contests', {
-        params: {
-          query: {
-            page: 1,
-            per_page: 100,
-            sort_by: 'start_time',
-            sort_order: 'desc',
-          },
-        },
-      });
-      if (error) throw error;
-      // The contest running now is the one an organizer means.
-      return [...data.data].sort(
-        (a, b) => Number(b.phase === 'running') - Number(a.phase === 'running'),
-      );
-    },
-  });
-  const problems = useContestProblems(open ? contestId : null);
   const heldProblems = new Set(holds.map((h) => h.problem_id));
 
   const ready =
@@ -106,10 +72,7 @@ export function HoldDialog({
         reason: reason.trim(),
       },
     });
-    if (error) {
-      toast.error(errorMessage(error, t('ops.hold.failed')));
-      throw error;
-    }
+    if (error) throw error;
     await announceChange('holds');
     toast.success(t('ops.hold.held'));
     setReason('');
@@ -123,7 +86,7 @@ export function HoldDialog({
           className="space-y-5"
           onSubmit={(e) => {
             e.preventDefault();
-            if (ready) void dialog.submit(hold);
+            if (ready) void dialog.submit(hold, t('ops.hold.failed'));
           }}
         >
           <DialogHeader>
@@ -160,77 +123,27 @@ export function HoldDialog({
             </div>
 
             {scope === 'problem' && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="hold-contest">
-                    {t('ops.hold.contest.label')}
-                  </Label>
-                  <Select
-                    value={contestId === null ? '' : String(contestId)}
-                    onValueChange={(v) => {
-                      setContestId(Number(v));
+              <div className="space-y-1.5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <ContestPicker
+                    value={contestId}
+                    onChange={(id) => {
+                      setContestId(id);
                       setProblemId(null);
                     }}
-                  >
-                    <SelectTrigger id="hold-contest">
-                      <SelectValue
-                        placeholder={t('ops.hold.contest.placeholder')}
-                      />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <QueryView
-                        query={contests}
-                        loading={<Skeleton className="m-1 h-7" />}
-                      >
-                        {(list) =>
-                          list.map((c) => (
-                            <SelectItem key={c.id} value={String(c.id)}>
-                              {c.title}
-                            </SelectItem>
-                          ))
-                        }
-                      </QueryView>
-                    </SelectContent>
-                  </Select>
+                  />
+                  <ProblemPicker
+                    value={problemId}
+                    onChange={setProblemId}
+                    contestId={contestId}
+                    placeholder={t('ops.hold.problem.placeholder')}
+                  />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="hold-problem">
-                    {t('ops.hold.problem.label')}
-                  </Label>
-                  <Select
-                    value={problemId === null ? '' : String(problemId)}
-                    onValueChange={(v) => setProblemId(Number(v))}
-                    disabled={contestId === null}
-                  >
-                    <SelectTrigger id="hold-problem">
-                      <SelectValue
-                        placeholder={t('ops.hold.problem.placeholder')}
-                      />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <QueryView
-                        query={problems}
-                        loading={<Skeleton className="m-1 h-7" />}
-                      >
-                        {(list) =>
-                          list.map((p) => (
-                            <SelectItem
-                              key={p.problem_id}
-                              value={String(p.problem_id)}
-                              disabled={heldProblems.has(p.problem_id)}
-                            >
-                              <span className="font-semibold">{p.label}</span>
-                              {' · '}
-                              {p.problem_title ?? `#${p.problem_id}`}
-                              {heldProblems.has(p.problem_id) &&
-                                ` (${t('ops.hold.problem.alreadyHeld')})`}
-                            </SelectItem>
-                          ))
-                        }
-                      </QueryView>
-                    </SelectContent>
-                  </Select>
-                </div>
+                {problemId !== null && heldProblems.has(problemId) && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {t('ops.hold.problem.alreadyHeld')}
+                  </p>
+                )}
               </div>
             )}
 

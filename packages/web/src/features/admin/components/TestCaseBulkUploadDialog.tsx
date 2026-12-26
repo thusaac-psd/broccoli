@@ -26,6 +26,7 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
+import { useSavedJudgingToast } from '@/features/submission/hooks/use-saved-judging-toast';
 import { awaitImportJob, type ImportProgress } from '@/lib/import-job';
 
 const DEFAULT_INPUT_FORMAT = '*.in';
@@ -35,17 +36,21 @@ interface TestCaseBulkUploadDialogProps {
   problemId: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The upload wrote the test cases, or may have. */
+  onUploaded: () => void;
 }
 
 export function TestCaseBulkUploadDialog({
   problemId,
   open,
   onOpenChange,
+  onUploaded,
 }: TestCaseBulkUploadDialogProps) {
   const apiClient = useApiClient();
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const announceChange = useAnnounceChange();
+  const toastSaved = useSavedJudgingToast();
   const [sendTestDataWrite, configBreakDialog] = useTestDataWrite();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -138,21 +143,25 @@ export function TestCaseBulkUploadDialog({
         );
         // The test cases are written by a job; its answer, refusals
         // included, is the job's once it ends.
-        return awaitImportJob(apiClient, started, 'test_cases', setProgress);
+        return awaitImportJob(apiClient, started, 'test_cases', {
+          onProgress: setProgress,
+        });
       });
 
       if (result === null) return;
+      if (result.lost) {
+        toast.warning(t('admin.testCases.bulkUpload.outcomeUnknown'));
+        finish();
+        return;
+      }
       if (result.error) throw result.error;
 
-      toast.success(t('admin.testCases.bulkUpload.uploadSuccess'));
-      void announceChange('test-cases', { problem: problemId });
-      onOpenChange(false);
-      setSelectedFile(null);
-      setInputFormat(DEFAULT_INPUT_FORMAT);
-      setOutputFormat(DEFAULT_OUTPUT_FORMAT);
-      setStrategy('abort');
+      toastSaved(problemId, t('admin.testCases.bulkUpload.uploadSuccess'));
+      finish();
     } catch (error) {
       console.error('Bulk upload error:', error);
+      // A request that got no answer may have uploaded the test cases.
+      void announceChange('test-cases', { problem: problemId });
       toast.error(
         errorMessage(error, t('admin.testCases.bulkUpload.uploadError')),
       );
@@ -165,14 +174,24 @@ export function TestCaseBulkUploadDialog({
   const handleOpenChange = (newOpen: boolean) => {
     if (!loading) {
       onOpenChange(newOpen);
-      if (!newOpen) {
-        setSelectedFile(null);
-        setInputFormat(DEFAULT_INPUT_FORMAT);
-        setOutputFormat(DEFAULT_OUTPUT_FORMAT);
-        setStrategy('abort');
-      }
+      if (!newOpen) reset();
     }
   };
+
+  function reset() {
+    setSelectedFile(null);
+    setInputFormat(DEFAULT_INPUT_FORMAT);
+    setOutputFormat(DEFAULT_OUTPUT_FORMAT);
+    setStrategy('abort');
+  }
+
+  /** The test cases were written, or may have been: shows them as they are. */
+  function finish() {
+    void announceChange('test-cases', { problem: problemId });
+    onUploaded();
+    onOpenChange(false);
+    reset();
+  }
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>

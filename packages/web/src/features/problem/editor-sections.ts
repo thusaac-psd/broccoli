@@ -14,6 +14,19 @@ export const EDITOR_SECTIONS = [
 
 export type EditorSection = (typeof EDITOR_SECTIONS)[number];
 
+/**
+ * Where a problem is edited: its one-page editor, inside the contest when it
+ * was reached from one, open at `section` when given.
+ */
+export function problemEditorPath(
+  problemId: number,
+  { contestId, section }: { contestId?: number; section?: EditorSection } = {},
+): string {
+  const contest = contestId === undefined ? '' : `/contests/${contestId}`;
+  const hash = section ? `#${section}` : '';
+  return `${contest}/problems/${problemId}?tab=edit${hash}`;
+}
+
 /** The id of a section's element, which its nav link and the address name. */
 export function editorSectionElementId(section: EditorSection): string {
   return `problem-${section}`;

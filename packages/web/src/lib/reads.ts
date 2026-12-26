@@ -28,7 +28,6 @@ export const READS = {
   'search-contests': {
     changedBy: ['contest-list', 'contests', 'participants'],
   },
-  'ops-hold-contests': { changedBy: ['contest-list', 'contests'] },
   'contest-edit': { fixed: FORM },
   'contest-my-info': {
     scope: ['contest'],

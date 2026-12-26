@@ -67,7 +67,7 @@ export function PrintToolbarButton({ file, language: editorLanguage }: Props) {
   const problemId = params.problemId ? Number(params.problemId) : undefined;
 
   const settings = usePrintSettings(contestId);
-  const dialog = useAsyncDialog();
+  const dialog = useAsyncDialog(undefined, { silent: true });
   const printed = useAnnouncePrinted();
   const [filename, setFilename] = useState('print.txt');
   const [language, setLanguage] = useState('cpp');

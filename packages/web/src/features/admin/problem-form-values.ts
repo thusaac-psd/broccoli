@@ -6,8 +6,10 @@ import type { MessageKey } from '@/lib/i18n/catalog';
 export interface ProblemFormData {
   title: string;
   content: string;
-  timeLimit: number;
-  memoryLimit: number;
+  /** In milliseconds; unset while its field is empty. */
+  timeLimit: number | undefined;
+  /** In kilobytes; unset while its field is empty. */
+  memoryLimit: number | undefined;
   problemType: string;
   checkerFormat: string;
   defaultContestType: string;
@@ -16,11 +18,15 @@ export interface ProblemFormData {
   submissionFormat: Record<string, string[]>;
 }
 
+/** The limits a problem starts with where nothing sets them. */
+export const NEW_PROBLEM_TIME_LIMIT_MS = 1000;
+export const NEW_PROBLEM_MEMORY_LIMIT_KB = 262144;
+
 export const NEW_PROBLEM: ProblemFormData = {
   title: '',
   content: '',
-  timeLimit: 1000,
-  memoryLimit: 262144,
+  timeLimit: NEW_PROBLEM_TIME_LIMIT_MS,
+  memoryLimit: NEW_PROBLEM_MEMORY_LIMIT_KB,
   problemType: '',
   // The server's default once the registries load (see checkerFormatFor).
   checkerFormat: '',
@@ -66,14 +72,22 @@ export function checkerFormatFor(
 export function problemFormProblem(data: ProblemFormData): MessageKey | null {
   if (!data.title.trim()) return 'validation.titleRequired';
   if (!data.content.trim()) return 'validation.contentRequired';
+  if (data.timeLimit === undefined) return 'validation.timeLimitRequired';
+  if (data.memoryLimit === undefined) return 'validation.memoryLimitRequired';
   if (!data.problemType) return 'validation.problemTypeRequired';
   if (!data.checkerFormat) return 'validation.checkerFormatRequired';
   if (!data.defaultContestType) return 'validation.contestTypeRequired';
   return null;
 }
 
-/** The create and update request body for `data`. */
+/**
+ * The create and update request body for `data`, which has no problem
+ * (`problemFormProblem`).
+ */
 export function problemRequestBody(data: ProblemFormData) {
+  if (data.timeLimit === undefined || data.memoryLimit === undefined) {
+    throw new Error('a problem is never sent without its limits');
+  }
   return {
     title: data.title,
     content: data.content,
