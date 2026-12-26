@@ -126,7 +126,7 @@ fn pause_shift(start_time: DateTime<Utc>, pauses: &ContestPauses, now: DateTime<
 /// past its scheduled end if need be, until it has run its full length. Its
 /// [`Overtime`] moves them later too, so the contest runs until its last
 /// contestant has had their full time; each contestant's own window is
-/// [`require_participant_window`]'s.
+/// `require_participant_window`'s.
 pub fn phase_at(
     activate_time: Option<DateTime<Utc>>,
     start_time: DateTime<Utc>,
