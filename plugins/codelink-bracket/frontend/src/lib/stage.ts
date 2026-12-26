@@ -2,7 +2,7 @@
 // the mapping from server state to what the player is told can be tested
 // directly, like `phase.ts` does for the generic status label.
 
-import type { MatchView } from '../types.ts';
+import type { BracketResponse, MatchView } from '../types.ts';
 
 export type Side = 'a' | 'b';
 
@@ -24,6 +24,18 @@ export function sideOf(match: MatchView, viewerId: number | null): Side | null {
   if (match.player_a === viewerId) return 'a';
   if (match.player_b === viewerId) return 'b';
   return null;
+}
+
+/**
+ * Whom `viewerId` meets in the first stage: seed 1 meets seed 2, seed 3
+ * seed 4, and so on. Null for anyone who is not seeded.
+ */
+export function firstOpponent(
+  seeds: BracketResponse['seeds'],
+  viewerId: number | undefined,
+): BracketResponse['seeds'][number] | null {
+  const index = seeds.findIndex((seed) => seed.user_id === viewerId);
+  return index < 0 ? null : (seeds[index ^ 1] ?? null);
 }
 
 /**

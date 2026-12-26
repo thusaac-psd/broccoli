@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { makeGame, makeMatch } from './fixtures.test-util.ts';
-import { gameLabel, matchSteps, playerStage, sideOf } from './stage.ts';
+import {
+  firstOpponent,
+  gameLabel,
+  matchSteps,
+  playerStage,
+  sideOf,
+} from './stage.ts';
 
 const match = makeMatch;
 
@@ -155,4 +161,12 @@ test('a two-zero FT win shows only the played games and the final result', () =>
     ['rank', 'start', 'game', 'game', 'result'],
   );
   assert.ok(steps.every((s) => s.status === 'done'));
+});
+
+test('neighbouring seeds meet in the first stage', () => {
+  const seeds = [7, 8, 9, 10].map((user_id) => ({ user_id, name: null }));
+  assert.equal(firstOpponent(seeds, 7)?.user_id, 8);
+  assert.equal(firstOpponent(seeds, 10)?.user_id, 9);
+  assert.equal(firstOpponent(seeds, 11), null);
+  assert.equal(firstOpponent(seeds, undefined), null);
 });
