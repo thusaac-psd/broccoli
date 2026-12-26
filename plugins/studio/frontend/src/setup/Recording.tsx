@@ -19,6 +19,7 @@ import {
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { copyText } from '@broccoli/web-sdk/utils';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -426,13 +427,14 @@ function Notice({ view }: { view: Recording }) {
     retention_days: view.retention_days,
     activity: view.activity,
   });
-  const copy = () => {
+  const copy = async () => {
+    if (await copyText(text)) {
+      setCopied(true);
+      return;
+    }
     const field = document.getElementById(id) as HTMLTextAreaElement | null;
     field?.select();
-    navigator.clipboard?.writeText(text).then(
-      () => setCopied(true),
-      () => toast.info(t('studio.setup.copyByHand')),
-    );
+    toast.info(t('studio.setup.copyByHand'));
   };
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3">
@@ -445,7 +447,7 @@ function Notice({ view }: { view: Recording }) {
           variant="outline"
           size="sm"
           disabled={!text}
-          onClick={copy}
+          onClick={() => void copy()}
         >
           {copied ? <Check /> : <Copy />}
           {t('studio.setup.recording.copy')}

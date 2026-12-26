@@ -22,7 +22,7 @@ import {
   SelectValue,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { cn } from '@broccoli/web-sdk/utils';
+import { cn, copyText } from '@broccoli/web-sdk/utils';
 import type React from 'react';
 import {
   useCallback,
@@ -1169,21 +1169,13 @@ export function SubtaskEditor({
   );
 
   const handleCopyJson = useCallback(async () => {
-    if (!navigator.clipboard?.writeText) {
-      setStatusMessage({
-        tone: 'error',
-        text: t('ioi.subtask.pasteClipboardError'),
-      });
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(subtasks, null, 2));
+    if (await copyText(JSON.stringify(subtasks, null, 2))) {
       setPendingImport(null);
       setStatusMessage({
         tone: 'success',
         text: t('ioi.subtask.copySuccess'),
       });
-    } catch {
+    } else {
       setStatusMessage({
         tone: 'error',
         text: t('ioi.subtask.pasteClipboardError'),

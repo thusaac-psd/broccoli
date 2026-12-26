@@ -32,6 +32,7 @@ import {
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { copyText } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
@@ -1043,9 +1044,11 @@ function LinkDialog({
             type="button"
             variant="outline"
             onClick={() =>
-              void navigator.clipboard
-                .writeText(url)
-                .then(() => toast.success(t('studio.venue.copied')))
+              void copyText(url).then((copied) =>
+                copied
+                  ? toast.success(t('studio.venue.copied'))
+                  : toast.error(t('studio.venue.copyFailed')),
+              )
             }
           >
             {t('studio.venue.copy')}

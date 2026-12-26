@@ -72,6 +72,7 @@
 'studio.venue.col.shows' = 'Shows'
 'studio.venue.col.status' = 'Status'
 'studio.venue.copied' = 'Address copied.'
+'studio.venue.copyFailed' = "Couldn't copy. Select the address above and copy it by hand."
 'studio.venue.copy' = 'Copy address'
 'studio.venue.done' = 'Done'
 'studio.venue.edit' = 'Rename or move'

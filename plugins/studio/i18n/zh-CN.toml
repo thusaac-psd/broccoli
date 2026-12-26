@@ -72,6 +72,7 @@
 'studio.venue.col.shows' = '显示内容'
 'studio.venue.col.status' = '状态'
 'studio.venue.copied' = '地址已复制。'
+'studio.venue.copyFailed' = '复制失败，请选中上面的地址手动复制。'
 'studio.venue.copy' = '复制地址'
 'studio.venue.done' = '完成'
 'studio.venue.edit' = '重命名或移动'
