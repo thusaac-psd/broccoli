@@ -1,4 +1,5 @@
 import type { ApiSchemas } from '@broccoli/web-sdk/api';
+import { formatElapsed } from '@broccoli/web-sdk/utils';
 
 /**
  * The integrity review's timeline as the page shows it: one page of entries
@@ -120,12 +121,7 @@ export function deviceKey(person: Person, sessionId: number | null): string {
  */
 export function contestOffset(ms: number): string {
   const sign = ms < 0 ? '−' : '+';
-  const total = Math.floor(Math.abs(ms) / 1000);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${sign}${h}:${pad(m)}:${pad(s)}`;
+  return `${sign}${formatElapsed(Math.abs(ms) / 1000)}`;
 }
 
 /** A gap between two moments, to the minute: "4 min", "1 h 05 min". */
