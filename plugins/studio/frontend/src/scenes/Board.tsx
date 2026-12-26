@@ -640,6 +640,10 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
           {t('studio.screen.board.team')}
           {board.held_back ? (
             <span className="frozen">{t('studio.screen.board.held')}</span>
+          ) : board.problem_results_hidden ? (
+            <span className="frozen">
+              {t('studio.screen.board.resultsHidden')}
+            </span>
           ) : null}
         </div>
         {scored ? (

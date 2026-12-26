@@ -6,6 +6,7 @@ import {
   figuresOf,
   gapTo,
   hasResult,
+  hidesTotals,
   isScored,
   placeOf,
   podium,
@@ -48,6 +49,21 @@ test('a scored board measures a gap in points, never in problems or minutes', ()
     count: 74.5,
   });
   assert.equal(isScored({ ...board, rows: [row({ solved: 1 })] }), false);
+  assert.equal(hidesTotals(board), false);
+});
+
+test('a scored board that hides its totals is still a scored one', () => {
+  const board = {
+    held_back: false,
+    full: true,
+    problem_results_hidden: true,
+    problems: [{ id: 1, label: 'A', max_score: 100 }],
+    rows: [row({})],
+  };
+  assert.equal(isScored(board), true);
+  assert.equal(hidesTotals(board), true);
+  // One with no team yet hides nothing.
+  assert.equal(hidesTotals({ ...board, rows: [] }), false);
 });
 
 const places = (rows: Partial<BoardRow>[]) =>

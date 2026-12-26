@@ -1064,6 +1064,11 @@
   top: var(--bc-safe-y);
   width: 1280px;
 }
+.bc-screen .withheld {
+  padding: var(--bc-3) var(--bc-2);
+  font-size: var(--bc-size-m);
+  color: var(--bc-paper-2);
+}
 .bc-screen .stats .head,
 .bc-screen .stats .row {
   display: grid;

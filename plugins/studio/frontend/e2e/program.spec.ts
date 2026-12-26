@@ -1440,6 +1440,56 @@ test.describe('program overlay', () => {
     await expect(k.locator('.face.in .none')).toHaveText('Nobody solved it');
   });
 
+  test('a problem nobody solved on a board still frozen after the end has a result to come', async ({
+    page,
+  }) => {
+    const served = board(true);
+    for (const row of served.rows) row.cells[10] = { status: 'untried' };
+    await open(
+      page,
+      [
+        studio('GET /show', () => show('stats', {})),
+        ['GET', at(`${FEED}/board`), () => served],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      true,
+    );
+    const k = page.locator('.bc-screen .stats .row').nth(10);
+    await expect(k.locator('.face.in .none')).toHaveText('Not solved yet');
+    await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
+    await page.clock.runFor(1_500);
+    await expect(k.locator('.face.in .none')).toHaveText('Result to come');
+  });
+
+  test("a contest that hides each problem's result says so on the board and in the stats, and counts nothing", async ({
+    page,
+  }) => {
+    const hidden = board(false, { scored: true });
+    const served = {
+      ...hidden,
+      problem_results_hidden: true,
+      problems: hidden.problems.map((p) => ({ ...p, max_score: 100 })),
+      rows: hidden.rows.map((row) => ({
+        ...row,
+        cells: row.cells.map(() => ({ status: 'untried' as const })),
+      })),
+    };
+    let shot = show('board');
+    await open(page, [
+      studio('GET /show', () => shot),
+      ['GET', at(`${FEED}/board`), () => served],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.board .head')).toContainText(
+      'Problem results hidden',
+    );
+    shot = show('stats', {}, 2);
+    await page.clock.runFor(2_000);
+    await expect(screen.locator('.stats')).toHaveText('Problem results hidden');
+  });
+
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
     page,
   }) => {

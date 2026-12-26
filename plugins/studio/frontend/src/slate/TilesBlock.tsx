@@ -163,6 +163,9 @@ export function TilesBlock({
             : null}
         </span>
         <span className="legend">
+          {board.problem_results_hidden ? (
+            <span>{t('studio.screen.board.resultsHidden')}</span>
+          ) : null}
           {legendOf(board).map((look) => (
             <span key={look}>
               <i data-cell={look} />
