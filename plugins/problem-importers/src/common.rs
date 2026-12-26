@@ -69,7 +69,6 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// The last segment of `path`.
 /// `content` with its links to the package file `path` turned into the
 /// file's bare name, for a file the package lacks. Only whole links go:
 /// `package:a.png` leaves `package:a.png2.png` alone.
@@ -114,6 +113,7 @@ pub fn fit_labels(tests: &mut [PackageTest]) {
     }
 }
 
+/// The last segment of `path`.
 pub fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -150,6 +150,78 @@ pub fn spread_scores(tests: &mut [PackageTest]) {
     }
 }
 
+/// `exact` points as whole ones, which is what a test is worth here: each
+/// rounded down, then the points left to the round of their sum given one
+/// each to the largest remainders, so the total is kept. A test worth
+/// anything keeps at least a point, since one worth none counts for nothing.
+pub fn whole_points(exact: &[f64]) -> Vec<i32> {
+    let exact: Vec<f64> = exact
+        .iter()
+        .map(|e| if e.is_finite() { e.max(0.0) } else { 0.0 })
+        .collect();
+    let mut points: Vec<i32> = exact.iter().map(|e| e.floor() as i32).collect();
+    let given: f64 = exact.iter().map(|e| e.floor()).sum();
+    let left = (exact.iter().sum::<f64>().round() - given).max(0.0) as usize;
+    let mut order: Vec<usize> = (0..exact.len()).collect();
+    order.sort_by(|a, b| exact[*b].fract().total_cmp(&exact[*a].fract()));
+    for index in order.into_iter().take(left) {
+        points[index] = points[index].saturating_add(1);
+    }
+    for (points, exact) in points.iter_mut().zip(&exact) {
+        if *exact > 0.0 {
+            *points = (*points).max(1);
+        }
+    }
+    points
+}
+
+/// The whole points given to tests, and what they were rounded from.
+#[derive(Default)]
+pub struct Rounding {
+    from: f64,
+    to: i64,
+    fractional: bool,
+}
+
+impl Rounding {
+    /// Gives the tests at `members` the `exact` points, in whole ones.
+    pub fn award(&mut self, plan: &mut PackagePlan, members: &[usize], exact: &[f64]) {
+        for (index, points) in members.iter().zip(whole_points(exact)) {
+            plan.tests[*index].score = points;
+            self.to += i64::from(points);
+        }
+        self.from += exact.iter().sum::<f64>();
+        self.fractional |= exact.iter().any(|e| (e - e.round()).abs() > 1e-6);
+    }
+
+    /// Says so when points were rounded. Inside a subtask (`in_subtasks`)
+    /// they only weigh its tests against each other, so its own points stay
+    /// exact.
+    pub fn note(self, plan: &mut PackagePlan, in_subtasks: bool) {
+        if !self.fractional {
+            return;
+        }
+        let from = (self.from * 100.0).round() / 100.0;
+        plan.notes
+            .push(if in_subtasks || (from - self.to as f64).abs() < 1e-6 {
+                info(
+                    "scoresRounded",
+                    "Tests are worth whole points here, so fractional ones were rounded, keeping the total",
+                )
+            } else {
+                warning(
+                    "totalRounded",
+                    format!(
+                        "Tests are worth whole points here, so the package's {from} points became {}",
+                        self.to
+                    ),
+                )
+                .with("from", from)
+                .with("to", self.to)
+            });
+    }
+}
+
 /// A subtask of the problem.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Subtask {
@@ -157,6 +229,28 @@ pub struct Subtask {
     pub method: &'static str,
     pub max_score: f64,
     pub labels: Vec<String>,
+    /// The names of the subtasks that must pass every test before this one
+    /// scores.
+    pub depends_on: Vec<String>,
+}
+
+/// The most characters a subtask's name may have.
+const MAX_SUBTASK_NAME_CHARS: usize = 50;
+
+/// `name` cut to what a subtask's may be, unlike every one in `taken`.
+fn fit_subtask_name(name: &str, taken: &[String]) -> String {
+    let cut = |chars: usize| name.chars().take(chars).collect::<String>();
+    let fitted = cut(MAX_SUBTASK_NAME_CHARS);
+    if !taken.contains(&fitted) {
+        return fitted;
+    }
+    (2..)
+        .map(|n: usize| {
+            let end = format!("~{n}");
+            format!("{}{end}", cut(MAX_SUBTASK_NAME_CHARS - end.len()))
+        })
+        .find(|name| !taken.contains(name))
+        .expect("an unbounded range finds a free name")
 }
 
 /// Adds the IOI plugin's subtasks setting for `subtasks` to the plan, and
@@ -164,8 +258,30 @@ pub struct Subtask {
 /// their weights (all but `sum`), so the tests of every subtask carry what
 /// it is worth: the preview's group points and each test's recorded points
 /// then agree with the score judging gives.
+///
+/// A subtask without tests can never score and none can wait for it, so it
+/// is left out, with what depends on it freed of it.
 pub fn apply_subtasks(plan: &mut PackagePlan, subtasks: &[Subtask]) {
-    for subtask in subtasks.iter().filter(|s| s.method != stack::SUM) {
+    let (kept, empty): (Vec<&Subtask>, Vec<&Subtask>) =
+        subtasks.iter().partition(|s| !s.labels.is_empty());
+    if !empty.is_empty() {
+        let names = empty
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        plan.notes.push(
+            warning(
+                "emptySubtasks",
+                format!("Subtasks without tests are left out: {names}"),
+            )
+            .with("names", names),
+        );
+    }
+    if kept.is_empty() {
+        return;
+    }
+    for subtask in kept.iter().filter(|s| s.method != stack::SUM) {
         let members: Vec<usize> = (0..plan.tests.len())
             .filter(|i| subtask.labels.contains(&plan.tests[*i].label))
             .collect();
@@ -179,18 +295,45 @@ pub fn apply_subtasks(plan: &mut PackagePlan, subtasks: &[Subtask]) {
             plan.tests[index].score = i32::try_from(share).unwrap_or(i32::MAX);
         }
     }
+    let mut names: Vec<String> = Vec::with_capacity(kept.len());
+    for subtask in &kept {
+        names.push(fit_subtask_name(&subtask.name, &names));
+    }
+    let fitted = |name: &String| {
+        if empty.iter().any(|s| s.name == *name) {
+            return None;
+        }
+        // A name no subtask has stays, for the plugin to refuse.
+        let at = kept.iter().position(|s| s.name == *name);
+        Some(at.map_or_else(|| name.clone(), |at| names[at].clone()))
+    };
+    plan.notes.push(
+        info(
+            "subtasks",
+            format!("{} test groups become subtasks", kept.len()),
+        )
+        .with("count", kept.len()),
+    );
     plan.configs.push(PackageConfig {
         plugin: stack::SUBTASKS_PLUGIN.into(),
         namespace: stack::SUBTASKS_NAMESPACE.into(),
         config: json!({
-            "subtasks": subtasks
+            "subtasks": kept
                 .iter()
-                .map(|s| json!({
-                    "name": s.name.chars().take(50).collect::<String>(),
-                    "scoring_method": s.method,
-                    "max_score": s.max_score,
-                    "test_cases": s.labels,
-                }))
+                .zip(&names)
+                .map(|(s, name)| {
+                    let mut subtask = json!({
+                        "name": name,
+                        "scoring_method": s.method,
+                        "max_score": s.max_score,
+                        "test_cases": s.labels,
+                    });
+                    let depends_on: Vec<String> = s.depends_on.iter().filter_map(fitted).collect();
+                    if !depends_on.is_empty() {
+                        subtask["depends_on"] = json!(depends_on);
+                    }
+                    subtask
+                })
                 .collect::<Vec<_>>()
         }),
     });
@@ -318,6 +461,7 @@ pub struct Headings {
     pub interaction: &'static str,
     pub scoring: &'static str,
     pub notes: &'static str,
+    pub attachments: &'static str,
 }
 
 pub fn headings(language: &str) -> Headings {
@@ -328,6 +472,7 @@ pub fn headings(language: &str) -> Headings {
             interaction: "交互方式",
             scoring: "评分方式",
             notes: "说明",
+            attachments: "附件",
         },
         "ru" => Headings {
             input: "Входные данные",
@@ -335,6 +480,7 @@ pub fn headings(language: &str) -> Headings {
             interaction: "Протокол взаимодействия",
             scoring: "Система оценки",
             notes: "Примечание",
+            attachments: "Приложения",
         },
         _ => Headings {
             input: "Input",
@@ -342,6 +488,7 @@ pub fn headings(language: &str) -> Headings {
             interaction: "Interaction",
             scoring: "Scoring",
             notes: "Note",
+            attachments: "Attachments",
         },
     }
 }
@@ -400,9 +547,19 @@ pub fn latex_argument(source: &str, command: &str) -> Option<String> {
     None
 }
 
+/// The note on an image a statement shows and the package lacks.
+pub fn image_missing(path: &str) -> PackageNote {
+    warning(
+        "imageMissing",
+        format!("The statement shows {path}, which is not in the package"),
+    )
+    .with("file", path)
+}
+
 /// A Markdown statement in `dir` of a package with its relative links and
 /// images pointing into the package: each target the package holds becomes
-/// a `package:` link and an attachment of `plan`.
+/// a `package:` link and an attachment of `plan`, and each image it lacks is
+/// noted.
 pub fn link_markdown(
     plan: &mut PackagePlan,
     files: &broccoli_server_sdk::types::PackageAnalyzeInput,
@@ -418,11 +575,18 @@ pub fn link_markdown(
         let end = rest.find([')', ' ']).unwrap_or(rest.len());
         let target = &rest[..end];
         let path = join(dir, target.trim_start_matches("./"));
-        if !target.contains(':')
+        let relative = !target.is_empty()
+            && !target.contains(':')
             && !target.starts_with('/')
-            && !target.starts_with('#')
-            && files.has(&path)
-        {
+            && !target.starts_with('#');
+        let label = &out[..out.len() - 2];
+        let image = label
+            .rfind('[')
+            .is_some_and(|open| label[..open].ends_with('!'));
+        if relative && image && !files.has(&path) {
+            plan.notes.push(image_missing(&path));
+        }
+        if relative && files.has(&path) {
             attach(plan, &path, prefix);
             out.push_str(broccoli_server_sdk::types::PACKAGE_LINK_SCHEME);
             out.push_str(&path);
@@ -522,6 +686,89 @@ pub(crate) mod tests {
             "![a](package:statement/pic.png) [b](https://x.org) ![c](gone.png)"
         );
         assert_eq!(plan.attachments.len(), 1);
+        let missing: Vec<&str> = plan
+            .notes
+            .iter()
+            .map(|n| n.params["file"].as_str())
+            .collect();
+        assert_eq!(missing, ["statement/gone.png"]);
+    }
+
+    #[test]
+    fn fractional_points_round_to_whole_ones_that_keep_the_total() {
+        let points = whole_points(&[2.5; 40]);
+        assert_eq!(points.iter().sum::<i32>(), 100);
+        assert!(points.iter().all(|p| (2..=3).contains(p)));
+        assert_eq!(whole_points(&[0.2, 1.7, 1.1]), [1, 2, 1], "each counts");
+        assert_eq!(whole_points(&[f64::NAN, -1.0, 4.0]), [0, 0, 4]);
+    }
+
+    #[test]
+    fn a_rounded_total_that_changed_is_a_warning() {
+        for (exact, key) in [
+            (vec![2.5; 3], Some("totalRounded")),
+            (vec![2.5; 2], Some("scoresRounded")),
+            (vec![2.0; 2], None),
+        ] {
+            let mut plan = PackagePlan {
+                tests: exact.iter().map(|_| test(false)).collect(),
+                ..Default::default()
+            };
+            let mut rounding = Rounding::default();
+            let members: Vec<usize> = (0..exact.len()).collect();
+            rounding.award(&mut plan, &members, &exact);
+            rounding.note(&mut plan, false);
+            let found = plan.notes.first().map(|n| n.key.as_str());
+            assert_eq!(
+                found,
+                key.map(|k| format!("problem-importers.note.{k}"))
+                    .as_deref()
+            );
+        }
+    }
+
+    #[test]
+    fn subtasks_keep_distinct_names_and_none_is_empty() {
+        let subtask = |name: String, labels: &[&str], depends_on: Vec<String>| Subtask {
+            name,
+            method: stack::ALL_OR_NOTHING,
+            max_score: 10.0,
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            depends_on,
+        };
+        let long = "g".repeat(60);
+        let mut plan = PackagePlan::default();
+        apply_subtasks(
+            &mut plan,
+            &[
+                subtask(format!("{long}1"), &["1"], vec![]),
+                subtask(
+                    format!("{long}2"),
+                    &["2"],
+                    vec![format!("{long}1"), "empty".into()],
+                ),
+                subtask("empty".into(), &[], vec![]),
+                subtask("last".into(), &["3"], vec![format!("{long}2")]),
+            ],
+        );
+        let subtasks = plan.configs[0].config["subtasks"].as_array().unwrap();
+        let names: Vec<&str> = subtasks
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect();
+        let (one, two) = ("g".repeat(50), format!("{}~2", "g".repeat(48)));
+        assert_eq!(names, [one.as_str(), two.as_str(), "last"]);
+        assert_eq!(subtasks[1]["depends_on"], json!([one]));
+        assert_eq!(subtasks[2]["depends_on"], json!([two]));
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.key.ends_with(".emptySubtasks") && n.params["names"] == "empty")
+        );
+
+        let mut plan = PackagePlan::default();
+        apply_subtasks(&mut plan, &[subtask("a".into(), &[], vec![])]);
+        assert!(plan.configs.is_empty());
     }
 
     #[test]

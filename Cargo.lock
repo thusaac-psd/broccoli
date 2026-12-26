@@ -6223,6 +6223,7 @@ dependencies = [
  "common",
  "config",
  "dashmap",
+ "encoding_rs",
  "extism",
  "flate2",
  "flume 0.11.1",

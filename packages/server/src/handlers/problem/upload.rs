@@ -21,8 +21,8 @@ use crate::services::import_job::{self, Progress};
 use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::filename::{is_sample_directory, split_dir_filename};
-use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
-use crate::utils::zip_unpack::{UnpackBudget, open_archive};
+use crate::utils::test_case_body::{StoredBody, TestCaseFile, new_test_case};
+use crate::utils::zip_unpack::{UnpackBudget, entry_path, open_archive};
 
 use super::test_cases::{delete_test_cases, next_test_case_position, tc_to_list_item};
 use crate::extractors::query::AppQuery;
@@ -43,7 +43,7 @@ enum OnExistingLabel {
     tag = "Test Cases",
     operation_id = "uploadTestCases",
     summary = "Upload test cases from a ZIP file",
-    description = "Checks that the upload is a ZIP archive, stores it and starts a job that bulk-creates test cases from it; poll the job (`GET /import-jobs/{id}`), which ends with a `test_cases` result or fails with the status and error the checks answer: 400 for an archive whose files do not pair up or unpack past the limits (VALIDATION_ERROR); 409 for a duplicate label under `abort` (CONFLICT), or a change that would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK). The test cases are written all or none. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. Files under `sample/` are marked as samples. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits, counted as the files really unpack: 1 GB per file, 4 GB total. Body limit: 1 GB.",
+    description = "Checks that the upload is a ZIP archive, stores it and starts a job that bulk-creates test cases from it; poll the job (`GET /import-jobs/{id}`), which ends with a `test_cases` result or fails with the status and error the checks answer: 400 for an archive whose files do not pair up or unpack past the limits (VALIDATION_ERROR); 409 for a duplicate label under `abort` (CONFLICT), or a change that would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK). The test cases are written all or none. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. A new test case under `sample/` is a sample. Tests uploaded to a problem that has none, or with `replace`, share 100 points; tests added beside existing ones get 0, and `overwrite` replaces only a test's input and output, keeping its score and sample mark. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits, counted as the files really unpack: 1 GB per file, 4 GB total. Body limit: 1 GB.",
     params(("id" = i32, Path, description = "Problem ID"), TestDataWriteQuery),
     request_body(content_type = "multipart/form-data", content = UploadTestCasesRequest),
     responses(
@@ -137,6 +137,17 @@ pub(crate) async fn upload(
     }
     let auto_scores = default_uploaded_scores(&entries);
 
+    // Stored before the transaction opens, so it holds the problem's lock
+    // only while it writes rows.
+    progress.set_total(entries.len() as u64);
+    let mut stored = Vec::with_capacity(entries.len());
+    for entry in entries {
+        progress.advance();
+        let input = StoredBody::store(entry.input, &*state.blob_store).await?;
+        let output = StoredBody::store(entry.expected_output, &*state.blob_store).await?;
+        stored.push((entry.label, entry.is_sample, input, output));
+    }
+
     let edit = TestDataEdit::begin(&state.db, problem_id).await?;
     let txn = edit.db();
 
@@ -166,30 +177,35 @@ pub(crate) async fn upload(
         (0, Default::default())
     };
 
-    progress.set_total(entries.len() as u64);
-    let mut affected = Vec::with_capacity(entries.len());
+    // The points are spread over the tests of a problem that has none: beside
+    // tests with points of their own, they would come on top of those.
+    let auto_scores = if existing_cases.is_empty() {
+        auto_scores
+    } else {
+        HashMap::new()
+    };
+    let mut affected = Vec::with_capacity(stored.len());
     let mut created_count = 0;
     let mut updated_count = 0;
 
     let now = state.clock.now();
 
-    for entry in entries {
-        progress.advance();
-        let score = auto_score_for_uploaded_entry(&entry, &auto_scores);
-        let input_body = prepare_test_case_file(entry.input, &*state.blob_store).await?;
-        let output_body = prepare_test_case_file(entry.expected_output, &*state.blob_store).await?;
+    for (label, is_sample, input, output) in stored {
         if let Some(on_existing) = on_existing_label
-            && let Some(existing) = existing_cases.remove(&entry.label)
+            && let Some(existing) = existing_cases.remove(&label)
         {
             match on_existing {
                 OnExistingLabel::Abort => {
                     return Err(AppError::Conflict(format!(
-                        "Test case with label '{}' already exists",
-                        entry.label
+                        "Test case with label '{label}' already exists"
                     )));
                 }
                 OnExistingLabel::Skip => continue,
+                // Its files alone are the upload's: the points, the sample
+                // mark and the rest are what the setter made of the case.
                 OnExistingLabel::Overwrite => {
+                    let (input_body, output_body) =
+                        (input.prepared().await?, output.prepared().await?);
                     let mut active: test_case::ActiveModel = existing.into();
                     active.input = Set(input_body.inline_text);
                     active.expected_output = Set(output_body.inline_text);
@@ -199,9 +215,6 @@ pub(crate) async fn upload(
                     active.expected_output_size = Set(Some(output_body.size));
                     active.input_preview = Set(Some(input_body.preview));
                     active.expected_output_preview = Set(Some(output_body.preview));
-                    active.label = Set(entry.label);
-                    active.score = Set(score);
-                    active.is_sample = Set(entry.is_sample);
                     let model = active.update(txn).await?;
                     affected.push(model);
                     updated_count += 1;
@@ -210,16 +223,17 @@ pub(crate) async fn upload(
             }
         }
 
+        let score = auto_scores.get(&label).copied().unwrap_or(0);
         let mut new_tc = new_test_case(
             problem_id,
             start_pos,
-            entry.label,
-            input_body,
-            output_body,
+            label,
+            input.prepared().await?,
+            output.prepared().await?,
             now,
         );
         new_tc.score = Set(score);
-        new_tc.is_sample = Set(entry.is_sample);
+        new_tc.is_sample = Set(is_sample);
         let model = new_tc.insert(txn).await?;
         affected.push(model);
         created_count += 1;
@@ -255,6 +269,8 @@ struct ZipTestEntry {
     sort_key: (u8, String),
 }
 
+/// 100 points spread over the entries that are not samples, by label; one
+/// point each past 100 of them.
 fn default_uploaded_scores(entries: &[ZipTestEntry]) -> HashMap<String, i32> {
     let non_sample_labels: Vec<&str> = entries
         .iter()
@@ -281,14 +297,6 @@ fn default_uploaded_scores(entries: &[ZipTestEntry]) -> HashMap<String, i32> {
         scores.insert(label.to_string(), score);
     }
     scores
-}
-
-fn auto_score_for_uploaded_entry(entry: &ZipTestEntry, scores: &HashMap<String, i32>) -> i32 {
-    if entry.is_sample {
-        0
-    } else {
-        scores.get(&entry.label).copied().unwrap_or(0)
-    }
 }
 
 fn extract_label<'a>(filename: &'a str, format: &str) -> Option<&'a str> {
@@ -365,9 +373,8 @@ fn parse_zip_test_cases(
             continue;
         }
 
-        let name = match file.enclosed_name() {
-            Some(path) => path.to_string_lossy().to_string(),
-            None => continue,
+        let Some(name) = entry_path(&file) else {
+            continue;
         };
 
         let (dir, filename) = split_dir_filename(&name);

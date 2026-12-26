@@ -79,7 +79,7 @@ The host refuses a plan that names a file the package does not hold.
 | `time_limit_ms`, `memory_limit_kb` | The limits. Absent ones take the host's defaults. |
 | `problem_type`, `checker_format` | The keys the problem needs. A key no enabled plugin provides keeps the package from importing. |
 | `checker_source` | Files stored as the problem's checker source, each with the name it compiles under. |
-| `tests` | Each test's label, input, expected output, sample flag, score and group. |
+| `tests` | Each test's label, input, expected output, sample flag, score and group. A score is a whole number from 0 to 10000. The group only shows in the preview. |
 | `attachments` | Files stored as attachments. |
 | `additional_files` | Files compiled with solutions, each with its language. |
 | `configs` | Plugin settings at problem scope, each by plugin id and namespace. |
@@ -88,8 +88,11 @@ The host refuses a plan that names a file the package does not hold.
 ## Settings and files
 
 A setting no enabled plugin takes at problem scope is left out with a note. One
-that fails its namespace's schema is an error in the preview, and one its
-plugin's `validate` refuses stops the import with nothing created.
+that fails its namespace's schema, or that its plugin's `validate` answers
+with `errors`, is an error in the preview and keeps the package from
+importing. What `validate` answers as `issues` is a warning: the problem
+imports and lists it among its config issues. `validate` runs against the
+problem as the package makes it, with its tests.
 
 Two placeholders let a setting carry a package file.
 

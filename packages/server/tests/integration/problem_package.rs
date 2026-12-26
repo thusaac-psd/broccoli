@@ -252,10 +252,8 @@ async fn a_package_previews_then_imports_as_a_problem() {
         .collect();
     assert_eq!(
         summary,
-        [
-            json!(["1", true, 0, "samples"]),
-            json!(["2", false, 100, "main"])
-        ]
+        [json!(["1", true, 0, null]), json!(["2", false, 100, null])],
+        "a description is shown to contestants, so a test's group is not one"
     );
 
     let files = app
@@ -322,9 +320,12 @@ async fn a_setting_its_plugin_refuses_imports_nothing() {
         {"plugin": "server-plugin", "namespace": "checked", "config": {"refuse": true}}
     ]);
     let preview = stage(&app, &admin, package(&plan)).await;
-    // The schema takes it; only the plugin's own check, run as the import
-    // writes it, refuses it.
-    assert_eq!(preview["importable"], true, "{preview}");
+    // The schema takes it; the plugin's own check refuses it, and the
+    // preview says so before anything is written.
+    assert_eq!(preview["importable"], false, "{preview}");
+    let note = &preview["notes"][0];
+    assert_eq!(note["key"], "packageImport.note.configRefused", "{preview}");
+    assert_eq!(note["params"]["message"], "refused by the plugin");
     let before = app.get_with_token(routes::PROBLEMS, &admin).await.body["total"].clone();
 
     let res = post_job(
@@ -338,6 +339,42 @@ async fn a_setting_its_plugin_refuses_imports_nothing() {
     assert_eq!(res.body["code"], "VALIDATION_ERROR", "{}", res.text);
     let after = app.get_with_token(routes::PROBLEMS, &admin).await.body["total"].clone();
     assert_eq!(before, after, "the refused import left no problem behind");
+}
+
+/// What a plugin finds missing without refusing it is a warning, and the
+/// problem imports with its config issue for the setter to fix.
+#[tokio::test]
+async fn a_setting_its_plugin_finds_an_issue_with_imports_with_it() {
+    let (app, admin) = app().await;
+    let mut plan = plan();
+    plan["configs"] = json!([
+        {"plugin": "server-plugin", "namespace": "checked", "config": {"needs_tests": 3}}
+    ]);
+    let preview = stage(&app, &admin, package(&plan)).await;
+    assert_eq!(preview["importable"], true, "{preview}");
+    let note = &preview["notes"][0];
+    assert_eq!(note["key"], "packageImport.note.configIssue", "{preview}");
+    assert_eq!(note["level"], "warning");
+    // The plugin saw the package's own two tests.
+    assert_eq!(note["params"]["message"], "2 of 3 tests");
+
+    let res = import(&app, &admin, &preview).await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["title"], "Sum");
+}
+
+#[tokio::test]
+async fn titles_and_points_past_the_limits_cannot_import() {
+    let (app, admin) = app().await;
+    let mut plan = plan();
+    plan["statements"][1]["title"] = json!("长".repeat(257));
+    plan["tests"][1]["score"] = json!(10_001);
+    let preview = stage(&app, &admin, package(&plan)).await;
+    assert_eq!(preview["importable"], false, "{preview}");
+    let keys = note_keys(&preview);
+    for key in ["packageImport.note.badTitle", "packageImport.note.badScore"] {
+        assert!(keys.contains(&key), "{keys:?}");
+    }
 }
 
 #[tokio::test]

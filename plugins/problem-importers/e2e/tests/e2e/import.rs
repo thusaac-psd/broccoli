@@ -105,7 +105,9 @@ const POLYGON_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
       <groups>
         <group name="0" points="0" points-policy="each-test"/>
         <group name="1" points="30" points-policy="complete-group"/>
-        <group name="2" points="70" points-policy="complete-group"/>
+        <group name="2" points="70" points-policy="complete-group">
+          <dependencies><dependency group="1"/></dependencies>
+        </group>
       </groups>
     </testset>
   </judging>
@@ -176,7 +178,7 @@ async fn a_polygon_package_imports_with_its_checker_and_subtasks() {
         subtasks["subtasks"],
         json!([
             {"name": "Group 1", "scoring_method": "all_or_nothing", "max_score": 30.0, "test_cases": ["02"]},
-            {"name": "Group 2", "scoring_method": "all_or_nothing", "max_score": 70.0, "test_cases": ["03"]}
+            {"name": "Group 2", "scoring_method": "all_or_nothing", "max_score": 70.0, "test_cases": ["03"], "depends_on": ["Group 1"]}
         ])
     );
 }
@@ -252,6 +254,67 @@ async fn an_icpc_package_imports_with_its_tolerance_and_statement() {
     );
     let tolerance = config(&app, &token, &problem, "standard-checkers", "checker").await;
     assert_eq!(tolerance["abs_tol"], 1e-6);
+}
+
+/// What a 2025-09 package says of its groups and the files it adds are
+/// settings the judging plugins take.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_icpc_scoring_package_imports_its_groups_and_files() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let token = admin(&app).await;
+    let archive = zip_of(&[
+        (
+            "problem.yaml",
+            "problem_format_version: 2025-09\nname: Parts\ntype: scoring\n",
+        ),
+        ("data/sample/1.in", "1\n"),
+        ("data/sample/1.ans", "1\n"),
+        ("data/secret/small/1.in", "2\n"),
+        ("data/secret/small/1.ans", "2\n"),
+        (
+            "data/secret/small/test_group.yaml",
+            "max_score: 40\nrequire_pass: sample\n",
+        ),
+        ("data/secret/large/1.in", "3\n"),
+        ("data/secret/large/1.ans", "3\n"),
+        ("data/secret/large/2.in", "4\n"),
+        ("data/secret/large/2.ans", "4\n"),
+        (
+            "data/secret/large/test_group.yaml",
+            "max_score: 60\nscore_aggregation: sum\nrequire_pass: secret/small\n",
+        ),
+        ("include/python3/main.py", "import solution\n"),
+        ("include/cpp/lib/helper.h", "// helper\n"),
+        ("attachments/tool.py", "print()\n"),
+        ("statement/problem.en.md", "Print $n$."),
+    ]);
+    let preview = stage(&app, &token, archive).await;
+    let problem = import(&app, &token, &preview).await;
+    let task = config(&app, &token, &problem, "ioi", "task").await;
+    let gates: Vec<(&str, f64, Vec<&str>)> = task["subtasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            let gates = s["depends_on"].as_array().into_iter().flatten();
+            (
+                s["name"].as_str().unwrap(),
+                s["max_score"].as_f64().unwrap(),
+                gates.map(|g| g.as_str().unwrap()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        gates,
+        [
+            ("sample", 0.0, vec![]),
+            ("large", 60.0, vec!["small"]),
+            ("small", 40.0, vec!["sample"]),
+        ],
+        "{task}"
+    );
+    let entry = config(&app, &token, &problem, "standard-languages", "entry-points").await;
+    assert_eq!(entry["python3"]["entry_point"], "main.py", "{entry}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

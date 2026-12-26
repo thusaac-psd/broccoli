@@ -20,6 +20,8 @@ broccoli-api-types.workspace = true
 broccoli-server-sdk.workspace = true
 common = { workspace = true, features = ["sea-orm", "object-storage"] }
 dashmap.workspace = true
+# Archive names in GBK (`utils::zip_unpack`).
+encoding_rs = "0.8"
 flume.workspace = true
 futures.workspace = true
 mq.workspace = true

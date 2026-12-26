@@ -23,6 +23,10 @@ pub const SUBTASKS_NAMESPACE: &str = "task";
 pub const CHECKER_PLUGIN: &str = "standard-checkers";
 pub const CHECKER_NAMESPACE: &str = "checker";
 
+/// The languages plugin's file each language's submissions start in.
+pub const LANGUAGES_PLUGIN: &str = "standard-languages";
+pub const ENTRY_POINTS_NAMESPACE: &str = "entry-points";
+
 /// Checker formats.
 pub const TESTLIB: &str = "testlib";
 pub const TOKENS: &str = "tokens";
