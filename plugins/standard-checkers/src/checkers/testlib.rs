@@ -280,6 +280,7 @@ pub(crate) fn resolve_testlib_compile(
                 "flags": checker_compiler.flags,
             })),
             trusted: true,
+            memory_limit_kb: config.run_memory_limit_kb,
         })
         .map_err(|e| format!("Failed to resolve checker language: {e}"))?;
 

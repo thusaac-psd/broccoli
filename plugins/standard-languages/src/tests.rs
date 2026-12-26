@@ -158,6 +158,7 @@ fn req(lang: &str, files: Vec<&str>) -> ResolveLanguageInput {
         contest_id: None,
         overrides: None,
         trusted: false,
+        memory_limit_kb: 262_144,
     }
 }
 
@@ -479,6 +480,8 @@ fn java_uses_glob_output() {
             "java",
             "-XX:ActiveProcessorCount=1",
             "-Xss64m",
+            "-Xms65536k",
+            "-Xmx524288k",
             "-Xlog:disable",
             "-Xlog:all=warning:stderr",
             "-XX:+DisplayVMOutputToStderr",
@@ -488,6 +491,46 @@ fn java_uses_glob_output() {
         ]
     );
     assert_eq!(compile.min_process_limit, Some(64));
+}
+
+/// The JVM's heap follows the memory limit the program runs under, and the
+/// compile, whose cache every limit shares, does not.
+#[test]
+fn a_jvm_heap_follows_the_memory_limit_and_the_compile_does_not() {
+    for (language, file) in [("java", "Main.java"), ("kotlin", "solution.kt")] {
+        let resolved = |memory_limit_kb: u32| {
+            let input = ResolveLanguageInput {
+                memory_limit_kb,
+                ..req(language, vec![file])
+            };
+            let tools = Tools {
+                tool: "compiler",
+                runner: "java",
+                ..Tools::default()
+            };
+            resolve_with(language, &input, None, tools)
+        };
+        let small = resolved(65_536);
+        let large = resolved(4_194_304);
+        let tiny = resolved(1_024);
+        for (output, start, max) in [
+            (&small, "-Xms16384k", "-Xmx131072k"),
+            (&large, "-Xms1048576k", "-Xmx8388608k"),
+            (&tiny, "-Xms4096k", "-Xmx8192k"),
+        ] {
+            for flag in [start, max] {
+                assert!(
+                    output.run.command.iter().any(|arg| arg == flag),
+                    "{language}: {:?}",
+                    output.run.command
+                );
+            }
+        }
+        let (small, large) = (small.compile.unwrap(), large.compile.unwrap());
+        assert_eq!(small.command, large.command);
+        assert_eq!(small.cache_inputs, large.cache_inputs);
+        assert_eq!(small.start_failure, large.start_failure);
+    }
 }
 
 #[test]
@@ -589,6 +632,8 @@ fn kotlin_builds_a_self_contained_jar_and_runs_it_on_the_jvm() {
             "/usr/bin/java",
             "-XX:ActiveProcessorCount=1",
             "-Xss64m",
+            "-Xms65536k",
+            "-Xmx524288k",
             "-Xlog:disable",
             "-Xlog:all=warning:stderr",
             "-XX:+DisplayVMOutputToStderr",

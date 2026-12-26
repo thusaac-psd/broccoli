@@ -623,6 +623,12 @@ pub struct ResolveLanguageInput {
     /// applies to them.
     #[serde(default)]
     pub trusted: bool,
+    /// The memory limit the program will run under, in KB: the problem's for
+    /// a submission, its own for a checker or a manager. A runtime that sizes
+    /// itself from the machine (the JVM's heap) is told to size itself from
+    /// this instead. It never changes the compile, whose cache key every
+    /// limit shares.
+    pub memory_limit_kb: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

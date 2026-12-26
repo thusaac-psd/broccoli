@@ -350,6 +350,7 @@ impl LanguageMeta {
             contest_id: req.contest_id,
             overrides: None,
             trusted: req.trusted,
+            memory_limit_kb: req.memory_limit_kb,
         };
         let compile = self.resolve_files(&probe_req, None, tools).compile?;
         Some(StartProbe {
@@ -462,7 +463,11 @@ impl LanguageMeta {
                 command.extend(configured());
                 command.push(as_path(primary));
                 command.extend(others());
-                let run = jvm_run(tools.runner, ["-cp".to_string(), ".".to_string(), basename]);
+                let run = jvm_run(
+                    tools.runner,
+                    req.memory_limit_kb,
+                    ["-cp".to_string(), ".".to_string(), basename],
+                );
                 // javac writes one .class file per class, inner classes included.
                 (command, vec![OutputSpec::Glob("*.class".into())], run)
             }
@@ -477,7 +482,11 @@ impl LanguageMeta {
                     "-d".to_string(),
                     jar.clone(),
                 ]);
-                let run = jvm_run(tools.runner, ["-jar".to_string(), jar.clone()]);
+                let run = jvm_run(
+                    tools.runner,
+                    req.memory_limit_kb,
+                    ["-jar".to_string(), jar.clone()],
+                );
                 (command, vec![OutputSpec::File(jar)], run)
             }
         };
@@ -556,12 +565,13 @@ fn native_run(basename: &str) -> RunSpec {
     }
 }
 
-fn jvm_run<const N: usize>(runner: &str, target: [String; N]) -> RunSpec {
+fn jvm_run<const N: usize>(runner: &str, memory_limit_kb: u32, target: [String; N]) -> RunSpec {
     let mut command = vec![
         runner.to_string(),
         format!("-XX:ActiveProcessorCount={JAVA_ACTIVE_PROCESSORS}"),
         JAVA_THREAD_STACK.to_string(),
     ];
+    command.extend(jvm_heap(memory_limit_kb));
     command.extend(
         JVM_DIAGNOSTICS_TO_STDERR
             .iter()
@@ -574,6 +584,33 @@ fn jvm_run<const N: usize>(runner: &str, target: [String; N]) -> RunSpec {
         min_process_limit: Some(JAVA_MIN_PROCESS_LIMIT),
     }
 }
+
+/// The JVM's heap bounds under a memory limit of `memory_limit_kb`. Nothing in
+/// the sandbox tells the JVM its limit, so by default it sizes its heap from
+/// the machine's memory, 1/64 of it to start with: on a 64 GB machine that is
+/// 1 GB, a third of it young generation, and a program that only makes
+/// garbage passes a 256 MB limit before its first collection.
+///
+/// The heap starts at a quarter of the limit. The JVM collects before it
+/// grows it, so garbage alone never reaches the limit.
+///
+/// It may grow to twice the limit, so the sandbox, not the heap, stops a
+/// program that keeps more than the limit alive: Memory Limit Exceeded, where
+/// a full heap is an `OutOfMemoryError`, a Runtime Error. A maximum equal to
+/// the limit would also refuse an array that fits in it, since one object
+/// has to fit in the old generation, two thirds of the heap.
+fn jvm_heap(memory_limit_kb: u32) -> [String; 2] {
+    let limit = u64::from(memory_limit_kb);
+    [
+        format!("-Xms{}k", (limit / 4).max(JAVA_MIN_HEAP_KB)),
+        format!("-Xmx{}k", (limit * 2).max(2 * JAVA_MIN_HEAP_KB)),
+    ]
+}
+
+/// The initial heap under a limit too small for the JVM itself, in KB, which
+/// needs some 40 MB to start: a heap it accepts, with a maximum of twice that,
+/// so the sandbox reports the memory it ran out of.
+const JAVA_MIN_HEAP_KB: u64 = 4096;
 
 /// Send the JVM's own diagnostics to stderr. HotSpot prints its warnings
 /// (unified logging's default `all=warning:stdout`, such as `[warning][os,thread]

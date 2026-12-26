@@ -80,6 +80,9 @@ fn prepare_case(
             contest_id: req.contest_id,
             overrides: None,
             trusted: false,
+            memory_limit_kb: u32::try_from(req.memory_limit_kb).map_err(|_| {
+                extism_pdk::Error::msg(format!("Invalid memory_limit_kb: {}", req.memory_limit_kb))
+            })?,
         })
         .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
 
