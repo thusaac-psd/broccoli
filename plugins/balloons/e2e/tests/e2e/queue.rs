@@ -913,6 +913,7 @@ async fn a_disqualified_team_is_owed_no_balloon_and_holds_no_first_solve() {
         .await
         .expect("the delivered balloon is still listed");
     assert_eq!(out["state"], "revoked", "{out}");
+    assert_eq!(out["reason"], "team_disqualified", "{out}");
     let owed = balloon(&app, &c, &admin, honest_id, a)
         .await
         .expect("the honest team is owed its balloon");
@@ -923,4 +924,351 @@ async fn a_disqualified_team_is_owed_no_balloon_and_holds_no_first_solve() {
         .await
         .expect("a reinstated team is owed its balloons");
     assert_eq!(back["state"], "waiting", "{back}");
+}
+
+/// Moves contest `c` to run from `from` to `to`, minutes from `t0`.
+async fn run_from(
+    app: &E2eTestApp,
+    c: &Contest,
+    t0: chrono::DateTime<chrono::Utc>,
+    from: i64,
+    to: i64,
+) {
+    run(
+        app,
+        &[format!(
+            "UPDATE contest SET start_time = {}, end_time = {} WHERE id = {}",
+            at(t0, from),
+            at(t0, to),
+            c.id
+        )],
+    )
+    .await;
+}
+
+/// The board freezes from where its freeze opened, whatever the end moves
+/// to, so balloons held before an extension stay held after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_during_the_hold_keeps_the_balloons_it_held() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "extend", 24 * 60, 60).await;
+    let [a, _] = c.problems;
+    let (token, _) = team(&app, &c, "extend_team", "A1").await;
+    let runner = app
+        .create_user_with_permissions("extend_runner", "password", &["contest:assist"])
+        .await;
+    let solved = solve(&app, &c, &token, a).await;
+    let t0 = chrono::Utc::now();
+    run(
+        &app,
+        &[format!(
+            "UPDATE submission SET created_at = {} WHERE id = {solved}",
+            at(t0, -5)
+        )],
+    )
+    .await;
+
+    // Extended an hour and a half before the end: the hold moves with it.
+    run_from(&app, &c, t0, -210, 90).await;
+    let before = board(&app, &c, &runner).await;
+    assert_eq!(before["counts"]["waiting"], 1, "{before}");
+    run_from(&app, &c, t0, -210, 120).await;
+    let moved = board(&app, &c, &runner).await;
+    let opened = |b: &Value| b["hold_from"].as_f64().expect("hold_from");
+    assert_eq!(opened(&moved) - opened(&before), 1800.0, "{moved}");
+
+    // Forty minutes before the end the hold is open, over the solve.
+    run_from(&app, &c, t0, -260, 40).await;
+    let held = board(&app, &c, &runner).await;
+    assert_eq!(held["counts"]["held"], 1, "{held}");
+    run_from(&app, &c, t0, -260, 100).await;
+    let extended = board(&app, &c, &runner).await;
+    assert_eq!(extended["counts"]["held"], 1, "{extended}");
+    assert_eq!(extended["counts"]["waiting"], 0, "{extended}");
+    assert_eq!(opened(&extended), opened(&held), "{extended}");
+
+    // Another start is another contest: the hold is the last hour of it.
+    run_from(&app, &c, t0, -200, 100).await;
+    let restarted = board(&app, &c, &runner).await;
+    assert_eq!(restarted["counts"]["held"], 0, "{restarted}");
+    assert_eq!(restarted["counts"]["waiting"], 1, "{restarted}");
+}
+
+/// A hold opened by mistake would otherwise hold everything back to where it
+/// opened: a hold of 0 forgets that, so the right number opens where it says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_set_to_zero_and_then_right_opens_where_the_right_one_says() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "mistake", 24 * 60, 30).await;
+    let [a, b] = c.problems;
+    let (token, _) = team(&app, &c, "mistake_team", "A1").await;
+    let early = solve(&app, &c, &token, a).await;
+    let late = solve(&app, &c, &token, b).await;
+    let t0 = chrono::Utc::now();
+    run(
+        &app,
+        &[
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id = {early}",
+                at(t0, -60)
+            ),
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id = {late}",
+                at(t0, -5)
+            ),
+        ],
+    )
+    .await;
+    // Twenty minutes before the end of a contest of 280 minutes.
+    run_from(&app, &c, t0, -260, 20).await;
+    let held = async |hold: i32| {
+        set_config(&app, &c, true, hold).await;
+        let b = board(&app, &c, &c.admin).await;
+        (
+            b["counts"]["held"].as_i64().unwrap(),
+            b["counts"]["waiting"].as_i64().unwrap(),
+        )
+    };
+    assert_eq!(held(300).await, (2, 0), "the slip holds everything");
+    assert_eq!(held(30).await, (2, 0), "a shorter hold lets go of nothing");
+    assert_eq!(held(0).await, (0, 2), "0 ends the hold");
+    assert_eq!(held(30).await, (1, 1), "30 holds the last 30 minutes");
+}
+
+/// Nobody has the balloons' page open: the result itself records where the
+/// hold opened, and an extension keeps what it held.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_in_the_hold_keeps_it_when_the_end_moves_before_anyone_looks() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "unseen", 24 * 60, 60).await;
+    let [a, _] = c.problems;
+    let (token, _) = team(&app, &c, "unseen_team", "A1").await;
+    let t0 = chrono::Utc::now();
+    run_from(&app, &c, t0, -260, 40).await;
+    solve(&app, &c, &token, a).await;
+    run_from(&app, &c, t0, -260, 100).await;
+    let extended = board(&app, &c, &c.admin).await;
+    assert_eq!(extended["counts"]["held"], 1, "{extended}");
+    assert_eq!(extended["counts"]["waiting"], 0, "{extended}");
+}
+
+/// A server that made its tables before a balloon's row said where it was
+/// delivered gains the columns when the plugin next loads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_balloon_table_without_the_seat_gains_it_when_the_plugin_loads() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "upgrade", 24 * 60, 0).await;
+    let [a, _] = c.problems;
+    let (token, id) = team(&app, &c, "upgrade_team", "A1").await;
+    solve(&app, &c, &token, a).await;
+    run(
+        &app,
+        &["DO $$ DECLARE t regclass; BEGIN \
+               SELECT c.oid::regclass INTO STRICT t FROM pg_class c \
+               WHERE c.relname = 'balloon' AND c.relkind = 'r'; \
+               EXECUTE format('ALTER TABLE %s DROP COLUMN room, DROP COLUMN seat', t); \
+             END $$"
+            .to_string()],
+    )
+    .await;
+    app.restart_plugins().await;
+    let done = act(&app, &c, &c.admin, "deliver", item(id, a)).await;
+    assert_eq!(done[0]["state"], "delivered", "{done:?}");
+    let page = list(&app, &c, &c.admin, "balloons?view=delivered").await;
+    assert_eq!(page["pagination"]["total"], 1, "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_board_says_whether_the_hold_was_saved() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "saved", 24 * 60, 45).await;
+    let b = board(&app, &c, &c.admin).await;
+    assert_eq!(b["settings"]["hold_saved"], true, "{b}");
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{}/config/balloons/balloons", c.id),
+            &json!({ "config": { "enabled": true } }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let b = board(&app, &c, &c.admin).await;
+    assert_eq!(b["settings"]["hold_saved"], false, "{b}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_team_with_no_room_is_in_the_queue_of_every_room() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "roomless", 24 * 60, 0).await;
+    let [a, _] = c.problems;
+    let (seated, seated_id) = team(&app, &c, "roomless_in", "A1").await;
+    let (lost, lost_id) = team(&app, &c, "roomless_out", "A2").await;
+    let (other, other_id) = team(&app, &c, "roomless_far", "B1").await;
+    run(
+        &app,
+        &[
+            format!("UPDATE contest_user SET room = NULL WHERE user_id = {lost_id}"),
+            format!("UPDATE contest_user SET room = 'hall a' WHERE user_id = {seated_id}"),
+            format!("UPDATE contest_user SET room = 'Hall B' WHERE user_id = {other_id}"),
+        ],
+    )
+    .await;
+    for token in [&seated, &lost, &other] {
+        solve(&app, &c, token, a).await;
+    }
+    app.forget_shared_reads();
+    let res = app
+        .get_with_token(
+            &format!("{BALLOONS}/{}/board?room=Hall%20A", c.id),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.body["counts"]["waiting"], 2, "{}", res.text);
+    assert_eq!(res.body["roomless_count"], 1, "{}", res.text);
+    let queue = list(
+        &app,
+        &c,
+        &c.admin,
+        "teams?view=queue&sort=seat&room=Hall%20A",
+    )
+    .await;
+    let users: Vec<_> = queue["data"]
+        .as_array()
+        .expect("data")
+        .iter()
+        .map(|card| card["user_id"].clone())
+        .collect();
+    assert_eq!(users, vec![json!(seated_id), json!(lost_id)], "{queue}");
+    let by_label = list(&app, &c, &c.admin, "teams?view=queue&q=b").await;
+    assert_eq!(
+        by_label["pagination"]["total"], 1,
+        "no team owes problem B; one sits in Hall B: {by_label}"
+    );
+    let res = app
+        .get_with_token(&format!("{BALLOONS}/{}/teams?sort=nope", c.id), &c.admin)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn setting_one_problems_color_keeps_the_others() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "colors", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let set = |problem: i32, color: Value| {
+        let body = json!({ "colors": [
+            { "problem_id": problem, "color": color, "color_name": "" }
+        ] });
+        let (app, c) = (&app, &c);
+        async move {
+            let res = app
+                .post_with_token(&format!("{BALLOONS}/{}/colors", c.id), &body, &c.admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            [0, 1].map(|i| res.body["problems"][i]["color"].clone())
+        }
+    };
+    set(a, json!("#ff0000")).await;
+    assert_eq!(
+        set(b, json!("#00ff00")).await,
+        [json!("#ff0000"), json!("#00ff00")]
+    );
+    assert_eq!(
+        set(b, json!("#0000FF")).await,
+        [json!("#ff0000"), json!("#0000ff")]
+    );
+    assert_eq!(set(a, Value::Null).await, [Value::Null, json!("#0000ff")]);
+}
+
+/// Two organizers save at once, each clearing the color the other sets: both
+/// are answered, one after the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_saves_that_clear_and_set_each_others_colors_are_both_answered() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "crossed", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let path = format!("{BALLOONS}/{}/colors", c.id);
+    let colors = |of_a: Option<&str>, of_b: Option<&str>| {
+        json!({ "colors": [
+            { "problem_id": a, "color": of_a, "color_name": "" },
+            { "problem_id": b, "color": of_b, "color_name": "" },
+        ] })
+    };
+    let both = colors(Some("#ff0000"), Some("#00ff00"));
+    let only_a = colors(Some("#0000ff"), None);
+    let only_b = colors(None, Some("#0000ff"));
+    for round in 0..60 {
+        let res = app.post_with_token(&path, &both, &c.admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let (r0, r1, r2, r3) = tokio::join!(
+            app.post_with_token(&path, &only_a, &c.admin),
+            app.post_with_token(&path, &only_b, &c.admin),
+            app.post_with_token(&path, &only_a, &c.admin),
+            app.post_with_token(&path, &only_b, &c.admin),
+        );
+        for res in [&r0, &r1, &r2, &r3] {
+            assert_eq!(res.status, 200, "round {round}: {}", res.text);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_balloon_the_desk_marks_delivered_stays_the_runners_and_says_why_it_comes_back() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "desk", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let (token, id) = team(&app, &c, "desk_team", "D7").await;
+    let runner = app
+        .create_user_with_permissions("desk_runner", "password", &["contest:assist"])
+        .await;
+    solve(&app, &c, &token, a).await;
+    solve(&app, &c, &token, b).await;
+    act(&app, &c, &runner, "claim", item(id, a)).await;
+    let mut forced = item(id, a);
+    forced["force"] = json!(true);
+    let done = act(&app, &c, &c.admin, "deliver", forced).await;
+    assert_eq!(done[0]["state"], "delivered", "{done:?}");
+    assert_eq!(done[0]["runner_name"], "desk_runner", "{done:?}");
+    act(&app, &c, &runner, "deliver", item(id, b)).await;
+
+    let res = app
+        .post_with_token(
+            &format!("{BALLOONS}/{}/colors", c.id),
+            &json!({ "colors": [
+                { "problem_id": b, "color": "#ff0000", "color_name": "Red" }
+            ] }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    run(
+        &app,
+        &[format!(
+            "DELETE FROM contest_problem WHERE contest_id = {} AND problem_id = {b}",
+            c.id
+        )],
+    )
+    .await;
+    let page = list(&app, &c, &runner, "balloons?view=fetch").await;
+    assert_eq!(page["pagination"]["total"], 1, "{page}");
+    let line = &page["data"][0];
+    assert_eq!(line["reason"], "problem_removed", "{line}");
+    assert_eq!(line["removed_problem"]["title"], "Bananas", "{line}");
+    assert_eq!(line["removed_problem"]["color"], "#ff0000", "{line}");
+
+    run(
+        &app,
+        &[format!(
+            "DELETE FROM contest_user WHERE contest_id = {} AND user_id = {id}",
+            c.id
+        )],
+    )
+    .await;
+    let page = list(&app, &c, &runner, "balloons?view=fetch&q=d7").await;
+    assert_eq!(page["pagination"]["total"], 2, "{page}");
+    for line in page["data"].as_array().expect("data") {
+        assert_eq!(line["reason"], "team_removed", "{line}");
+        assert_eq!(line["team"]["seat"], "D7", "{line}");
+        assert_eq!(line["team"]["room"], "Hall A", "{line}");
+    }
 }

@@ -12,10 +12,13 @@ permissions = ["logger", "sql", "config:read", "live"]
 
 # Tells the contest's runners after each result that the balloons may have
 # moved, so their views read the board now instead of on their next poll.
+# Global: the contest's own balloon settings say whether it has balloons, and
+# a resource hook would also need the plugin switched on for the contest.
 [[server.hooks]]
 topic = "after_judging"
 function = "announce_result"
 mode = "notify"
+scope = "global"
 
 # Every route is for the people running the venue. A runner holds
 # `contest:assist`, which shows who solved what but no submission; colors are

@@ -25,6 +25,8 @@
 'balloons.tab.setup' = 'Setup'
 'balloons.room.label' = 'Room'
 'balloons.room.all' = 'All rooms'
+'balloons.room.gone' = 'Room “{room}” is no longer in the seat plan. Showing all rooms.'
+'balloons.room.ok' = 'OK'
 'balloons.notice.off' = 'Balloons are off for this contest.'
 'balloons.notice.offManager' = 'Balloons are off. Runners cannot see this page until you turn them on in Setup.'
 
@@ -33,6 +35,7 @@
 'balloons.row.labelNoSeat' = '{team}, no seat'
 'balloons.row.action' = '{action}: {row}'
 'balloons.row.noSeat' = 'No seat'
+'balloons.row.noRoom' = 'No room'
 'balloons.row.unknownTeam' = 'Unknown team'
 'balloons.row.minutes' = '{minutes} min'
 'balloons.row.firstSolve' = 'First to solve {label}'
@@ -50,7 +53,7 @@
 'balloons.action.retrieved' = 'Fetched back'
 
 # Lists
-'balloons.search.placeholder' = 'Seat, team or username'
+'balloons.search.placeholder' = 'Seat, room, team or problem'
 'balloons.search.noMatch' = 'Nothing matches “{query}”.'
 
 # Queue
@@ -58,23 +61,30 @@
 'balloons.queue.empty' = 'No balloons waiting.'
 'balloons.queue.picked' = '{teams, plural, one {# team} other {# teams}} · {balloons, plural, one {# balloon} other {# balloons}}'
 'balloons.queue.clear' = 'Clear selection'
+'balloons.queue.sort' = 'Order'
+'balloons.queue.byWait' = 'Longest wait'
+'balloons.queue.bySeat' = 'By seat'
 
 # Mine
 'balloons.mine.pickup' = 'Pick up'
 'balloons.mine.empty' = 'You are not carrying any balloons.'
-'balloons.mine.revoked' = 'A rejudge took away {count, plural, one {# balloon} other {# balloons}} you were carrying. Do not deliver {count, plural, one {it} other {them}}: bring {count, plural, one {it} other {them}} back to the desk.'
+'balloons.mine.revoked' = '{count, plural, one {# balloon you carry no longer counts} other {# balloons you carry no longer count}}. Do not deliver {count, plural, one {it} other {them}}: bring {count, plural, one {it} other {them}} back to the desk.'
 
 # Fetch back
-'balloons.fetch.hint' = 'A rejudge took these solves away. Collect each balloon from the team, or from the runner still carrying it.'
-'balloons.fetch.deliveredBy' = 'Delivered by {runner}: take it from the team'
-'balloons.fetch.notDelivered' = 'Not delivered: {runner} still has it'
+'balloons.fetch.hint' = 'These solves no longer count. Collect each balloon.'
+'balloons.fetch.solveGone' = 'Solve no longer counts'
+'balloons.fetch.teamRemoved' = 'Team removed'
+'balloons.fetch.teamDisqualified' = 'Team disqualified'
+'balloons.fetch.problemRemoved' = 'Problem removed'
+'balloons.fetch.deliveredBy' = 'With the team, delivered by {runner}'
+'balloons.fetch.notDelivered' = 'Still with {runner}'
 'balloons.fetch.empty' = 'Nothing to fetch back.'
 
 # Desk
 'balloons.desk.views' = 'Desk lists'
 'balloons.desk.out' = 'Out'
 'balloons.desk.delivered' = 'Delivered'
-'balloons.desk.search' = 'Seat, team or runner'
+'balloons.desk.search' = 'Seat, team, problem or runner'
 'balloons.desk.you' = 'You'
 'balloons.desk.outWith' = '{runner} · {minutes} min'
 'balloons.desk.outEmpty' = 'No balloons are out.'
@@ -82,9 +92,11 @@
 'balloons.desk.deliveredEmpty' = 'Nothing delivered yet.'
 'balloons.desk.putBackTitle' = 'Put back a balloon {runner} took?'
 'balloons.desk.deliverTitle' = 'Mark a balloon {runner} took as delivered?'
+'balloons.desk.undoTitle' = 'Undo a delivery {runner} made?'
 
 # Toasts
 'balloons.toast.delivered' = 'Delivered to {seat}'
+'balloons.toast.gaveBack' = '{count, plural, one {# balloon} other {# balloons}} for {seat} back in the queue'
 'balloons.toast.failed' = 'That did not go through. Try again.'
 'balloons.toast.someoneElse' = '{count, plural, one {# balloon was} other {# balloons were}} already taken by {runner}.'
 'balloons.toast.moved' = '{count, plural, one {# balloon had} other {# balloons had}} already moved on.'
@@ -110,11 +122,13 @@
 'balloons.setup.saveColors' = 'Save colors'
 'balloons.setup.colorsSaved' = 'Colors saved'
 'balloons.setup.autofill' = 'Fill {count, plural, one {# missing color} other {# missing colors}}'
+'balloons.setup.pickByHand' = 'The palette runs out. Pick {count, plural, one {# color} other {# colors}} by hand.'
 'balloons.setup.printSheet' = 'Print color sheet'
 'balloons.setup.popupBlocked' = 'Allow pop-ups for this site to print the sheet.'
 'balloons.setup.seatsTitle' = 'Seats'
 'balloons.setup.seated' = '{seated} of {total} contestants seated'
 'balloons.setup.unseated' = 'No seat: {names}'
+'balloons.setup.roomless' = 'No room, shown in every room: {names}'
 'balloons.setup.more' = '{count} more'
 'balloons.setup.openParticipants' = 'Set seats'
 'balloons.sheet.title' = 'Balloon colors · {contest}'

@@ -48,6 +48,15 @@ export type Board = {
    * The first few contestants with no seat, by name.
    */
   unseated: Array<string>;
+  /**
+   * Contestants with a seat but no room, in a contest that has rooms:
+   * their balloons show in every room.
+   */
+  roomless_count: number;
+  /**
+   * The first few of them, by name.
+   */
+  roomless: Array<string>;
 };
 
 export type BoardContest = {
@@ -61,7 +70,10 @@ export type BoardContest = {
  */
 export type ColorEntry = {
   problem_id: number;
-  color: string;
+  /**
+   * `None` takes the problem's color away.
+   */
+  color: string | null;
   color_name: string;
 };
 
@@ -97,6 +109,11 @@ export type Counts = {
 };
 
 /**
+ * Why a balloon's solve no longer counts.
+ */
+export type FetchReason = "solve_gone" | "team_removed" | "team_disqualified" | "problem_removed";
+
+/**
  * One balloon: a contestant and a problem. Ordered by contestant, then
  * problem: the order every move locks its balloons in.
  */
@@ -110,6 +127,14 @@ export type Item = {
  */
 export type Line = {
   team: Team | null;
+  /**
+   * Why it is to fetch back; none for a balloon whose solve stands.
+   */
+  reason: FetchReason | null;
+  /**
+   * Its problem, with an empty label, when the contest no longer has it.
+   */
+  removed_problem: Problem | null;
   user_id: number;
   problem_id: number;
   state: State;
@@ -216,9 +241,19 @@ export type Problem = {
   color_name: string | null;
 };
 
+/**
+ * The order of the queue.
+ */
+export type QueueSort = "wait" | "seat";
+
 export type Settings = {
   enabled: boolean;
   hold_last_minutes: number;
+  /**
+   * Whether the contest saved its hold: one that did not reads the
+   * default, which follows the contest's length.
+   */
+  hold_saved: boolean;
 };
 
 /**
