@@ -1750,7 +1750,7 @@ pub fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<Answer<RunFee
     };
     // A page is cut from every run, so the feed is built over them all.
     let length = if after.is_some() { usize::MAX } else { length };
-    let mut feed = run_feed(&shown, &first_solvers, &teams, &labels, length);
+    let mut feed = run_feed(&shown, &first_solvers, &teams, &labels, &time.clock, length);
     if let Some(after) = after {
         feed = feed.page_after(after);
     }

@@ -121,6 +121,12 @@ pub struct FeedRun {
     /// When the run was made, in whole seconds on the contestant's own
     /// contest clock (a late start or a pause of their own moves it).
     pub contest_seconds: i64,
+    /// When the run was made, in whole seconds on the contest's own clock,
+    /// the pauses of the whole contest alone taken out: what a reader ages a
+    /// run by, against the contest's time now and the board's
+    /// `holds_from_seconds`. It differs from `contest_seconds` for a
+    /// contestant who started late or was paused alone.
+    pub at_seconds: i64,
     /// When the run was made, in epoch milliseconds on the server's clock:
     /// what every overlay reading the feed times the run from alike.
     pub submitted_at_ms: i64,
@@ -180,6 +186,7 @@ mod tests {
             label: "A".into(),
             language: None,
             contest_seconds: 125,
+            at_seconds: 125,
             submitted_at_ms: 1_700_000_125_000,
             judged_at_ms: None,
             status: RunStatus::Pending,
@@ -245,6 +252,7 @@ mod tests {
             label: "A".into(),
             language: None,
             contest_seconds: 125,
+            at_seconds: 125,
             submitted_at_ms: 1_700_000_125_000,
             judged_at_ms: None,
             status: RunStatus::Pending,
@@ -265,7 +273,7 @@ mod tests {
                 "held_back": true,
                 "runs": [{
                     "id": 7, "user_id": 3, "username": "ana", "display_name": "Ana",
-                    "problem_id": 10, "label": "A", "contest_seconds": 125,
+                    "problem_id": 10, "label": "A", "contest_seconds": 125, "at_seconds": 125,
                     "submitted_at_ms": 1_700_000_125_000_i64, "status": "pending",
                 }],
             })
