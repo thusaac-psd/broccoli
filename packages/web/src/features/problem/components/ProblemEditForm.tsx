@@ -1,8 +1,4 @@
-import {
-  type ApiClient,
-  useApiClient,
-  useErrorMessage,
-} from '@broccoli/web-sdk/api';
+import { type ApiClient, useApiClient } from '@broccoli/web-sdk/api';
 import { useAsyncSubmit } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
@@ -35,6 +31,7 @@ import {
   editorSectionElementId,
 } from '@/features/problem/editor-sections';
 import { useEditorSectionTitles } from '@/features/problem/hooks/use-editor-section-titles';
+import { useSavedJudgingToast } from '@/features/submission/hooks/use-saved-judging-toast';
 import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { changedFields } from '@/lib/changed-fields';
 
@@ -179,9 +176,9 @@ function StatementForm({
   initial: ProblemFormData;
 }) {
   const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
+  const toastSaved = useSavedJudgingToast();
   const saving = useAsyncSubmit();
 
   const [saved, setSaved] = useState(initial);
@@ -201,12 +198,13 @@ function StatementForm({
       params: { path: { id: problemId } },
       body: changedFields(problemRequestBody(saved), problemRequestBody(sent)),
     });
-    if (error) {
-      toast.error(errorMessage(error, t('admin.editError')));
-      throw error;
-    }
+    if (error) throw error;
     setSaved(sent);
-    toast.success(t('toast.problem.updated'));
+    const judgedByOther = (
+      ['timeLimit', 'memoryLimit', 'problemType', 'checkerFormat'] as const
+    ).some((field) => sent[field] !== saved[field]);
+    if (judgedByOther) toastSaved(problemId, t('toast.problem.updated'));
+    else toast.success(t('toast.problem.updated'));
     void announceChange('problems', { problem: problemId });
   }
 
@@ -224,7 +222,7 @@ function StatementForm({
       toast.error(t(problem));
       return;
     }
-    void saving.submit(save);
+    void saving.submit(save, t('admin.editError'));
   }
 
   return (

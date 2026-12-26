@@ -1,4 +1,4 @@
-import type { ApiClient } from '@broccoli/web-sdk/api';
+import { type ApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
@@ -42,6 +42,7 @@ export function PluginEnablementToggle({
   pluginId: string;
 }) {
   const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
   const labelId = useId();
   const hintId = useId();
   const controlId = useId();
@@ -101,7 +102,7 @@ export function PluginEnablementToggle({
       </p>
     ) : change.isError ? (
       <p id={hintId} role="alert" className="text-xs text-destructive">
-        {t('plugins.config.statusSaveFailed')}
+        {errorMessage(change.error, t('plugins.config.statusSaveFailed'))}
       </p>
     ) : (
       <p
