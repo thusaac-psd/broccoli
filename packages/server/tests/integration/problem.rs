@@ -2363,7 +2363,7 @@ mod test_case_zip_upload {
         assert_ne!(tc1["input_preview"], "new input\n");
         let tc2 = cases.iter().find(|tc| tc["label"] == "02").unwrap();
         assert_eq!(tc2["position"], 1);
-        assert_eq!(tc2["score"], 50);
+        assert_eq!(tc2["score"], 0, "added beside a test with points");
     }
 
     #[tokio::test]
@@ -2403,10 +2403,79 @@ mod test_case_zip_upload {
         assert_eq!(cases.len(), 2);
         let tc1 = cases.iter().find(|tc| tc["label"] == "01").unwrap();
         assert_eq!(tc1["input_preview"], "updated input\n");
-        assert_eq!(tc1["score"], 50);
+        assert_eq!(tc1["score"], 10);
         let tc2 = cases.iter().find(|tc| tc["label"] == "02").unwrap();
         assert_eq!(tc2["position"], 1);
-        assert_eq!(tc2["score"], 50);
+        assert_eq!(tc2["score"], 0, "added beside a test with points");
+    }
+
+    /// Overwriting a test replaces its files and nothing else a setter gave
+    /// it, whatever folder of the ZIP they sit in.
+    #[tokio::test]
+    async fn overwrite_keeps_an_existing_tests_metadata() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("admin_overwrite_meta", "password123", "admin")
+            .await;
+        let pid = app.create_problem(&token, "Overwrite").await;
+        for (label, score, is_sample) in [("s", 0, true), ("a", 30, false), ("b", 70, false)] {
+            let res = app
+                .post_with_token(
+                    &routes::test_cases(pid),
+                    &json!({
+                        "input": "old", "expected_output": "old", "label": label,
+                        "score": score, "is_sample": is_sample, "description": "why",
+                    }),
+                    &token,
+                )
+                .await;
+            assert_eq!(res.status, 201, "{}", res.text);
+        }
+
+        let res = app
+            .upload_with_token(
+                &routes::test_cases_upload(pid),
+                "tests.zip",
+                build_zip(&[
+                    ("s.in", "new\n"),
+                    ("s.ans", "new\n"),
+                    ("sample/a.in", "new\n"),
+                    ("sample/a.ans", "new\n"),
+                    ("sample/added.in", "new\n"),
+                    ("sample/added.ans", "new\n"),
+                ]),
+                Some("*.in"),
+                Some("*.ans"),
+                Some("overwrite"),
+                &token,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+
+        let list = app.get_with_token(&routes::test_cases(pid), &token).await;
+        let cases: Vec<_> = list.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                json!([
+                    t["label"],
+                    t["input_preview"],
+                    t["score"],
+                    t["is_sample"],
+                    t["description"]
+                ])
+            })
+            .collect();
+        assert_eq!(
+            cases,
+            [
+                json!(["s", "new\n", 0, true, "why"]),
+                json!(["a", "new\n", 30, false, "why"]),
+                json!(["b", "old", 70, false, "why"]),
+                json!(["added", "new\n", 0, true, null]),
+            ]
+        );
     }
 
     #[tokio::test]

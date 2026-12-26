@@ -1446,6 +1446,7 @@
 'admin.testCases.bulkUpload.outputFormat' = "Output format"
 'admin.testCases.bulkUpload.formatHint' = "Pattern with exactly one * (e.g., \"*.in\", \"test*.txt\")"
 'admin.testCases.bulkUpload.strategy' = "Strategy"
+'admin.testCases.bulkUpload.strategyHint' = "Tests uploaded to an empty problem share 100 points. Tests added beside existing ones get 0, and overwriting keeps scores and sample marks."
 'admin.testCases.bulkUpload.strategy.abort' = "Abort on first error"
 'admin.testCases.bulkUpload.strategy.skip' = "Skip existing test cases"
 'admin.testCases.bulkUpload.strategy.overwrite' = "Overwrite existing test cases"

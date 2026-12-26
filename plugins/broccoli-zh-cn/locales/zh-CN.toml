@@ -1447,6 +1447,7 @@
 'admin.testCases.bulkUpload.outputFormat' = "输出格式"
 'admin.testCases.bulkUpload.formatHint' = "包含恰好一个 * 的模式（例如：\"*.in\"、\"test*.txt\"）"
 'admin.testCases.bulkUpload.strategy' = "策略"
+'admin.testCases.bulkUpload.strategyHint' = "题目没有测试点时，上传的测试点平分 100 分；在已有测试点之外新增的为 0 分，覆盖时保留原有分数和样例标记。"
 'admin.testCases.bulkUpload.strategy.abort' = "遇到第一个错误时中止"
 'admin.testCases.bulkUpload.strategy.skip' = "跳过已存在的测试点"
 'admin.testCases.bulkUpload.strategy.overwrite' = "覆盖已存在的测试点"

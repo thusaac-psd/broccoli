@@ -270,6 +270,9 @@ export function TestCaseBulkUploadDialog({
                 ))}
               </SelectContent>
             </Select>
+            <p className="text-xs text-muted-foreground">
+              {t('admin.testCases.bulkUpload.strategyHint')}
+            </p>
           </div>
 
           <DialogFooter>
