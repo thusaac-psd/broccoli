@@ -458,3 +458,86 @@ test('a problem that could not join the contest says so', async ({ page }) => {
   await expect(sum.getByRole('link', { name: 'Open editor' })).toBeVisible();
   await expect(sum.getByText(/contest/i).first()).toBeVisible();
 });
+
+test('a package whose import gets no answer says so and the batch goes on', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await serveImports(page);
+  const second = preview({ package: 'c'.repeat(64), title: 'Second' });
+  await page.route(/\/api\/v1\/problem-packages$/, (route) => {
+    const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
+    return body.includes('second.zip')
+      ? route.fulfill({
+          status: 202,
+          json: ended('package_preview', {
+            kind: 'package_preview',
+            preview: { ...second, statements: [] },
+          }),
+        })
+      : route.fallback();
+  });
+  await page.route(/\/api\/v1\/problem-packages\/a+\/import$/, (route) =>
+    route.abort(),
+  );
+  await page.route(/\/api\/v1\/problem-packages\/c+\/import$/, (route) =>
+    route.fulfill({
+      status: 202,
+      json: ended('package_import', {
+        kind: 'problem',
+        problem: { ...problem(1), id: 43, title: 'Second' },
+      }),
+    }),
+  );
+  await page.goto('/problems/import');
+  await page
+    .locator('input[type=file]')
+    .setInputFiles([zip('first.zip'), zip('second.zip')]);
+  await page.getByRole('button', { name: 'Import 2 problems' }).click();
+  await expect(
+    page.getByText(/No answer from the server/).first(),
+  ).toBeVisible();
+  await expect(page.getByText('1 imported, 1 failed.')).toBeVisible();
+
+  // The editor opens beside the batch, whose warnings stay here.
+  const details = await openPackage(page, 'Second');
+  await expect(
+    details.getByRole('link', { name: 'Open editor' }),
+  ).toHaveAttribute('target', '_blank');
+});
+
+test('leaving while an import runs asks first', async ({ page }) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await serveImports(page);
+  // The import never answers while the page is left.
+  await page.route(/\/api\/v1\/problem-packages\/a+\/import$/, () => {});
+  await page.goto('/problems/import');
+  await page.locator('input[type=file]').setInputFiles([zip('first.zip')]);
+  await page.getByRole('button', { name: 'Import 1 problem' }).click();
+  await expect(page.getByRole('button', { name: 'Importing…' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to problems' }).click();
+  const prompt = page.getByRole('dialog', { name: 'Leave during the import?' });
+  await prompt.getByRole('button', { name: 'Stay' }).click();
+  await expect(page).toHaveURL(/\/problems\/import$/);
+});
+
+test('a lone package with warnings stays on the page once imported', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await serveImports(page);
+  await page.route(/\/api\/v1\/problem-packages$/, (route) =>
+    route.fulfill({
+      status: 202,
+      json: ended('package_preview', {
+        kind: 'package_preview',
+        preview: preview({ notes: [BROKEN.notes[1]] }),
+      }),
+    }),
+  );
+  await page.goto('/problems/import');
+  await page.locator('input[type=file]').setInputFiles([zip('first.zip')]);
+  await page.getByRole('button', { name: 'Import 1 problem' }).click();
+  await expect(page.getByText('1 problem imported')).toBeVisible();
+  await expect(page).toHaveURL(/\/problems\/import$/);
+});

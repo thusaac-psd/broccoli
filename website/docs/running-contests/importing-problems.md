@@ -75,8 +75,13 @@ reason and a Try again button, and the others are not affected. Each problem is
 created whole or not at all, with its tests, statement, attachments and
 settings.
 
-Importing a single package opens its editor. After a batch each card links to
-its editor.
+Importing a single package without warnings opens its editor. After a batch, or
+a package with warnings, the page stays and each card links to its editor,
+which opens in a new tab. Leaving the page during an import stops the packages
+that have not started.
+
+If the server stops answering, a package shows Unknown: it may have been
+imported, so look for it in the problem list before importing it again.
 
 ## What a package becomes
 

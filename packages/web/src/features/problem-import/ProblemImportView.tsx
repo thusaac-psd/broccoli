@@ -1,4 +1,8 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  errorKind,
+  useApiClient,
+  useErrorMessage,
+} from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import type { ContestProblem } from '@broccoli/web-sdk/contest';
 import {
@@ -44,7 +48,9 @@ import { toast } from 'sonner';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
+import { useLeavePagePrompt } from '@/components/UnsavedChanges';
 import { useAttachToContest } from '@/features/admin/hooks/use-attach-to-contest';
+import { problemEditorPath } from '@/features/problem/editor-sections';
 import {
   formatName,
   type PackageFormatRef,
@@ -66,6 +72,7 @@ import {
   packageShelf,
   type PackageStage,
   packageTitle,
+  readiness,
   statementLanguage,
 } from '@/features/problem-import/package-import';
 import { PackageDetail } from '@/features/problem-import/PackageDetail';
@@ -85,6 +92,11 @@ export interface PackageEntry {
   /** Its label in the contest. */
   label: string;
 }
+
+/** How the import of one package ended, as far as this page knows. */
+type ImportEnd =
+  | { kind: 'imported'; problemId: number; warning?: string }
+  | { kind: 'failed' | 'unknown' };
 
 function isZip(file: File) {
   return (
@@ -204,6 +216,13 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const [chosenContestType, setChosenContestType] = useState<string>();
   const [chosenLanguage, setChosenLanguage] = useState<string>();
   const [importing, setImporting] = useState(false);
+  // Whether an import runs, as of now rather than of the last render.
+  const runningRef = useRef(false);
+  const leavePrompt = useLeavePagePrompt(() => runningRef.current, {
+    title: t('packageImport.leave.title'),
+    description: t('packageImport.leave.description'),
+    stay: t('packageImport.leave.stay'),
+  });
   const [query, setQuery] = useState('');
   const [shelf, setShelf] = useState<PackageShelf | 'all'>('all');
   const [selectedId, setSelectedId] = useState<number>();
@@ -378,9 +397,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
     }
   };
 
-  async function importOne(
-    entry: PackageEntry,
-  ): Promise<{ problemId: number; warning?: string } | undefined> {
+  async function importOne(entry: PackageEntry): Promise<ImportEnd> {
     const preview = entry.preview!;
     update(entry.id, (e) => ({ ...e, stage: { kind: 'importing' } }));
     const body = {
@@ -402,6 +419,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
     const result = await awaitImportJob(apiClient, started, 'problem');
     const outcome = result.error ? idempotencyOutcome(result.error) : null;
     if (
+      result.lost ||
       outcome === 'outcome-unknown' ||
       (!result.data && (outcome === 'already-done' || !result.error))
     ) {
@@ -413,7 +431,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
         ...e,
         stage: { kind: 'unsettled', message: t('packageImport.importUnknown') },
       }));
-      return undefined;
+      return { kind: 'unknown' };
     }
     if (result.error && outcome !== 'already-done') {
       // A plain failure created nothing, and one still in progress keeps
@@ -428,9 +446,9 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
               : errorMessage(result.error, t('packageImport.importFailed')),
         },
       }));
-      return undefined;
+      return { kind: 'failed' };
     }
-    if (!result.data) return undefined;
+    if (!result.data) return { kind: 'unknown' };
     const problemId = result.data.problem.id;
     let warning: string | undefined;
     if (contestId) {
@@ -448,41 +466,66 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
       ...e,
       stage: { kind: 'imported', problemId, warning },
     }));
-    return { problemId, warning };
+    return { kind: 'imported', problemId, warning };
   }
 
   async function importAll(queued: PackageEntry[] = toImport) {
+    runningRef.current = true;
     setImporting(true);
-    const imported: { problemId: number; warning?: string }[] = [];
+    const ends: ImportEnd[] = [];
     try {
       for (const entry of queued) {
-        const done = await importOne(entry);
-        if (done) imported.push(done);
+        // A package that fails, however it does, leaves the rest to import.
+        const end = await importOne(entry).catch((error: unknown) => {
+          update(entry.id, (e) => ({
+            ...e,
+            stage: {
+              kind: 'importFailed',
+              // The request got no answer, so the import may be running. Its
+              // idempotency key is kept: importing the package again picks
+              // that import up instead of starting a second one.
+              message:
+                errorKind(error) === 'network'
+                  ? t('packageImport.importUnanswered')
+                  : errorMessage(error, t('packageImport.importFailed')),
+            },
+          }));
+          return { kind: 'failed' } as const;
+        });
+        ends.push(end);
       }
     } finally {
+      runningRef.current = false;
       setImporting(false);
       refetchLists();
     }
-    const failed = queued.length - imported.length;
-    // A lone package opens its editor, unless it came with a warning the
-    // setter must read here first.
+    const imported = ends.filter((end) => end.kind === 'imported');
+    const unknown = ends.filter((end) => end.kind === 'unknown').length;
+    const failed = queued.length - imported.length - unknown;
+    // A lone package opens its editor, unless it came with a warning, its
+    // own or the import's, that the setter must read here first.
     if (
       imported.length === 1 &&
-      failed === 0 &&
+      failed + unknown === 0 &&
       entries.length === 1 &&
-      !imported[0].warning
+      !imported[0].warning &&
+      readiness(true, entries[0].preview?.notes ?? []) === 'clean'
     ) {
       toast.success(t('packageImport.importedOne'));
-      navigate(`/problems/${imported[0].problemId}?tab=edit`);
+      navigate(problemEditorPath(imported[0].problemId, { contestId }));
       return;
     }
-    if (failed === 0) {
+    if (failed + unknown === 0) {
       toast.success(
         t('packageImport.importedMany', { count: imported.length }),
       );
     } else {
       toast.error(
-        t('packageImport.importedSome', { count: imported.length, failed }),
+        t('packageImport.importedSome', {
+          count: imported.length,
+          failed,
+          unknown,
+        }),
       );
     }
   }
@@ -601,6 +644,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {leavePrompt}
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <div className="min-w-56 flex-1 space-y-1">
           <Label htmlFor="import-contest-type">
