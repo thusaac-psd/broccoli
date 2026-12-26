@@ -66,6 +66,16 @@ pub fn contest_ref(arg: Option<&str>) -> Result<String> {
         )
 }
 
+/// The languages to fall back on where the files leave a choice, the first
+/// that fits: the `.broccoli` file's, then `language` in config.toml.
+pub fn default_languages() -> Vec<String> {
+    discover_context()
+        .and_then(|c| c.language)
+        .into_iter()
+        .chain(broccoli_cli_core::config::load_user_config().language)
+        .collect()
+}
+
 /// Write .broccoli file in cwd
 pub fn save_context(ctx: &ProjectContext) -> anyhow::Result<()> {
     let content = toml::to_string_pretty(ctx)?;
@@ -201,13 +211,15 @@ impl<'a> Closed<'a> {
 
 /// The language to judge `files` as: `explicit` when given (the server
 /// checks it and names the languages it supports when it is not one), else
-/// the one language whose registered extensions cover the files. The
-/// registry is the server's, fetched by `languages` only when detection
+/// the one language whose registered extensions cover the files. The first of
+/// `defaults` that fits decides where several claim an extension, or where
+/// none does; it never overrides what an extension says. The registry is the server's, fetched by `languages` only when detection
 /// needs it; what is closed for the problem (`closed`) is read only when
 /// detection fails, to say which plugin keeps a language out.
 pub fn resolve_language<'a>(
     files: &[String],
     explicit: Option<&str>,
+    defaults: &[String],
     languages: impl FnOnce() -> Result<Vec<LanguageRegistryItem>>,
     closed: impl FnOnce() -> Closed<'a>,
 ) -> Result<Language> {
@@ -235,13 +247,15 @@ pub fn resolve_language<'a>(
         let language = match claiming.as_slice() {
             [] => continue,
             [one] => *one,
-            many => bail!(
-                "Several languages use .{ext} ({}); specify --language",
-                many.iter()
-                    .map(|l| l.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            many => default_among(defaults, many).with_context(|| {
+                format!(
+                    "Several languages use .{ext} ({}); specify --language",
+                    many.iter()
+                        .map(|l| l.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?,
         };
         if detected.is_some_and(|previous| previous.id != language.id) {
             bail!("Source files have different languages; specify --language explicitly");
@@ -250,6 +264,7 @@ pub fn resolve_language<'a>(
     }
 
     detected
+        .or_else(|| default_among(defaults, &languages.iter().collect::<Vec<_>>()))
         .map(|l| Language {
             id: l.id.clone(),
             extensions: l.extensions.clone(),
@@ -272,6 +287,16 @@ pub fn resolve_language<'a>(
             }
             anyhow::anyhow!(message)
         })
+}
+
+/// The first of `defaults` that is one of `choices`.
+fn default_among<'a>(
+    defaults: &[String],
+    choices: &[&'a LanguageRegistryItem],
+) -> Option<&'a LanguageRegistryItem> {
+    defaults
+        .iter()
+        .find_map(|id| choices.iter().copied().find(|l| l.id == *id))
 }
 
 /// `id (.ext, .ext)` for each language, for error messages.
@@ -324,13 +349,13 @@ mod tests {
     #[test]
     fn detects_the_language_the_server_registered_for_the_extension() {
         assert_eq!(
-            resolve_language(&files(&["notes.txt", "main.py"]), None, registry, open)
+            resolve_language(&files(&["notes.txt", "main.py"]), None, &[], registry, open)
                 .unwrap()
                 .id,
             "python3"
         );
         assert_eq!(
-            resolve_language(&files(&["Main.PAS"]), None, registry, open)
+            resolve_language(&files(&["Main.PAS"]), None, &[], registry, open)
                 .unwrap()
                 .id,
             "pascal"
@@ -340,16 +365,38 @@ mod tests {
     #[test]
     fn rejects_ambiguous_languages() {
         assert!(
-            resolve_language(&files(&["main.py", "main.cpp"]), None, registry, open)
+            resolve_language(&files(&["main.py", "main.cpp"]), None, &[], registry, open)
                 .unwrap_err()
                 .to_string()
                 .contains("different languages")
         );
     }
 
+    /// A default settles what the files leave open, and only that.
+    #[test]
+    fn a_default_language_decides_only_where_the_files_do_not() {
+        let two = || {
+            Ok(vec![
+                lang("cpp17", &["cpp"]),
+                lang("cpp20", &["cpp"]),
+                lang("python3", &["py"]),
+            ])
+        };
+        let with = |name: &str, defaults: &[&str]| {
+            resolve_language(&files(&[name]), None, &files(defaults), two, open).map(|l| l.id)
+        };
+        assert!(with("a.cpp", &[]).is_err());
+        assert_eq!(with("a.cpp", &["cpp20"]).unwrap(), "cpp20");
+        // The folder's language does not fit, so the config's decides.
+        assert_eq!(with("a.cpp", &["python3", "cpp17"]).unwrap(), "cpp17");
+        assert_eq!(with("a.py", &["cpp20"]).unwrap(), "python3");
+        assert_eq!(with("solution", &["cpp20"]).unwrap(), "cpp20");
+        assert!(with("solution", &["gone"]).is_err());
+    }
+
     #[test]
     fn an_unknown_extension_lists_the_servers_languages() {
-        let err = resolve_language(&files(&["main.rs"]), None, registry, open)
+        let err = resolve_language(&files(&["main.rs"]), None, &[], registry, open)
             .unwrap_err()
             .to_string();
         assert!(
@@ -364,6 +411,7 @@ mod tests {
             resolve_language(
                 &files(&["main.py", "main.cpp"]),
                 Some("rust"),
+                &[],
                 || unreachable!("not fetched"),
                 || unreachable!("not fetched")
             )
@@ -407,6 +455,7 @@ mod tests {
         let err = resolve_language(
             &files(&["main.cpp"]),
             None,
+            &[],
             || Ok(vec![lang("python", &["py"])]),
             closed,
         )
@@ -446,6 +495,7 @@ mod tests {
         let err = resolve_language(
             &files(&["main.cpp"]),
             None,
+            &[],
             || Ok(vec![lang("python", &["py"])]),
             || Closed {
                 problem: Some(evaluator.clone()),
@@ -478,6 +528,7 @@ mod tests {
         let err = resolve_language(
             &files(&["main.cpp"]),
             None,
+            &[],
             || Ok(Vec::new()),
             || Closed {
                 problem: Some(languages.clone()),

@@ -1,7 +1,4 @@
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use anyhow::{Context, bail};
 use clap::Args;
@@ -17,7 +14,7 @@ use broccoli_cli_core::samples::SampleTexts;
 use broccoli_cli_core::{resolve, samples};
 
 use super::wait;
-use super::{Rejected, context};
+use super::{Rejected, context, local, source};
 
 #[derive(Args)]
 pub struct TestArgs {
@@ -54,6 +51,7 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
     let language = context::resolve_language(
         &args.files,
         args.language.as_deref(),
+        &context::default_languages(),
         || context::server_languages(&client),
         // The problem is resolved here only when detection fails, to say
         // which plugin closes a language; a run resolves it again below.
@@ -73,23 +71,13 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
         },
     )?;
 
-    let mut files = Vec::new();
-    for path in &args.files {
-        let content =
-            fs::read_to_string(path).with_context(|| format!("Failed to read: {}", path))?;
-        let filename = std::path::Path::new(path)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        files.push(SubmissionFileDto { filename, content });
-    }
+    let files = source::read_files(&args.files)?;
 
     if let Some(ref input_path) = args.input {
-        let input = fs::read_to_string(input_path)
+        let input = fs::read(input_path)
             .with_context(|| format!("Failed to read input file: {}", input_path))?;
         println!("{}  Running locally...", style("→").blue().bold());
-        let output = run_local(&files, &language, &input, &user_config)?;
+        let output = local::run(&files, &language, &input, &user_config)?;
         println!("  Output:\n{}", output);
         return Ok(());
     }
@@ -239,17 +227,25 @@ fn run_samples_locally(
     config: &broccoli_cli_core::config::UserConfig,
 ) -> anyhow::Result<()> {
     let mut passed = 0usize;
+    let mut differed = false;
     for (i, sample) in samples.iter().enumerate() {
-        match run_local(files, language, &sample.input, config) {
+        match local::run(files, language, sample.input.as_bytes(), config) {
             Ok(output) => {
-                let got = output.trim_end();
-                let want = sample.output.trim_end();
+                // A program on Windows ends its lines with \r\n.
+                let output = output.replace("\r\n", "\n");
+                let expected = sample.output.replace("\r\n", "\n");
+                let (got, want) = (output.trim_end(), expected.trim_end());
                 if got == want {
                     println!("  Sample {}: {} PASSED", i + 1, style("✓").green());
                     passed += 1;
                 } else {
-                    println!("  Sample {}: {} FAILED", i + 1, style("✗").red());
+                    println!(
+                        "  Sample {}: {} differs from the sample output",
+                        i + 1,
+                        style("✗").yellow()
+                    );
                     print_diff(want, got);
+                    differed = true;
                 }
             }
             Err(e) => {
@@ -258,6 +254,17 @@ fn run_samples_locally(
         }
     }
     println!("  {}/{} samples passed.", passed, samples.len());
+    if differed {
+        // Only the problem's checker says whether another output is right.
+        println!(
+            "  {}",
+            style(
+                "If the problem accepts more than one answer, a different output may still be \
+                 right: test without --local to have the server check it."
+            )
+            .dim()
+        );
+    }
     samples_verdict(passed, samples.len())
 }
 
@@ -328,135 +335,6 @@ fn print_diff(expected: &str, got: &str) {
     }
 }
 
-/// Temp working dir removed on drop, so runs never leak files on early return.
-struct ScratchDir {
-    path: PathBuf,
-}
-
-impl ScratchDir {
-    fn new() -> anyhow::Result<Self> {
-        // unpredictable name avoids collisions on a shared temp dir
-        let nonce: u64 = rand::random();
-        let path = std::env::temp_dir().join(format!(
-            "broccoli-test-{}-{:016x}",
-            std::process::id(),
-            nonce
-        ));
-        fs::create_dir_all(&path)
-            .with_context(|| format!("Failed to create temp dir: {}", path.display()))?;
-        Ok(Self { path })
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-fn run_local(
-    files: &[SubmissionFileDto],
-    language: &context::Language,
-    input: &str,
-    config: &broccoli_cli_core::config::UserConfig,
-) -> anyhow::Result<String> {
-    // template is trusted user config (may contain `compile && run`), so run via shell;
-    // stdin is piped directly to keep untrusted paths/filenames out of the command string
-    let cmd_template = config
-        .runtimes
-        .get(&language.id)
-        .cloned()
-        .unwrap_or_else(|| default_runtime(&language.id));
-
-    let main_file = files
-        .iter()
-        .find(|file| language.claims(&file.filename))
-        .or_else(|| files.first())
-        .map(|f| &f.filename)
-        .context("No source files provided")?;
-
-    let scratch = ScratchDir::new()?;
-    let tmp = scratch.path();
-
-    for file in files {
-        fs::write(tmp.join(&file.filename), &file.content)?;
-    }
-
-    // shell-quote substituted paths; {file} derives from a filename that could
-    // contain shell metacharacters (e.g. `a;rm -rf ~.cpp`)
-    let cmd_str = cmd_template
-        .replace(
-            "{file}",
-            &shell_quote(&tmp.join(main_file).to_string_lossy()),
-        )
-        .replace("{outdir}", &shell_quote(&tmp.to_string_lossy()));
-
-    let mut command = if cfg!(windows) {
-        let mut c = Command::new("cmd");
-        c.args(["/C", &cmd_str]);
-        c
-    } else {
-        let mut c = Command::new("sh");
-        c.args(["-c", &cmd_str]);
-        c
-    };
-
-    let mut child = command
-        .current_dir(tmp)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Failed to execute. Is the runtime installed?")?;
-
-    // feed stdin on a separate thread to avoid deadlock if the program fills the stdout pipe
-    if let Some(mut stdin) = child.stdin.take() {
-        let input_bytes = input.as_bytes().to_vec();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&input_bytes);
-        });
-    }
-
-    let output = child
-        .wait_with_output()
-        .context("Failed to wait for program")?;
-
-    if !output.status.success() {
-        bail!(
-            "Runtime error:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
-}
-
-/// Quote a path for safe interpolation into a shell command string.
-fn shell_quote(s: &str) -> String {
-    if cfg!(windows) {
-        format!("\"{}\"", s.replace('"', ""))
-    } else {
-        format!("'{}'", s.replace('\'', r"'\''"))
-    }
-}
-
-fn default_runtime(lang: &str) -> String {
-    match lang {
-        "python3" | "python" => "python3 {file}".into(),
-        "cpp" => "g++ -O2 {file} -o {outdir}/a.out && {outdir}/a.out".into(),
-        "c" => "gcc -O2 {file} -o {outdir}/a.out && {outdir}/a.out".into(),
-        "java" => "javac {file} -d {outdir} && java -cp {outdir} Main".into(),
-        "rust" => "rustc -O {file} -o {outdir}/a.out && {outdir}/a.out".into(),
-        "go" => "go run {file}".into(),
-        "javascript" => "node {file}".into(),
-        _ => "python3 {file}".into(),
-    }
-}
-
 fn print_remote_result(run: &CodeRunResponse) -> anyhow::Result<()> {
     let judge = run.result.as_ref();
 
@@ -470,7 +348,7 @@ fn print_remote_result(run: &CodeRunResponse) -> anyhow::Result<()> {
     }
 
     if run.status == SubmissionStatus::CompilationError {
-        bail!("Compilation failed.");
+        return Err(Rejected("Compilation failed".into()).into());
     }
 
     let cases = judge.map(|r| r.test_case_results.as_slice()).unwrap_or(&[]);
@@ -549,5 +427,20 @@ mod verdict_tests {
             err.downcast_ref::<Rejected>().unwrap().0,
             "1/2 samples passed"
         );
+    }
+
+    /// Code that does not compile is the solution's fault, told apart from a
+    /// server that did not answer.
+    #[test]
+    fn a_compile_error_is_a_rejection_not_an_error() {
+        let run: CodeRunResponse = serde_json::from_value(serde_json::json!({
+            "id": 1, "files": [], "language": "cpp", "status": "CompilationError",
+            "user_id": 1, "username": "alice", "problem_id": 1, "problem_title": "A", "contest_id": 1,
+            "contest_type": "alpha", "custom_test_cases": [],
+            "created_at": "2026-01-01T00:00:00Z", "result": null,
+        }))
+        .unwrap();
+        let err = print_remote_result(&run).unwrap_err();
+        assert!(err.is::<Rejected>(), "{err}");
     }
 }

@@ -65,11 +65,13 @@ broccoli whoami
 broccoli login --server https://judge.example.com --no-browser
 ```
 
-如果你的比赛使用用户名和密码登录，而不是浏览器流程，传入它们，Broccoli 就会跳过浏览器。
+如果你的比赛使用用户名和密码登录，而不是浏览器流程，传入用户名，Broccoli 就会提示你输入密码，不再打开浏览器。
 
 ```bash
-broccoli login --server https://judge.example.com -u alice -p secret
+broccoli login --server https://judge.example.com -u alice
 ```
+
+也可以用 `-p` 直接传入密码，但密码会留在 shell 的历史记录里，因此只建议在脚本中使用。
 
 登录失败时，提示会说明原因：该地址没有任何服务应答、该地址有应答但不是 Broccoli 服务器，或者用户名或密码错误。
 
@@ -93,7 +95,7 @@ broccoli contest list
 broccoli contest info "Spring Round"
 ```
 
-比赛开始之前，它会显示开始和结束时间、距离开始还有多久，以及你是否已报名。比赛开始后才会列出题目。所有状态和倒计时都以服务器的时钟为准，因此即使你电脑上的时钟不准，它们也是正确的。时间按你电脑的时区显示，并标出与 UTC 的偏移（`2030-01-01 18:00 UTC+08:00`），因此时区设置错误的电脑也能看出它用的是哪个时区。
+比赛开始之前，它会显示开始和结束时间、距离开始还有多久，以及你是否已报名。比赛开始后才会列出题目。如果组织者为你单独设置了开始或结束时间，状态、时间和题目都以你自己的为准。所有状态和倒计时都以服务器的时钟为准，因此即使你电脑上的时钟不准，它们也是正确的。时间按你电脑的时区显示，并标出与 UTC 的偏移（`2030-01-01 18:00 UTC+08:00`），因此时区设置错误的电脑也能看出它用的是哪个时区。
 
 如果某场比赛需要报名，请在提交之前先报名。退出比赛的方式相同，使用 `broccoli contest unregister`。
 
@@ -123,7 +125,7 @@ broccoli contest problems "Spring Round" -p A
 broccoli test sol.cpp -c "Spring Round" -p A
 ```
 
-Broccoli 会根据文件扩展名识别语言，获取样例，逐个运行，并告诉你哪些通过了，对未通过的给出差异对比。有样例未通过时，命令以状态码 3 退出，脚本可以据此区分答案错误与其他错误。加上 `--local` 可以在你自己的机器上运行而不是服务器上，这样更快，并且在你下载题目之后可以离线进行。`--local` 通过比较你的程序输出与期望输出来检查样例，因此对只能由服务器评测的题目（例如你的程序要与管理器或交互器通信的题目）会被拒绝：这类题目请不带 `--local` 测试。`broccoli contest problems` 只对它能检查的题目建议 `--local`。
+Broccoli 会根据文件扩展名识别语言，获取样例，逐个运行，并告诉你哪些通过了，对未通过的给出差异对比。有样例未通过时，命令以状态码 3 退出，脚本可以据此区分答案错误与其他错误。加上 `--local` 可以在你自己的机器上运行而不是服务器上，这样更快，并且在你下载题目之后可以离线进行。`--local` 通过比较你的程序输出与期望输出来检查样例，不一致时会提示输出与样例不同。如果题目接受多种答案（例如任意一种合法构造，或允许误差的小数），与样例不同的输出也可能是对的，请不带 `--local` 测试，由服务器检查。对只能由服务器评测的题目（例如你的程序要与管理器或交互器通信的题目）会被拒绝：这类题目请不带 `--local` 测试。`broccoli contest problems` 只对它能检查的题目建议 `--local`。
 
 ```bash
 broccoli test sol.cpp -c "Spring Round" -p A --local
@@ -135,6 +137,13 @@ broccoli test sol.cpp -c "Spring Round" -p A --local
 broccoli test sol.cpp --local -i input.txt
 ```
 
+`--local` 使用你机器上安装的工具编译和运行程序，例如 `g++`、`python3`（Windows 上是 `python`）。如果某种语言要换用其他命令，请在配置文件的 `[runtimes]` 中设置，用 `{file}` 表示源文件，用 `{outdir}` 表示存放编译结果的目录。
+
+```toml
+[runtimes]
+python3 = "python3.12 {file}"
+```
+
 ## 提交
 
 把你的解答发送到某道题。
@@ -142,6 +151,8 @@ broccoli test sol.cpp --local -i input.txt
 ```bash
 broccoli submit sol.cpp -c "Spring Round" -p A
 ```
+
+源代码请保存为 UTF-8 编码。其他编码（例如 GBK）的文件仍会提交，但 Broccoli 会提示其中的中文等字符无法识别。
 
 Broccoli 会识别语言，完成提交，并打印一个提交编号。需要时用 `-l` 覆盖语言。加上 `-w` 可以当场等待评测结果，而不必之后再查看。使用 `-w` 时，若结果不是 Accepted，命令以状态码 3 退出。如果比赛在公布之前隐藏结果（例如封榜期间），命令会提示结果已隐藏并以状态码 5 退出；比赛公布结果后，用 `broccoli status` 即可看到评测结果。
 
@@ -151,10 +162,10 @@ Broccoli 会识别语言，完成提交，并打印一个提交编号。需要�
 broccoli submit sol.cpp -c "Spring Round" -p A -w
 ```
 
-在某个目录中首次提交之后，Broccoli 会把比赛、题目和语言记录在一个小小的 `.broccoli` 文件里，于是你只用文件名就能重复提交。如果文件名对应比赛中的另一道题，例如 `.broccoli` 文件指向 A 时提交 `b.cpp`，Broccoli 会停下来请你加上 `-p`，而不是把它提交到错误的题目。
+在某个目录中首次提交之后，Broccoli 会把比赛和语言记录在一个小小的 `.broccoli` 文件里，之后每次用到时都会打印比赛标题。它从不记录题目，以免把代码误交到上一道题。用题号给文件命名（例如 C 题用 `c.cpp`），Broccoli 就会提交到那道题；否则请加上 `-p`，在终端中运行时也可以从列表里选择。
 
 ```bash
-broccoli submit sol.cpp
+broccoli submit c.cpp
 ```
 
 对于不属于任何比赛的独立题目，使用 `--no-contest` 和该题自身的 id 来提交。
@@ -228,15 +239,16 @@ broccoli clarifications ask "Can n be 1?" -c "Spring Round" -p B
 broccoli clarifications list "Spring Round"
 ```
 
+每一条都会标出它针对的题目。提问在有人回复前显示为 `open`，回复后显示为 `answered`，处理完毕后显示为 `resolved`。
+
 ## 设置你的默认值
 
-大多数命令通过 `-c` 指定比赛，通过 `-p` 指定题目。你可以用两种方式避免重复输入。
+大多数命令通过 `-c` 指定比赛。你可以用两种方式避免重复输入。
 
-工作目录中的 `.broccoli` 文件会为你在该目录下运行的所有命令设定比赛、题目和语言。Broccoli 会在你首次提交时为你写入一个，你也可以手动编辑它。
+工作目录中的 `.broccoli` 文件会为你在该目录下运行的所有命令设定比赛和语言。Broccoli 会在你首次提交时为你写入一个，你也可以手动编辑它。它不包含题目：请用题号给文件命名，或加上 `-p`。
 
 ```toml
 contest  = "Spring Round"
-problem  = "A"
 language = "cpp"
 ```
 
@@ -256,7 +268,7 @@ broccoli config
 
 ## 语言
 
-Broccoli 根据你的文件扩展名，按照比赛服务器支持的语言及其扩展名来识别语言。想用其他语言时，设置 `-l` 或你的 `language` 默认值。如果 Broccoli 无法判断语言，或者服务器不接受你指定的语言，提示会列出服务器支持的语言。`test --local` 会记住上一次连上服务器时得到的语言列表，因此离线时也能使用。
+Broccoli 根据你的文件扩展名，按照比赛服务器支持的语言及其扩展名来识别语言。想用其他语言时，加上 `-l`。只有扩展名无法确定语言时（多种语言共用同一扩展名，或没有语言使用它），才会使用你的 `language` 默认值。如果 Broccoli 无法判断语言，或者服务器不接受你指定的语言，提示会列出服务器支持的语言。`test --local` 会记住上一次连上服务器时得到的语言列表，因此离线时也能使用。
 
 ## 退出状态码
 
@@ -265,7 +277,7 @@ Broccoli 根据你的文件扩展名，按照比赛服务器支持的语言及�
 | `0`    | 命令成功                                                |
 | `1`    | 出现错误，例如无法连接或尚未登录                        |
 | `2`    | 命令行无法解析                                          |
-| `3`    | `test` 有样例未通过，或 `submit -w` 的结果不是 Accepted |
+| `3`    | `test` 有样例未通过或代码编译失败，或 `submit -w` 的结果不是 Accepted |
 | `4`    | `submit -w` 或 `test` 停止等待评测；提交并未取消        |
 | `5`    | `submit -w` 的结果被比赛隐藏，直到比赛公布              |
 
