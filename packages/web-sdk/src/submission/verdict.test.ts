@@ -98,6 +98,11 @@ test('a parked submission names what parks it and the plugin, as the server reco
 
 test('a verdict filter reads only a host verdict from a URL', () => {
   assert.equal(parseVerdictFilter('WrongAnswer'), 'WrongAnswer');
+  assert.equal(parseVerdictFilter('CompilationError'), 'CompilationError');
+  assert.equal(
+    getVerdictFilterLabel('CompilationError', t),
+    'result.compilationError',
+  );
   assert.equal(parseVerdictFilter('wrong'), 'all');
   assert.equal(parseVerdictFilter(null), 'all');
   assert.equal(toVerdictParam('all'), undefined);

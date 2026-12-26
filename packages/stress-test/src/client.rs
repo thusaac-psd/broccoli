@@ -1130,7 +1130,9 @@ async fn decode_bytes(resp: reqwest::Response) -> StressResult<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::dto::Verdict;
-    use crate::test_support::{client_with_login, contest_json, login_body, submission_json};
+    use crate::test_support::{
+        client_with_login, contest_json, login_body, registries, submission_json,
+    };
     use serde_json::json;
     use wiremock::matchers::{body_partial_json, header, header_exists, method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -2010,17 +2012,16 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
             .and(NoBearerHeader)
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["problem-a", "interactive"],
-                "checker_formats": ["exact", "tokens"],
-                "default_checker_format": "lines",
-                "contest_types": ["alpha", "beta"],
-                "practice_contest_types": ["alpha"],
-                "languages": [],
-                "evaluators": [],
-                "contest_type_handlers": [],
-                "hooks": []
-            })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(RegistriesResponse {
+                    checker_formats: vec!["exact".into(), "tokens".into()],
+                    ..registries(
+                        &["alpha", "beta"],
+                        &["alpha"],
+                        &["problem-a", "interactive"],
+                    )
+                }),
+            )
             .expect(1)
             .mount(&server)
             .await;

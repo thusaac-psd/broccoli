@@ -10,7 +10,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::client::{AuthCreds, Client};
-use crate::dto::{SubmissionStatus, Verdict};
+use crate::dto::{RegistriesResponse, SubmissionStatus, Verdict};
 use crate::events::Event;
 
 pub fn login_body(token: &str) -> Value {
@@ -23,6 +23,27 @@ pub fn login_body(token: &str) -> Value {
         "roles": ["admin"],
         "permissions": []
     })
+}
+
+/// What a server with these types registered answers for its registries.
+pub fn registries(
+    contest_types: &[&str],
+    practice: &[&str],
+    problem_types: &[&str],
+) -> RegistriesResponse {
+    let types = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    RegistriesResponse {
+        problem_types: types(problem_types),
+        checker_formats: vec![],
+        default_checker_format: None,
+        contest_types: types(contest_types),
+        practice_contest_types: types(practice),
+        languages: vec![],
+        code_max_bytes: 0,
+        evaluators: vec![],
+        contest_type_handlers: vec![],
+        hooks: vec![],
+    }
 }
 
 /// A client logged in as `admin` against `server`, which answers the login.

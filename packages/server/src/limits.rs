@@ -5,7 +5,7 @@
 
 use crate::handlers::{alert_channels, archive, contest, live, system, telemetry};
 use crate::models::shared::{self, PageWindow};
-use crate::models::{clarification, contest as contests, problem, submission, user};
+use crate::models::{clarification, code_run, contest as contests, problem, submission, user};
 use crate::services::listed_rows;
 use crate::upload_limits;
 
@@ -59,6 +59,16 @@ pub const LIMITS: &[Limit] = &[
         "problemLabelMaxChars",
         contests::PROBLEM_LABEL_MAX_CHARS as u64,
         "The longest label of a problem in a contest, in characters.",
+    ),
+    limit(
+        "customTestCasesMax",
+        code_run::CUSTOM_TEST_CASES_MAX as u64,
+        "The most custom test cases one test run takes.",
+    ),
+    limit(
+        "customTestCaseMaxBytes",
+        code_run::CUSTOM_TEST_CASE_MAX_BYTES as u64,
+        "The most input, or expected output, of one custom test case, in UTF-8 bytes.",
     ),
     limit(
         "pageMax",

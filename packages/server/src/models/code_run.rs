@@ -4,6 +4,12 @@ pub use broccoli_api_types::code_run::{
     CodeRunJudgeResult, CodeRunResponse, CodeRunResultResponse, CustomTestCaseInput, RunCodeRequest,
 };
 
+/// The most custom test cases one test run takes.
+pub const CUSTOM_TEST_CASES_MAX: usize = 10;
+
+/// The most input, or expected output, of one custom test case, in bytes.
+pub const CUSTOM_TEST_CASE_MAX_BYTES: usize = 1_048_576;
+
 pub fn validate_run_code(req: &RunCodeRequest, max_size: usize) -> Result<(), AppError> {
     use std::collections::HashSet;
 
@@ -52,20 +58,20 @@ pub fn validate_run_code(req: &RunCodeRequest, max_size: usize) -> Result<(), Ap
             "At least one custom test case is required".into(),
         ));
     }
-    if req.custom_test_cases.len() > 10 {
-        return Err(AppError::Validation(
-            "Maximum 10 custom test cases allowed".into(),
-        ));
+    if req.custom_test_cases.len() > CUSTOM_TEST_CASES_MAX {
+        return Err(AppError::Validation(format!(
+            "Maximum {CUSTOM_TEST_CASES_MAX} custom test cases allowed"
+        )));
     }
     for (i, tc) in req.custom_test_cases.iter().enumerate() {
-        if tc.input.len() > 1_048_576 {
+        if tc.input.len() > CUSTOM_TEST_CASE_MAX_BYTES {
             return Err(AppError::Validation(format!(
                 "Custom test case {} input exceeds 1MB limit",
                 i
             )));
         }
         if let Some(ref expected) = tc.expected_output
-            && expected.len() > 1_048_576
+            && expected.len() > CUSTOM_TEST_CASE_MAX_BYTES
         {
             return Err(AppError::Validation(format!(
                 "Custom test case {} expected_output exceeds 1MB limit",

@@ -1,4 +1,5 @@
 import type { SupportedLanguage } from '../features/problem/utils/supported-languages.ts';
+import { decodeUtf8 } from '../lib/utf8.ts';
 
 export interface EditorFile {
   filename: string;
@@ -239,10 +240,15 @@ export function rememberLastLanguage(
   }
 }
 
+/**
+ * Reads uploaded source files as text. One that is not UTF-8 is read as
+ * GB18030 (GBK, what Chinese Windows IDEs save) and named in `reencoded`, so
+ * the page can say its text was converted.
+ */
 export async function readEditorUploads(
   files: readonly File[],
 ): Promise<
-  | { files: EditorFile[] }
+  | { files: EditorFile[]; reencoded: string[] }
   | { error: 'editor.zipNotSupported' | 'editor.fileReadError' }
 > {
   if (
@@ -256,14 +262,19 @@ export async function readEditorUploads(
     return { error: 'editor.zipNotSupported' };
   }
   try {
-    return {
-      files: await Promise.all(
-        files.map(async (file) => ({
+    const reencoded: string[] = [];
+    const read = await Promise.all(
+      files.map(async (file) => {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const utf8 = decodeUtf8(bytes);
+        if (utf8 === null) reencoded.push(file.name);
+        return {
           filename: file.name,
-          content: await file.text(),
-        })),
-      ),
-    };
+          content: utf8 ?? new TextDecoder('gb18030').decode(bytes),
+        };
+      }),
+    );
+    return { files: read, reencoded };
   } catch {
     return { error: 'editor.fileReadError' };
   }
@@ -273,6 +284,8 @@ export interface UploadResult {
   draft: EditorDraft;
   /** Uploads placed under a different name than their own. */
   loadedInto: { from: string; to: string }[];
+  /** The edited source tab a lone upload took the place of. */
+  replaced?: { file: EditorFile; index: number; by: string };
   /** Uploads that matched no required filename and were not placed. */
   skipped: string[];
 }
@@ -281,9 +294,11 @@ export interface UploadResult {
  * Puts uploaded files into `draft`. With required filenames, uploads only
  * fill those tabs: a file named like a tab fills it, a lone file with any
  * other name fills the active tab, and the rest are skipped. Without
- * required filenames, an upload overwrites the tab with its name or opens a
- * new one, and replaces an untouched default file. When nothing can be
- * placed, the draft comes back unchanged.
+ * required filenames, an upload overwrites the tab with its name, and a lone
+ * source file under a new name takes the place of the source tab it is a
+ * newer version of (`replacedSource`), so the older code is not judged beside
+ * it. Anything else opens a tab, and replaces an untouched default file. When
+ * nothing can be placed, the draft comes back unchanged.
  */
 export function applyEditorUploads(
   draft: EditorDraft,
@@ -326,6 +341,22 @@ export function applyEditorUploads(
     return result;
   }
 
+  const replaced = flat.length === 1 ? replacedSource(draft, flat[0]) : null;
+  if (replaced) {
+    const { filename: by } = flat[0];
+    result.draft = {
+      ...draft,
+      files: draft.files.map((file) => (file === replaced ? flat[0] : file)),
+      activeFilename: by,
+    };
+    const { template } = draft.language;
+    if (replaced.content.trim() && replaced.content !== template) {
+      const index = draft.files.indexOf(replaced);
+      result.replaced = { file: replaced, index, by };
+    }
+    return result;
+  }
+
   const [only] = draft.files;
   const untouchedDefault =
     draft.files.length === 1 &&
@@ -340,6 +371,62 @@ export function applyEditorUploads(
     activeFilename: flat[0].filename,
   };
   return result;
+}
+
+/** Whether `filename` is a source of `language`, not a header or data. */
+function isSource(language: SupportedLanguage, filename: string): boolean {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  return language.extensions.includes(ext);
+}
+
+/**
+ * The files of `draft` the judge may start or compile as the program. With
+ * more than one, which of them runs is the language's rule, not the tab on
+ * screen.
+ */
+export function sourceFiles(
+  draft: Pick<EditorDraft, 'language' | 'files'>,
+): EditorFile[] {
+  return draft.files.filter((file) => isSource(draft.language, file.filename));
+}
+
+/**
+ * The source tab a lone uploaded source file is a newer version of: the
+ * active one, or the only one while a header is on screen. None when a tab
+ * already has the upload's name, which it then overwrites.
+ */
+function replacedSource(
+  draft: EditorDraft,
+  upload: EditorFile,
+): EditorFile | null {
+  if (
+    !isSource(draft.language, upload.filename) ||
+    draft.files.some((file) => file.filename === upload.filename)
+  ) {
+    return null;
+  }
+  const sources = sourceFiles(draft);
+  return (
+    sources.find((file) => file.filename === draft.activeFilename) ??
+    (sources.length === 1 ? sources[0] : null)
+  );
+}
+
+/**
+ * Undoes closing `file` (at `index`), or an upload taking its place
+ * (`insteadOf`): the file comes back as it was and is shown. A tab opened
+ * under its name meanwhile is kept.
+ */
+export function putBackFile(
+  draft: EditorDraft,
+  file: EditorFile,
+  index: number,
+  insteadOf?: string,
+): EditorDraft {
+  if (draft.files.some((open) => open.filename === file.filename)) return draft;
+  const files = draft.files.filter((open) => open.filename !== insteadOf);
+  files.splice(index, 0, file);
+  return { ...draft, files, activeFilename: file.filename };
 }
 
 /** A filename like `file1.cpp` that no open tab uses yet. */

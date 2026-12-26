@@ -337,7 +337,7 @@ export function AllSubmissions() {
 
       <SubmissionSelectionBar selection={selection} />
 
-      <div className="border rounded-lg overflow-hidden">
+      <div className="border rounded-lg overflow-x-auto">
         <QueryView
           query={submissionsQuery}
           loading={

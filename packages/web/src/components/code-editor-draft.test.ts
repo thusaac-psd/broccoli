@@ -7,10 +7,12 @@ import {
   type EditorDraft,
   nextNewFilename,
   normalizeEditorFiles,
+  putBackFile,
   readEditorUploads,
   rememberLastLanguage,
   restoreEditorDraft,
   saveEditorDraft,
+  sourceFiles,
 } from './code-editor-draft.ts';
 
 const cpp: SupportedLanguage = {
@@ -282,6 +284,25 @@ test('reads several uploaded files', async () => {
         { filename: 'a.cpp', content: 'a' },
         { filename: 'b.h', content: 'b' },
       ],
+      reencoded: [],
+    },
+  );
+});
+
+test('reads a GBK source file as text and names it', async () => {
+  // "中文" in GBK.
+  const gbk = new Uint8Array([0x2f, 0x2f, 0xd6, 0xd0, 0xce, 0xc4]);
+  assert.deepEqual(
+    await readEditorUploads([
+      new File([gbk], 'gbk.cpp'),
+      new File(['//中文'], 'utf8.cpp'),
+    ]),
+    {
+      files: [
+        { filename: 'gbk.cpp', content: '//中文' },
+        { filename: 'utf8.cpp', content: '//中文' },
+      ],
+      reencoded: ['gbk.cpp'],
     },
   );
 });
@@ -302,7 +323,7 @@ test('rejects ZIP uploads', async () => {
 
 test('reports file read failures without returning files', async () => {
   const file = new File(['code'], 'solution.cpp');
-  file.text = async () => {
+  file.arrayBuffer = async () => {
     throw new Error('unreadable');
   };
   assert.deepEqual(await readEditorUploads([file]), {
@@ -358,6 +379,56 @@ test('free uploads with new names open tabs and replace an untouched template', 
     { filename: 'b.h', content: 'b' },
   ]);
   assert.equal(result.draft.activeFilename, 'a.cpp');
+});
+
+test('a lone uploaded source takes the place of the source tab', () => {
+  const header = { filename: 'helper.h', content: 'header' };
+  const old = { filename: 'a.cpp', content: 'old' };
+  const upload = { filename: 'a2.cpp', content: 'new' };
+  for (const active of ['a.cpp', 'helper.h']) {
+    const result = applyEditorUploads(
+      draftOf([header, old], active),
+      [upload],
+      null,
+    );
+    assert.deepEqual(result.draft.files, [header, upload]);
+    assert.equal(result.draft.activeFilename, 'a2.cpp');
+    assert.deepEqual(result.replaced, { file: old, index: 1, by: 'a2.cpp' });
+    assert.deepEqual(putBackFile(result.draft, old, 1, 'a2.cpp'), {
+      ...draftOf([header, old], 'a.cpp'),
+    });
+  }
+});
+
+test('a lone uploaded header, and several files at once, open tabs', () => {
+  const draft = draftOf([{ filename: 'a.cpp', content: 'old' }]);
+  const withHeader = applyEditorUploads(
+    draft,
+    [{ filename: 'b.h', content: 'b' }],
+    null,
+  );
+  assert.equal(withHeader.replaced, undefined);
+  assert.equal(withHeader.draft.files.length, 2);
+  const several = applyEditorUploads(
+    draft,
+    [
+      { filename: 'x.cpp', content: 'x' },
+      { filename: 'y.cpp', content: 'y' },
+    ],
+    null,
+  );
+  assert.deepEqual(
+    sourceFiles(several.draft).map((file) => file.filename),
+    ['a.cpp', 'x.cpp', 'y.cpp'],
+  );
+});
+
+test('a closed tab comes back where it was, unless its name is taken', () => {
+  const a = { filename: 'a.cpp', content: 'a' };
+  const b = { filename: 'b.h', content: 'b' };
+  assert.deepEqual(putBackFile(draftOf([b]), a, 0), draftOf([a, b], 'a.cpp'));
+  const taken = draftOf([{ filename: 'a.cpp', content: 'newer' }, b]);
+  assert.equal(putBackFile(taken, a, 0), taken);
 });
 
 test('required tabs are filled by name and never added', () => {
