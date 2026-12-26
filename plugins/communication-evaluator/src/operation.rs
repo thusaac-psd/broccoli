@@ -1,6 +1,6 @@
 use broccoli_server_sdk::evaluator::SandboxConfig;
 use broccoli_server_sdk::types::{
-    BuildEvalOpsInput, Channel, Environment, IOConfig, IOTarget, OperationTask,
+    BuildEvalOpsInput, Channel, Environment, IOConfig, IOTarget, JudgeFile, OperationTask,
     ResolveLanguageOutput, RunOptions, SessionFile, Step, StepKind,
 };
 
@@ -15,6 +15,9 @@ pub(crate) const BUNDLED_TESTLIB_H: &str = include_str!("../vendor/testlib.h");
 
 const TESTLIB_HEADER: &str = "testlib.h";
 
+/// Where a testlib interactor finds the test's expected output.
+const ANSWER_FILE: &str = "answer.txt";
+
 /// Build the communication operation for one test case.
 pub fn build_operation(
     req: &BuildEvalOpsInput,
@@ -22,6 +25,7 @@ pub fn build_operation(
     manager_lang: &ResolveLanguageOutput,
     manager_files: &[ManagerSourceEntry],
     comm_config: &CommConfig,
+    protocol: ManagerProtocol,
     sandbox_config: &SandboxConfig,
 ) -> Result<Vec<OperationTask>, String> {
     let n = comm_config.num_processes as usize;
@@ -74,7 +78,7 @@ pub fn build_operation(
     // A testlib interactor gets the bundled testlib.h unless its setter
     // uploaded their own. It is mounted for `#include` and keyed into the
     // compile cache, never compiled.
-    let bundles_testlib = comm_config.manager_protocol == ManagerProtocol::Testlib
+    let bundles_testlib = protocol == ManagerProtocol::Testlib
         && !manager_files.iter().any(|f| f.filename == TESTLIB_HEADER);
     if bundles_testlib {
         manager_files_in.push((
@@ -85,6 +89,17 @@ pub fn build_operation(
         ));
     }
     manager_files_in.push(("input.txt".to_string(), req.test_input.to_session_file()));
+    // testlib's convention is `interactor <input> <output> <answer>`. A test
+    // without an expected output leaves the last argument out.
+    let interactor_answer = (protocol == ManagerProtocol::Testlib
+        && !matches!(req.expected_output, JudgeFile::Missing))
+    .then(|| {
+        manager_files_in.push((
+            ANSWER_FILE.to_string(),
+            req.expected_output.to_session_file(),
+        ));
+        ANSWER_FILE.to_string()
+    });
 
     environments.push(Environment {
         id: "manager_env".to_string(),
@@ -168,7 +183,7 @@ pub fn build_operation(
 
     // A testlib interactor reads the test from the file it is given and talks
     // to its one contestant on its own stdin and stdout.
-    let (manager_argv, manager_io) = match comm_config.manager_protocol {
+    let (manager_argv, manager_io) = match protocol {
         ManagerProtocol::Cms => (
             manager_argv,
             IOConfig {
@@ -183,6 +198,7 @@ pub fn build_operation(
             let mut argv = manager_lang.run.command.clone();
             argv.push("input.txt".to_string());
             argv.push("tout.txt".to_string());
+            argv.extend(interactor_answer);
             let io = IOConfig {
                 stdin: IOTarget::Pipe {
                     name: "c0_to_m".to_string(),
@@ -292,7 +308,7 @@ pub fn build_operation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use broccoli_server_sdk::types::{CompileSpec, JudgeFile, OutputSpec, RunSpec, SourceFile};
+    use broccoli_server_sdk::types::{CompileSpec, OutputSpec, RunSpec, SourceFile};
 
     fn make_req() -> BuildEvalOpsInput {
         BuildEvalOpsInput {
@@ -374,13 +390,18 @@ mod tests {
 
     use crate::config::tests::{default_comm, default_sandbox};
 
-    fn build(req: &BuildEvalOpsInput, comm: &CommConfig) -> Vec<OperationTask> {
+    fn build(
+        req: &BuildEvalOpsInput,
+        comm: &CommConfig,
+        protocol: ManagerProtocol,
+    ) -> Vec<OperationTask> {
         build_operation(
             req,
             &compiled_lang(),
             &manager_lang(),
             &mgr_files(),
             comm,
+            protocol,
             &default_sandbox(),
         )
         .unwrap()
@@ -388,7 +409,7 @@ mod tests {
 
     #[test]
     fn operation_steps_mark_compile_and_runtime_kinds() {
-        let ops = build(&make_req(), &default_comm());
+        let ops = build(&make_req(), &default_comm(), ManagerProtocol::Cms);
         let tasks = &ops[0].tasks;
 
         let compile_manager = tasks.iter().find(|s| s.id == "compile_manager").unwrap();
@@ -423,6 +444,7 @@ mod tests {
                 num_processes: 2,
                 ..default_comm()
             },
+            ManagerProtocol::Cms,
             &default_sandbox(),
         )
         .unwrap();
@@ -440,13 +462,7 @@ mod tests {
     /// arguments and the contestant's pipes as its own stdin and stdout.
     #[test]
     fn a_testlib_interactor_talks_to_its_contestant_on_stdio() {
-        let ops = build(
-            &make_req(),
-            &CommConfig {
-                manager_protocol: ManagerProtocol::Testlib,
-                ..default_comm()
-            },
-        );
+        let ops = build(&make_req(), &default_comm(), ManagerProtocol::Testlib);
         let manager = ops[0].tasks.iter().find(|s| s.id == "run_manager").unwrap();
         assert_eq!(manager.argv, ["./manager", "input.txt", "tout.txt"]);
         assert!(matches!(&manager.io.stdin, IOTarget::Pipe { name } if name == "c0_to_m"));
@@ -460,13 +476,6 @@ mod tests {
         assert!(matches!(&contestant.io.stdout, IOTarget::Pipe { name } if name == "c0_to_m"));
     }
 
-    fn testlib_comm() -> CommConfig {
-        CommConfig {
-            manager_protocol: ManagerProtocol::Testlib,
-            ..default_comm()
-        }
-    }
-
     fn manager_file<'a>(ops: &'a [OperationTask], name: &str) -> Option<&'a SessionFile> {
         ops[0].environments[0]
             .files_in
@@ -475,12 +484,46 @@ mod tests {
             .map(|(_, f)| f)
     }
 
+    /// testlib's third argument is the test's expected output, given only
+    /// when the test has one. A CMS manager gets its FIFOs alone.
+    #[test]
+    fn a_testlib_interactor_gets_the_tests_answer() {
+        let mut req = make_req();
+        req.expected_output = JudgeFile::inline("42\n");
+        let ops = build(&req, &default_comm(), ManagerProtocol::Testlib);
+        let argv = |ops: &[OperationTask]| {
+            let run = ops[0].tasks.iter().find(|s| s.id == "run_manager").unwrap();
+            run.argv.clone()
+        };
+        assert_eq!(
+            argv(&ops),
+            ["./manager", "input.txt", "tout.txt", "answer.txt"]
+        );
+        assert!(matches!(
+            manager_file(&ops, "answer.txt"),
+            Some(SessionFile::Content { content }) if content == "42\n"
+        ));
+        // The contestant never holds the answer.
+        assert!(
+            ops[0].environments[1..]
+                .iter()
+                .all(|env| env.files_in.iter().all(|(name, _)| name != "answer.txt"))
+        );
+
+        let cms = build(&req, &default_comm(), ManagerProtocol::Cms);
+        assert!(manager_file(&cms, "answer.txt").is_none());
+        assert!(!argv(&cms).contains(&"answer.txt".to_string()));
+
+        let without = build(&make_req(), &default_comm(), ManagerProtocol::Testlib);
+        assert!(manager_file(&without, "answer.txt").is_none());
+    }
+
     /// A testlib interactor uploaded without testlib.h compiles against the
     /// bundled one, as on Codeforces/Polygon, and the header is part of the
     /// compile's cache key.
     #[test]
     fn a_testlib_interactor_without_testlib_h_gets_the_bundled_one() {
-        let ops = build(&make_req(), &testlib_comm());
+        let ops = build(&make_req(), &default_comm(), ManagerProtocol::Testlib);
         match manager_file(&ops, "testlib.h") {
             Some(SessionFile::Content { content }) => assert_eq!(content, BUNDLED_TESTLIB_H),
             other => panic!("expected the bundled testlib.h, got {other:?}"),
@@ -512,7 +555,8 @@ mod tests {
             &compiled_lang(),
             &manager_lang(),
             &files,
-            &testlib_comm(),
+            &default_comm(),
+            ManagerProtocol::Testlib,
             &default_sandbox(),
         )
         .unwrap();
@@ -524,20 +568,20 @@ mod tests {
         assert_eq!(mounted.len(), 1);
         assert!(matches!(&mounted[0].1, SessionFile::Blob { hash } if hash == "own_testlib"));
 
-        let ops = build(&make_req(), &default_comm());
+        let ops = build(&make_req(), &default_comm(), ManagerProtocol::Cms);
         assert!(manager_file(&ops, "testlib.h").is_none());
     }
 
     #[test]
     fn the_manager_is_the_operations_arbiter() {
-        let ops = build(&make_req(), &default_comm());
+        let ops = build(&make_req(), &default_comm(), ManagerProtocol::Cms);
         assert_eq!(ops[0].arbiter.as_deref(), Some("run_manager"));
         assert!(ops[0].tasks.iter().any(|s| s.id == "run_manager"));
     }
 
     #[test]
     fn manager_source_from_config_blob_hash() {
-        let ops = build(&make_req(), &default_comm());
+        let ops = build(&make_req(), &default_comm(), ManagerProtocol::Cms);
         let mgr_env = &ops[0].environments[0];
 
         let mgr_file = mgr_env
@@ -569,6 +613,7 @@ mod tests {
             &manager_lang(),
             &files,
             &default_comm(),
+            ManagerProtocol::Cms,
             &default_sandbox(),
         )
         .unwrap();
@@ -613,7 +658,7 @@ mod tests {
             content: "void stub_fn() {}".to_string(),
         });
 
-        let ops = build(&req, &default_comm());
+        let ops = build(&req, &default_comm(), ManagerProtocol::Cms);
         let c0_env = ops[0]
             .environments
             .iter()

@@ -49,10 +49,10 @@ default = "redirect"
 [config.communication.properties.manager_protocol]
 type = "string"
 title = "Manager protocol"
-description = "cms: the manager reads the test on stdin, gets each contestant's FIFOs as arguments and prints the score (0 to 1) on the first line of stdout and a message on stderr. testlib: the manager is a testlib interactor (registerInteraction) for one contestant, run as `interactor input.txt tout.txt`, that talks to the contestant on its stdin and stdout and gives its verdict by exit code."
-enum = ["cms", "testlib"]
-enum_titles = ["CMS manager", "testlib interactor"]
-default = "cms"
+description = "by_type: testlib for the Interactive problem type, cms for Communication. cms: the manager reads the test on stdin, gets each contestant's FIFOs as arguments and prints the score (0 to 1) on the first line of stdout and a message on stderr. testlib: the manager is a testlib interactor (registerInteraction) for one contestant, run as `interactor input.txt tout.txt answer.txt`, that talks to the contestant on its stdin and stdout and gives its verdict by exit code."
+enum = ["by_type", "cms", "testlib"]
+enum_titles = ["By problem type", "CMS manager", "testlib interactor"]
+default = "by_type"
 
 [config.communication.properties.manager_language]
 type = "string"

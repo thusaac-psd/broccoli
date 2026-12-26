@@ -6702,6 +6702,7 @@ version = "0.0.0"
 dependencies = [
  "common",
  "plugin-e2e-support",
+ "reqwest",
  "serde_json",
  "server",
  "tokio",

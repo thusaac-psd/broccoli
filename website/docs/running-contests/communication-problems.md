@@ -14,16 +14,15 @@ IOI and CMS are both communication problems.
 ## Set up the problem
 
 When you create or edit a problem, choose **Interactive** or **Communication**.
-Both types share the **Communication** settings. For either type, use
-**Manager Protocol** to choose a CMS manager or a testlib interactor.
-Switching between the two types keeps all your settings.
-The type only sets the name contestants see on the problem, so match it to
-the protocol. Use **Interactive** for a testlib interactor and
-**Communication** for a CMS manager.
+Use **Interactive** for a testlib interactor and **Communication** for a CMS
+manager. Both types share the **Communication** settings, and switching between
+them keeps all your settings. The type is also the name contestants see on the
+problem. To run the other kind of manager under a type, choose it in **Manager
+Protocol**.
 
 | Setting | What it does |
 | --- | --- |
-| Manager Protocol | `cms` for a CMS manager, `testlib` for a Codeforces testlib interactor |
+| Manager Protocol | `by_type`, the default, for the kind the problem type is for, `cms` for a CMS manager, or `testlib` for a Codeforces testlib interactor |
 | Manager Source Files | Your manager, plus any header it includes such as `testlib.h`. The first file decides the language it is compiled in |
 | Manager Language | The language the manager is compiled in, `cpp` by default |
 | Number of Contestant Processes | How many copies of the contestant's program run at once, from 1 to 10 |
@@ -33,7 +32,13 @@ the protocol. Use **Interactive** for a testlib interactor and
 The problem's time and memory limits apply to each copy of the contestant's
 program. Files you add under **Grader and header files** for a language, such as a
 grader that defines `main`, are compiled together with every contestant's
-submission in that language.
+submission in that language. Only files with that language's source extension go
+on the compile command. A header or a data file lies beside them.
+
+When a grader holds the program's entry point, name it under **Entry points** in
+the standard languages plugin's settings for the problem. An entry point that is
+neither one of the problem's files nor in the submission ends the submission as
+a System Error that stands, marked as the problem's failure.
 
 ## A CMS manager
 
@@ -62,7 +67,8 @@ int main(int argc, char** argv) {
 
 A score of 1 is Accepted. A lower score is Wrong Answer, and an IOI contest
 records the score as a fraction of the test's points, so a manager can award
-partial credit.
+partial credit. A score below 0 or above 1, such as `30` for 30 points, fails as
+the problem's own fault: print `0.3` instead.
 
 Ignore `SIGPIPE` as above, read with a bound such as `%15s`, and treat a failed
 read as the contestant giving up. A contestant can stop at any moment, and a
@@ -76,13 +82,16 @@ number.
 
 ## A testlib interactor
 
-Set **Manager Protocol** to `testlib` to use an interactor written for
-Codeforces with `registerInteraction`. Broccoli provides `testlib.h`; upload
-your own beside the interactor only to use a different version. The
-interactor runs as `interactor input.txt tout.txt`, reads the test from
-`inf`, reads the contestant's output from `ouf` and writes to the contestant
-on its standard output. A testlib interactor serves exactly one contestant, so
-the number of contestant processes must be 1.
+An **Interactive** problem runs an interactor written for Codeforces with
+`registerInteraction`. For a **Communication** problem, set **Manager Protocol**
+to `testlib`. Broccoli provides `testlib.h`; upload your own beside the
+interactor only to use a different version.
+
+The interactor runs as `interactor input.txt tout.txt answer.txt`. It reads the
+test from `inf`, its expected output from `ans` and the contestant's output from
+`ouf`, and writes to the contestant on its standard output. A test without an
+expected output leaves the third argument out. A testlib interactor serves
+exactly one contestant, so the number of contestant processes must be 1.
 
 Its exit code is the verdict, as with a testlib checker. No checker runs after
 it. Whatever it writes to `tout.txt` is not read, so the interactor decides the
@@ -92,8 +101,13 @@ verdict itself.
 | --- | --- |
 | `quitf(_ok, ...)` | Accepted |
 | `quitf(_wa, ...)` or `quitf(_pe, ...)` | Wrong Answer |
-| `quitp(0.5, ...)` | the score it names, Accepted when it is 1 |
+| `quitp(0.5, ...)` | the score it names, from 0 to 1, Accepted when it is 1 |
+| `quitp(30, ...)` or `quitf(_pc(30), ...)` | System Error that stands, marked as the problem's failure (see [Partial scores](checking-output.md#partial-scores)) |
 | `quitf(_fail, ...)` | System Error that stands, marked as the problem's failure |
+
+Under `by_type`, an interactor that ends without the line testlib writes to
+standard error, such as `ok` or `wrong answer`, fails as the problem's own fault,
+since it is most likely a CMS manager. Choose the protocol yourself if it is not.
 
 ## Verdicts
 
@@ -126,8 +140,8 @@ waiting on it reaches its wall-clock limit fails as the problem's own fault.
 
 A manager that fails to compile (its compiler rejects it or spends its whole
 CPU time limit on it), crashes, exits with a nonzero code, runs out of its own
-time or memory, or ends without printing a score fails every submission the
-same way.
+time or memory, or ends without printing a score from 0 to 1 fails every
+submission the same way.
 Such a submission ends as a System Error that stands, marked as the problem's
 failure, and it is not judged again. Fix the manager and rejudge the problem.
 A failure of the judging machine is judged again on its own.

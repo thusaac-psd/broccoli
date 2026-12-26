@@ -51,7 +51,8 @@ pub struct Spec {
     /// `redirect` or `fifo_args`.
     pub mode: String,
     pub processes: u32,
-    /// `cms` or `testlib`.
+    /// `cms`, `testlib`, or `by_type` for an interactive problem that leaves
+    /// the protocol to its type.
     pub protocol: String,
     pub time_limit_ms: i32,
     pub memory_limit_kb: i32,
@@ -347,7 +348,11 @@ pub async fn create(app: &E2eTestApp, problem: &Problem, token: &str) -> Created
                 "content": statement,
                 "time_limit": spec.time_limit_ms,
                 "memory_limit": spec.memory_limit_kb,
-                "problem_type": "communication",
+                "problem_type": if spec.protocol == "cms" {
+                    "communication"
+                } else {
+                    "interactive"
+                },
                 "default_contest_type": "icpc",
                 "checker_format": "exact",
                 "is_public": true,

@@ -14,6 +14,7 @@ fn resolve_with(
     resolve::language(language)
         .unwrap_or_else(|| panic!("{language} is registered"))
         .resolve(req, entry_point, &tools)
+        .expect("resolves")
 }
 
 fn resolve_cpp(
@@ -147,6 +148,7 @@ fn resolve_default(language: &str, files: Vec<&str>) -> ResolveLanguageOutput {
         ..Tools::default()
     };
     meta.resolve(&req(language, files), None, &tools)
+        .expect("resolves")
 }
 
 fn req(lang: &str, files: Vec<&str>) -> ResolveLanguageInput {
@@ -158,6 +160,7 @@ fn req(lang: &str, files: Vec<&str>) -> ResolveLanguageInput {
         contest_id: None,
         overrides: None,
         trusted: false,
+        memory_limit_kb: 262_144,
     }
 }
 
@@ -321,7 +324,7 @@ fn cpp_with_grader_stubs() {
     let compile = result.compile.unwrap();
     assert!(compile.command.contains(&"./solution.cpp".to_string()));
     assert!(compile.command.contains(&"./grader.cpp".to_string()));
-    assert!(compile.command.contains(&"./grader.h".to_string()));
+    assert!(!compile.command.contains(&"./grader.h".to_string()));
     assert_eq!(
         compile.cache_inputs,
         vec!["solution.cpp", "grader.cpp", "grader.h"]
@@ -479,6 +482,8 @@ fn java_uses_glob_output() {
             "java",
             "-XX:ActiveProcessorCount=1",
             "-Xss64m",
+            "-Xms65536k",
+            "-Xmx524288k",
             "-Xlog:disable",
             "-Xlog:all=warning:stderr",
             "-XX:+DisplayVMOutputToStderr",
@@ -490,6 +495,46 @@ fn java_uses_glob_output() {
     assert_eq!(compile.min_process_limit, Some(64));
 }
 
+/// The JVM's heap follows the memory limit the program runs under, and the
+/// compile, whose cache every limit shares, does not.
+#[test]
+fn a_jvm_heap_follows_the_memory_limit_and_the_compile_does_not() {
+    for (language, file) in [("java", "Main.java"), ("kotlin", "solution.kt")] {
+        let resolved = |memory_limit_kb: u32| {
+            let input = ResolveLanguageInput {
+                memory_limit_kb,
+                ..req(language, vec![file])
+            };
+            let tools = Tools {
+                tool: "compiler",
+                runner: "java",
+                ..Tools::default()
+            };
+            resolve_with(language, &input, None, tools)
+        };
+        let small = resolved(65_536);
+        let large = resolved(4_194_304);
+        let tiny = resolved(1_024);
+        for (output, start, max) in [
+            (&small, "-Xms16384k", "-Xmx131072k"),
+            (&large, "-Xms1048576k", "-Xmx8388608k"),
+            (&tiny, "-Xms4096k", "-Xmx8192k"),
+        ] {
+            for flag in [start, max] {
+                assert!(
+                    output.run.command.iter().any(|arg| arg == flag),
+                    "{language}: {:?}",
+                    output.run.command
+                );
+            }
+        }
+        let (small, large) = (small.compile.unwrap(), large.compile.unwrap());
+        assert_eq!(small.command, large.command);
+        assert_eq!(small.cache_inputs, large.cache_inputs);
+        assert_eq!(small.start_failure, large.start_failure);
+    }
+}
+
 #[test]
 fn java_prefixes_sources_to_block_argfile_injection() {
     // A filename beginning with `@` is a javac argfile directive (`@file` reads
@@ -497,7 +542,7 @@ fn java_prefixes_sources_to_block_argfile_injection() {
     // javac reads it as a path, not an argfile -- otherwise a contestant injects
     // javac flags into the trusted grader compile. `validate_flat_filename`
     // rejects a leading `-` but not a leading `@`, so this is the real guard.
-    let mut input = req("java", vec!["Main.java"]);
+    let mut input = req("java", vec!["Main.java", "@opts.java"]);
     input.additional_files = vec![FileRef {
         filename: "@opts".into(),
         content_type: None,
@@ -507,9 +552,8 @@ fn java_prefixes_sources_to_block_argfile_injection() {
     let compile = resolve_java(&input, None, "javac", "java", &[], &[])
         .compile
         .unwrap();
-    // The `@opts` file is neutralized to `./@opts`, never a bare `@opts`.
     assert!(
-        compile.command.contains(&"./@opts".to_string()),
+        compile.command.contains(&"./@opts.java".to_string()),
         "argfile-shaped name must be path-prefixed: {:?}",
         compile.command
     );
@@ -517,6 +561,60 @@ fn java_prefixes_sources_to_block_argfile_injection() {
         !compile.command.iter().any(|a| a.starts_with('@')),
         "no argv token may start with `@`: {:?}",
         compile.command
+    );
+}
+
+/// Only sources of the submission's language go on its compile command. The
+/// rest is mounted beside them and part of the compile's cache key.
+#[test]
+fn a_compile_command_names_only_the_languages_sources() {
+    let problem_files = [
+        "grader.h",
+        "grader.c",
+        "grader.cpp",
+        "Grader.java",
+        "grader.kt",
+        "grader.go",
+        "grader.py",
+        "data.txt",
+    ];
+    for (language, main, grader) in [
+        ("c", "main.c", "./grader.c"),
+        ("cpp", "main.CPP", "./grader.cpp"),
+        ("java", "Main.java", "./Grader.java"),
+        ("kotlin", "main.kt", "./grader.kt"),
+        ("go", "main.go", "./grader.go"),
+    ] {
+        let mut files = vec![main];
+        files.extend(problem_files);
+        let compile = resolve_default(language, files.clone()).compile.unwrap();
+        // Behind the source guard's own arguments, where there are any.
+        let command = compile.command.iter().position(|arg| arg == "--");
+        let named: Vec<_> = compile.command[command.unwrap_or(0)..]
+            .iter()
+            .filter(|arg| arg.starts_with("./"))
+            .collect();
+        assert_eq!(
+            named,
+            [&format!("./{main}"), &grader.to_string()],
+            "{language}"
+        );
+        assert_eq!(compile.cache_inputs, files, "{language}");
+    }
+}
+
+/// A checker or a manager is one program, whose C and C++ files link
+/// together.
+#[test]
+fn a_trusted_bundle_links_its_c_and_cpp_files() {
+    let bundle = ResolveLanguageInput {
+        trusted: true,
+        ..req("cpp", vec!["checker.cpp", "helper.c", "testlib.h"])
+    };
+    let compile = resolve_cpp(&bundle, None, "g++", &[], &[]).compile.unwrap();
+    assert_eq!(
+        compile.command,
+        ["g++", "./checker.cpp", "./helper.c", "-o", "checker"]
     );
 }
 
@@ -533,6 +631,62 @@ fn entry_point_override_changes_primary() {
     assert_eq!(result.run.command, vec!["/usr/bin/python3", "grader.py"]);
     assert!(result.run.extra_files.contains(&"solution.py".to_string()));
     assert!(result.run.extra_files.contains(&"grader.py".to_string()));
+}
+
+fn entry_point(file: &str) -> EntryPointConfig {
+    EntryPointConfig {
+        entry_point: Some(file.into()),
+        extra_compile_flags: None,
+    }
+}
+
+/// The settings form stores a cleared entry point as an empty string.
+#[test]
+fn an_empty_entry_point_is_none() {
+    let input = req("cpp", vec!["grader.h", "main.cpp"]);
+    for cleared in ["", "  "] {
+        let result = resolve_cpp(&input, Some(&entry_point(cleared)), "g++", &[], &[]);
+        assert_eq!(result.run.command, ["./main"]);
+        assert_eq!(result.compile.unwrap().command[1], "./main.cpp");
+    }
+}
+
+/// An entry point nobody provides fails every submission alike, which the
+/// problem's setter has to fix: it is never the contestant's compile error.
+#[test]
+fn a_missing_entry_point_is_the_problems_failure() {
+    let tools = Tools {
+        tool: "g++",
+        ..Tools::default()
+    };
+    let cpp = resolve::language("cpp").unwrap();
+    let missing = entry_point("grader.cpp");
+    let failure = cpp
+        .resolve(&req("cpp", vec!["main.cpp"]), Some(&missing), &tools)
+        .unwrap_err();
+    assert!(failure.contains("'grader.cpp'"), "{failure}");
+
+    let mut with_file = req("cpp", vec!["main.cpp"]);
+    with_file.additional_files = vec![FileRef {
+        filename: "grader.cpp".into(),
+        content_type: None,
+        blob_hash: "h".into(),
+        read_token: None,
+    }];
+    let output = cpp.resolve(&with_file, Some(&missing), &tools).unwrap();
+    assert_eq!(output.run.command, ["./grader"]);
+}
+
+/// The problem's own programs (a manager) have no part in the contestants'
+/// entry point.
+#[test]
+fn an_entry_point_is_not_the_managers() {
+    let manager = ResolveLanguageInput {
+        trusted: true,
+        ..req("cpp", vec!["manager.cpp"])
+    };
+    let result = resolve_cpp(&manager, Some(&entry_point("grader.cpp")), "g++", &[], &[]);
+    assert_eq!(result.run.command, ["./manager"]);
 }
 
 #[test]
@@ -555,7 +709,7 @@ fn cpp_with_additional_file_refs() {
     let result = resolve_cpp(&input, None, "/usr/bin/g++", &default_cpp_flags(), &[]);
     let compile = result.compile.unwrap();
     assert!(compile.command.contains(&"./grader.cpp".to_string()));
-    assert!(compile.command.contains(&"./grader.h".to_string()));
+    assert!(!compile.command.contains(&"./grader.h".to_string()));
     assert_eq!(
         compile.cache_inputs,
         vec!["solution.cpp", "grader.cpp", "grader.h"]
@@ -589,6 +743,8 @@ fn kotlin_builds_a_self_contained_jar_and_runs_it_on_the_jvm() {
             "/usr/bin/java",
             "-XX:ActiveProcessorCount=1",
             "-Xss64m",
+            "-Xms65536k",
+            "-Xmx524288k",
             "-Xlog:disable",
             "-Xlog:all=warning:stderr",
             "-XX:+DisplayVMOutputToStderr",

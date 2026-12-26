@@ -4,7 +4,7 @@ use extism::{Function, UserData, Val, ValType};
 
 use crate::registry::LanguageResolverRegistry;
 
-use broccoli_server_sdk::types::{ResolveLanguageInput, ResolveLanguageOutput};
+use broccoli_server_sdk::types::{LanguageResolution, ResolveLanguageInput};
 
 struct ResolveLanguageContext {
     caller_plugin_id: String,
@@ -100,8 +100,28 @@ fn resolve_language_fn(
         })
         .map_err(|e| extism::Error::new(e).context("Language resolver plugin error"))?;
 
-    let result: ResolveLanguageOutput = serde_json::from_slice(&output_bytes)
+    let resolution: LanguageResolution = serde_json::from_slice(&output_bytes)
         .map_err(|e| extism::Error::new(e).context("Failed to deserialize resolver output"))?;
+    let result = match resolution {
+        LanguageResolution::Resolved(output) => *output,
+        // Settings of the problem that no submission can compile under fail
+        // every attempt alike: the dispatch's system error stands under
+        // `PROBLEM_FAILED`, instead of being judged again.
+        LanguageResolution::ProblemFailed { problem_failure } => {
+            if let Some(dispatch) = crate::services::judging::Dispatch::of_current_call() {
+                tracing::warn!(
+                    language = %input.language_id,
+                    failure = %problem_failure,
+                    "The problem's language settings are broken"
+                );
+                dispatch.faults().record(
+                    crate::services::judging::DispatchFault::ProblemFailed,
+                    problem_failure.clone(),
+                );
+            }
+            return Err(extism::Error::msg(problem_failure));
+        }
+    };
 
     if let Some(compile) = &result.compile {
         for output in &compile.outputs {

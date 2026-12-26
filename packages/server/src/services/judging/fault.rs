@@ -56,7 +56,9 @@ pub enum DispatchFault {
     CheckerFailed,
     /// Another program the problem supplies (an interactor or a manager)
     /// failed, as its evaluator plugin reported through
-    /// `TestCaseVerdict::problem_failure`.
+    /// `TestCaseVerdict::problem_failure`, or its settings leave a language
+    /// nothing to compile, as the language's plugin reported through
+    /// `LanguageResolution::ProblemFailed`.
     ProblemFailed,
 }
 

@@ -414,3 +414,57 @@ async fn a_crashing_checker_stands_as_checker_failed_once_with_its_signal_for_st
     assert_eq!(row.system_error_retries, 0, "never retried");
     assert_eq!(row.judge_epoch, 0, "judged once");
 }
+
+/// Judges `source` on a testlib problem whose checker ends with `ending`, and
+/// returns the submission as staff see it.
+async fn judged_by_a_checker_ending_with(
+    app: &E2eTestApp,
+    admin: &str,
+    ending: &str,
+) -> serde_json::Value {
+    let problem_id = app
+        .create_problem_with_checker_format(admin, ending, "testlib")
+        .await;
+    let checker = format!(
+        "#include \"testlib.h\"\n\
+         int main(int argc, char* argv[]) {{\n\
+         registerTestlibCmd(argc, argv);\n\
+         ouf.readWord();\n\
+         {ending}\n\
+         }}\n"
+    );
+    upload_checker(app, problem_id, admin, &checker).await;
+    app.create_test_case_with(problem_id, "5\n1 2 3 4 5", "15", 100, true, admin)
+        .await;
+    let id = app
+        .create_submission(problem_id, admin, "cpp", SOLUTION_ACCEPTED)
+        .await;
+    let sub = app.wait_for_submission_terminal(id, admin, 120).await;
+    sub.body["result"].clone()
+}
+
+/// A score on another scale is the checker's failure, whatever exit code it
+/// gives: `_pc(0)` exits 0, as acceptance does, and 30 is not full marks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checker_that_scores_on_another_scale_never_gives_full_marks() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("scale_checker_admin", "pass1234", "admin")
+        .await;
+    for (ending, named) in [
+        (r#"quitf(_pc(0), "nothing right");"#, "_pc(0)"),
+        (r#"quitf(_pc(50), "half");"#, "_pc(50)"),
+        (r#"quitp(30, "thirty points");"#, "score 30"),
+    ] {
+        let result = judged_by_a_checker_ending_with(&app, &admin, ending).await;
+        assert_eq!(result["verdict"], "SystemError", "{ending}: {result}");
+        assert_eq!(result["error_code"], "CHECKER_FAILED", "{ending}: {result}");
+        let diagnostic = result["error_message"].as_str().unwrap_or_default();
+        assert!(
+            diagnostic.contains(named) && diagnostic.contains("from 0 to 1"),
+            "{ending}: {result}"
+        );
+    }
+    let half = judged_by_a_checker_ending_with(&app, &admin, r#"quitp(0.5, "half");"#).await;
+    assert_eq!(half["verdict"], "WrongAnswer", "{half}");
+}
