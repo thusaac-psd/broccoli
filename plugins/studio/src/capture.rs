@@ -1043,6 +1043,13 @@ pub struct AgentView {
     /// It enrolled again under a name already enrolled, and staff have not
     /// yet confirmed it is the machine at that seat.
     pub reenrolled: bool,
+    /// The team the seat plan seats at this machine, when it is not the
+    /// machine's own: the feed carries another team's name. Staff may have
+    /// assigned by hand, so nothing follows the plan until they apply it.
+    pub plan_team: Option<String>,
+    /// The machine the seat plan puts this machine's team at, when it is
+    /// another one.
+    pub plan_machine: Option<String>,
 }
 
 /// A team a machine can be assigned.
@@ -1079,7 +1086,7 @@ pub struct CaptureView {
     pub guessing: bool,
     /// Every machine: unassigned first, then by hostname.
     pub agents: Vec<AgentView>,
-    /// Every team, by room, seat and username.
+    /// Every team; the page orders them by room and seat as people read them.
     pub teams: Vec<TeamChoice>,
 }
 
@@ -1109,21 +1116,30 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         &[Value::from(contest_id)],
     )?;
     let agents: Vec<AgentView> = host.db.query_with_args(
-        "SELECT a.id, a.hostname, a.user_id, u.username, u.display_name, cu.room, cu.seat, \
+        &format!(
+            "WITH plan AS ({PLAN_SQL}) \
+             SELECT a.id, a.hostname, a.user_id, u.username, u.display_name, cu.room, cu.seat, \
                 a.stopped, extract(epoch FROM now() - a.seen_at)::float8 AS seen_secs_ago, a.report, \
-                a.reenrolled_at IS NOT NULL AS reenrolled \
-         FROM studio_capture_agent a \
-         LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
-         LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
-         WHERE a.contest_id = $1 \
-         ORDER BY (a.user_id IS NOT NULL), lower(a.hostname)",
+                a.reenrolled_at IS NOT NULL AS reenrolled, \
+                CASE WHEN here.user_id IS DISTINCT FROM a.user_id \
+                  THEN COALESCE(NULLIF(hu.display_name, ''), hu.username) END AS plan_team, \
+                CASE WHEN lower(btrim(cu.machine)) <> lower(a.hostname) \
+                  THEN NULLIF(btrim(cu.machine), '') END AS plan_machine \
+             FROM studio_capture_agent a \
+             LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
+             LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
+             LEFT JOIN plan here ON here.host = lower(a.hostname) \
+             LEFT JOIN \"user\" hu ON hu.id = here.user_id \
+             WHERE a.contest_id = $1 \
+             ORDER BY (a.user_id IS NOT NULL), lower(a.hostname)"
+        ),
         &[Value::from(contest_id)],
     )?;
     let teams: Vec<TeamChoice> = host.db.query_with_args(
         "SELECT cu.user_id, u.username, u.display_name, cu.room, cu.seat \
          FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
          WHERE cu.contest_id = $1 AND u.deleted_at IS NULL \
-         ORDER BY cu.room NULLS LAST, cu.seat NULLS LAST, u.username",
+         ORDER BY u.username",
         &[Value::from(contest_id)],
     )?;
     let started: Option<Started> = host.db.query_one_with_args(

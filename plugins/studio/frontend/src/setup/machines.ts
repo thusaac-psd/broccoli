@@ -1,5 +1,12 @@
 import { LIMITS } from '../contract.gen.ts';
-import type { CaptureMachine, FeedRate } from '../feed/types.ts';
+import type {
+  Capture,
+  CaptureMachine,
+  CaptureTeam,
+  FeedRate,
+} from '../feed/types.ts';
+import { collator } from '../slate/floor.ts';
+import type { PreflightInput } from './preflight.ts';
 
 /** A machine silent this long has stopped: it beats every 10 seconds. */
 export const SILENT_AFTER_SECS = LIMITS.MACHINE_SILENT_SECS;
@@ -106,31 +113,79 @@ const RANK: Record<MachineState, number> = {
   capturing: 8,
 };
 
-/** Whether a machine needs someone: its state, or a re-enrolment to confirm. */
+/**
+ * Whether a machine's team is not the one the seat plan puts at it, so its
+ * feeds may show another team under this one's name.
+ */
+export function offPlan(machine: CaptureMachine): boolean {
+  return machine.plan_team !== null || machine.plan_machine !== null;
+}
+
+/**
+ * Whether a machine needs someone: its state, a re-enrolment to confirm, or
+ * a team the seat plan has elsewhere.
+ */
 export function machineNeedsAttention(
   machine: CaptureMachine,
   state: MachineState,
 ): boolean {
-  return needsAttention(state) || machine.reenrolled;
+  return needsAttention(state) || machine.reenrolled || offPlan(machine);
+}
+
+/** The machines as preflight counts them; none while none enrolled. */
+export function machineCounts(
+  capture: Capture,
+): PreflightInput['machines'] | undefined {
+  const { agents, on_demand: onDemand } = capture;
+  if (agents.length === 0) return undefined;
+  const count = (counts: (machine: CaptureMachine) => boolean) =>
+    agents.filter(counts).length;
+  const fullRate = onDemand ? agents.filter((a) => a.report?.fallback) : [];
+  return {
+    attention: count((a) => machineNeedsAttention(a, machineState(a, capture))),
+    offPlan: count(offPlan),
+    wayland: count((a) => a.report?.wayland === true),
+    noTee: count((a) => a.report?.no_tee === true),
+    copyLost: count((a) => (a.report?.copy_lost.length ?? 0) > 0),
+    fullRate: fullRate.length,
+    fullRateWhy: fullRate[0]?.report?.fallback ?? undefined,
+  };
+}
+
+/** Teams in the order of the room: by room, seat and username, each as
+    people read it, those with no room or seat last. */
+export function bySeat(teams: CaptureTeam[]): CaptureTeam[] {
+  const last = (a: string | null, b: string | null) =>
+    a === null || b === null
+      ? Number(a === null) - Number(b === null)
+      : collator.compare(a, b);
+  return [...teams].sort(
+    (a, b) =>
+      last(a.room, b.room) ||
+      last(a.seat, b.seat) ||
+      collator.compare(a.username, b.username),
+  );
 }
 
 /**
  * The machines with their states, trouble first: by how urgent the state
- * is, a re-enrolment to confirm counting with the unassigned, then by
- * hostname.
+ * is, a re-enrolment to confirm and a team the seat plan has elsewhere
+ * counting with the unassigned, then by hostname.
  */
 export function troubleFirst(
   machines: CaptureMachine[],
   switches: Switches,
 ): { machine: CaptureMachine; state: MachineState }[] {
   const rank = (machine: CaptureMachine, state: MachineState) =>
-    machine.reenrolled ? Math.min(RANK[state], RANK.unconfirmed) : RANK[state];
+    machine.reenrolled || offPlan(machine)
+      ? Math.min(RANK[state], RANK.unconfirmed)
+      : RANK[state];
   return machines
     .map((machine) => ({ machine, state: machineState(machine, switches) }))
     .sort(
       (a, b) =>
         rank(a.machine, a.state) - rank(b.machine, b.state) ||
-        a.machine.hostname.localeCompare(b.machine.hostname),
+        collator.compare(a.machine.hostname, b.machine.hostname),
     );
 }
 

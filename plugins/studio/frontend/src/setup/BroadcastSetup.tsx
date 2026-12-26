@@ -62,7 +62,7 @@ import {
   relayUninstallCommand,
 } from './addresses.ts';
 import { DeskNotes } from './DeskNotes.tsx';
-import { machineNeedsAttention, troubleFirst } from './machines.ts';
+import { machineCounts } from './machines.ts';
 import { ObsExport } from './ObsExport.tsx';
 import {
   type Check as PreflightCheck,
@@ -831,26 +831,7 @@ function Preflight({
       capture.data.started &&
       capture.data.code !== null,
     machines:
-      capture.status === 'data' && capture.data.agents.length > 0
-        ? {
-            attention: troubleFirst(capture.data.agents, capture.data).filter(
-              ({ machine, state }) => machineNeedsAttention(machine, state),
-            ).length,
-            wayland: capture.data.agents.filter((a) => a.report?.wayland)
-              .length,
-            noTee: capture.data.agents.filter((a) => a.report?.no_tee).length,
-            copyLost: capture.data.agents.filter(
-              (a) => (a.report?.copy_lost.length ?? 0) > 0,
-            ).length,
-            fullRate: capture.data.on_demand
-              ? capture.data.agents.filter((a) => a.report?.fallback).length
-              : 0,
-            fullRateWhy: capture.data.on_demand
-              ? (capture.data.agents.find((a) => a.report?.fallback)?.report
-                  ?.fallback ?? undefined)
-              : undefined,
-          }
-        : undefined,
+      capture.status === 'data' ? machineCounts(capture.data) : undefined,
   }).map((check) =>
     check.id === 'key' && overlayKeys === null
       ? { ...check, state: 'unknown' as const }

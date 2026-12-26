@@ -3,11 +3,13 @@ import { test } from 'node:test';
 
 import type { CaptureMachine, MachineReport } from '../feed/types.ts';
 import {
+  bySeat,
   cpuLoad,
   expiresIn,
   machineNeedsAttention,
   machineState,
   needsAttention,
+  offPlan,
   troubleFirst,
 } from './machines.ts';
 
@@ -43,6 +45,8 @@ const machine = (over: Partial<CaptureMachine> = {}): CaptureMachine => ({
   seen_secs_ago: 3,
   report: report(true, true),
   reenrolled: false,
+  plan_team: null,
+  plan_machine: null,
   ...over,
 });
 
@@ -216,5 +220,52 @@ test('a machine whose feed sends under its rate is behind and needs someone', ()
   assert.deepEqual(
     sorted.map(({ state }) => state),
     ['camOnly', 'behind'],
+  );
+});
+
+test('a team the seat plan has elsewhere needs someone, though both feeds run', () => {
+  const swapped = machine({
+    id: 2,
+    hostname: 'lab-a-02',
+    plan_team: 'Team 8',
+    plan_machine: 'lab-a-10',
+  });
+  assert.equal(offPlan(machine()), false);
+  assert.equal(offPlan(machine({ plan_machine: 'lab-a-10' })), true);
+  assert.equal(offPlan(swapped), true);
+  assert.equal(machineNeedsAttention(swapped, 'capturing'), true);
+  assert.deepEqual(
+    troubleFirst([machine(), swapped], { paused: false, started: true }).map(
+      ({ machine: { hostname } }) => hostname,
+    ),
+    ['lab-a-02', 'lab-a-01'],
+  );
+});
+
+test('teams and machines are listed as people read their seats and names', () => {
+  const team = (room: string | null, seat: string | null, user_id: number) => ({
+    user_id,
+    username: `team${user_id}`,
+    display_name: `Team ${user_id}`,
+    room,
+    seat,
+  });
+  assert.deepEqual(
+    bySeat([
+      team(null, null, 6),
+      team('Hall 10', 'A1', 5),
+      team('Hall 2', 'A10', 3),
+      team('Hall 2', 'B1', 4),
+      team('Hall 2', 'A2', 2),
+      team('Hall 2', 'A1', 1),
+    ]).map(({ user_id }) => user_id),
+    [1, 2, 3, 4, 5, 6],
+  );
+  assert.deepEqual(
+    troubleFirst(
+      ['pc10', 'pc2'].map((hostname, id) => machine({ id, hostname })),
+      { paused: false, started: true },
+    ).map(({ machine: { hostname } }) => hostname),
+    ['pc2', 'pc10'],
   );
 });

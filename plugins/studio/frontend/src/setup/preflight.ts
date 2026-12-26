@@ -67,13 +67,15 @@ export interface PreflightInput {
     ended: boolean;
     whileHeld: boolean;
   } | null;
-  /** The capture machines, when any enrolled: how many need someone, and
-      how many cannot capture their screen because it runs on Wayland. */
   /** The director's suggestions as this page reads them, null while not
       read; left out, the page shows no director line. */
   director?: SuggestionsState | null;
+  /** The capture machines, when any enrolled: how many need someone, and
+      how many cannot capture their screen because it runs on Wayland. */
   machines?: {
     attention: number;
+    /** Machines whose team the seat plan has at another machine. */
+    offPlan: number;
     wayland: number;
     noTee: number;
     /** Machines that gave up bringing back a lost small copy. */
@@ -298,38 +300,45 @@ export function preflight(input: PreflightInput): Check[] {
             reason: 'wayland',
             values: { count: machines.wayland },
           }
-        : machines.attention > 0
+        : machines.offPlan > 0
           ? {
               id: 'machines',
               state: 'warn',
-              reason: 'attention',
-              values: { count: machines.attention },
+              reason: 'offPlan',
+              values: { count: machines.offPlan },
             }
-          : machines.fullRate > 0
+          : machines.attention > 0
             ? {
                 id: 'machines',
                 state: 'warn',
-                reason: 'fullRate',
-                values: {
-                  count: machines.fullRate,
-                  why: machines.fullRateWhy ?? '',
-                },
+                reason: 'attention',
+                values: { count: machines.attention },
               }
-            : machines.copyLost > 0
+            : machines.fullRate > 0
               ? {
                   id: 'machines',
                   state: 'warn',
-                  reason: 'copyLost',
-                  values: { count: machines.copyLost },
+                  reason: 'fullRate',
+                  values: {
+                    count: machines.fullRate,
+                    why: machines.fullRateWhy ?? '',
+                  },
                 }
-              : machines.noTee > 0
+              : machines.copyLost > 0
                 ? {
                     id: 'machines',
                     state: 'warn',
-                    reason: 'noTee',
-                    values: { count: machines.noTee },
+                    reason: 'copyLost',
+                    values: { count: machines.copyLost },
                   }
-                : { id: 'machines', state: 'ok' },
+                : machines.noTee > 0
+                  ? {
+                      id: 'machines',
+                      state: 'warn',
+                      reason: 'noTee',
+                      values: { count: machines.noTee },
+                    }
+                  : { id: 'machines', state: 'ok' },
     );
   }
 

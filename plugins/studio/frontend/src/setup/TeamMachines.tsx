@@ -38,10 +38,12 @@ import {
 } from './addresses.ts';
 import {
   behind,
+  bySeat,
   cpuLoad,
   expiresIn,
   machineNeedsAttention,
   type MachineState,
+  offPlan,
   troubleFirst,
 } from './machines.ts';
 import { useRelayStatus } from './TeamFeeds.tsx';
@@ -728,6 +730,7 @@ function Machines({
         machineNeedsAttention(machine, state),
       )
     : sorted;
+  const teams = bySeat(capture.teams);
   // Which machine holds each team, so the picker says a pick moves it.
   const holder = new Map<number, string>();
   for (const machine of capture.agents) {
@@ -800,7 +803,7 @@ function Machines({
                   contestId={contestId}
                   machine={machine}
                   state={state}
-                  teams={capture.teams}
+                  teams={teams}
                   holder={holder}
                 />
               ))}
@@ -879,6 +882,7 @@ function MachineRow({
         data-testid="machine"
         data-state={state}
         data-reenrolled={machine.reenrolled || undefined}
+        data-off-plan={offPlan(machine) || undefined}
       >
         <td className="px-1.5 py-1.5 align-top">
           <div className="flex min-w-0 items-start gap-1">
@@ -938,6 +942,20 @@ function MachineRow({
               {t(`studio.setup.machines.states.${state}`)}
             </span>
             <Detail machine={machine} state={state} />
+            {machine.plan_team !== null ? (
+              <span className="break-words text-xs text-amber-700 dark:text-amber-400">
+                {t('studio.setup.machines.planTeam', {
+                  team: machine.plan_team,
+                })}
+              </span>
+            ) : null}
+            {machine.plan_machine !== null ? (
+              <span className="break-words text-xs text-amber-700 dark:text-amber-400">
+                {t('studio.setup.machines.planMachine', {
+                  hostname: machine.plan_machine,
+                })}
+              </span>
+            ) : null}
             {machine.reenrolled ? (
               <span className="flex flex-wrap items-center gap-x-2 text-xs">
                 <span className="text-amber-700 dark:text-amber-400">

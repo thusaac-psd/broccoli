@@ -518,6 +518,8 @@ export function capture({
       seat: assigned ? team.seat : null,
       stopped: i === 5,
       reenrolled: i === 9,
+      plan_team: null,
+      plan_machine: null,
       seen_secs_ago: i === 2 ? null : silent ? 74.6 : 3.2,
       report:
         i === 2

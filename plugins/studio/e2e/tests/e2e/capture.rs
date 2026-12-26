@@ -618,6 +618,102 @@ async fn a_machine_the_seat_plan_names_gets_its_team_when_it_enrols() {
     assert_eq!(team_of("lab-03"), Value::Null, "{}", res.text);
 }
 
+/// The seat plan puts another team at a machine after it enrolled: the
+/// machine keeps its team until staff apply the plan, and its row says both
+/// what the plan has there and where it has the machine's team.
+#[tokio::test]
+async fn a_seat_changed_after_enrolling_shows_until_staff_apply_the_plan() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("move_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    for name in ["move_alpha", "move_beta"] {
+        let token = app.create_authenticated_user(name, "pass1234").await;
+        app.register_for_contest(contest, &token).await;
+    }
+    let seat = |alpha: &'static str, beta: &'static str| {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .put_with_token(
+                    &format!("/api/v1/contests/{contest}/participants/seats"),
+                    &json!({ "seats": [
+                        { "username": "move_alpha", "machine": alpha },
+                        { "username": "move_beta", "machine": beta },
+                    ] }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+        }
+    };
+    let capture = || {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .get_with_token(&studio(contest, "capture"), &admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    let stands = |view: &Value, hostname: &str| {
+        let agent = view["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["hostname"] == hostname)
+            .unwrap();
+        json!([agent["username"], agent["plan_team"], agent["plan_machine"]])
+    };
+    seat("LAB-01", "lab-02").await;
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let code = res.body["code"].as_str().unwrap().to_string();
+    for hostname in ["lab-01", "lab-02", "spare"] {
+        let res = app
+            .post_without_token(ENROL, &json!({ "code": code, "hostname": hostname }))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+    let view = capture().await;
+    assert_eq!(stands(&view, "lab-01"), json!(["move_alpha", null, null]));
+    assert_eq!(stands(&view, "lab-02"), json!(["move_beta", null, null]));
+    assert_eq!(stands(&view, "spare"), json!([null, null, null]));
+
+    // The two swap seats, then alpha moves on to the spare.
+    seat("lab-02", "lab-01").await;
+    let view = capture().await;
+    assert_eq!(
+        stands(&view, "lab-01"),
+        json!(["move_alpha", "move_beta", "lab-02"])
+    );
+    assert_eq!(
+        stands(&view, "lab-02"),
+        json!(["move_beta", "move_alpha", "lab-01"])
+    );
+    seat("spare", "lab-01").await;
+    let view = capture().await;
+    assert_eq!(
+        stands(&view, "spare"),
+        json!([null, "move_alpha", null]),
+        "{view}"
+    );
+    let res = app
+        .post_with_token(&studio(contest, "capture/seats"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let view = &res.body["capture"];
+    assert_eq!(stands(view, "lab-01"), json!(["move_beta", null, null]));
+    assert_eq!(stands(view, "lab-02"), json!([null, null, null]));
+    assert_eq!(stands(view, "spare"), json!(["move_alpha", null, null]));
+}
+
 #[tokio::test]
 async fn the_overlay_reads_which_teams_are_at_work_only_while_the_contest_measures_it() {
     let app = E2eTestApp::start(crate::common::stack()).await;

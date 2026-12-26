@@ -1071,6 +1071,8 @@ mod tests {
             seen_secs_ago: Some(1.0),
             report: None,
             reenrolled,
+            plan_team: None,
+            plan_machine: None,
         };
         let capture = |paused, agents| CaptureView {
             code: None,

@@ -134,6 +134,17 @@ export type AgentView = {
    * yet confirmed it is the machine at that seat.
    */
   reenrolled: boolean;
+  /**
+   * The team the seat plan seats at this machine, when it is not the
+   * machine's own: the feed carries another team's name. Staff may have
+   * assigned by hand, so nothing follows the plan until they apply it.
+   */
+  plan_team: string | null;
+  /**
+   * The machine the seat plan puts this machine's team at, when it is
+   * another one.
+   */
+  plan_machine: string | null;
 };
 
 /**
@@ -279,7 +290,7 @@ export type CaptureView = {
    */
   agents: Array<AgentView>;
   /**
-   * Every team, by room, seat and username.
+   * Every team; the page orders them by room and seat as people read them.
    */
   teams: Array<TeamChoice>;
 };
