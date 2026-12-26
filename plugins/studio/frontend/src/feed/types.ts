@@ -96,6 +96,9 @@ export interface BoardFeed {
   held_back: boolean;
   holds_from_seconds?: number;
   full: boolean;
+  /** The board shows no problem's result: every cell reads untried,
+      whatever its team did. Left out when it shows them. */
+  problem_results_hidden?: boolean;
   problems: { id: number; label: string; max_score?: number }[];
   rows: BoardRow[];
 }

@@ -4,7 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { CeremonyWrite } from '../contract.gen';
 import { useIcpcApi } from '../hooks/useIcpcApi';
-import type { Medals, ResolverResponse, WireSpot } from './board';
+import {
+  boardFingerprint,
+  type Medals,
+  type ResolverResponse,
+  type WireSpot,
+} from './board';
 import { meet, type OnAir, retryDelay } from './on-air';
 
 /**
@@ -46,13 +51,16 @@ export interface OnAirControls {
  * Sends each press to the ceremony on air, once the presenter puts it
  * there (`live`, or a reload of the window that already drives it): a start
  * the first time, then a move per press, numbered so a step back lands and
- * a late send never undoes a newer one. Only the latest press is sent; a
+ * a late send never undoes a newer one. A start pins the board as it stands
+ * on the server, so this window reads it first and shows it (`onFresh`): the
+ * stage and the stream reveal one board. Only the latest press is sent; a
  * failed send is retried with a growing wait. A reload sends nothing until
  * the next press, so the stream stays where it was. Another presenter's
  * ceremony is left alone until `takeOver`, which reads the board the stream
- * pinned and where it stands, and moves this window there through `onMeet`. Each run waits for
- * the write still on its way, so going off the stream while a start is in
- * flight stops the ceremony that start put on it.
+ * pinned and where it stands, and moves this window there through `onMeet`.
+ * Each run waits for the write still on its way, so going off the stream
+ * while a start is in flight stops the ceremony that start put on it. A
+ * window that drives a ceremony but opens off the stream takes it off.
  */
 export function useOnAir({
   contestId,
@@ -61,6 +69,7 @@ export function useOnAir({
   spot,
   live: wanted,
   onMeet,
+  onFresh,
 }: {
   contestId: number;
   data: ResolverResponse;
@@ -73,34 +82,44 @@ export function useOnAir({
       read afresh), sending nothing; returns the spot the window then
       shows. */
   onMeet: (spot: WireSpot, data: ResolverResponse) => WireSpot;
+  /** Shows the board as it stands now (`data`) in place of the one loaded,
+      before the ceremony starts on it; returns the spot the window then
+      shows. */
+  onFresh: (data: ResolverResponse) => WireSpot;
 }): OnAirControls {
   const api = useIcpcApi();
   const [me] = useState(() => presenterId(contestId));
   const [met] = useState(() => meet(data.ceremony, me));
   const mine = met.action === 'move';
+  const resumes = mine && wanted;
   const [onAir, setOnAir] = useState<OnAir>(() =>
     met.action === 'taken'
       ? { kind: 'taken' }
       : mine && data.ceremony
-        ? { kind: 'synced', landed: data.ceremony.spot }
+        ? wanted
+          ? { kind: 'synced', landed: data.ceremony.spot }
+          : { kind: 'leaving' }
         : wanted
           ? { kind: 'sending', landed: null }
           : { kind: 'off' },
   );
   // Where the stream stood as the presentation opened, if this window
   // drives it.
-  const resumed = useRef(mine ? (data.ceremony?.spot ?? null) : null);
+  const resumed = useRef(resumes ? (data.ceremony?.spot ?? null) : null);
   const latest = useRef(spot);
   latest.current = spot;
   const seq = useRef(met.seq);
   // A ceremony on air, this window's or another's, is moved: it keeps the
   // board it pinned, the one this window loaded.
   const started = useRef(met.action !== 'start');
-  const live = useRef(mine || (wanted && met.action === 'start'));
+  const live = useRef(resumes || (wanted && met.action === 'start'));
   const takingOver = useRef(false);
   const blocked = useRef(met.action === 'taken');
-  // A reload meets the stream where it is: nothing goes until a press.
-  const pressed = useRef(!mine);
+  // A reload meets the stream where it is: nothing goes until a press. A
+  // stream still at the start goes to where this window opens the show.
+  const pressed = useRef(
+    !resumes || (data.ceremony?.spot.at === 'start' && spot.at !== 'start'),
+  );
   // The spot shown last, by value: a new board that shows the same spot is
   // no press.
   const seen = useRef(JSON.stringify(spot));
@@ -111,6 +130,10 @@ export function useOnAir({
   const meeting = useRef(false);
   const meetRef = useRef(onMeet);
   meetRef.current = onMeet;
+  const freshRef = useRef(onFresh);
+  freshRef.current = onFresh;
+  const setup = useRef({ data, medals });
+  setup.current = { data, medals };
   // The write on its way, settled either way.
   const inflight = useRef<Promise<void>>(Promise.resolve());
   // Wakes the sender when a press comes in while it waits.
@@ -158,6 +181,16 @@ export function useOnAir({
       );
       return sent;
     };
+    // This window moves itself to `spot`: its change to it is no press.
+    const moveTo = (spot: WireSpot) => {
+      const landing = JSON.stringify(spot);
+      met_.current = landing === seen.current ? null : landing;
+      // A seek that never shows its spot must not swallow every press
+      // after it.
+      setTimeout(() => {
+        if (met_.current === landing) met_.current = null;
+      }, MEET_SETTLE_MS);
+    };
     void (async () => {
       let landed: WireSpot | null = resumed.current;
       let failures = 0;
@@ -203,13 +236,7 @@ export function useOnAir({
             pressed.current = false;
             landed = now.spot;
             resumed.current = now.spot;
-            const landing = JSON.stringify(meetRef.current(now.spot, fresh));
-            met_.current = landing === seen.current ? null : landing;
-            // A seek that never shows its spot must not swallow every press
-            // after it.
-            setTimeout(() => {
-              if (met_.current === landing) met_.current = null;
-            }, MEET_SETTLE_MS);
+            moveTo(meetRef.current(now.spot, fresh));
           } catch {
             if (controller.signal.aborted) return;
             failures += 1;
@@ -223,29 +250,41 @@ export function useOnAir({
           await waitFor(null);
           continue;
         }
-        const want = latest.current;
-        seq.current += 1;
-        const take = takingOver.current;
-        const write: CeremonyWrite = started.current
-          ? {
-              action: 'move',
-              presenter: me,
-              seq: seq.current,
-              spot: want,
-              take_over: take,
-            }
-          : {
-              action: 'start',
-              presenter: me,
-              seq: seq.current,
-              spot: want,
-              medals,
-              take_over: take,
-            };
+        let want = latest.current;
         setOnAir((now) =>
           now.kind === 'retrying' ? now : { kind: 'sending', landed },
         );
         try {
+          if (!started.current) {
+            const fresh = await api.getResolver(contestId);
+            if (controller.signal.aborted) return;
+            want = latest.current;
+            if (
+              !fresh.ceremony &&
+              boardFingerprint(fresh) !== boardFingerprint(setup.current.data)
+            ) {
+              want = freshRef.current(fresh);
+              moveTo(want);
+            }
+          }
+          seq.current += 1;
+          const take = takingOver.current;
+          const write: CeremonyWrite = started.current
+            ? {
+                action: 'move',
+                presenter: me,
+                seq: seq.current,
+                spot: want,
+                take_over: take,
+              }
+            : {
+                action: 'start',
+                presenter: me,
+                seq: seq.current,
+                spot: want,
+                medals: setup.current.medals,
+                take_over: take,
+              };
           const result = await send(write);
           if (!result.settled) throw new Error(result.outcome);
           takingOver.current = false;
@@ -276,14 +315,14 @@ export function useOnAir({
           }
           continue;
         }
-        if (latest.current !== want) continue;
+        if (JSON.stringify(latest.current) !== JSON.stringify(want)) continue;
         setOnAir({ kind: 'synced', landed: want });
         // Wait for the next press.
         await waitFor(null);
       }
     })();
     return () => controller.abort();
-  }, [api, contestId, me, medals, run]);
+  }, [api, contestId, me, run]);
 
   const goOnAir = useCallback(() => {
     live.current = true;

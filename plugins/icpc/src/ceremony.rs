@@ -65,9 +65,13 @@ pub struct Medals {
 }
 
 impl Medals {
-    /// The award of final place `rank` (1-based).
-    pub fn award(&self, rank: usize) -> Option<Award> {
-        let (id, tier) = if rank == 0 {
+    /// The award of final place `rank` (1-based), held by a team that solved
+    /// `solved` problems: none for a team that solved nothing. The champion's
+    /// medal is announced as the championship. The stage's own copy is
+    /// `medalFor` in `frontend/src/results/board.ts`, pinned by
+    /// `the_medals_are_the_stages` here and "medals go by final rank" there.
+    pub fn award(&self, rank: usize, solved: usize) -> Option<Award> {
+        let (id, tier) = if rank == 0 || solved == 0 {
             return None;
         } else if rank <= self.gold {
             ("gold", 1)
@@ -81,9 +85,34 @@ impl Medals {
         Some(Award {
             id: id.into(),
             tier,
-            label_key: format!("icpc.ceremony.award.{id}"),
+            label_key: award_label(if rank == 1 { "champion" } else { id }),
         })
     }
+
+    /// What a team's award beat announces: its medal, or, for a team without
+    /// one, what the stage's card honours it for (the championship of a
+    /// contest without gold medals, or a problem solved `first`).
+    fn announced(&self, rank: usize, solved: usize, first: bool) -> Option<Award> {
+        self.award(rank, solved).or_else(|| {
+            let (id, tier) = if rank == 1 && solved > 0 {
+                ("champion", 1)
+            } else if first {
+                ("first_solve", 4)
+            } else {
+                return None;
+            };
+            Some(Award {
+                id: id.into(),
+                tier,
+                label_key: award_label(id),
+            })
+        })
+    }
+}
+
+/// The translation key of an award's name.
+fn award_label(id: &str) -> String {
+    format!("icpc.ceremony.award.{id}")
 }
 
 /// The ceremony a presenter started: the board and steps it reveals, pinned
@@ -177,6 +206,28 @@ pub struct Stored {
     /// The [`pin_id`] of the pin it moves.
     pub pin: String,
     pub cursor: Cursor,
+}
+
+impl Pinned {
+    /// Whether the board as it stands now calls for another ceremony than
+    /// this one: other results, or other teams or problems behind the
+    /// indices the steps name.
+    pub fn differs(
+        &self,
+        frozen_since_ms: i64,
+        teams: &[PinnedTeam],
+        problem_ids: &[i32],
+        resolution: &Resolution,
+    ) -> bool {
+        self.resolution != *resolution
+            || self.frozen_since_ms != frozen_since_ms
+            || self.problem_ids != problem_ids
+            || !self
+                .teams
+                .iter()
+                .map(|t| t.user_id)
+                .eq(teams.iter().map(|t| t.user_id))
+    }
 }
 
 /// A contest's ceremony: what it reveals and where it stands.
@@ -273,6 +324,18 @@ impl Ceremony {
             _ => None,
         };
 
+        // The team whose award the press shown announces.
+        let announced = match spot {
+            Spot::Beat {
+                step,
+                beat: Beat::Award,
+            } => match steps.get(step) {
+                Some(Step::Finalize { team, .. }) => Some(*team),
+                _ => None,
+            },
+            _ => None,
+        };
+
         // Where each team stands as revealed so far, ranked as the live
         // board ranks.
         let positions = crate::standings::ranks_by_score(
@@ -298,9 +361,18 @@ impl Ceremony {
                         ..meta.clone()
                     },
                     position: positions.get(&team).and_then(|&p| u32::try_from(p).ok()),
-                    award: rank
-                        .filter(|_| awaiting != Some(team))
-                        .and_then(|r| pinned.medals.award(r)),
+                    award: rank.filter(|_| awaiting != Some(team)).and_then(|r| {
+                        let solved = usize::try_from(score.solved).unwrap_or(0);
+                        if announced == Some(team) {
+                            let first = cells[team]
+                                .iter()
+                                .flatten()
+                                .any(|c| c.solved && c.first_solve == Some(true));
+                            pinned.medals.announced(r, solved, first)
+                        } else {
+                            pinned.medals.award(r, solved)
+                        }
+                    }),
                 })
             })
             .collect();
@@ -633,6 +705,108 @@ mod tests {
             .filter(|r| r.award.as_ref().is_some_and(|a| a.id == "silver"))
             .count();
         assert_eq!(silver, 1);
+    }
+
+    #[test]
+    fn another_team_behind_the_same_steps_is_another_ceremony() {
+        let pinned = ceremony().pinned;
+        let differs = |teams: &[PinnedTeam], problems: &[i32]| {
+            pinned.differs(pinned.frozen_since_ms, teams, problems, &pinned.resolution)
+        };
+        assert!(!differs(&pinned.teams, &pinned.problem_ids));
+        let mut teams = pinned.teams.clone();
+        teams[2].user_id = 9;
+        assert!(differs(&teams, &pinned.problem_ids));
+        assert!(differs(&pinned.teams, &[2, 1]));
+        // A new display name changes no result.
+        let mut renamed = pinned.teams.clone();
+        renamed[0].display_name = "Ana II".into();
+        assert!(!differs(&renamed, &pinned.problem_ids));
+    }
+
+    /// The same cases as "medals go by final rank" in
+    /// `frontend/src/results/board.test.ts`.
+    #[test]
+    fn the_medals_are_the_stages() {
+        let medals = Medals {
+            gold: 1,
+            silver: 2,
+            bronze: 1,
+        };
+        for (rank, solved, medal) in [
+            (1, 3, Some("gold")),
+            (2, 3, Some("silver")),
+            (3, 3, Some("silver")),
+            (4, 1, Some("bronze")),
+            (5, 1, None),
+            (1, 0, None),
+            (4, 0, None),
+        ] {
+            assert_eq!(
+                medals.award(rank, solved).map(|a| a.id).as_deref(),
+                medal,
+                "rank {rank}, {solved} solved"
+            );
+        }
+        let champion = medals.award(1, 3).expect("a gold medal");
+        assert_eq!(champion.label_key, "icpc.ceremony.award.champion");
+    }
+
+    #[test]
+    fn a_team_that_solved_nothing_is_fed_no_medal() {
+        let mut c = ceremony();
+        c.pinned.medals.bronze = 5;
+        for row in &mut c.pinned.resolution.initial {
+            row.score = Score::default();
+        }
+        c.pinned.resolution.steps = c
+            .pinned
+            .resolution
+            .initial
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(position, row)| Step::Finalize {
+                team: row.team,
+                position,
+                rank: 1,
+            })
+            .collect();
+        assert!(at(&c, Spot::End).rows.iter().all(|r| r.award.is_none()));
+    }
+
+    #[test]
+    fn an_award_beat_without_a_medal_says_what_it_honours() {
+        let mut c = ceremony();
+        c.pinned.medals = Medals::default();
+        let steps = c.pinned.resolution.steps.clone();
+        for (step, s) in steps.iter().enumerate() {
+            let Step::Finalize { team, rank, .. } = *s else {
+                continue;
+            };
+            let user = c.pinned.teams[team].user_id;
+            let award_of = |feed: &CeremonyFeed| {
+                feed.rows
+                    .iter()
+                    .find(|r| r.row.user_id == user)
+                    .and_then(|r| r.award.clone())
+                    .map(|a| a.id)
+            };
+            let beat = Beat::Award;
+            // ana wins, cam was first on B, and ben
+            // was first on nothing.
+            let honours = match (rank, team) {
+                (1, _) => Some("champion"),
+                (_, 2) => Some("first_solve"),
+                _ => None,
+            };
+            assert_eq!(
+                award_of(&at(&c, Spot::Beat { step, beat })).as_deref(),
+                honours
+            );
+            // Its own beat says it; no row keeps an award it has no medal for.
+            assert_eq!(award_of(&at(&c, Spot::End)), None);
+        }
     }
 
     #[test]

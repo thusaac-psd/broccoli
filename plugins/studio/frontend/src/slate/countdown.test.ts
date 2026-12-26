@@ -10,10 +10,14 @@ import {
   ringShare,
 } from './countdown.ts';
 
-const view = (state: ClockView['state'], leftMs: number): ClockView => ({
+const view = (
+  state: ClockView['state'],
+  leftMs: number,
+  elapsedMs = 0,
+): ClockView => ({
   state,
   leftMs,
-  elapsedMs: 0,
+  elapsedMs,
   toHoldMs: null,
 });
 
@@ -51,11 +55,19 @@ test('a ring empties over its span to the start, and over the contest after', ()
   );
   assert.equal(ringShare('to_end', view('before', 60_000), 18_000, 10), 1);
   assert.equal(
-    ringShare('contest', view('running', 9_000_000), 18_000, 10),
+    ringShare('to_end', view('running', 9_000_000), 18_000, 10),
     0.5,
   );
   assert.equal(ringShare('to_end', view('ended', 0), 18_000, 10), 0);
   assert.equal(ringShare('local', view('running', 1), 18_000, 10), null);
+});
+
+test('a ring of the time run fills over the contest', () => {
+  assert.equal(ringShare('contest', view('before', 60_000), 18_000, 10), 0);
+  assert.equal(
+    ringShare('contest', view('running', 13_500_000, 4_500_000), 18_000, 10),
+    0.25,
+  );
 });
 
 test('a countdown to the start has passed from the start on, paused or ended too', () => {

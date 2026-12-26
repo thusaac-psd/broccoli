@@ -613,6 +613,8 @@ pub(crate) struct Scoreboard {
     /// Whether `entries` holds every participant, rather than only the
     /// viewer's own row (or nothing, for a viewer with none).
     pub(crate) full: bool,
+    /// Whether the viewer's feedback level shows each problem's score.
+    pub(crate) shows_problem_scores: bool,
     pub(crate) entries: Vec<RankEntry>,
 }
 
@@ -800,6 +802,7 @@ fn compute_scoreboard(
         max_scores,
         problems,
         full: full_scoreboard_visible,
+        shows_problem_scores: view.shows_problem_scores(),
         entries,
     }))
 }
@@ -861,7 +864,8 @@ fn load_team_profiles(host: &Host, contest_id: i32) -> Result<HashMap<i32, TeamP
 /// `/scoreboard` gives the same viewer, so the two never disagree. An IOI
 /// board holds nothing back for a later reveal; a board this viewer may not
 /// read whole is `full: false` with no rows, and a feedback level that shows
-/// no problem's score leaves every cell untried.
+/// no problem's score says so (`problem_results_hidden`), its cells saying
+/// nothing.
 pub fn handle_board(
     host: &Host,
     req: &PluginHttpRequest,
@@ -912,6 +916,7 @@ pub fn handle_board(
         held_back: false,
         holds_from_seconds: None,
         full: board.full,
+        problem_results_hidden: !board.shows_problem_scores,
         problems: board
             .problems
             .iter()

@@ -162,6 +162,17 @@ presentation clicker works, as do the arrow keys and the space bar. Press
 out the screen. The presentation remembers where it was, so a reload resumes
 it.
 
+To show the reveal on the broadcast overlays too, turn on **Show on the stream**
+before you start, or choose **Go on air** in the presenter view. Every press then
+moves the stream as well. The medal counts are locked while it is on the stream.
+If your computer fails, open the page on another one and choose **Take over**: it
+goes on from what the stream shows, with the same medals.
+
+A late verdict, a rejudge or a disqualification never changes a board you are
+already presenting. The presenter view tells you the results changed. To reveal
+the new ones, choose **Exit**, then **Start over**, and jump to the team you were
+at.
+
 Presenting reveals nothing to contestants. Their board stays frozen until you
 choose **Reveal final board** at the end, which is the same reveal as on
 the standings page.

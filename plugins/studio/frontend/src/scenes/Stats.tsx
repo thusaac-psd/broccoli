@@ -2,7 +2,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Swap } from '@broccoli/web-sdk/motion';
 
 import type { BoardFeed } from '../feed/types.ts';
-import { problemStats } from '../stats.ts';
+import { problemStats, unsolvedSays } from '../stats.ts';
 
 /** The height the table's rows share: the frame less its head and the bar. */
 const ROWS_PX = 1080 - 48 - 48 - (64 + 24 + 48);
@@ -20,7 +20,8 @@ const MOST_ROWS = Math.floor(ROWS_PX / ROW_MIN_PX);
  * bar splits the teams on the board into solved, partly scored, held and
  * rejected, from the public board alone. `problem` marks the one the MC is
  * talking about. Rows shrink to fit every problem; a set too long even for
- * the smallest rows shows the window around the marked problem.
+ * the smallest rows shows the window around the marked problem. A contest
+ * that hides its problems' results shows none.
  */
 export function Stats({
   board,
@@ -29,10 +30,19 @@ export function Stats({
 }: {
   board: BoardFeed;
   problem?: string;
-  /** The contest is over: a problem nobody solved stays unsolved. */
+  /** The contest is over: a problem nobody solved stays unsolved, once
+      every result shows. */
   ended?: boolean;
 }) {
   const { t } = useTranslation();
+  // Nothing to count: the scene says so rather than drawing zeros.
+  if (board.problem_results_hidden) {
+    return (
+      <div className="panel stats">
+        <div className="withheld">{t('studio.screen.board.resultsHidden')}</div>
+      </div>
+    );
+  }
   const all = problemStats(board);
   const marked = Math.max(
     0,
@@ -114,9 +124,12 @@ export function Stats({
                         : '',
                     ].join('\n')
                   : line.solved === 0
-                    ? ended
-                      ? t('studio.screen.stats.neverSolved')
-                      : t('studio.screen.stats.unsolved')
+                    ? t(
+                        `studio.screen.stats.${unsolvedSays(line, {
+                          heldBack: board.held_back,
+                          ended,
+                        })}`,
+                      )
                     : null
               }
               render={(text) => {

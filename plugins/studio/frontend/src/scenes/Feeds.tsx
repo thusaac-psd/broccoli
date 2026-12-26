@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 
-import { boardCell } from '../cells.ts';
+import { boardCell, scoreText } from '../cells.ts';
 import { feedVideo } from '../feed/early.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import { EarlyFeedsContext } from '../feed/use-early-feeds.ts';
@@ -291,7 +291,7 @@ export function NameBar({ row, held }: { row: BoardRow; held: boolean }) {
       </span>
       <span className="count">
         {!hasResult(row) ? null : row.score !== undefined ? (
-          <b>{row.score}</b>
+          <b>{scoreText(row.score)}</b>
         ) : (
           <>
             <b>{row.solved ?? 0}</b>
@@ -444,7 +444,7 @@ function Plate({
           ) : null}
           {!hasResult(row) ? null : row.score !== undefined ? (
             <b>
-              <Swap value={row.score} />
+              <Swap value={scoreText(row.score)} />
             </b>
           ) : (
             <>

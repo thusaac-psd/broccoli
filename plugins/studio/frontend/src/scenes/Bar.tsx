@@ -12,6 +12,23 @@ interface BarProps {
   notice: string | null;
 }
 
+/** What the clock beside it counts, or says in its place once it is over: a
+    key of the viewer's language. */
+export function clockLabelKey(clock: ClockView): string {
+  switch (clock.state) {
+    case 'paused':
+      return 'studio.screen.bar.paused';
+    case 'before':
+      return 'studio.screen.bar.toStart';
+    case 'ended':
+      return 'studio.screen.bar.ended';
+    case 'running':
+      return 'studio.screen.bar.left';
+    default:
+      return clock.state satisfies never;
+  }
+}
+
 /**
  * The bottom bar every contest scene carries: the contest's name, its clock
  * (time left, stopped while paused), the freeze block (counting down to the
@@ -19,14 +36,6 @@ interface BarProps {
  */
 export function Bar({ title, clock, heldBack, notice }: BarProps) {
   const { t } = useTranslation();
-  const clockLabel =
-    clock.state === 'paused'
-      ? t('studio.screen.bar.paused')
-      : clock.state === 'before'
-        ? t('studio.screen.bar.toStart')
-        : clock.state === 'ended'
-          ? t('studio.screen.bar.ended')
-          : t('studio.screen.bar.left');
   const freezing =
     !heldBack && clock.toHoldMs !== null && clock.state !== 'before';
   // What the bar is made of: a change to it dissolves the bar into its new
@@ -38,7 +47,7 @@ export function Bar({ title, clock, heldBack, notice }: BarProps) {
         <div className="brand">{title}</div>
         <div className="times">
           <div className="clock">
-            <span className="lbl">{clockLabel}</span>
+            <span className="lbl">{t(clockLabelKey(clock))}</span>
             {clock.state === 'ended' ? null : formatClock(clock.leftMs)}
           </div>
           {freezing ? (

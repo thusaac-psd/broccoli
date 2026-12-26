@@ -28,7 +28,8 @@ the same for the team Auto is likely to show next.
 **Undo** puts the previous shot back on air. **Hold frame** freezes the overlays
 on what they show now, contest data included, while the clock keeps running. Use
 it when something on the board should not go out yet. **Release frame** lets
-them move again.
+them move again. A team's live video keeps playing on a held frame: to take a
+team off air, cut to **Paused** or a **Hold card**.
 
 When two people direct at once, the console that moves first wins. The other
 console tells you the show changed and keeps your Preview, so check Program

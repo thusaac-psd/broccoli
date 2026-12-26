@@ -1,6 +1,7 @@
-// Where a presentation stands, remembered in this browser so a reload or an
-// accidental exit resumes it. Keyed by the contest and the ceremony it was
-// for: a board that changed (a rejudge, a moved freeze) starts afresh.
+// Where a presentation stands and how it was set up, remembered in this
+// browser so a reload or an accidental exit resumes it. The settings are the
+// contest's, whatever its board does. The spot belongs to the ceremony it was
+// reached in: a board that changed (a rejudge, a moved freeze) starts afresh.
 
 import type { Medals, Spot } from './board.ts';
 
@@ -12,6 +13,7 @@ export interface PresentationSettings {
 }
 
 export interface Progress {
+  /** The ceremony `spot` was reached in (`boardFingerprint`). */
   fingerprint: string;
   /** The point of the ceremony last shown. */
   spot: Spot;
@@ -20,19 +22,21 @@ export interface Progress {
 
 const key = (contestId: number) => `icpc-results-presentation:${contestId}`;
 
-export function loadProgress(
-  contestId: number,
-  fingerprint: string,
-): Progress | null {
+export function loadProgress(contestId: number): Progress | null {
   try {
     const raw = localStorage.getItem(key(contestId));
-    if (!raw) return null;
-    const progress = JSON.parse(raw) as Progress;
-    return progress.fingerprint === fingerprint ? progress : null;
+    return raw ? (JSON.parse(raw) as Progress) : null;
   } catch {
     // Storage may be unavailable (a private window); start afresh.
     return null;
   }
+}
+
+/** Where `progress` stands in the ceremony named `fingerprint`. */
+export function spotIn(progress: Progress | null, fingerprint: string): Spot {
+  return progress?.fingerprint === fingerprint
+    ? progress.spot
+    : { at: 'start' };
 }
 
 export function saveProgress(contestId: number, progress: Progress) {

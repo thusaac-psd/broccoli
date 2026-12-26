@@ -2,11 +2,18 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Swap, useKept } from '@broccoli/web-sdk/motion';
 import type { ReactNode } from 'react';
 
-import { boardCell, MINUS, runLook } from '../cells.ts';
+import {
+  boardCell,
+  cellDecimals,
+  MINUS,
+  runLook,
+  runText,
+  scoreText,
+} from '../cells.ts';
 import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
 import type { Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
 import { useTeamRuns } from '../feed/use-team-runs.ts';
-import { hasResult, placeOf } from '../standing.ts';
+import { hasResult, isScored, placeOf } from '../standing.ts';
 import { freezeAt, timelineMarks } from '../timeline.ts';
 
 /** The column the card fills: from the frame's top to above the bar. */
@@ -16,6 +23,7 @@ const IDENTITY_PX = 192;
 const TILE_PX = 80;
 const TILE_GAP_PX = 8;
 const TILES_PER_LINE = 7;
+const TILE_W_PX = 56;
 const PROBLEMS_PAD_PX = 32;
 const RUNS_HEAD_PX = 48;
 /** The timeline strip under the problems. */
@@ -89,7 +97,7 @@ export function TeamCard({
   const history = own ?? runs;
   const photo = bare ? null : pictures(row.photo_hash);
   const logo = pictures(row.logo_hash);
-  const scored = row.score !== undefined;
+  const scored = isScored(board);
   const fit = runsThatFit(
     board.problems.length,
     photo !== null || (!bare && webcam !== undefined),
@@ -135,7 +143,7 @@ export function TeamCard({
               <span>
                 {t('studio.screen.board.score')}{' '}
                 <b>
-                  <Swap value={row.score} />
+                  <Swap value={scoreText(row.score ?? 0)} />
                 </b>
               </span>
             ) : (
@@ -160,27 +168,31 @@ export function TeamCard({
           </div>
         </div>
       </div>
-      <div className="problems">
-        {board.problems.map((problem, j) => {
-          const cell = row.cells[j];
-          const look = cell ? boardCell(cell) : null;
-          const before =
-            cell?.status === 'pending' && (cell.rejected ?? 0) > 0
-              ? cell.rejected
-              : null;
-          return (
-            <div key={problem.id} className="tile">
-              <div className="l">
-                {problem.label}
-                {before !== null ? <i>{MINUS + before}</i> : null}
+      {board.problem_results_hidden ? (
+        <div className="withheld">{t('studio.screen.board.resultsHidden')}</div>
+      ) : (
+        <div className="problems">
+          {board.problems.map((problem, j) => {
+            const cell = row.cells[j];
+            const look = cell ? boardCell(cell, cellDecimals(TILE_W_PX)) : null;
+            const before =
+              cell?.status === 'pending' && (cell.rejected ?? 0) > 0
+                ? cell.rejected
+                : null;
+            return (
+              <div key={problem.id} className="tile">
+                <div className="l">
+                  {problem.label}
+                  {before !== null ? <i>{MINUS + before}</i> : null}
+                </div>
+                <div className={`cell ${look ? look.kind : 'none'}`}>
+                  <Swap value={look?.sign} />
+                </div>
               </div>
-              <div className={`cell ${look ? look.kind : 'none'}`}>
-                <Swap value={look?.sign} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
       {/* No track before the team's first run: a bare freeze shade on an
           empty track says nothing. The track opens when the first lands. */}
       <div className={`reveal${marks.length > 0 ? ' open' : ''}`}>
@@ -228,13 +240,7 @@ export function TeamCard({
                   <div
                     className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
                   >
-                    <Swap
-                      value={
-                        look.score !== undefined
-                          ? t('studio.screen.run.scored', { score: look.score })
-                          : t(`studio.screen.run.${look.says}`)
-                      }
-                    />
+                    <Swap value={runText(t, look)} />
                   </div>
                   <div className="at">
                     {t('studio.screen.team.minute', {

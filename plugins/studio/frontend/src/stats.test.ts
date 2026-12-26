@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BoardFeed, BoardRow } from './feed/types.ts';
-import { problemStats } from './stats.ts';
+import { problemStats, unsolvedSays } from './stats.ts';
 
 const row = (user_id: number, cells: BoardRow['cells']): BoardRow => ({
   user_id,
@@ -55,4 +55,41 @@ test('a scored problem counts partial scores apart from full ones', () => {
   const [p] = problemStats(board);
   assert.deepEqual([p.solved, p.partial, p.rejected, p.tried], [1, 1, 1, 3]);
   assert.equal(p.first?.minute, undefined);
+});
+
+test('a disqualified team counts nowhere, not in the share either', () => {
+  const board: BoardFeed = {
+    held_back: false,
+    full: true,
+    problems: [{ id: 1, label: 'A' }],
+    rows: [
+      row(1, [{ status: 'solved', solved_minute: 30 }]),
+      { ...row(2, [{ status: 'solved' }]), disqualified: true },
+    ],
+  };
+  const [a] = problemStats(board);
+  assert.deepEqual([a.teams, a.solved, a.tried], [1, 1, 1]);
+});
+
+test('nobody solved a problem only once it is over and every result shows', () => {
+  const line = (pending: number) =>
+    problemStats({
+      held_back: false,
+      full: true,
+      problems: [{ id: 1, label: 'A' }],
+      rows: [
+        row(1, [
+          pending ? { status: 'pending', pending } : { status: 'untried' },
+        ]),
+      ],
+    })[0]!;
+  const says = (pending: number, heldBack: boolean, ended: boolean) =>
+    unsolvedSays(line(pending), { heldBack, ended });
+  assert.equal(says(0, false, false), 'unsolved');
+  assert.equal(says(1, false, false), 'unsolved');
+  assert.equal(says(0, true, false), 'unsolved');
+  assert.equal(says(1, true, false), 'awaiting');
+  assert.equal(says(0, false, true), 'neverSolved');
+  assert.equal(says(1, false, true), 'awaiting');
+  assert.equal(says(0, true, true), 'awaiting');
 });

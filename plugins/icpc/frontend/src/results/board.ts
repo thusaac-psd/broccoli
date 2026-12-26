@@ -130,7 +130,9 @@ export const MEDALS: readonly Medal[] = ['gold', 'silver', 'bronze'];
 
 /**
  * The medal a final rank earns: the first `gold` ranks gold, and so on. A
- * team that solved nothing earns none.
+ * team that solved nothing earns none. The stream's own copy is
+ * `Medals::award` in `src/ceremony.rs`, pinned by "medals go by final rank"
+ * here and `the_medals_are_the_stages` there.
  */
 export function medalFor(
   rank: number,
@@ -259,10 +261,17 @@ export function restingBeat(beats: Beat[], spot: Spot): number {
 
 /**
  * Tells ceremonies apart: a rejudge that keeps the number of steps but
- * changes them is another ceremony.
+ * changes them is another ceremony, and so are the same steps with another
+ * team or problem behind their indices.
  */
 export function boardFingerprint(data: ResolverView): string {
-  const text = JSON.stringify([data.frozen_since_ms, data.initial, data.steps]);
+  const text = JSON.stringify([
+    data.frozen_since_ms,
+    data.teams.map((team) => team.user_id),
+    data.problem_labels,
+    data.initial,
+    data.steps,
+  ]);
   // FNV-1a, 32 bits: a checksum, not a secret.
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -305,6 +314,26 @@ export function beatAbove(
 export function beatOfTeam(beats: Beat[], steps: Step[], team: number): number {
   const index = beats.findIndex((beat) => steps[beat.step].team === team);
   return index < 0 ? beats.length : index;
+}
+
+/**
+ * Where a show at beat `at` of `from` goes on once the board becomes `to`:
+ * just before the first beat of the team it is on, so nothing about that
+ * team is shown ahead of its press. A show still at its opening opens the
+ * new board at its own (`opening`), and an ended one stays at the end.
+ */
+export function carriedBeat(
+  from: { data: ResolverView; beats: Beat[]; opening: number },
+  at: number,
+  to: { data: ResolverView; beats: Beat[]; opening: number },
+): number {
+  if (at <= from.opening) return to.opening;
+  if (at >= from.beats.length) return to.beats.length;
+  const user =
+    from.data.teams[from.data.steps[from.beats[at].step].team].user_id;
+  const team = to.data.teams.findIndex((t) => t.user_id === user);
+  if (team < 0) return to.opening;
+  return beatOfTeam(to.beats, to.data.steps, team) - 1;
 }
 
 /** How many cells are still pending on the frozen board. */
