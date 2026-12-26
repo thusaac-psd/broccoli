@@ -10,8 +10,10 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 cp -r "$here/../." "$T/"
 cd "$T"
-mkdir -p plugins plugins-available/codelink-bracket
-printf 'name = "codelink-bracket"\n' > plugins-available/codelink-bracket/plugin.toml
+for name in codelink-bracket codelink-qualifier; do
+  mkdir -p plugins "plugins-available/$name"
+  printf 'name = "%s"\n' "$name" > "plugins-available/$name/plugin.toml"
+done
 
 fail() { echo "FAIL: $*"; exit 1; }
 # shellcheck source=../lib/env.sh
@@ -41,6 +43,15 @@ grep -qx "COMPOSE_PROJECT_NAME='broccoli-server'" .env.server || fail "server ha
 grep -qx "BROCCOLI_ENV_FILE='.env.server'" .env.server || fail "server env file does not name itself for env_file"
 grep -qx "BROCCOLI__STORAGE__OBJECT_STORAGE__REGION='ap-shanghai'" .env.server || fail "server did not take REGION from connection.env"
 [ -f plugins/codelink-bracket/plugin.toml ] || fail "BROCCOLI_PLUGINS did not enable codelink-bracket"
+
+# The env file remembers them, and a newer bundle it is carried into enables
+# them again, with any enabled since by enable-plugin.sh.
+[ "$(env_get .env.server BROCCOLI_PLUGINS)" = codelink-bracket ] || fail "the env file does not remember the enabled plugin"
+bash ./enable-plugin.sh codelink-qualifier >/dev/null || fail "enable-plugin.sh"
+rm -rf plugins/codelink-bracket plugins/codelink-qualifier
+run server || fail "server re-run from a newer bundle"
+[ -f plugins/codelink-bracket/plugin.toml ] && [ -f plugins/codelink-qualifier/plugin.toml ] \
+  || fail "a newer bundle lost the enabled plugins"
 
 # Re-running a role after infra moved (rehearsal -> venue) keeps the env file
 # but takes the infra node's new connection settings.

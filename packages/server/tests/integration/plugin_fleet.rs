@@ -597,6 +597,8 @@ async fn a_replica_with_different_files_is_flagged_and_keeps_its_running_version
     let res = a.get_with_token(routes::ADMIN_PLUGINS, &token).await;
     let entry = b_status(&res.body);
     assert_eq!(entry["status"], "mismatched", "{entry}");
+    let health = b.get_without_token("/healthz").await;
+    assert_eq!(health.body["plugins"], "degraded", "{}", health.text);
     assert!(
         entry["error"].as_str().unwrap().contains("differ"),
         "{entry}"

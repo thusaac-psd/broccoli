@@ -120,12 +120,37 @@ list_optional_plugins() {
   return 0
 }
 
-# enable_requested_plugins DIR: enable the plugins named in BROCCOLI_PLUGINS
-# (space or comma separated). Installers call this before starting services.
+# enable_requested_plugins DIR ENV_FILE: enable the plugins named in
+# BROCCOLI_PLUGINS (space or comma separated), and those ENV_FILE remembers
+# from earlier runs, so a node keeps its optional plugins when its env file
+# moves to a newer bundle. Installers call this before starting services.
 enable_requested_plugins() {
-  local names
+  local dir="$1" env_file="$2" names name
   names="$(printf '%s' "${BROCCOLI_PLUGINS:-}" | tr ',' ' ')"
-  [ -n "${names// /}" ] || return 0
-  # shellcheck disable=SC2086
-  enable_bundle_plugins "$1" $names
+  if [ -n "${names// /}" ]; then
+    # shellcheck disable=SC2086
+    enable_bundle_plugins "$dir" $names || return 1
+    # shellcheck disable=SC2086
+    remember_plugins "$env_file" $names
+  fi
+  for name in $(env_get "$env_file" BROCCOLI_PLUGINS); do
+    case " $names " in *" $name "*) continue ;; esac
+    if [ -f "$dir/plugins-available/$name/plugin.toml" ]; then
+      enable_bundle_plugins "$dir" "$name"
+    elif [ ! -d "$dir/plugins/$name" ]; then
+      echo "warning: this bundle has no plugin \"$name\", which $env_file enables" >&2
+    fi
+  done
+}
+
+# remember_plugins ENV_FILE NAME...: add the plugins to the ones ENV_FILE
+# enables (its BROCCOLI_PLUGINS line). Needs lib/env.sh.
+remember_plugins() {
+  local file="$1" all name
+  shift
+  all="$(env_get "$file" BROCCOLI_PLUGINS)"
+  for name in "$@"; do
+    case " $all " in *" $name "*) ;; *) all="${all:+$all }$name" ;; esac
+  done
+  env_set "$file" BROCCOLI_PLUGINS "$all"
 }

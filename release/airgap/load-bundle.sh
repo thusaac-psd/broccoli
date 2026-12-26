@@ -34,7 +34,7 @@ echo "integrity OK"
 # a pre-generation deploy) must carry NONE of them — refuse if one is present.
 if [ "$PRISTINE" = "1" ]; then
   manifest_no_hostenv "$BUNDLE" \
-    || { echo "ABORT: bundle carries on-host env config on a supposedly pristine copy (possible tampering) — rebuild from trusted media; see release/docs/airgap-deployment.md" >&2; exit 1; }
+    || { echo "ABORT: bundle carries on-host env config on a supposedly pristine copy (possible tampering) — rebuild from trusted media; see docs/airgap-deployment.md" >&2; exit 1; }
   echo "pristine OK (no on-host env config present)"
 fi
 

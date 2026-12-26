@@ -568,7 +568,8 @@ refresh_shared_settings() {
       grep -qE "^${key}=" "$file" || continue
       # An older connection.env still carries the database URL; a worker on
       # object storage never takes it.
-      if [ "$ROLE" = worker ] && [ "$key" = BROCCOLI__DATABASE__URL ] && using_object_storage; then
+      if [ "$ROLE" = worker ] && [ "$key" = BROCCOLI__DATABASE__URL ] \
+        && [ "$(env_stored BROCCOLI__STORAGE__BACKEND object_storage)" = object_storage ]; then
         continue
       fi
       if [ -n "${!key+set}" ]; then
@@ -1145,6 +1146,11 @@ Open $(public_url "${BROCCOLI_HTTP_BIND:-0.0.0.0:3000}") and sign in as '$admin'
 BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD in $ENV_FILE:
   grep BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD $ENV_FILE
 EOF
+      ! $rerun || cat <<EOF
+After an upgrade, once every server runs the new release, select Reload All on
+the admin Plugins page. Until then a plugin the release changed can show
+"Different files", and its settings cannot be read or saved.
+EOF
       [ "$ROLE" = single-host ] || cat <<EOF
 Add judges with ./install.sh worker on each worker machine; the admin System
 page lists every server and worker. To put several servers behind one
@@ -1209,7 +1215,9 @@ if ! is_dry_run; then
   load_bundled_images
 fi
 
+rerun=false
 if [ -f "$ENV_FILE" ]; then
+  rerun=true
   echo "$ENV_FILE already exists; preserving existing secrets"
   refresh_shared_settings
   refresh_bundled_image_tags
@@ -1240,6 +1248,8 @@ fi
 
 review_env_file_interactive
 
+# The plugins to enable in this run, apart from those the env file remembers.
+requested_plugins="${BROCCOLI_PLUGINS:-}"
 set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
@@ -1270,7 +1280,7 @@ if [ "$ROLE" = "infra" ] || [ "$ROLE" = "single-host" ]; then
 fi
 
 case "$ROLE" in
-  server|worker|single-host) enable_requested_plugins "$ROOT" ;;
+  server|worker|single-host) BROCCOLI_PLUGINS="$requested_plugins" enable_requested_plugins "$ROOT" "$ENV_FILE" ;;
 esac
 
 

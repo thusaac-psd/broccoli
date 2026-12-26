@@ -215,7 +215,14 @@ install_infra_server(){
   install -m755 "$BUNDLE/bin/weed" /usr/local/bin/weed
   # plugins + web frontend. Optional plugins named in BROCCOLI_PLUGINS (or
   # enabled earlier with ./enable-plugin.sh) are in the bundle's plugins/.
-  enable_requested_plugins "$BUNDLE"
+  # The ones installed here already stay, so a newer bundle keeps them.
+  local installed name
+  installed="$(mktemp)"
+  for name in $(list_optional_plugins "$BUNDLE"); do
+    [ ! -d "$DATA_DIR/plugins/$name" ] || remember_plugins "$installed" "$name"
+  done
+  enable_requested_plugins "$BUNDLE" "$installed"
+  rm -f "$installed"
   rm -rf "$DATA_DIR/plugins"; cp -a "$BUNDLE/plugins" "$DATA_DIR/plugins"
   install -d "$DATA_DIR/packages/web/build"; rm -rf "$DATA_DIR/packages/web/build/client"
   cp -a "$BUNDLE/web/client" "$DATA_DIR/packages/web/build/client"
@@ -229,8 +236,11 @@ install_infra_server(){
     echo ">> reusing the secrets in $conf (pass --rotate-secrets for new ones)"
     db_pw="$(toml_url_password "$conf" postgres)"; redis_pw="$(toml_url_password "$conf" redis)"
     s3_ak="$(toml_string "$conf" access_key)"; s3_sk="$(toml_string "$conf" secret_key)"
-    jwt="$(toml_string "$conf" jwt_secret)"; admin_pw="$(toml_string "$conf" admin_password)"
+    jwt="$(toml_string "$conf" jwt_secret)"
   fi
+  # Not a secret to rotate: the server only sets it on the account's creation,
+  # so another one here would be printed and not work.
+  [ ! -f "$conf" ] || admin_pw="$(toml_string "$conf" admin_password)"
   [ -n "${db_pw:-}" ] || db_pw="$(gen)"
   [ -n "${redis_pw:-}" ] || redis_pw="$(gen)"
   [ -n "${s3_ak:-}" ] || s3_ak="$(gen 16 18)"
