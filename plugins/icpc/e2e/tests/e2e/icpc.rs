@@ -1579,6 +1579,25 @@ async fn an_organizer_board_says_since_when_contestants_see_it_frozen() {
         contestant.text
     );
     assert_eq!(
+        contestant.body["frozen_since_ms"],
+        json!(reported),
+        "a contestant is told the same instant: {}",
+        contestant.text
+    );
+    assert_eq!(
+        organizer.body["frozen_since_ms"],
+        json!(null),
+        "{}",
+        organizer.text
+    );
+    // Someone in the contest may open its problems, so the board links them.
+    assert_eq!(
+        contestant.body["problems"],
+        json!([{ "id": problem_id, "title": "ICPC Since Problem" }]),
+        "{}",
+        contestant.text
+    );
+    assert_eq!(
         contestant.body["contestants_frozen_since_ms"],
         json!(null),
         "{}",
@@ -3088,6 +3107,19 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let logo = res.body["hash"].as_str().expect("hash").to_string();
+    // The board is searched by a team's school too, whole or short.
+    for school in ["tsinghua", "thu"] {
+        let found = app
+            .get_with_token(
+                &format!(
+                    "/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings?search={school}"
+                ),
+                &admin,
+            )
+            .await;
+        assert_eq!(found.body["pagination"]["total"], 1, "{}", found.text);
+        assert_eq!(found.body["rows"][0]["username"], "icpc_air_ana");
+    }
     // Before the freeze (contest minutes 220 and 230): on air as judged.
     for (user_id, problem_id, verdict, wall) in [
         (ben_id, problem_b, Verdict::WrongAnswer, 250),

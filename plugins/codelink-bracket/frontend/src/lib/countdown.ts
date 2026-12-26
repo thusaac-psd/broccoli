@@ -19,8 +19,11 @@
 import type { MatchView } from '../types.ts';
 
 export interface XiaojuTiming {
+  /** When submissions stop: the 小局's own deadline, or an earlier contest end. */
   deadlineMs: number;
   decided: boolean;
+  /** Present when the contest ends before the 小局's own deadline. */
+  cutByContestEnd?: true;
   /** Present only for regular games of a match with shared extra time enabled. */
   baseDeadlineMs?: number;
 }
@@ -51,11 +54,15 @@ export function xiaojuTimingFromMatch(match: MatchView): XiaojuTiming | null {
   if (match.current_xiaoju_deadline_ms === null) {
     return null;
   }
+  const deadline = match.current_xiaoju_deadline_ms;
+  const cutoff = match.current_game_cutoff_ms ?? deadline;
   return {
-    deadlineMs: match.current_xiaoju_deadline_ms,
+    deadlineMs: cutoff,
     decided: match.state === 'decided' || match.state === 'needs_adjudication',
+    ...(cutoff < deadline ? { cutByContestEnd: true as const } : {}),
     ...(match.match_extra_time_seconds > 0 &&
     match.current_game_base_deadline_ms !== null &&
+    match.current_game_base_deadline_ms < cutoff &&
     match.games.some(
       (game) => game.index === match.current_xiaoju_index && !game.tiebreak,
     )
@@ -116,12 +123,19 @@ export function deriveCountdownStatus(
   return { kind: 'waiting-for-server', overdueMs: Math.abs(remainingMs) };
 }
 
-/** Format a non-negative millisecond duration as `M:SS` (e.g. `1:05`). */
+/**
+ * Format a non-negative millisecond duration as `M:SS` (e.g. `1:05`), or
+ * `H:MM:SS` from an hour on.
+ */
 export function formatDurationMs(ms: number): string {
   const totalSeconds = Math.max(0, Math.round(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const two = (n: number) => n.toString().padStart(2, '0');
+  const seconds = two(totalSeconds % 60);
+  return hours > 0
+    ? `${hours}:${two(minutes)}:${seconds}`
+    : `${minutes}:${seconds}`;
 }
 
 /**

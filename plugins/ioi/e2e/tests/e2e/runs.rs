@@ -945,3 +945,152 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     assert_eq!(res.body["full"], false, "{}", res.text);
     assert_eq!(res.body["rows"], json!([]), "{}", res.text);
 }
+
+/// A problem a contestant never opened is untried, on air and on the
+/// scoreboard, under every scoring mode, while one they failed is rejected:
+/// an overlay counts only the teams that tried a problem.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_nobody_opened_is_untried_under_every_scoring_mode() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("untried_admin", "password", "admin")
+        .await;
+    for (mode, tokens) in [
+        ("max_submission", "none"),
+        ("sum_best_subtask", "none"),
+        ("best_tokened_or_last", "fixed_budget"),
+    ] {
+        let prefix = format!("untried_{mode}");
+        let (contest, problem, _) = contest_of_mode(
+            &app,
+            &admin,
+            &prefix,
+            json!({
+                "scoring_mode": mode,
+                "scoreboard_visibility": "all_contest_viewers",
+                "tokens": { "mode": tokens },
+            }),
+        )
+        .await;
+        judged_with_ratios(
+            &app,
+            &format!("{prefix}_ana"),
+            problem,
+            contest,
+            0.0,
+            &[("a", 0.0), ("b", 0.0)],
+        )
+        .await;
+
+        let key = broadcast_key(&app, contest, &admin).await;
+        let board = read_on_air(&app, &key, &format!("{IOI}/{contest}/board")).await;
+        assert_eq!(board.status, 200, "{mode}: {}", board.text);
+        let on_air: Vec<_> = board_rows(&board.body)
+            .into_iter()
+            .map(|(who, _, _, cells)| (who, cells))
+            .collect();
+        assert_eq!(
+            on_air,
+            vec![
+                (
+                    format!("{prefix}_ana"),
+                    vec![("rejected".to_owned(), json!(0.0))]
+                ),
+                (
+                    format!("{prefix}_ben"),
+                    vec![("untried".to_owned(), Value::Null)]
+                ),
+            ],
+            "{mode}: {}",
+            board.text
+        );
+
+        let page = app
+            .get_with_token(&format!("{IOI}/{contest}/scoreboard"), &admin)
+            .await;
+        assert_eq!(page.status, 200, "{mode}: {}", page.text);
+        let tried: Vec<_> = page.body["rankings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["problems"][0]["tried"].clone())
+            .collect();
+        assert_eq!(
+            tried,
+            vec![json!(true), json!(false)],
+            "{mode}: {}",
+            page.text
+        );
+    }
+}
+
+/// While the contest runs, another contestant's submission and its subtask
+/// scores show together, and only where the open board shows each problem's
+/// score: a board of totals alone would otherwise be rebuilt from them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peers_submission_shows_its_scores_only_where_the_board_does() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("peer_admin", "password", "admin")
+        .await;
+    for (level, shown) in [
+        ("full", true),
+        ("subtask_scores", true),
+        ("total_only", false),
+    ] {
+        let prefix = format!("peer_{level}");
+        let (contest, problem, peer) = contest_of_mode(
+            &app,
+            &admin,
+            &prefix,
+            json!({
+                "feedback_level": level,
+                "scoreboard_visibility": "all_contest_viewers",
+            }),
+        )
+        .await;
+        let sub = judged_with_ratios(
+            &app,
+            &format!("{prefix}_ben"),
+            problem,
+            contest,
+            40.0,
+            &[("a", 1.0), ("b", 0.0)],
+        )
+        .await;
+
+        let detail = app
+            .get_with_token(&format!("/api/v1/submissions/{sub}"), &peer)
+            .await;
+        assert_eq!(detail.status, 200, "{level}: {}", detail.text);
+        let list = app
+            .get_with_token(&format!("/api/v1/contests/{contest}/submissions"), &peer)
+            .await;
+        assert_eq!(list.status, 200, "{level}: {}", list.text);
+        let listed = &list.body["data"][0];
+        assert_eq!(listed["id"], json!(sub), "{level}: {}", list.text);
+        for row in [&detail.body, listed] {
+            assert_eq!(row["withheld"].is_null(), shown, "{level}: {row}");
+        }
+        assert_eq!(listed["score"].is_null(), !shown, "{level}: {}", list.text);
+
+        let scores = app
+            .get_with_token(
+                &format!("{IOI}/{contest}/submissions/{sub}/subtask-scores"),
+                &peer,
+            )
+            .await;
+        if shown {
+            assert_eq!(scores.status, 200, "{level}: {}", scores.text);
+            assert_eq!(scores.body["max_score"], 100.0, "{}", scores.text);
+            assert!(scores.body["subtasks"].is_array(), "{}", scores.text);
+        } else {
+            assert_eq!(scores.status, 403, "{level}: {}", scores.text);
+            assert_eq!(
+                scores.body["code"], "ioi.NOT_YOUR_SUBMISSION",
+                "{}",
+                scores.text
+            );
+        }
+    }
+}

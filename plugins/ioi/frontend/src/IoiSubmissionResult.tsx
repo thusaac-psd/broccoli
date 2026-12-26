@@ -1,6 +1,10 @@
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { formatList, useTranslation } from '@broccoli/web-sdk/i18n';
 import { isStaff } from '@broccoli/web-sdk/permissions';
-import { useSlotPermissions } from '@broccoli/web-sdk/slot';
+import {
+  useContestSlotContext,
+  useSlotPermissions,
+} from '@broccoli/web-sdk/slot';
 import {
   getVerdictBadge,
   type ShownStatus,
@@ -10,12 +14,13 @@ import {
   useTestCasePage,
   verdictStyle,
 } from '@broccoli/web-sdk/submission';
-import { Badge, PaginatedList } from '@broccoli/web-sdk/ui';
+import { Badge, PaginatedList, QueryErrorState } from '@broccoli/web-sdk/ui';
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, ChevronDown } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
+import { buildSubtaskResults, scoreText } from './breakdown';
 import {
   hostShowsResult,
   resolveFeedbackVisibility,
@@ -23,11 +28,9 @@ import {
 import { useIoiApi } from './hooks/useIoiApi';
 import { useIoiContestInfo } from './hooks/useIoiContestInfo';
 import { ioiKeys } from './query-keys';
-import { gateDependencies } from './subtask-gate';
 import { type DisplayTestCaseResult, memberCell } from './subtask-members';
 import type {
   SubtaskInfo,
-  SubtaskScoreEntry,
   SubtaskScoresResponse,
   SubtaskScoringMethod,
   TaskConfigResponse,
@@ -38,13 +41,6 @@ interface IoiSubmissionResultProps {
   testCases?: TestCaseResult[];
   children?: ReactNode;
 }
-
-type DisplaySubtaskResult = {
-  subtask: Omit<SubtaskInfo, 'depends_on'>;
-  score: number;
-  /** The subtasks it depends on, when one failed and it scored 0. */
-  gatedBy?: string[] | null;
-};
 
 /** Per-test-case output streams, in display order. */
 const TEST_CASE_OUTPUT_FIELDS = [
@@ -88,8 +84,8 @@ const METHOD_META: Record<
 /** How much of its maximum a score earned: all, part, or none. */
 type ScoreTone = 'full' | 'partial' | 'none';
 
-function scoreTone(score: number, maxScore: number): ScoreTone {
-  if (maxScore <= 0) return 'none';
+function scoreTone(score: number | null, maxScore: number): ScoreTone {
+  if (score === null || maxScore <= 0) return 'none';
   const frac = score / maxScore;
   if (frac >= 1) return 'full';
   if (frac > 0) return 'partial';
@@ -112,34 +108,6 @@ const TONE_FILL: Record<ScoreTone, string> = {
 
 function formatMs(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`;
-}
-
-/**
- * The subtasks a result shows: the ones its judgement was scored with
- * (`subtaskScores`, stored when it was judged), each listing the members of
- * the problem's current subtask of the same name. Until those arrive, the
- * problem's current subtasks, unscored.
- */
-function buildSubtaskResults({
-  taskSubtasks,
-  subtaskScores,
-}: {
-  taskSubtasks: SubtaskInfo[];
-  subtaskScores: SubtaskScoreEntry[] | null | undefined;
-}): DisplaySubtaskResult[] {
-  if (!subtaskScores) {
-    return taskSubtasks.map((subtask) => ({ subtask, score: 0 }));
-  }
-  return subtaskScores.map((entry) => ({
-    subtask: {
-      name: entry.name,
-      scoring_method: entry.scoring_method,
-      max_score: entry.max_score,
-      test_cases: taskSubtasks.find((s) => s.name === entry.name)?.test_cases,
-    },
-    score: entry.score,
-    gatedBy: gateDependencies(entry, taskSubtasks),
-  }));
 }
 
 function tcHasDetails(tc: TestCaseResult): boolean {
@@ -439,7 +407,8 @@ function TotalScoreSummary({
   maxScore,
   tokened,
 }: {
-  totalScore: number;
+  /** Null while it is not known. */
+  totalScore: number | null;
   /** The maximum the total was judged against; unknown until it arrives. */
   maxScore: number | undefined;
   tokened?: boolean;
@@ -460,10 +429,10 @@ function TotalScoreSummary({
               TONE_TEXT[scoreTone(totalScore, maxScore)],
           )}
         >
-          {totalScore.toFixed(totalScore === Math.floor(totalScore) ? 0 : 2)}
+          {scoreText(totalScore)}
           {maxScore !== undefined && (
             <span className="text-base font-normal text-muted-foreground">
-              /{maxScore.toFixed(maxScore === Math.floor(maxScore) ? 0 : 2)}
+              /{scoreText(maxScore)}
             </span>
           )}
         </div>
@@ -482,7 +451,7 @@ function SubtaskCard({
   index,
 }: {
   subtask: Omit<SubtaskInfo, 'depends_on'>;
-  score: number;
+  score: number | null;
   gatedBy?: string[] | null;
   submission: Submission;
   labelMap: Record<string, number>;
@@ -514,7 +483,7 @@ function SubtaskCard({
   );
   const [selectedTcIndex, setSelectedTcIndex] = useState<number | null>(null);
   const maxScore = subtask.max_score;
-  const frac = maxScore > 0 ? score / maxScore : 0;
+  const frac = score !== null && maxScore > 0 ? score / maxScore : 0;
   const tone = scoreTone(score, maxScore);
   const color = TONE_FILL[tone];
   const { t, locale } = useTranslation();
@@ -574,9 +543,9 @@ function SubtaskCard({
             TONE_TEXT[tone],
           )}
         >
-          {score.toFixed(score === Math.floor(score) ? 0 : 2)}
+          {scoreText(score)}
           <span className="text-xs font-normal text-muted-foreground">
-            /{maxScore.toFixed(maxScore === Math.floor(maxScore) ? 0 : 2)}
+            /{scoreText(maxScore)}
           </span>
         </span>
       </div>
@@ -691,8 +660,12 @@ export function IoiSubmissionResult({
     slotPermissions?.permissions ?? [],
   );
 
+  // What the viewer may read opens when the contest ends, so the queries it
+  // decides are keyed by the phase: a page open at the end reads them again.
+  const phase = useContestSlotContext()?.contest?.phase;
+
   const taskConfigQuery = useQuery<TaskConfigResponse>({
-    queryKey: ['ioi-task-config', contestId, problemId],
+    queryKey: ioiKeys.taskConfig(contestId, problemId, phase),
     enabled: !!contestId && !!problemId,
     queryFn: () => api.getTaskConfig(contestId!, problemId!),
     staleTime: 5 * 60 * 1000,
@@ -740,12 +713,14 @@ export function IoiSubmissionResult({
       submission?.id,
       submission?.judge_epoch,
       submission?.status,
+      phase,
     ),
     enabled: !!contestId && !!submission?.id && feedbackShowsTotal,
     queryFn: () => api.getSubmissionSubtaskScores(contestId!, submission!.id),
     retry: 2,
   });
   const subtaskScoresData = subtaskScoresQuery.data;
+  const subtaskScoresState = useQueryState(subtaskScoresQuery);
 
   // Mounted only on IOI contests (the slot's `contest_type`); with no
   // submission yet, the host's own view shows.
@@ -765,11 +740,7 @@ export function IoiSubmissionResult({
         </div>
         {submission?.result?.score != null && (
           <div className="p-3 text-center font-mono tabular-nums text-xl font-bold text-foreground">
-            {submission.result.score.toFixed(
-              submission.result.score === Math.floor(submission.result.score)
-                ? 0
-                : 2,
-            )}
+            {scoreText(submission.result.score)}
           </div>
         )}
       </div>
@@ -805,16 +776,16 @@ export function IoiSubmissionResult({
   // A judged total reads against the maximum its judgement was scored with,
   // and shows no maximum until that arrives: the problem's current one may
   // differ.
-  const configMaxScore = subtaskScoresData?.max_score ?? undefined;
+  const judgedMaxScore = subtaskScoresData?.max_score ?? undefined;
+  const totalScore = submission.result.score ?? null;
 
   // Feedback: total_only
   if (effectiveFeedback === 'total_only') {
-    const totalScore = submission.result.score ?? 0;
     return (
       <div className="flex flex-col gap-2">
         <TotalScoreSummary
           totalScore={totalScore}
-          maxScore={configMaxScore}
+          maxScore={judgedMaxScore}
           tokened={visibility.usesTokenMode && isTokened}
         />
       </div>
@@ -823,8 +794,6 @@ export function IoiSubmissionResult({
 
   // Feedback: subtask_scores or full
   if (subtaskResults.length === 0) {
-    const totalScore = submission.result.score ?? 0;
-
     if (
       effectiveFeedback === 'full' &&
       (submission.result.test_case_pagination?.total ?? allTestCases.length) > 0
@@ -833,7 +802,7 @@ export function IoiSubmissionResult({
         <div className="flex flex-col gap-2">
           <TotalScoreSummary
             totalScore={totalScore}
-            maxScore={configMaxScore}
+            maxScore={judgedMaxScore}
             tokened={visibility.usesTokenMode && isTokened}
           />
           <TestCaseResultList
@@ -846,25 +815,16 @@ export function IoiSubmissionResult({
 
     return (
       <div className="flex flex-col gap-2">
-        <TotalScoreSummary totalScore={totalScore} maxScore={configMaxScore} />
+        <TotalScoreSummary totalScore={totalScore} maxScore={judgedMaxScore} />
       </div>
     );
   }
 
   // The subtasks the judgement was scored with are still on their way: the
   // problem's current ones may differ, so show neither yet.
-  if (!subtaskScores && subtaskScoresQuery.isPending) {
+  if (subtaskScoresState.status === 'loading') {
     return <LoadingSkeleton />;
   }
-
-  const totalScore = subtaskResults.reduce(
-    (sum: number, r: { score: number }) => sum + r.score,
-    0,
-  );
-  const maxPossible = subtaskResults.reduce(
-    (sum: number, result) => sum + result.subtask.max_score,
-    0,
-  );
 
   return (
     <div className="flex flex-col gap-2">
@@ -879,18 +839,27 @@ export function IoiSubmissionResult({
         <span
           className={cn(
             'font-mono tabular-nums text-base font-bold mr-2',
-            TONE_TEXT[scoreTone(totalScore, maxPossible)],
+            TONE_TEXT[scoreTone(totalScore, judgedMaxScore ?? 0)],
           )}
         >
-          {totalScore.toFixed(totalScore === Math.floor(totalScore) ? 0 : 2)}
-          <span className="text-sm font-normal text-muted-foreground">
-            /
-            {maxPossible.toFixed(
-              maxPossible === Math.floor(maxPossible) ? 0 : 2,
-            )}
-          </span>
+          {scoreText(totalScore)}
+          {judgedMaxScore !== undefined && (
+            <span className="text-sm font-normal text-muted-foreground">
+              /{scoreText(judgedMaxScore)}
+            </span>
+          )}
         </span>
       </div>
+
+      {subtaskScoresState.status === 'error' && (
+        <div className="rounded-lg border border-border bg-card">
+          <QueryErrorState
+            state={subtaskScoresState}
+            failure={t('ioi.submission.subtaskScoresError')}
+            className="py-3"
+          />
+        </div>
+      )}
 
       {/* Subtask cards */}
       <PaginatedList items={subtaskResults} pageSize={5}>

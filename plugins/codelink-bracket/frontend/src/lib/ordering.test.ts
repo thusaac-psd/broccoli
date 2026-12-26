@@ -15,7 +15,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { canSubmitOrder, isPermutationOf } from './ordering.ts';
+import {
+  canSubmitOrder,
+  isPermutationOf,
+  isSubmittedOrder,
+} from './ordering.ts';
 
 test('a reordering of the same 3 values is a valid permutation', () => {
   assert.equal(isPermutationOf([103, 101, 102], [101, 102, 103]), true);
@@ -83,4 +87,10 @@ test('rankings cover the entire configured group for one, two, five and 255 game
       false,
     );
   }
+});
+
+test('an arrangement counts as submitted only while it is the one sent', () => {
+  assert.equal(isSubmittedOrder([1, 2, 3], [1, 2, 3]), true);
+  assert.equal(isSubmittedOrder([2, 1, 3], [1, 2, 3]), false);
+  assert.equal(isSubmittedOrder([1, 2, 3], null), false);
 });

@@ -12,18 +12,21 @@ import {
   nodeKey,
   tournamentLayout,
 } from './lib/tournament-layout';
-import type { MatchView } from './types';
+import type { BracketResponse, MatchView } from './types';
 
 export function TournamentBracket({
   players,
   thirdPlace,
   matches,
+  seeds: seededPlayers,
   viewerId,
   onOpen,
 }: {
   players: number;
   thirdPlace: boolean;
   matches: MatchView[];
+  /** Every player in seed order, known before the first matches exist. */
+  seeds: BracketResponse['seeds'];
   viewerId: number | null;
   onOpen: (id: number) => void;
 }) {
@@ -60,8 +63,13 @@ export function TournamentBracket({
   }, [layout.width, scale]);
 
   const feederName = (node: BracketNode, side: number) => {
-    if (node.round === 1)
-      return t('codelink-bracket.slot.seed', { seed: 2 * node.pos + side + 1 });
+    if (node.round === 1) {
+      const index = 2 * node.pos + side;
+      const player = seededPlayers[index];
+      return player
+        ? playerLabel(player.name, player.user_id)
+        : t('codelink-bracket.slot.seed', { seed: index + 1 });
+    }
     const sourcePos = node.kind === 'third_place' ? side : 2 * node.pos + side;
     const source = at.get(`${node.round - 1}:${sourcePos}`);
     if (source?.state === 'decided' && source.winner !== null) {

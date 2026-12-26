@@ -139,6 +139,14 @@ export type Medals = {
 };
 
 /**
+ * A problem a board's viewer may open.
+ */
+export type NamedProblem = {
+  id: number;
+  title: string;
+};
+
+/**
  * Where a write left the ceremony; null once it stopped.
  */
 export type OnAir = {
@@ -311,6 +319,11 @@ export type StandingsView = {
    */
   frozen: boolean;
   /**
+   * When this viewer's board froze, in epoch milliseconds; null unless it
+   * is frozen. On the contest's clock: a pause before the freeze moves it.
+   */
+  frozen_since_ms: number | null;
+  /**
    * Whether an organizer has revealed the final board.
    */
   revealed: boolean;
@@ -327,6 +340,11 @@ export type StandingsView = {
   contestants_frozen_since_ms: number | null;
   penalty_minutes: number;
   problem_labels: Array<string>;
+  /**
+   * The problems behind `problem_labels`, in the same order, for a viewer
+   * who may open them; null for any other (`board_feed::names_problems`).
+   */
+  problems: Array<NamedProblem> | null;
   /**
    * Whether `rows` holds every team, rather than only the viewer's own row
    * (or nothing, for a viewer with none).

@@ -99,6 +99,42 @@ test('xiaojuTimingFromMatch carries the real deadline through for an in-progress
   assert.deepEqual(timing, { deadlineMs: 65_000, decided: false });
 });
 
+test('a game the contest end cuts short counts down to the contest end', () => {
+  const game = {
+    state: 'in_progress' as const,
+    current_xiaoju_index: 0,
+    games: [makeGame()],
+    match_extra_time_seconds: 60,
+    current_game_base_deadline_ms: 100_000,
+    current_xiaoju_deadline_ms: 160_000,
+  };
+  // It ends within the base time: no extra time is left to show.
+  assert.deepEqual(
+    xiaojuTimingFromMatch(
+      makeMatch({ ...game, current_game_cutoff_ms: 90_000 }),
+    ),
+    { deadlineMs: 90_000, decided: false, cutByContestEnd: true },
+  );
+  // It ends within the extra time: only the part before it is left.
+  assert.deepEqual(
+    xiaojuTimingFromMatch(
+      makeMatch({ ...game, current_game_cutoff_ms: 130_000 }),
+    ),
+    {
+      deadlineMs: 130_000,
+      decided: false,
+      cutByContestEnd: true,
+      baseDeadlineMs: 100_000,
+    },
+  );
+  assert.deepEqual(
+    xiaojuTimingFromMatch(
+      makeMatch({ ...game, current_game_cutoff_ms: 160_000 }),
+    ),
+    { deadlineMs: 160_000, decided: false, baseDeadlineMs: 100_000 },
+  );
+});
+
 test('xiaojuTimingFromMatch marks decided=true once the MATCH is decided, even with a deadline present', () => {
   // The server does not clear `xiaoju` on decision (see `Event::Award` and
   // the natural win path in `plugins/codelink-bracket/src/machine.rs`), so a decided
@@ -167,6 +203,11 @@ test('formatDurationMs formats sub-minute durations as 0:SS', () => {
 
 test('formatDurationMs formats multi-minute durations as M:SS', () => {
   assert.equal(formatDurationMs(65_000), '1:05');
+});
+
+test('formatDurationMs shows hours from an hour on', () => {
+  assert.equal(formatDurationMs(3_599_000), '59:59');
+  assert.equal(formatDurationMs(3_905_000), '1:05:05');
 });
 
 test('formatDurationMs rounds to the nearest second rather than truncating', () => {

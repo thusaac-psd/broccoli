@@ -56,7 +56,10 @@ export type CreditStatus = "credited" | "slots_full" | "after_qualification" | "
 
 export type ProblemCell = {
   status: CreditStatus;
-  submission_id: number;
+  /**
+   * For staff only, who may open it.
+   */
+  submission_id?: number;
   time_seconds: number;
   slot: number | null;
 };
@@ -83,7 +86,10 @@ export type SlotAward = {
   user_id: number;
   username: string;
   display_name: string;
-  submission_id: number;
+  /**
+   * For staff only, who may open it.
+   */
+  submission_id?: number;
   time_seconds: number;
 };
 
@@ -140,6 +146,12 @@ export type StandingsView = {
    */
   qualified_count: number;
   pending_submissions: number;
+  /**
+   * Submissions standing as system errors to problems their contestant had
+   * not solved by then: a rejudge of one may change the slots, so the
+   * standings are not settled while there are any.
+   */
+  system_errors: number;
   problems: Array<ProblemSlots>;
   rows: Array<Standing>;
   /**

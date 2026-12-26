@@ -7,6 +7,7 @@ export type {
   AttemptResult,
   TeamAttempts as AttemptsResponse,
   ContestInfo as IcpcContestInfoResponse,
+  NamedProblem,
   ProblemCell,
   ProblemStat,
   StandingsEntry,

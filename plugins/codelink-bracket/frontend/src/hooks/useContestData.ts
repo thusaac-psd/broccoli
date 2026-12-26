@@ -21,7 +21,8 @@ export function useContestProblems(contestId: number | undefined) {
   const { allowedProblemIds } = useProblemPresentation(contestId, user?.id);
   const { data, isSuccess } = useQuery({
     queryKey: ['codelink-bracket-problems', contestId, viewerCacheKey(user)],
-    enabled: !!contestId,
+    // A guest reading public results may not read the problems.
+    enabled: !!contestId && !!user,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests/{id}/problems', {
         params: { path: { id: contestId as number } },

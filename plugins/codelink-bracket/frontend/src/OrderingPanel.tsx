@@ -1,12 +1,13 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, WithTooltip } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import { ExternalLink, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
 import type { ProblemInfo } from './hooks/useContestData';
 import { problemPath } from './lib/links';
-import { canSubmitOrder } from './lib/ordering';
+import { canSubmitOrder, isSubmittedOrder } from './lib/ordering';
 import { SortableList } from './SortableList';
 import type { MaskedGroup } from './types';
 
@@ -55,14 +56,16 @@ export function OrderingPanel({
   }
 
   const alreadySubmitted = submittedOrder !== null;
+  const saved = isSubmittedOrder(order, submittedOrder);
   const canSubmit =
-    canSubmitOrder(order, opponentGroup) && !submitting && !disabled;
+    canSubmitOrder(order, opponentGroup) && !saved && !submitting && !disabled;
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        {t('codelink-bracket.ordering.instructions')}
-      </p>
+      <div className="text-sm text-muted-foreground">
+        <p>{t('codelink-bracket.ordering.instructions')}</p>
+        <p>{t('codelink-bracket.ordering.hint')}</p>
+      </div>
       <SortableList
         items={order}
         getKey={(id) => id}
@@ -96,10 +99,20 @@ export function OrderingPanel({
         }}
       />
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          {alreadySubmitted
-            ? t('codelink-bracket.ordering.resubmit')
-            : t('codelink-bracket.ordering.hint')}
+        <p
+          role="status"
+          className={cn(
+            'text-xs',
+            saved
+              ? 'text-muted-foreground'
+              : 'text-amber-700 dark:text-amber-300',
+          )}
+        >
+          {t(
+            `codelink-bracket.ordering.${
+              saved ? 'resubmit' : alreadySubmitted ? 'changed' : 'unsent'
+            }`,
+          )}
         </p>
         <Button
           type="button"
