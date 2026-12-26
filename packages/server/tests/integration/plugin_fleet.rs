@@ -1128,9 +1128,12 @@ async fn the_stuck_detector_recovers_work_any_replica_can_run() {
             },
         );
     plugin_lifecycle::reconcile(&a.state).await.unwrap();
-    // Owned by a dead server and dispatched long ago: past the in-flight cap,
-    // so the detector recovers it directly.
-    let long_ago = chrono::Utc::now() - chrono::Duration::hours(5);
+    let dlq = a.state.config.mq.dlq.clone();
+    // Owned by a dead server that last beat an hour more than the detector's
+    // timeout ago.
+    let long_ago = chrono::Utc::now()
+        - chrono::Duration::seconds(dlq.stuck_job_timeout_secs as i64)
+        - chrono::Duration::hours(1);
     let row = a
         .insert_submission(submission::ActiveModel {
             files: Set(json!([{ "filename": "main.cpp", "content": "int main() {}" }])),
@@ -1151,7 +1154,6 @@ async fn the_stuck_detector_recovers_work_any_replica_can_run() {
         Some(long_ago),
     )
     .await;
-    let dlq = a.state.config.mq.dlq.clone();
     let reload = async || a.current_judgement(row.id).await;
 
     server::dlq::detect_stuck_jobs_once(&b.state, &dlq)
