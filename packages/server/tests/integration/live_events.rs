@@ -1055,3 +1055,21 @@ async fn a_plugin_change_is_heard_by_whoever_manages_plugins_and_what_it_judges_
         "{alice_heard:?}"
     );
 }
+
+#[tokio::test]
+async fn problems_added_together_are_heard_by_the_contests_pages() {
+    let c = live_contest().await;
+    let problem = c.app.create_problem(&c.admin, "Late addition").await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    let res = c
+        .app
+        .post_with_token(
+            &routes::contest_problems_bulk(c.id),
+            &json!({ "problem_ids": [problem] }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(alice.expect("change").await.data["topic"], "contest");
+}
