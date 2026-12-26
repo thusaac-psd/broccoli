@@ -988,17 +988,24 @@ fn a_disqualified_contestant_takes_no_slot_no_place_and_holds_nothing_up() {
         solves_to_qualify: 2,
         ..default_config()
     };
-    // The cheat solves A first, and has a submission to B still being judged.
+    // The cheat solves A first, and has submissions to B still being judged
+    // and standing as a system error.
+    let error = Submission {
+        accepted: false,
+        system_error: true,
+        ..ac(4, 1, 2)
+    };
     let mut result = calculate(
         vec![cheat, participant(2, "honest")],
         vec![problem(1), problem(2)],
-        vec![ac(1, 1, 1), ac(2, 2, 1), pending(3, 1, 2)],
+        vec![ac(1, 1, 1), ac(2, 2, 1), pending(3, 1, 2), error],
         &config,
     )
     .unwrap();
 
     assert_eq!(result.problems[0].awards.len(), 1);
     assert_eq!(result.problems[0].awards[0].user_id, 2, "the slot moves on");
+    assert_eq!(result.system_errors, 0);
     let advancement = result.advancement(true).expect("nothing holds it up");
     assert_eq!(advancement.direct_user_ids, [2]);
     assert!(advancement.reserve_user_ids.is_empty());
