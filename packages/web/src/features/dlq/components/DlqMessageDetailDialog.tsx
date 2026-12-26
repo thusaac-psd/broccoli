@@ -48,7 +48,7 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
     if (!messageId) return;
     await retrying.submit(async () => {
       const { error } = await apiClient.POST('/dlq/{id}/retry', {
-        params: { path: { id } },
+        params: { path: { id: messageId } },
       });
       if (error) throw error;
       toast.success(t('dlq.detail.retrySuccess'));
