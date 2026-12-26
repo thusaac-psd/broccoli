@@ -34,6 +34,7 @@ export function makeMatch(overrides: Partial<MatchView> = {}): MatchView {
     adjudication_reason: null,
     current_xiaoju_index: null,
     current_xiaoju_deadline_ms: null,
+    current_game_cutoff_ms: null,
     current_xiaoju_opened_at_ms: null,
     current_game_base_deadline_ms: null,
     match_extra_time_seconds: 0,
@@ -64,10 +65,12 @@ export function makeGame(overrides: Partial<GameView> = {}): GameView {
 export function makeBracket(matches: MatchView[] = []): BracketResponse {
   return {
     player_count: matches.length * 2,
+    seeds: [],
     third_place_enabled: false,
     total_matches: matches.length,
     stages: [],
     matches,
     contest_end_ms: null,
+    problems_open: false,
   };
 }

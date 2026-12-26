@@ -12,6 +12,8 @@
 //! Kept off the WASM ABI, like `setup::handle_setup` and
 //! `ordering::handle_order` -- the `api_*` wrappers in `lib.rs` adapt these.
 
+use std::collections::HashMap;
+
 use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -206,10 +208,10 @@ pub struct MatchView {
     decided_at_ms: i64,
     /// [`MatchState::blocking_submission_id`]: set while the match waits
     /// for a judge, and KEPT when that wait escalates to staff, so staff
-    /// know which submission to rejudge. Never masked -- like `state`
-    /// itself, this is structural, not a problem id.
+    /// know which submission to rejudge. `None` for anyone but staff: the
+    /// others can neither open nor rejudge it.
     awaiting_submission_id: Option<i32>,
-    /// Why the match needs staff. Structural, never masked.
+    /// Why the match needs staff, for staff only.
     adjudication_reason: Option<AdjudicationReason>,
     /// The last 小局's index, deadline and open time, taken from
     /// `MatchState::xiaoju.last()`.
@@ -235,6 +237,10 @@ pub struct MatchView {
     /// fabricating one, so these fields are what turn the countdown on.
     current_xiaoju_index: Option<u8>,
     current_xiaoju_deadline_ms: Option<i64>,
+    /// When the last 小局 stops taking submissions: its deadline, or the
+    /// contest's end if that comes first ([`crate::clock::Clock::cutoff`]).
+    /// The clock a player sees runs to this.
+    current_game_cutoff_ms: Option<i64>,
     current_xiaoju_opened_at_ms: Option<i64>,
     current_game_base_deadline_ms: Option<i64>,
     match_extra_time_seconds: i64,
@@ -271,17 +277,33 @@ pub struct GameView {
     decided: bool,
 }
 
+/// A player of the bracket, in [`BracketView::seeds`].
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SeedView {
+    user_id: i32,
+    /// As [`MatchView`]'s player names: `None` only if the lookup failed.
+    name: Option<String>,
+}
+
 /// The whole bracket. Before it is set up it has no player, stage or match.
 #[derive(Debug, Default, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BracketView {
     player_count: u8,
+    /// Every player in seed order: seed 1 meets seed 2 in the first round,
+    /// seed 3 seed 4, and so on, before those matches exist too. Who plays
+    /// whom is structural, like the matches' players.
+    seeds: Vec<SeedView>,
     third_place_enabled: bool,
     total_matches: usize,
     stages: Vec<crate::stages::StageView>,
     matches: Vec<MatchView>,
     /// `None` if the server could not read the contest's times.
     contest_end_ms: Option<i64>,
+    /// Whether the contest is over for everyone, so its problems may be read
+    /// in it whatever the matches say (`crate::visibility`).
+    problems_open: bool,
 }
 
 /// Whether `viewer` may see `problem_id` in `ctx`, per
@@ -391,13 +413,14 @@ fn match_view(
         state: m.phase_name(),
         winner: m.winner(),
         decided_at_ms: m.decided_at_ms().unwrap_or(0),
-        awaiting_submission_id: m.blocking_submission_id(),
+        awaiting_submission_id: m.blocking_submission_id().filter(|_| staff),
         adjudication_reason: match m.phase {
-            Phase::NeedsAdjudication { adjudication } => Some(adjudication.reason()),
+            Phase::NeedsAdjudication { adjudication } if staff => Some(adjudication.reason()),
             _ => None,
         },
         current_xiaoju_index: current.map(|x| x.index),
         current_xiaoju_deadline_ms: current.map(|x| x.deadline_ms),
+        current_game_cutoff_ms: current.map(|x| x.deadline_ms),
         current_xiaoju_opened_at_ms: current.map(|x| x.opened_at_ms),
         current_game_base_deadline_ms: current.map(|x| x.base_deadline_ms),
         match_extra_time_seconds: m.match_extra_time_seconds,
@@ -427,10 +450,12 @@ fn match_view(
     }
 }
 
-/// Fill in `starts_at_ms` for every view (see [`bracket::start_at_ms`]),
-/// returning the contest's end time. Best-effort like the names: a failed
-/// contest lookup leaves both `None`.
-fn attach_start_times(
+/// Fill in what a view takes from the contest's times: `starts_at_ms` (see
+/// [`bracket::start_at_ms`]), and `current_game_cutoff_ms` where the contest
+/// ends before the game's deadline. Returns the contest's end time.
+/// Best-effort like the names: a failed contest lookup leaves the start and
+/// the end `None` and the cutoff at the deadline.
+fn attach_contest_times(
     host: &Host,
     contest: i32,
     setup: &Setup,
@@ -442,6 +467,9 @@ fn attach_start_times(
         if let Some((_, m)) = matches.iter().find(|(id, _)| *id == v.id) {
             v.starts_at_ms = bracket::start_at_ms(setup, matches, m, times.start_ms);
         }
+        v.current_game_cutoff_ms = v
+            .current_game_cutoff_ms
+            .map(|cutoff| times.end_ms.map_or(cutoff, |end| cutoff.min(end)));
     }
     times.end_ms
 }
@@ -462,20 +490,14 @@ fn game_problems(m: &MatchState, round_def: &RoundDef, index: u8) -> (Option<i32
     }
 }
 
-/// Fill in `player_{a,b}_name` for every view with ONE query - the same
-/// `"user"` lookup the morning round (codelink-qualifier) uses for its standings, so
-/// both halves of the event show contestants the same way. Best-effort: names
-/// are cosmetic, so a failed lookup logs and leaves them `None` rather than
-/// failing the whole bracket view mid-contest.
-fn attach_player_names(host: &Host, views: &mut [MatchView]) {
-    let mut ids: Vec<i32> = views
-        .iter()
-        .flat_map(|v| [v.player_a, v.player_b])
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
+/// The names of the players `ids` with ONE query - the same `"user"` lookup
+/// the morning round (codelink-qualifier) uses for its standings, so both
+/// halves of the event show contestants the same way. Best-effort: names are
+/// cosmetic, so a failed lookup logs and names nobody rather than failing the
+/// whole bracket view mid-contest.
+fn player_names(host: &Host, ids: &[i32]) -> HashMap<i32, String> {
     if ids.is_empty() {
-        return;
+        return HashMap::new();
     }
     let mut p = Params::new();
     let placeholders: Vec<String> = ids.iter().map(|id| p.bind(*id)).collect();
@@ -489,13 +511,16 @@ fn attach_player_names(host: &Host, views: &mut [MatchView]) {
             let _ = host.log.info(&format!(
                 "codelink-bracket: player name lookup failed: {e:?}"
             ));
-            return;
+            return HashMap::new();
         }
     };
-    let names: std::collections::HashMap<i32, String> = rows
-        .into_iter()
+    rows.into_iter()
         .map(|r| (r.user_id, r.display_label().to_owned()))
-        .collect();
+        .collect()
+}
+
+/// Fill in `player_{a,b}_name` for every view.
+fn attach_player_names(views: &mut [MatchView], names: &HashMap<i32, String>) {
     for v in views.iter_mut() {
         v.player_a_name = names.get(&v.player_a).cloned();
         v.player_b_name = names.get(&v.player_b).cloned();
@@ -503,15 +528,18 @@ fn attach_player_names(host: &Host, views: &mut [MatchView]) {
 }
 
 /// Handle `GET /bracket`: every match created so far, visibility-filtered
-/// for the requesting viewer. Anyone who may read the contest may call this
-/// (the host checks it before the handler runs); per-problem visibility
-/// narrows what each viewer actually sees within the response, same
-/// division of labour as the `visibility` query topic itself.
+/// for the requesting viewer. Anyone who may read the contest may call this,
+/// and anyone at all while the contest publishes its results (the host checks
+/// it before the handler runs); per-problem visibility narrows what each
+/// viewer actually sees within the response, same division of labour as the
+/// `visibility` query topic itself. A viewer who is not signed in sees who
+/// plays whom, the scores and the clocks, and no problem.
 pub fn handle_get_bracket(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<Answer<BracketView>, ApiError> {
-    let contest_id = req.contest()?.id;
+    let contest = req.contest()?;
+    let contest_id = contest.id;
 
     let Some(setup) = storage::load_setup(host, contest_id)? else {
         // Before /setup has run there is nothing to show yet -- an empty
@@ -530,19 +558,29 @@ pub fn handle_get_bracket(
             Some(match_view(*id, m, &round_def, viewer, staff, &setup))
         })
         .collect();
-    attach_player_names(host, &mut views);
+    let names = player_names(host, &setup.seeds);
+    attach_player_names(&mut views, &names);
     attach_own_feedback(host, contest_id, &setup, &matches, &mut views, viewer)?;
-    let contest_end_ms = attach_start_times(host, contest_id, &setup, &matches, &mut views);
+    let contest_end_ms = attach_contest_times(host, contest_id, &setup, &matches, &mut views);
     let server_now_ms = crate::clock::now_ms(host).ok();
     let stages = crate::stages::views(&setup, &matches, server_now_ms.unwrap_or(0));
 
     Ok(Answer(BracketView {
         player_count: setup.player_count(),
+        seeds: setup
+            .seeds
+            .iter()
+            .map(|&user_id| SeedView {
+                user_id,
+                name: names.get(&user_id).cloned(),
+            })
+            .collect(),
         third_place_enabled: setup.third_place.is_some(),
         total_matches: setup.total_matches(),
         stages,
         matches: views,
         contest_end_ms,
+        problems_open: contest.phase.has_ended(),
     }))
 }
 
@@ -573,7 +611,7 @@ pub fn handle_get_match(
     let viewer = req.user_id();
     let staff = req.is_staff();
     let mut view = [match_view(match_id, &m, &round_def, viewer, staff, &setup)];
-    attach_player_names(host, &mut view);
+    attach_player_names(&mut view, &player_names(host, &[m.player_a, m.player_b]));
     attach_own_feedback(
         host,
         contest_id,
@@ -582,9 +620,14 @@ pub fn handle_get_match(
         &mut view,
         viewer,
     )?;
-    if matches!(m.phase, Phase::Ordering | Phase::Preparing) {
-        let matches = storage::load_all_matches(host, contest_id)?;
-        attach_start_times(host, contest_id, &setup, &matches, &mut view);
+    if !m.phase.is_closed() {
+        // Only when a ranking match starts depends on the other matches.
+        let matches = if m.phase == Phase::Ordering {
+            storage::load_all_matches(host, contest_id)?
+        } else {
+            vec![(match_id, m.clone())]
+        };
+        attach_contest_times(host, contest_id, &setup, &matches, &mut view);
     }
     let [view] = view;
 
@@ -630,7 +673,6 @@ fn attach_own_feedback(
 #[cfg(test)]
 mod tests {
     use crate::test_support::{bracket_contest, queue_now, seed, setup_two_rounds};
-    use std::collections::HashMap;
 
     use super::*;
     use crate::model::XiaojuState;
@@ -1122,6 +1164,99 @@ mod tests {
         // Structural fields are never masked.
         assert_eq!(body["player_a"], 10);
         assert_eq!(body["state"], "in_progress");
+    }
+
+    /// What a guest is served while the contest publishes its results: every
+    /// field but those naming the matches' shape, players and clocks is empty.
+    #[test]
+    fn a_viewer_who_is_not_staff_is_told_neither_why_nor_on_what_a_match_waits() {
+        let host = Host::mock();
+        seed_match_in_progress(&host, 7);
+        storage::update_match(&host, 7, 0, |m| {
+            m.phase = Phase::NeedsAdjudication {
+                adjudication: crate::model::Adjudication::StuckJudge { submission_id: 77 },
+            };
+            Ok(())
+        })
+        .unwrap();
+        for auth in [None, Some(player_auth(10)), Some(player_auth(99))] {
+            let body = handle_get_bracket(&host, &bracket_request(7, auth.clone()))
+                .unwrap()
+                .body
+                .unwrap();
+            let m = &body["matches"][0];
+            assert_eq!(m["state"], "needs_adjudication", "{auth:?}");
+            assert!(m["awaiting_submission_id"].is_null(), "{auth:?}");
+            assert!(m["adjudication_reason"].is_null(), "{auth:?}");
+        }
+        let guest = handle_get_bracket(&host, &bracket_request(7, None))
+            .unwrap()
+            .body
+            .unwrap();
+        let m = &guest["matches"][0];
+        assert!(m.get("own_feedback").is_none());
+        for field in ["group_a", "group_b", "order_a", "order_b"] {
+            assert_eq!(m[field], serde_json::json!([null, null, null]), "{field}");
+        }
+        assert!(m["tiebreak_problem"].is_null());
+        assert!(m["games"][0]["problem_a"].is_null() && m["games"][0]["problem_b"].is_null());
+        assert_eq!(m["viewer_problem_ids"], serde_json::json!([]));
+
+        let staff = handle_get_bracket(&host, &bracket_request(7, Some(staff_auth())))
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(staff["matches"][0]["awaiting_submission_id"], 77);
+        assert_eq!(staff["matches"][0]["adjudication_reason"], "stuck_judge");
+    }
+
+    #[test]
+    fn the_bracket_names_every_seed_before_its_first_match_exists() {
+        let host = Host::mock();
+        host.storage
+            .set(&[(
+                storage::setup_key(7).as_str(),
+                serde_json::to_string(&setup_two_rounds()).unwrap().as_str(),
+            )])
+            .unwrap();
+        host.db.queue_query_result(serde_json::json!([
+            { "user_id": 1, "username": "alice", "display_name": "Alice" },
+        ]));
+        let body = handle_get_bracket(&host, &bracket_request(7, None))
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(body["matches"], serde_json::json!([]));
+        assert_eq!(body["seeds"].as_array().unwrap().len(), 16);
+        assert_eq!(
+            body["seeds"][0],
+            serde_json::json!({ "user_id": 1, "name": "Alice" })
+        );
+        assert_eq!(
+            body["seeds"][1],
+            serde_json::json!({ "user_id": 2, "name": null })
+        );
+    }
+
+    #[test]
+    fn a_game_running_past_the_contest_end_is_cut_off_there() {
+        for (end_ms, cutoff) in [
+            (serde_json::json!(400_000.0), 400_000),
+            (serde_json::json!(2_000_000.0), 1_000_000),
+            (serde_json::Value::Null, 1_000_000),
+        ] {
+            let host = Host::mock();
+            seed_match_in_progress(&host, 7);
+            host.db.queue_query_result(serde_json::json!([])); // names
+            host.db
+                .queue_query_result(serde_json::json!([{ "start_ms": 0.0, "end_ms": end_ms }]));
+            let body = handle_get_match(&host, &get_request(7, 0, None))
+                .unwrap()
+                .body
+                .unwrap();
+            assert_eq!(body["current_game_cutoff_ms"], cutoff);
+            assert_eq!(body["current_xiaoju_deadline_ms"], 1_000_000);
+        }
     }
 
     #[test]

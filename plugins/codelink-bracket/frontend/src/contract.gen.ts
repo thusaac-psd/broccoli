@@ -11,6 +11,12 @@ export type AdjudicationReason = "stuck_judge" | "tiebreak_exhausted" | "setup_m
  */
 export type BracketView = {
   player_count: number;
+  /**
+   * Every player in seed order: seed 1 meets seed 2 in the first round,
+   * seed 3 seed 4, and so on, before those matches exist too. Who plays
+   * whom is structural, like the matches' players.
+   */
+  seeds: Array<SeedView>;
   third_place_enabled: boolean;
   total_matches: number;
   stages: Array<StageView>;
@@ -19,6 +25,11 @@ export type BracketView = {
    * `None` if the server could not read the contest's times.
    */
   contest_end_ms: number | null;
+  /**
+   * Whether the contest is over for everyone, so its problems may be read
+   * in it whatever the matches say (`crate::visibility`).
+   */
+  problems_open: boolean;
 };
 
 /**
@@ -110,12 +121,12 @@ export type MatchView = {
   /**
    * [`MatchState::blocking_submission_id`]: set while the match waits
    * for a judge, and KEPT when that wait escalates to staff, so staff
-   * know which submission to rejudge. Never masked -- like `state`
-   * itself, this is structural, not a problem id.
+   * know which submission to rejudge. `None` for anyone but staff: the
+   * others can neither open nor rejudge it.
    */
   awaiting_submission_id: number | null;
   /**
-   * Why the match needs staff. Structural, never masked.
+   * Why the match needs staff, for staff only.
    */
   adjudication_reason: AdjudicationReason | null;
   /**
@@ -144,6 +155,12 @@ export type MatchView = {
    */
   current_xiaoju_index: number | null;
   current_xiaoju_deadline_ms: number | null;
+  /**
+   * When the last 小局 stops taking submissions: its deadline, or the
+   * contest's end if that comes first ([`crate::clock::Clock::cutoff`]).
+   * The clock a player sees runs to this.
+   */
+  current_game_cutoff_ms: number | null;
   current_xiaoju_opened_at_ms: number | null;
   current_game_base_deadline_ms: number | null;
   match_extra_time_seconds: number;
@@ -230,6 +247,17 @@ export type RoundDef = {
    * Wait after the last match of the preceding stage. Zero in round one.
    */
   break_before_seconds: number;
+};
+
+/**
+ * A player of the bracket, in [`BracketView::seeds`].
+ */
+export type SeedView = {
+  user_id: number;
+  /**
+   * As [`MatchView`]'s player names: `None` only if the lookup failed.
+   */
+  name: string | null;
 };
 
 /**
