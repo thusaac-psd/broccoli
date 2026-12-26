@@ -7,11 +7,13 @@ export const LIMITS = {
   MAX_NOTE_LEN: 2000,
 } as const;
 
-export type AddReferencesRequest = {
-  references: Array<NewReference>;
-} | {
-  zip: string;
-};
+export type AddReferencesRequest =
+  | {
+      references: Array<NewReference>;
+    }
+  | {
+      zip: string;
+    };
 
 export type Added = {
   added: number;
@@ -99,7 +101,7 @@ export type ExportCreated = {
   threshold: number;
 };
 
-export type ExportKind = "pairs" | "matches";
+export type ExportKind = 'pairs' | 'matches';
 
 export type ExportRow = ExportedPair | ExportedMatch;
 
@@ -121,6 +123,10 @@ export type ExportedMatch = {
   user_id: number;
   username: string;
   display_name: string | null;
+  /**
+   * Whether the contestant is disqualified from the contest now.
+   */
+  disqualified: boolean;
   reference_id: number;
   reference_label: string;
   reference_language: string;
@@ -170,6 +176,11 @@ export type ExportedPair = {
   right_username: string;
   right_display_name: string | null;
   /**
+   * Whether each contestant is disqualified from the contest now.
+   */
+  left_disqualified: boolean;
+  right_disqualified: boolean;
+  /**
    * 0..=1.
    */
   similarity: number;
@@ -191,7 +202,12 @@ export type ExportedPair = {
 /**
  * A reason a submission is on the AI signals list.
  */
-export type FlagKind = "marker" | "comment" | "stripped" | "habits" | "structure";
+export type FlagKind =
+  | 'marker'
+  | 'comment'
+  | 'stripped'
+  | 'habits'
+  | 'structure';
 
 /**
  * A contestant's highest-scoring flagged submission on a problem.
@@ -203,6 +219,10 @@ export type Flagged = {
   user_id: number;
   username: string;
   display_name: string | null;
+  /**
+   * Whether the contestant is disqualified from the contest now.
+   */
+  disqualified: boolean;
   submission_id: number;
   /**
    * The submission's score under the contest's profile, when it has one.
@@ -288,7 +308,7 @@ export type HabitPage = {
   profile: ProfileStatus;
   flag_one_in: number;
   /**
-   * Rows across the contest with no decision yet.
+   * Rows across the contest with no decision on what they show now.
    */
   to_review: number;
   /**
@@ -366,6 +386,10 @@ export type MatchRow = {
   user_id: number;
   username: string;
   display_name: string | null;
+  /**
+   * Whether the contestant is disqualified from the contest now.
+   */
+  disqualified: boolean;
   reference_id: number;
   reference_label: string;
   reference_language: string;
@@ -468,6 +492,11 @@ export type PairRow = {
   right_username: string;
   right_display_name: string | null;
   /**
+   * Whether each contestant is disqualified from the contest now.
+   */
+  left_disqualified: boolean;
+  right_disqualified: boolean;
+  /**
    * 0..=1.
    */
   similarity: number;
@@ -559,6 +588,11 @@ export type ProblemStatus = {
    */
   has_results: boolean;
   /**
+   * Contestants' submissions the shown check did not see as they are now:
+   * sent, judged or rejudged since it started.
+   */
+  outdated: number;
+  /**
    * Reference solutions the problem holds now.
    */
   reference_count: number;
@@ -639,7 +673,7 @@ export type ReferenceSource = {
 /**
  * A reviewer's decision on a pair.
  */
-export type Review = "unreviewed" | "confirmed" | "dismissed";
+export type Review = 'unreviewed' | 'confirmed' | 'dismissed';
 
 export type ReviewRequest = {
   pair_ids: Array<number>;
@@ -657,7 +691,7 @@ export type RunRequest = {
 /**
  * Where a check or a comparison with the references is.
  */
-export type RunStatus = "queued" | "running" | "done" | "failed";
+export type RunStatus = 'queued' | 'running' | 'done' | 'failed';
 
 export type SharedUser = {
   user_id: number;
@@ -702,7 +736,7 @@ export type SubmissionLinks = {
   flags: Array<Flags>;
 };
 
-export type Trigger = "manual" | "auto";
+export type Trigger = 'manual' | 'auto';
 
 export type Updated = {
   updated: number;

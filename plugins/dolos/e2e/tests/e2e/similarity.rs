@@ -1314,12 +1314,22 @@ async fn a_lost_reference_batch_resumes_without_hiding_pairs_or_replaying_matche
         detail.text
     );
     assert_eq!(detail.body["data"]["match"]["submission_id"], other["id"]);
+    // Only a contestant's strongest match takes a decision, and a selection
+    // that names another is refused whole.
     let review = app
         .post_with_token(
             &format!("{url}/reference-reviews"),
             &json!({
                 "status":"dismissed","match_ids":[best["id"],other["match_id"]]
             }),
+            admin,
+        )
+        .await;
+    assert_eq!(review.status, 409, "{}", review.text);
+    let review = app
+        .post_with_token(
+            &format!("{url}/reference-reviews"),
+            &json!({"status":"dismissed","match_ids":[best["id"]]}),
             admin,
         )
         .await;
@@ -1374,6 +1384,15 @@ async fn common_examples_page_through_distinct_contestants() {
         &app,
         r#"INSERT INTO "user" (username,display_name,password)
        SELECT 'extra'||i,'Seat '||i,'unused' FROM generate_series(1,12) i"#,
+    )
+    .await;
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO contest_user (contest_id, user_id, registered_at) \
+             SELECT {}, id, now() FROM \"user\" WHERE username LIKE 'extra%'",
+            s.contest_id
+        ),
     )
     .await;
     let seed = format!(
@@ -1964,6 +1983,51 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
         res.text
     );
 
+    // Dismissed for one reason, a row asks for another look once it shows a
+    // marker its reviewer never saw, in the queue, its count and its filter.
+    let user_id = flagged[0]["user_id"].as_i64().unwrap();
+    let before = res.body["to_review"].as_i64().unwrap();
+    let done = app
+        .post_with_token(
+            &url("habits/reviews"),
+            &json!({ "rows": [[problem_id, user_id]], "status": "dismissed" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(done.body["data"]["updated"], 1, "{}", done.text);
+    assert_eq!(
+        res_to_review(&app, &url("habits"), &admin).await,
+        before - 1
+    );
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/dolos/similarity"),
+            &json!({ "config": { "habit_flag_one_in": 20,
+                                 "statement_markers": "zephyrTally, include" } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .get_with_token(&url("habits?review=unreviewed&search=habit7"), &admin)
+        .await;
+    assert_eq!(res.body["pagination"]["total"], 1, "{}", res.text);
+    assert_eq!(res.body["data"][0]["review"], "dismissed");
+    assert_eq!(res.body["data"][0]["review_changed"], true);
+    let res = app
+        .get_with_token(&url("habits?review=dismissed&search=habit7"), &admin)
+        .await;
+    assert_eq!(res.body["pagination"]["total"], 0, "{}", res.text);
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/dolos/similarity"),
+            &json!({ "config": { "habit_flag_one_in": 20,
+                                 "statement_markers": "zephyrTally" } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
     // The filters narrow the list, and a contestant never reaches it.
     let res = app
         .get_with_token(&url("habits?search=habit4"), &admin)
@@ -2113,8 +2177,8 @@ async fn an_accepted_submission_built_like_the_references_is_flagged() {
         }
     };
     let res = mark(json!([[problem_id, user_id + 1]]), "confirmed").await;
-    assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["data"]["updated"], 0, "{}", res.text);
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "dolos.SELECTION_CHANGED", "{}", res.text);
     let res = mark(json!([[problem_id, user_id]]), "confirmed").await;
     assert_eq!(res.body["data"]["updated"], 1, "{}", res.text);
     let res = app.get_with_token(&url("habits"), &admin).await;
@@ -2134,4 +2198,214 @@ async fn res_to_review(app: &E2eTestApp, path: &str, admin: &str) -> i64 {
     let res = app.get_with_token(path, admin).await;
     assert_eq!(res.status, 200, "{}", res.text);
     res.body["to_review"].as_i64().unwrap()
+}
+
+/// A check that finishes while a reviewer reads its results replaces them: a
+/// decision on what is gone is refused, never reported as stored, and a bulk
+/// decision that names one replaced pair stores none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_on_replaced_results_is_refused() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    async fn flagged(app: &E2eTestApp, s: &Setup) -> i64 {
+        let url = base(s.contest_id);
+        app.post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
+            .await;
+        checks_finished(app, s.contest_id, &s.admin).await;
+        let pairs = app
+            .get_with_token(&format!("{url}/pairs?min_similarity=90"), &s.admin)
+            .await;
+        assert_eq!(pairs.body["pagination"]["total"], 1, "{}", pairs.text);
+        pairs.body["data"][0]["id"].as_i64().unwrap()
+    }
+    let old = flagged(&app, &s).await;
+    let new = flagged(&app, &s).await;
+    assert_ne!(old, new);
+
+    for ids in [vec![old], vec![old, new]] {
+        for status in ["confirmed", "unreviewed"] {
+            let res = app
+                .post_with_token(
+                    &format!("{url}/reviews"),
+                    &json!({ "pair_ids": ids, "status": status }),
+                    &s.admin,
+                )
+                .await;
+            assert_eq!(res.status, 409, "{}", res.text);
+            assert_eq!(res.body["code"], "dolos.SELECTION_CHANGED");
+        }
+    }
+    let res = app
+        .get_with_token(&format!("{url}/pairs?min_similarity=90"), &s.admin)
+        .await;
+    assert_eq!(res.body["data"][0]["review"], "unreviewed", "{}", res.text);
+
+    // A pair decided to be no copy links nobody into a group.
+    let groups = |res: &Value| res["data"].as_array().unwrap().len();
+    let res = app
+        .get_with_token(&format!("{url}/clusters?min_similarity=90"), &s.admin)
+        .await;
+    assert_eq!(groups(&res.body), 1, "{}", res.text);
+    let res = app
+        .post_with_token(
+            &format!("{url}/reviews"),
+            &json!({ "pair_ids": [new], "status": "dismissed" }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.body["data"]["updated"], 1, "{}", res.text);
+    let res = app
+        .get_with_token(&format!("{url}/clusters?min_similarity=90"), &s.admin)
+        .await;
+    assert_eq!(groups(&res.body), 0, "{}", res.text);
+
+    // The list marks who is disqualified.
+    let res = app
+        .get_with_token(&format!("{url}/pairs?min_similarity=90"), &s.admin)
+        .await;
+    let pair = &res.body["data"][0];
+    assert_eq!(pair["left_disqualified"], false, "{pair}");
+    let res = app
+        .post_with_token(
+            &format!(
+                "/api/v1/contests/{}/participants/disqualification",
+                s.contest_id
+            ),
+            &json!({ "user_ids": [pair["left_user"]], "disqualified": true, "reason": "copied" }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .get_with_token(&format!("{url}/pairs?min_similarity=90"), &s.admin)
+        .await;
+    assert_eq!(
+        (
+            &res.body["data"][0]["left_disqualified"],
+            &res.body["data"][0]["right_disqualified"]
+        ),
+        (&json!(true), &json!(false)),
+        "{}",
+        res.text
+    );
+}
+
+/// Staff try a contest's problems without taking part in it. Their programs
+/// are no contestant's: they pair with nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_who_try_the_problems_are_not_compared() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    app.create_contest_submission(s.contest_id, s.problem_id, &s.admin, "cpp", CPP_ORIGINAL)
+        .await;
+    let url = base(s.contest_id);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
+        .await;
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(overview["problems"][0]["submissions"], 4, "{overview}");
+    assert_eq!(overview["problems"][0]["outdated"], 0, "{overview}");
+    let res = app
+        .get_with_token(
+            &format!("{url}/pairs?min_similarity=0&search=dolos_admin"),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.body["pagination"]["total"], 0, "{}", res.text);
+}
+
+/// What was sent, judged or rejudged after a check is counted as missing
+/// from it until the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_says_what_changed_since() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    let outdated = async || {
+        let res = app
+            .get_with_token(&format!("{url}/overview"), &s.admin)
+            .await;
+        res.body["data"]["problems"][0]["outdated"].clone()
+    };
+    assert_eq!(outdated().await, 0);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
+        .await;
+    checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(outdated().await, 0);
+
+    sql(
+        &app,
+        "UPDATE submission SET status = 'Judged', verdict = 'WrongAnswer', judged_at = now() \
+         WHERE id = (SELECT min(id) FROM submission)",
+    )
+    .await;
+    assert_eq!(outdated().await, 1);
+    app.create_contest_submission(s.contest_id, s.problem_id, &s.contestant, "cpp", CPP_OTHER)
+        .await;
+    assert_eq!(outdated().await, 2);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
+        .await;
+    checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(outdated().await, 0);
+}
+
+/// The automatic check waits for the last submissions to be judged, since
+/// their verdicts choose what it compares, and runs again when the contest's
+/// end moves later after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_automatic_check_waits_for_judging_and_follows_a_later_end() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let end = async |ago: &str| {
+        sql(
+            &app,
+            &format!(
+                "UPDATE contest SET start_time = now() - interval '6 hours', \
+                   end_time = now() - interval '{ago}' WHERE id = {}",
+                s.contest_id
+            ),
+        )
+        .await;
+    };
+    // Sweeps once, then reads which run the problem shows.
+    let swept = async || {
+        sql(
+            &app,
+            "UPDATE plugin_timer SET fire_at = now() - interval '1 second' \
+             WHERE plugin_id = 'dolos' AND key = 'sweep'",
+        )
+        .await;
+        tick_once(app.state(), &TimerConfig::default())
+            .await
+            .expect("timer tick");
+        let res = app
+            .get_with_token(&format!("{}/overview", base(s.contest_id)), &s.admin)
+            .await;
+        if res.body["data"]["problems"][0]["pending"] == true {
+            checks_finished(&app, s.contest_id, &s.admin).await["problems"][0]["run_id"].clone()
+        } else {
+            res.body["data"]["problems"][0]["run_id"].clone()
+        }
+    };
+
+    end("30 minutes").await;
+    assert_eq!(swept().await, Value::Null, "submissions are being judged");
+    sql(
+        &app,
+        "UPDATE submission SET status = 'Judged', verdict = 'Accepted', judged_at = now()",
+    )
+    .await;
+    let first = swept().await;
+    assert!(first.is_i64(), "{first}");
+    assert_eq!(swept().await, first, "one check per end");
+
+    end("10 minutes").await;
+    let second = swept().await;
+    assert_ne!(second, first, "the end moved later");
+
+    // Judging that never finishes does not hold the check for ever.
+    end("3 hours").await;
+    sql(&app, "DELETE FROM plugin_dolos.dolos_auto").await;
+    sql(&app, "UPDATE submission SET status = 'Pending'").await;
+    assert_ne!(swept().await, second);
 }

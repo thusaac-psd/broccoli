@@ -85,6 +85,9 @@ pub struct ProblemStatus {
     /// Whether a finished run's pairs are shown, even when a newer check
     /// failed.
     pub has_results: bool,
+    /// Contestants' submissions the shown check did not see as they are now:
+    /// sent, judged or rejudged since it started.
+    pub outdated: i64,
     /// Reference solutions the problem holds now.
     pub reference_count: i64,
     /// The newest comparison can still be working while an older one is shown.
@@ -154,6 +157,12 @@ pub fn problem_statuses(
          ), passes AS (
            SELECT DISTINCT ON (problem_id) problem_id, status, error
            FROM dolos_reference_pass WHERE contest_id = {c} ORDER BY problem_id, id DESC
+         ), changed AS (
+           SELECT s.problem_id, COUNT(*) AS n
+           FROM shown JOIN dolos_run sr ON sr.id = shown.id
+           JOIN submission s ON s.contest_id = {c} AND s.problem_id = sr.problem_id
+           WHERE (s.id > sr.last_submission OR s.judged_at > sr.started_at) AND {by_contestant}
+           GROUP BY s.problem_id
          )
          SELECT cp.problem_id, cp.label, p.title,
            d.id AS run_id, d.status AS run_status, d.trigger AS run_trigger, d.error AS run_error,
@@ -169,6 +178,7 @@ pub fn problem_statuses(
            COALESCE(w.status IN ('queued', 'running'), false) AS pending,
            EXISTS (SELECT 1 FROM shown s JOIN dolos_run sr ON sr.id = s.id
                    WHERE sr.problem_id = cp.problem_id) AS has_results,
+           COALESCE(ch.n, 0) AS outdated,
            COALESCE(rf.n, 0) AS reference_count,
            j.status AS reference_status, CASE WHEN j.status = 'failed' THEN j.error END AS reference_error,
            published.id AS reference_pass_id,
@@ -188,8 +198,10 @@ pub fn problem_statuses(
          LEFT JOIN counts n ON n.problem_id = cp.problem_id
          LEFT JOIN ref_counts rc ON rc.problem_id = cp.problem_id
          LEFT JOIN refs rf ON rf.problem_id = cp.problem_id
+         LEFT JOIN changed ch ON ch.problem_id = cp.problem_id
          WHERE cp.contest_id = {c} ORDER BY cp.position, cp.problem_id"#,
         match_review = crate::references::MATCH_REVIEW,
+        by_contestant = crate::jobs::BY_CONTESTANT,
         f = flagging.sql("run"),
         own = if flagging.per_problem {
             "run.chance_at IS NOT NULL"
@@ -213,6 +225,8 @@ pub struct PairQuery {
     pub min_similarity: Option<f64>,
     /// Only flagged pairs, by the contest's way of flagging.
     pub flagged: Option<Flagging>,
+    /// Without the pairs decided on as they are now to be no copy.
+    pub undismissed: bool,
     pub search: Option<String>,
     pub sort_by: String,
     pub sort_order: String,
@@ -236,6 +250,9 @@ pub struct PairRow {
     pub left_display_name: Option<String>,
     pub right_username: String,
     pub right_display_name: Option<String>,
+    /// Whether each contestant is disqualified from the contest now.
+    pub left_disqualified: bool,
+    pub right_disqualified: bool,
     /// 0..=1.
     pub similarity: f64,
     pub longest: i32,
@@ -255,7 +272,16 @@ pub struct PairRow {
     pub right_at: Option<String>,
 }
 
-/// [`PairRow::left_at`] and [`PairRow::right_at`], after [`PAIR_COLS`]: UTC,
+/// Whether the contestant `user` of the contest `contest` (both SQL) is
+/// disqualified now.
+pub(crate) fn disqualified_sql(contest: &str, user: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM contest_user dq WHERE dq.contest_id = {contest} \
+           AND dq.user_id = {user} AND dq.disqualified_at IS NOT NULL)"
+    )
+}
+
+/// [`PairRow::left_at`] and [`PairRow::right_at`], after [`pair_cols`]: UTC,
 /// to the microsecond, so a timeline finds the submission's own entry.
 pub(crate) const PAIR_TIMES: &str = "\
     (SELECT to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
@@ -263,13 +289,21 @@ pub(crate) const PAIR_TIMES: &str = "\
     (SELECT to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
        FROM submission s WHERE s.id = pr.right_submission) AS right_at";
 
-pub(crate) const PAIR_COLS: &str = "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
+/// The columns of a [`PairRow`] but its times.
+pub(crate) fn pair_cols() -> String {
+    format!(
+        "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
     pr.left_submission, pr.right_submission, pr.left_user, pr.right_user, \
     lu.username AS left_username, lu.display_name AS left_display_name, \
     ru.username AS right_username, ru.display_name AS right_display_name, \
+    {left_dq} AS left_disqualified, {right_dq} AS right_disqualified, \
     pr.similarity, pr.longest, pr.overlap, \
     rv.left_submission AS reviewed_left, rv.right_submission AS reviewed_right, evidence.versions_changed, \
-    COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
+    COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note",
+        left_dq = disqualified_sql("pr.contest_id", "pr.left_user"),
+        right_dq = disqualified_sql("pr.contest_id", "pr.right_user"),
+    )
+}
 
 pub(crate) const PAIR_JOINS: &str = "JOIN \"user\" lu ON lu.id = pr.left_user \
     JOIN \"user\" ru ON ru.id = pr.right_user \
@@ -328,6 +362,12 @@ pub(crate) fn pair_where(p: &mut Params, contest_id: i32, q: &PairQuery) -> Stri
     if let Some(review) = q.review {
         clauses.push(review_filter(p, review));
     }
+    if q.undismissed {
+        clauses.push(format!(
+            "({NEEDS_REVIEW} OR rv.status <> '{}')",
+            Review::Dismissed.as_str()
+        ));
+    }
     if let Some(min) = q.min_similarity {
         clauses.push(format!("pr.similarity >= {}", p.bind(min)));
     }
@@ -372,8 +412,9 @@ pub fn list_pairs(
     let where_clause = pair_where(&mut pp, contest_id, q);
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
+    let cols = pair_cols();
     let sql = format!(
-        "SELECT {PAIR_COLS}, {PAIR_TIMES} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
+        "SELECT {cols}, {PAIR_TIMES} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
          ORDER BY {} LIMIT {} OFFSET {}",
         pair_order(q),
         pp.bind(per_page),
@@ -409,8 +450,9 @@ pub fn pairs_of_submissions(
              WHERE pr.run_id IN ({latest}) AND pr.{column} = asked.sid"
         )
     };
+    let cols = pair_cols();
     let sql = format!(
-        "SELECT {PAIR_COLS}, {PAIR_TIMES} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} \
+        "SELECT {cols}, {PAIR_TIMES} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} \
          WHERE pr.id IN ( \
            SELECT top.id FROM (SELECT DISTINCT jsonb_array_elements_text({ids}::jsonb)::int AS sid) asked \
            CROSS JOIN LATERAL ( \
@@ -478,8 +520,9 @@ pub fn get_pair(
 ) -> Result<Option<PairDetailRow>, SdkError> {
     let mut p = Params::new();
     let where_clause = pair_where(&mut p, contest_id, &PairQuery::default());
+    let cols = pair_cols();
     let sql = format!(
-        "SELECT {PAIR_COLS}, pr.left_total, pr.right_total, pr.fragments, \
+        "SELECT {cols}, pr.left_total, pr.right_total, pr.fragments, \
            ls.language AS left_language, rs.language AS right_language, \
            ls.files AS left_files, rs.files AS right_files \
          FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} \
@@ -525,7 +568,7 @@ pub enum Linked {
 }
 
 /// Groups of contestants linked by pairs at or above `threshold`, per
-/// problem, largest first.
+/// problem, largest first. A pair dismissed as no copy links nobody.
 pub fn clusters(
     host: &Host,
     contest_id: i32,
@@ -542,11 +585,13 @@ pub fn clusters(
         problem_id,
         min_similarity,
         flagged,
+        undismissed: true,
         ..PairQuery::default()
     };
     let where_clause = pair_where(&mut p, contest_id, &q);
+    let cols = pair_cols();
     let sql = format!(
-        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
+        "SELECT {cols} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
          ORDER BY pr.similarity DESC LIMIT {}",
         p.bind(CLUSTER_PAIR_LIMIT)
     );
@@ -622,8 +667,24 @@ pub fn build_clusters(rows: &[PairRow], threshold: f64) -> Vec<Cluster> {
     out
 }
 
+/// `targets` when they are `asked` rows, and none otherwise: a check that
+/// finished since the reviewer read the list replaced some of what they
+/// decided on, so nothing is stored and the caller says so.
+pub(crate) fn all_of(targets: &str, asked: usize) -> String {
+    format!(
+        "SELECT * FROM (SELECT asked.*, count(*) OVER () AS reached FROM ({targets}) asked) w \
+         WHERE w.reached = {asked}"
+    )
+}
+
+/// How many different entries `ids` names.
+pub(crate) fn distinct<T: Eq + std::hash::Hash>(ids: &[T]) -> usize {
+    ids.iter().collect::<std::collections::HashSet<_>>().len()
+}
+
 /// Record `review` (with `note`) on each of `pair_ids` in the contest's
-/// current results. Returns how many pairs it reached.
+/// current results, or on none when one of them is no longer there. Returns
+/// how many pairs it reached.
 pub fn set_reviews(
     host: &Host,
     contest_id: i32,
@@ -646,6 +707,7 @@ pub fn set_reviews(
          WHERE pr.run_id IN ({latest}) \
            AND pr.id IN (SELECT jsonb_array_elements_text({ids}::jsonb)::bigint)"
     );
+    let targets = all_of(&targets, distinct(pair_ids));
     let sql = match review {
         Review::Unreviewed => format!(
             "DELETE FROM dolos_review rv USING ({targets}) t \
@@ -724,6 +786,8 @@ mod tests {
             left_display_name: None,
             right_username: format!("u{r}"),
             right_display_name: None,
+            left_disqualified: false,
+            right_disqualified: false,
             similarity: s,
             longest: 1,
             overlap: 1,

@@ -9,7 +9,7 @@ use broccoli_server_sdk::error::SdkError;
 use broccoli_server_sdk::{Host, Transaction, api::ApiError, types::PluginHttpResponse};
 use serde::{Deserialize, Serialize};
 
-use crate::store::{Review, like_pattern, review_filter};
+use crate::store::{Review, distinct, like_pattern, review_filter};
 
 /// A reference longer than this many bytes is refused: a solution to a
 /// contest problem is a few kilobytes.
@@ -384,6 +384,8 @@ pub struct MatchRow {
     pub user_id: i32,
     pub username: String,
     pub display_name: Option<String>,
+    /// Whether the contestant is disqualified from the contest now.
+    pub disqualified: bool,
     pub reference_id: i64,
     pub reference_label: String,
     pub reference_language: String,
@@ -404,14 +406,19 @@ pub struct MatchRow {
     pub note: String,
 }
 
-pub(crate) const MATCH_COLS: &str =
-    "m.id, m.problem_id, cp.label, p.title, m.grammar, m.submission_id, \
-    m.user_id, u.username, u.display_name, m.reference_id, m.reference_label, \
+/// The columns of a [`MatchRow`].
+pub(crate) fn match_cols() -> String {
+    format!(
+        "m.id, m.problem_id, cp.label, p.title, m.grammar, m.submission_id, \
+    m.user_id, u.username, u.display_name, {dq} AS disqualified, m.reference_id, m.reference_label, \
     m.reference_language, m.revision AS reference_revision, m.versions, m.best,
     rv.submission_id AS reviewed_submission_id, rv.reference_id AS reviewed_reference_id,
     rv.revision AS reviewed_revision, evidence.versions_changed,
     m.similarity, m.submission_share, m.reference_share, m.longest, m.overlap,
-    COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
+    COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note",
+        dq = crate::store::disqualified_sql("m.contest_id", "m.user_id"),
+    )
+}
 
 pub(crate) const MATCH_JOINS: &str = "JOIN \"user\" u ON u.id = m.user_id \
     LEFT JOIN contest_problem cp ON cp.contest_id = m.contest_id AND cp.problem_id = m.problem_id \
@@ -472,8 +479,9 @@ pub fn list_matches(
     let where_clause = match_where(&mut pp, contest_id, q);
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
+    let cols = match_cols();
     let sql = format!(
-        "SELECT {MATCH_COLS} FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} {where_clause} \
+        "SELECT {cols} FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} {where_clause} \
          ORDER BY {MATCH_ORDER} LIMIT {} OFFSET {}",
         pp.bind(per_page),
         pp.bind(offset),
@@ -493,8 +501,9 @@ pub fn matches_of_submissions(
         return Ok(Vec::new());
     }
     let mut p = Params::new();
+    let cols = match_cols();
     let sql = format!(
-        "SELECT {MATCH_COLS} FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} \
+        "SELECT {cols} FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} \
          WHERE m.contest_id = {} \
            AND m.submission_id = ANY(SELECT jsonb_array_elements_text({}::jsonb)::int) \
          ORDER BY {MATCH_ORDER}",
@@ -524,8 +533,9 @@ pub fn get_match(
 ) -> Result<Option<MatchDetailRow>, SdkError> {
     let mut p = Params::new();
     let contest = p.bind(contest_id);
+    let cols = match_cols();
     let sql = format!(
-        "SELECT {MATCH_COLS}, m.submission_total, m.reference_total, m.fragments, \
+        "SELECT {cols}, m.submission_total, m.reference_total, m.fragments, \
            m.reference_source, s.language AS submission_language, s.files AS submission_files \
          FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} \
          JOIN submission s ON s.id = m.submission_id \
@@ -536,7 +546,8 @@ pub fn get_match(
 }
 
 /// Record `review` (with `note`) on each of `match_ids` in the contest's
-/// current results. Returns how many matches it reached.
+/// current results, or on none when one of them is no longer there. Returns
+/// how many matches it reached.
 pub fn set_reviews(
     host: &Host,
     contest_id: i32,
@@ -552,11 +563,13 @@ pub fn set_reviews(
     let c = p.bind(contest_id);
     let ids = p.bind(serde_json::json!(match_ids));
     let targets = format!(
-        "SELECT m.contest_id, m.problem_id, m.user_id, m.submission_id, m.reference_id, m.revision
+        "SELECT m.contest_id, m.problem_id, m.user_id, m.submission_id, m.reference_id, m.revision,
+                NULL::int AS direct_submission
          FROM dolos_published_match m
          WHERE m.contest_id = {c} AND m.best
            AND m.id IN (SELECT jsonb_array_elements_text({ids}::jsonb)::bigint)"
     );
+    let targets = crate::store::all_of(&targets, distinct(match_ids));
     decide(host, p, &targets, review, note, reviewer)
 }
 
@@ -585,14 +598,16 @@ pub(crate) fn decide(
             format!(
                 "INSERT INTO dolos_reference_review (
                    contest_id, problem_id, user_id, submission_id, reference_id,
-                   revision, status, note, reviewed_by, reviewed_at
+                   revision, direct_submission, status, note, reviewed_by, reviewed_at
                  )
                  SELECT t.contest_id, t.problem_id, t.user_id, t.submission_id,
-                        t.reference_id, t.revision, {status}, COALESCE({note}::text,''), {by}::int, NOW()
+                        t.reference_id, t.revision, t.direct_submission, {status}, COALESCE({note}::text,''), {by}::int, NOW()
                  FROM ({targets}) t
                  ON CONFLICT (contest_id, problem_id, user_id) DO UPDATE SET
                    submission_id = EXCLUDED.submission_id, reference_id = EXCLUDED.reference_id,
                    revision = EXCLUDED.revision, status = EXCLUDED.status,
+                   direct_submission = COALESCE(EXCLUDED.direct_submission,
+                     dolos_reference_review.direct_submission),
                    note = COALESCE({note}::text, dolos_reference_review.note),
                    reviewed_by = EXCLUDED.reviewed_by, reviewed_at = NOW()"
             )

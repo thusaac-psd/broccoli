@@ -103,6 +103,7 @@ pub fn pair_query(req: &PluginHttpRequest) -> Result<PairQuery, ApiError> {
         review,
         min_similarity,
         flagged: None,
+        undismissed: false,
         search: req.query.get("search").cloned(),
         sort_by: req.query.get("sort_by").cloned().unwrap_or_default(),
         sort_order: req.query.get("sort_order").cloned().unwrap_or_default(),
@@ -379,6 +380,20 @@ pub struct ReviewRequest {
     note: Option<String>,
 }
 
+/// What a review reached. A newer check can replace what the reviewer read;
+/// the decision is then stored on nothing, and they are told.
+fn reviewed(updated: u64) -> Result<Answer<Data<Updated>>, ApiError> {
+    if updated == 0 {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::SelectionChanged,
+            "A newer check replaced these results",
+        )
+        .into());
+    }
+    data(Updated { updated })
+}
+
 /// Mark pairs confirmed, dismissed or back to unreviewed.
 pub fn handle_review(
     host: &Host,
@@ -405,7 +420,7 @@ pub fn handle_review(
         body.note.as_deref(),
         reviewer,
     )?;
-    data(Updated { updated })
+    reviewed(updated)
 }
 
 /// The match list's filters, from the query string.
@@ -605,7 +620,7 @@ pub struct HabitPage {
     pagination: Pagination,
     profile: crate::habits::ProfileStatus,
     flag_one_in: u32,
-    /// Rows across the contest with no decision yet.
+    /// Rows across the contest with no decision on what they show now.
     to_review: i64,
     /// Problems whose accepted submissions have a structure score.
     structure_problems: i64,
@@ -804,7 +819,7 @@ pub fn handle_review_matches(
         body.note.as_deref(),
         reviewer,
     )?;
-    data(Updated { updated })
+    reviewed(updated)
 }
 
 #[derive(Debug, Deserialize)]
@@ -848,7 +863,7 @@ pub fn handle_review_habits(
         body.note.as_deref(),
         reviewer,
     )?;
-    data(Updated { updated })
+    reviewed(updated)
 }
 
 #[cfg(test)]

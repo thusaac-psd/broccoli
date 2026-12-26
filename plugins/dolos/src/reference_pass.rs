@@ -19,7 +19,7 @@ use crate::engine::{
     habits::{WEIGHED_CHARS, read},
     structure,
 };
-use crate::jobs::joined_source;
+use crate::jobs::{BY_CONTESTANT, joined_source};
 
 /// Submissions one timer delivery compares, read `PAGE` at a time.
 const BATCH: usize = 512;
@@ -158,9 +158,12 @@ fn shape_vocabulary(
         return Ok(Vec::new());
     }
     let rows: Vec<Read> = host.db.query_with_args(
-        "SELECT id, user_id, language, files, true AS accepted FROM submission \
-         WHERE contest_id = $1 AND problem_id = $2 AND id <= $3 AND verdict = 'Accepted' \
-         ORDER BY id LIMIT $4",
+        &format!(
+            "SELECT id, user_id, language, files, true AS accepted FROM submission s \
+             WHERE contest_id = $1 AND problem_id = $2 AND id <= $3 AND verdict = 'Accepted' \
+               AND {BY_CONTESTANT} \
+             ORDER BY id LIMIT $4"
+        ),
         &[
             pass.contest_id,
             pass.problem_id,
@@ -338,6 +341,7 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
          WHERE pass_id = $1 ORDER BY reference_id",
         &[pass.id],
     )?;
+    let no_references = rows.is_empty();
     let empty = HashSet::new();
     let mask = |g: Grammar| pass.ignored.get(g.as_str()).unwrap_or(&empty);
     let mut refs: HashMap<Grammar, Vec<Prepared>> = HashMap::new();
@@ -377,16 +381,21 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
     let mut cursor = pass.compared_through;
     let mut hits = Vec::new();
     let mut submission_habits = Vec::new();
-    let mut finished = refs.is_empty();
+    // References too short to match still leave every submission to read for
+    // its habits, comments and copies.
+    let mut finished = no_references;
     for _ in 0..BATCH / PAGE {
         if finished {
             break;
         }
         let rows: Vec<Read> = host.db.query_with_args(
-            "SELECT id, user_id, language, files, \
-               COALESCE(verdict = 'Accepted', false) AS accepted FROM submission \
-             WHERE contest_id = $1 AND problem_id = $2 AND id > $3 AND id <= $4 \
-             ORDER BY id LIMIT $5",
+            &format!(
+                "SELECT id, user_id, language, files, \
+                   COALESCE(verdict = 'Accepted', false) AS accepted FROM submission s \
+                 WHERE contest_id = $1 AND problem_id = $2 AND id > $3 AND id <= $4 \
+                   AND {BY_CONTESTANT} \
+                 ORDER BY id LIMIT $5"
+            ),
             &[
                 pass.contest_id,
                 pass.problem_id,
@@ -655,10 +664,7 @@ pub fn release_lost(host: &Host, minutes: i64) -> Result<(), SdkError> {
     )?;
     tx.execute_with_args(
         &release_sql(lost),
-        &[
-            json!(minutes),
-            json!("The reference comparison did not finish in time."),
-        ],
+        &[json!(minutes), json!(crate::jobs::TIMED_OUT)],
     )?;
     tx.commit()
 }
