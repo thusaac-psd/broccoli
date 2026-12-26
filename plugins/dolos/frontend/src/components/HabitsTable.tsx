@@ -37,6 +37,7 @@ import type {
 } from '../types';
 import { BulkActionBar } from './BulkActionBar';
 import { ProblemLabel } from './CompareDialog';
+import { DqMark } from './Contestant';
 import { HabitsExport } from './HabitsExport';
 import { ReferenceCompareDialog } from './ReferenceMatches';
 import { ReviewPill } from './ReviewPill';
@@ -102,8 +103,9 @@ export function HabitsTable({
             count: data?.data.updated ?? rows.length,
           }),
         );
-        setSelected(new Set());
       } finally {
+        // As the pair list: a newer check may have replaced the selection.
+        setSelected(new Set());
         void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
       }
     },
@@ -178,16 +180,19 @@ export function HabitsTable({
           );
           return (
             <div className="flex flex-col items-start gap-0.5">
-              <Link
-                className="max-w-52 truncate whitespace-nowrap font-medium text-foreground hover:text-primary"
-                title={name}
-                to={submissionPath(contestId, row.original.submission_id)}
-              >
-                {name} ·{' '}
-                {t('dolos.analysis.version', {
-                  id: row.original.submission_id,
-                })}
-              </Link>
+              <span className="flex items-center gap-1.5">
+                <Link
+                  className="max-w-52 truncate whitespace-nowrap font-medium text-foreground hover:text-primary"
+                  title={name}
+                  to={submissionPath(contestId, row.original.submission_id)}
+                >
+                  {name} ·{' '}
+                  {t('dolos.analysis.version', {
+                    id: row.original.submission_id,
+                  })}
+                </Link>
+                <DqMark on={row.original.disqualified} />
+              </span>
               <Link
                 className="text-xs text-primary hover:underline"
                 to={similarityPath(contestId, {
@@ -319,12 +324,12 @@ export function HabitsTable({
       />
       {(filters.problemId != null ||
         filters.userId != null ||
-        filters.review != null) && (
+        filters.review !== 'unreviewed') && (
         <Button
           variant="ghost"
           size="sm"
           className="h-9 text-xs"
-          onClick={() => setFilter({})}
+          onClick={() => setFilter({ review: 'unreviewed' })}
         >
           {t('dolos.filter.reset')}
         </Button>

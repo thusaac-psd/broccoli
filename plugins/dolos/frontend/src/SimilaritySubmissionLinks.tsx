@@ -161,10 +161,7 @@ function Links({
       <CompareDialog
         contestId={contestId}
         pairId={openPair}
-        flagThreshold={flagThreshold(
-          view,
-          links.data.pairs.find((p) => p.id === openPair)?.problem_id,
-        )}
+        flagThreshold={(problemId) => flagThreshold(view, problemId)}
         onClose={() => setOpenPair(null)}
       />
       <ReferenceCompareDialog

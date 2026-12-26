@@ -35,6 +35,7 @@ import { similarityPath, submissionPath } from '../lib/links';
 import type { PageParams } from '../lib/query';
 import { settled } from '../lib/settle';
 import { useResultTable } from '../lib/useResultTable';
+import { useReviewQueue } from '../lib/useReviewQueue';
 import type {
   MatchFilters,
   Overview,
@@ -49,6 +50,7 @@ import {
   ReviewControls,
   StepButtons,
 } from './CompareDialog';
+import { Consequences, DqMark } from './Contestant';
 import { ExportCsv } from './ExportCsv';
 import { ReferenceStatus } from './ReferenceStatus';
 import { ReviewPill } from './ReviewPill';
@@ -74,7 +76,8 @@ export function ReferenceMatchesTable({
   const table = useResultTable(filters, 'matches');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<ReferenceMatch[]>([]);
-  const [open, setOpen] = useState<number | null>(null);
+  const queue = useReviewQueue(rows.map((r) => r.id));
+  const { show } = queue;
   const [confirm, confirmDialog] = useConfirmDialog();
 
   const fetchMatches = useCallback(
@@ -105,8 +108,9 @@ export function ReferenceMatchesTable({
             count: data?.data.updated ?? ids.length,
           }),
         );
-        setSelected(new Set());
       } finally {
+        // As the pair list: a newer check may have replaced the selection.
+        setSelected(new Set());
         void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
       }
     },
@@ -179,7 +183,7 @@ export function ReferenceMatchesTable({
                 row.original.username,
                 row.original.display_name,
               )}
-              onClick={() => setOpen(row.original.id)}
+              onClick={() => show(row.original.id)}
             >
               {personName(row.original.username, row.original.display_name)} ·{' '}
               {t('dolos.analysis.version', { id: row.original.submission_id })}
@@ -256,7 +260,7 @@ export function ReferenceMatchesTable({
               variant="outline"
               size="sm"
               className="h-7 gap-1 text-xs"
-              onClick={() => setOpen(row.original.id)}
+              onClick={() => show(row.original.id)}
             >
               <Columns2 className="h-3.5 w-3.5" />
               {t('dolos.pairs.compare')}
@@ -374,8 +378,6 @@ export function ReferenceMatchesTable({
     />
   );
 
-  const openIndex = rows.findIndex((r) => r.id === open);
-
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
@@ -439,17 +441,11 @@ export function ReferenceMatchesTable({
 
       <ReferenceCompareDialog
         contestId={contestId}
-        matchId={open}
+        matchId={queue.open}
         flagThreshold={overview.reference_flag_threshold}
-        onClose={() => setOpen(null)}
-        onPrev={
-          openIndex > 0 ? () => setOpen(rows[openIndex - 1].id) : undefined
-        }
-        onNext={
-          openIndex >= 0 && openIndex < rows.length - 1
-            ? () => setOpen(rows[openIndex + 1].id)
-            : undefined
-        }
+        onClose={queue.close}
+        onPrev={queue.onPrev}
+        onNext={queue.onNext}
       />
       {confirmDialog}
     </div>
@@ -556,6 +552,7 @@ function MatchBody({
           <ProblemLabel label={match.label} />
           <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
             <span>{name}</span>
+            <DqMark on={match.disqualified} />
             <ArrowLeftRight className="h-4 w-4 text-muted-foreground" />
             <span className="inline-flex items-center gap-1.5">
               <Bot className="h-4 w-4 text-muted-foreground" />
@@ -591,6 +588,7 @@ function MatchBody({
           note={match.note}
           save={(status, note) => api.reviewMatches([match.id], status, note)}
           kind="reference"
+          onDismissed={onNext}
         />
       ) : (
         <Link
@@ -604,6 +602,20 @@ function MatchBody({
           {t('dolos.matches.reviewStrongest')}
         </Link>
       )}
+      {match.best &&
+        match.review === 'confirmed' &&
+        !match.versions_changed && (
+          <Consequences
+            contestId={contestId}
+            contestants={[
+              { userId: match.user_id, name, disqualified: match.disqualified },
+            ]}
+            reason={t('dolos.matches.reason', {
+              problem: match.label ?? match.title ?? '?',
+              submission: match.submission_id,
+            })}
+          />
+        )}
 
       <ComparePanes
         fragments={detail.fragments}

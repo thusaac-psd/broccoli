@@ -260,11 +260,9 @@ function Panel({
             <CompareDialog
               contestId={contestId}
               pairId={open}
-              flagThreshold={flagThreshold(
-                loaded.overview,
-                [...pinned, ...loaded.data].find((p) => p.id === open)
-                  ?.problem_id,
-              )}
+              flagThreshold={(problemId) =>
+                flagThreshold(loaded.overview, problemId)
+              }
               onClose={() => setOpen(null)}
               {...stepThrough(
                 [...pinned, ...loaded.data.filter((p) => !pinnedIds.has(p.id))],
