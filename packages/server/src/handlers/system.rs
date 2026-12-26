@@ -319,7 +319,7 @@ pub async fn system_overview(
     tag = "System",
     operation_id = "listStaffAlerts",
     summary = "What needs the caller now",
-    description = "Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`. Requires `system:view` or `contest:manage` permission.",
+    description = "Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`; and, with `submission:rejudge`, the judging holds in force. Requires `system:view` or `contest:manage` permission.",
     responses(
         (status = 200, description = "The caller's alerts", body = StaffAlertsResponse),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
@@ -345,7 +345,13 @@ pub async fn list_staff_alerts(
             ..Default::default()
         })
     };
+    let holds = if auth_user.has_permission(perm::SUBMISSION_REJUDGE) {
+        crate::services::judging_holds::list(&state.db).await?
+    } else {
+        Vec::new()
+    };
     Ok(Json(StaffAlertsResponse {
+        holds: holds.into_iter().map(judging_hold).collect(),
         alerts: crate::services::ops_alerts::for_viewer(alerts, |p| auth_user.has_permission(p)),
     }))
 }

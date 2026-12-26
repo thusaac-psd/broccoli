@@ -86,6 +86,20 @@ mod holds {
         assert_eq!(overview.body["submissions_held"], 1);
         assert_eq!(overview.body["submissions_queued"], 0);
 
+        // A judge, who may release it, reads it with their own alerts; staff
+        // who may not are told of none.
+        let judge = app
+            .create_user_with_role("ops_hold_judge", "pass1234", "judge")
+            .await;
+        let alerts = app.get_with_token("/api/v1/alerts", &judge).await;
+        assert_eq!(alerts.status, 200, "{}", alerts.text);
+        assert_eq!(alerts.body["holds"][0]["id"], id, "{}", alerts.text);
+        let organizer = app
+            .create_user_with_permissions("ops_hold_org", "pass1234", &["contest:manage"])
+            .await;
+        let alerts = app.get_with_token("/api/v1/alerts", &organizer).await;
+        assert!(alerts.body["holds"].as_array().unwrap().is_empty());
+
         let res = app
             .delete_with_token(&routes::system_hold(id), &admin)
             .await;

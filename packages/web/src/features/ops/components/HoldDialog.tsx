@@ -37,16 +37,20 @@ type Scope = 'everything' | 'problem';
 /**
  * Holds judging, of everything or of one problem, with a reason every admin
  * sees. The problem is picked the way an organizer thinks of it on contest
- * day: a contest, then its problem by label and title.
+ * day: a contest, then its problem by label and title. Opened from a contest,
+ * it starts on one of that contest's problems.
  */
 export function HoldDialog({
   open,
   onOpenChange,
   holds,
+  contest,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   holds: readonly JudgingHold[];
+  /** The contest it is opened from. */
+  contest?: { id: number };
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
@@ -54,11 +58,15 @@ export function HoldDialog({
   const errorMessage = useErrorMessage();
   const dialog = useAsyncDialog({ open, onOpenChange });
   const everythingHeld = holds.some((h) => h.problem_id == null);
-  const [chosenScope, setScope] = useState<Scope>('everything');
+  const [chosenScope, setScope] = useState<Scope>(
+    contest ? 'problem' : 'everything',
+  );
   // A hold placed meanwhile (by anyone) takes its scope off the table: placing
   // it again would only overwrite that hold's reason.
   const scope: Scope = everythingHeld ? 'problem' : chosenScope;
-  const [contestId, setContestId] = useState<number | null>(null);
+  const [contestId, setContestId] = useState<number | null>(
+    contest?.id ?? null,
+  );
   const [problemId, setProblemId] = useState<number | null>(null);
   const [reason, setReason] = useState('');
 

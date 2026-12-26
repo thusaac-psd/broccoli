@@ -151,7 +151,7 @@ pub(crate) async fn new_problem(
     tag = "Problems",
     operation_id = "listProblems",
     summary = "List problems with pagination and search",
-    description = "Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.",
+    description = "Returns a paginated list of problems with optional search and sorting. Requires `problem:create`, `problem:edit` or `contest:manage` permission: who runs a contest picks its problems from this list. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.",
     params(ProblemListQuery),
     responses(
         (status = 200, description = "List of problems", body = ProblemListResponse),
@@ -167,7 +167,11 @@ pub async fn list_problems(
     State(state): State<AppState>,
     AppQuery(query): AppQuery<ProblemListQuery>,
 ) -> Result<Json<ProblemListResponse>, AppError> {
-    auth_user.require_any_permission(&[perm::PROBLEM_CREATE, perm::PROBLEM_EDIT])?;
+    auth_user.require_any_permission(&[
+        perm::PROBLEM_CREATE,
+        perm::PROBLEM_EDIT,
+        perm::CONTEST_MANAGE,
+    ])?;
 
     let window = PageWindow::new(query.page, query.per_page)?;
 

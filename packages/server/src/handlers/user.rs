@@ -88,38 +88,6 @@ pub async fn list_users(
             ),
         );
     }
-    if let Some(contest_id) = query.not_in_contest {
-        select = select.filter(
-            user::Column::Id.not_in_subquery(
-                sea_orm::sea_query::Query::select()
-                    .column(contest_user::Column::UserId)
-                    .from(contest_user::Entity)
-                    .and_where(contest_user::Column::ContestId.eq(contest_id))
-                    .to_owned(),
-            ),
-        );
-    }
-    if let Some(usernames) = &query.usernames {
-        let names: Vec<String> = usernames
-            .split(',')
-            .map(|name| name.trim().to_lowercase())
-            .filter(|name| !name.is_empty())
-            .collect();
-        if names.len() > PageWindow::MAX_PER_PAGE as usize {
-            return Err(AppError::Validation(format!(
-                "usernames names at most {} users",
-                PageWindow::MAX_PER_PAGE
-            )));
-        }
-        use sea_orm::ExprTrait;
-        use sea_orm::prelude::Expr;
-        select = select.filter(
-            Expr::expr(sea_orm::sea_query::Func::lower(Expr::col(
-                user::Column::Username,
-            )))
-            .is_in(names),
-        );
-    }
     let order = if query.sort_order.as_deref() == Some("asc") {
         Order::Asc
     } else {
@@ -166,13 +134,36 @@ pub async fn list_users(
     }))
 }
 
+/// The users `usernames` names: comma-separated, in any case, at most a
+/// page of them.
+fn named_exactly(usernames: &str) -> Result<sea_orm::sea_query::SimpleExpr, AppError> {
+    use sea_orm::ExprTrait;
+    use sea_orm::prelude::Expr;
+
+    let names: Vec<String> = usernames
+        .split(',')
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.len() > PageWindow::MAX_PER_PAGE as usize {
+        return Err(AppError::Validation(format!(
+            "usernames names at most {} users",
+            PageWindow::MAX_PER_PAGE
+        )));
+    }
+    Ok(Expr::expr(sea_orm::sea_query::Func::lower(Expr::col(
+        user::Column::Username,
+    )))
+    .is_in(names))
+}
+
 #[utoipa::path(
     get,
     path = "/lookup",
     tag = "Users",
     operation_id = "lookUpUsers",
     summary = "Find users by name or id",
-    description = "Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.",
+    description = "Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter or a contest's roster to pick from. Requires `user:manage`, `contest:manage` or `submission:view_all` permission.",
     params(UserLookupQuery),
     responses(
         (status = 200, description = "The users found", body = Vec<UserLookupItem>),
@@ -187,8 +178,27 @@ pub async fn look_up_users(
     State(state): State<AppState>,
     AppQuery(query): AppQuery<UserLookupQuery>,
 ) -> Result<Json<Vec<UserLookupItem>>, AppError> {
-    auth_user.require_any_permission(&[perm::USER_MANAGE, perm::SUBMISSION_VIEW_ALL])?;
-    let rows: Vec<(i32, String, String)> = user::Entity::find()
+    auth_user.require_any_permission(&[
+        perm::USER_MANAGE,
+        perm::CONTEST_MANAGE,
+        perm::SUBMISSION_VIEW_ALL,
+    ])?;
+    let mut select = user::Entity::find();
+    if let Some(contest_id) = query.not_in_contest {
+        select = select.filter(
+            user::Column::Id.not_in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(contest_user::Column::UserId)
+                    .from(contest_user::Entity)
+                    .and_where(contest_user::Column::ContestId.eq(contest_id))
+                    .to_owned(),
+            ),
+        );
+    }
+    if let Some(usernames) = &query.usernames {
+        select = select.filter(named_exactly(usernames)?);
+    }
+    let rows: Vec<(i32, String, String)> = select
         .filter(user::Column::DeletedAt.is_null())
         .filter(crate::utils::query::names_or_id(
             query.search.as_deref().unwrap_or(""),

@@ -433,6 +433,9 @@ pub struct OpsAlert {
 pub struct StaffAlertsResponse {
     /// The alerts the caller's permissions cover, critical first.
     pub alerts: Vec<OpsAlert>,
+    /// The judging holds in force, for a caller who may release them; empty
+    /// for anyone else.
+    pub holds: Vec<JudgingHold>,
 }
 
 /// What signed-in browsers ran into recently, for the overview

@@ -12,6 +12,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { useContestReadiness } from '@/features/admin/hooks/use-readiness';
 import { useContestActions } from '@/features/contest/components/contest-actions';
+import { ContestHoldControl } from '@/features/contest/components/ContestHoldControl';
 import { ContestPauseControl } from '@/features/contest/components/ContestPauseControl';
 import { parseManageTarget } from '@/features/contest/utils/manage-link';
 
@@ -80,11 +81,14 @@ export function ContestAdminActions() {
   return (
     <div className="flex flex-col gap-1 rounded-lg border p-4">
       <h2 className="mb-1 text-sm font-semibold">{t('admin.actions')}</h2>
-      <ContestReadinessLine
-        contestId={contest.id}
-        onOpen={() => open('problems', contest)}
-      />
+      {contest.phase !== 'ended' && (
+        <ContestReadinessLine
+          contestId={contest.id}
+          onOpen={() => open('problems', contest)}
+        />
+      )}
       <ContestPauseControl contest={contest} />
+      <ContestHoldControl contest={contest} />
       <Slot name="contest.admin.actions" className="contents" />
       {actions.actionsFor(contest).map((action) => (
         <Button

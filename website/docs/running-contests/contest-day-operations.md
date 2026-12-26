@@ -182,12 +182,14 @@ problem's statement belong in the contest's Q&A, and the dialog says so.
 When a problem's tests turn out wrong, or the workers misbehave, hold
 judging instead of letting wrong verdicts out. Choose **Hold judging**, then
 either all judging or one problem (picked by contest, then by its label and
-title), and give a reason.
+title), and give a reason. While a contest is running, **Hold judging** on its
+overview page opens the same dialog on that contest's problems, so a judge
+without access to this page can hold judging too.
 
 While a hold lasts, submissions are still accepted and wait in the queue.
-Nothing is lost, and anything already being judged finishes. Every admin
-sees the hold, its reason, who placed it and how many submissions wait, at
-the top of every admin page, so nobody forgets it. **Release** judges the
+Nothing is lost, and anything already being judged finishes. Everyone
+who may release the hold sees it, its reason, who placed it and how many
+submissions wait, at the top of every admin page, so nobody forgets it. **Release** judges the
 waiting submissions in the order they arrived.
 
 Contestants see their submissions as waiting. To tell them why, post an
