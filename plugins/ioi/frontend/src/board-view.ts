@@ -35,7 +35,8 @@ export function phaseKey({
 
 /**
  * The key of the line saying whose scores a running contest's board shows
- * this viewer; none for staff reading the board contestants may not.
+ * this viewer. Staff reading a board contestants may not are told that
+ * contestants see only their own.
  */
 export function audienceKey(board: BoardState): string | null {
   if (board.phase !== 'during') return null;
@@ -47,9 +48,14 @@ export function audienceKey(board: BoardState): string | null {
     return 'ioi.scoreboard.scoresWithheld';
   }
   if (!board.full_board) return 'ioi.scoreboard.ownScoresOnly';
-  return board.scoreboard_visibility === 'all_contest_viewers'
-    ? 'ioi.scoreboard.fullLiveVisible'
-    : null;
+  switch (board.scoreboard_visibility) {
+    case 'all_contest_viewers':
+      return 'ioi.scoreboard.fullLiveVisible';
+    case 'admins_only':
+      return 'ioi.scoreboard.contestantsSeeOwn';
+    default:
+      return board.scoreboard_visibility satisfies never;
+  }
 }
 
 /**

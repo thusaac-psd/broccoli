@@ -36,7 +36,10 @@ test('a running board says whose scores it shows', () => {
     'ioi.scoreboard.scoresWithheld',
   );
   // Staff read every score of a board contestants may not.
-  assert.equal(audienceKey({ ...board, full_board: true }), null);
+  assert.equal(
+    audienceKey({ ...board, full_board: true }),
+    'ioi.scoreboard.contestantsSeeOwn',
+  );
   assert.equal(
     audienceKey({
       ...board,

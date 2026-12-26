@@ -7,6 +7,7 @@ import {
 import {
   type ContestSummary,
   DisqualifiedBadge,
+  DisqualifyDialog,
   type ParticipantDisqualification,
 } from '@broccoli/web-sdk/contest';
 import {
@@ -15,15 +16,9 @@ import {
   useIdempotentRequest,
   useQueryState,
 } from '@broccoli/web-sdk/hooks';
-import {
-  formatList,
-  useFormat,
-  useIdentifierLabel,
-  useTranslation,
-} from '@broccoli/web-sdk/i18n';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
-  Badge,
   BulkActionBar,
   Button,
   DataTable,
@@ -154,13 +149,11 @@ async function fetchAddableUsers(
   contestId: number,
   search: string,
 ) {
-  const { data, error } = await apiClient.GET('/users', {
+  const { data, error } = await apiClient.GET('/users/lookup', {
     params: {
       query: {
         not_in_contest: contestId,
         search: search || undefined,
-        sort_by: 'username',
-        sort_order: 'asc',
         per_page: ADDABLE_PAGE,
       },
     },
@@ -256,6 +249,7 @@ function EnrolledTab({
     () => new Map(),
   );
   const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
+  const [judged, setJudged] = useState<RosterItem | null>(null);
   const [filters, setFilters] = useState<RosterFilters>({});
   // One room's teams: a room as stored, '' for teams with no room, or null
   // for every team.
@@ -298,6 +292,11 @@ function EnrolledTab({
       for (const row of page?.data ?? []) rows.set(row.user_id, row);
     return rows;
   };
+
+  const disqualifyLabel = (row: RosterItem) =>
+    row.disqualification
+      ? t('contest.disqualification.reinstate')
+      : t('contest.disqualification.disqualify');
 
   function handleRemove(userId: number, username: string) {
     confirm({
@@ -357,7 +356,7 @@ function EnrolledTab({
     {
       accessorKey: 'display_name',
       header: t('admin.participants.nameAndSchool'),
-      size: 272,
+      size: 252,
       // The team's pictures, its name, and under it where it comes from:
       // one column, so the roster fits a laptop without scrolling sideways.
       cell: ({ row }) => (
@@ -384,7 +383,7 @@ function EnrolledTab({
     {
       id: 'seat',
       header: t('admin.participants.seat'),
-      size: 120,
+      size: 106,
       cell: ({ row }) => (
         <SeatCell contestId={contest.id} participant={row.original} />
       ),
@@ -413,7 +412,7 @@ function EnrolledTab({
       accessorKey: 'registered_at',
       header: t('admin.participants.registeredAt'),
       sortKey: 'registered_at',
-      size: 176,
+      size: 182,
       cell: ({ row }) => (
         <span className="text-muted-foreground">
           <Timestamp value={row.original.registered_at} />
@@ -424,19 +423,36 @@ function EnrolledTab({
       id: 'actions',
       pinEnd: true,
       header: '',
-      size: 48,
+      size: 76,
       cell: ({ row }) => (
-        <Button
-          aria-label={t('admin.participants.remove')}
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-destructive hover:text-destructive"
-          onClick={() =>
-            handleRemove(row.original.user_id, row.original.username)
-          }
-        >
-          <UserMinus className="h-3.5 w-3.5" />
-        </Button>
+        <div className="flex justify-end">
+          <Button
+            aria-label={disqualifyLabel(row.original)}
+            title={disqualifyLabel(row.original)}
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => setJudged(row.original)}
+          >
+            {row.original.disqualification ? (
+              <Undo2 className="h-3.5 w-3.5" />
+            ) : (
+              <Ban className="h-3.5 w-3.5" />
+            )}
+          </Button>
+          <Button
+            aria-label={t('admin.participants.remove')}
+            title={t('admin.participants.remove')}
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-destructive hover:text-destructive"
+            onClick={() =>
+              handleRemove(row.original.user_id, row.original.username)
+            }
+          >
+            <UserMinus className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       ),
     },
   ];
@@ -634,6 +650,19 @@ function EnrolledTab({
           </>
         }
       />
+      {judged && (
+        <DisqualifyDialog
+          key={judged.user_id}
+          open
+          onOpenChange={(open) => {
+            if (!open) setJudged(null);
+          }}
+          contestId={contest.id}
+          userId={judged.user_id}
+          name={judged.display_name}
+          current={judged.disqualification ?? null}
+        />
+      )}
       <AdjustTimeDialog
         contestId={contest.id}
         participants={adjusting ?? []}
@@ -1069,8 +1098,7 @@ function ProfileCell({
 // -- Add Participants Tab --
 
 function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
-  const { t, locale } = useTranslation();
-  const label = useIdentifierLabel();
+  const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
@@ -1087,8 +1115,7 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
     placeholderData: keepPreviousData,
   });
   const usersState = useQueryState(usersQuery);
-  const filteredUsers = usersQuery.data?.data ?? [];
-  const matching = usersQuery.data?.pagination.total ?? 0;
+  const filteredUsers = usersQuery.data ?? [];
 
   async function handleAdd(userId: number) {
     setAddingId(userId);
@@ -1136,11 +1163,6 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
             style={{ paddingInlineStart: '2rem' }}
           />
         </div>
-        <Badge variant="secondary" className="text-xs whitespace-nowrap">
-          {t('admin.participants.unenrolledCount', {
-            count: String(matching),
-          })}
-        </Badge>
       </div>
 
       <div className="overflow-y-auto max-h-[420px] rounded-md border">
@@ -1166,7 +1188,6 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
                 <th className={cn(TABLE_HEAD_CELL, 'w-16')}>#</th>
                 <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
                 <th className={TABLE_HEAD_CELL}>{t('auth.displayName')}</th>
-                <th className={TABLE_HEAD_CELL}>{t('admin.field.role')}</th>
                 <th className={cn(TABLE_HEAD_CELL, 'text-right w-20')} />
               </tr>
             </thead>
@@ -1179,12 +1200,6 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
                   <td className="px-3 py-2 text-muted-foreground">{u.id}</td>
                   <td className="px-3 py-2 font-medium">{u.username}</td>
                   <td className="px-3 py-2">{u.display_name}</td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {formatList(
-                      u.roles.map((r) => label('role', r)),
-                      locale,
-                    )}
-                  </td>
                   <td className="px-3 py-2 text-right">
                     <Button
                       variant="outline"
@@ -1205,11 +1220,10 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
           </table>
         )}
       </div>
-      {matching > filteredUsers.length && (
+      {filteredUsers.length >= ADDABLE_PAGE && (
         <p className="text-xs text-muted-foreground">
           {t('admin.participants.narrow', {
             shown: String(filteredUsers.length),
-            count: String(matching),
           })}
         </p>
       )}

@@ -30,6 +30,7 @@
 'ioi.scoreboard.hidden' = '你暂时无法查看排行榜。'
 'ioi.scoreboard.ownScoresOnly' = '比赛期间仅可查看自己的得分。'
 'ioi.scoreboard.scoresWithheld' = '得分将在比赛结束后公布。'
+'ioi.scoreboard.contestantsSeeOwn' = '比赛期间，选手只能看到自己的分数。'
 'ioi.scoreboard.fullLiveVisible' = '本场比赛期间显示完整的实时排名。'
 'ioi.scoreboard.header.rank' = '#'
 'ioi.scoreboard.header.user' = '用户'

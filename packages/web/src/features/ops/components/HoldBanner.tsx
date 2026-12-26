@@ -5,6 +5,7 @@ import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
   SUBMISSION_REJUDGE,
   SUBMISSION_VIEW_ALL,
+  SYSTEM_VIEW,
 } from '@broccoli/web-sdk/permissions';
 import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { PauseCircle } from 'lucide-react';
@@ -34,7 +35,10 @@ export function HoldBanners({
   const announceChange = useAnnounceChange();
   const [confirm, confirmDialog] = useConfirmDialog();
   const canRelease = !!user?.permissions.includes(SUBMISSION_REJUDGE);
-  const canSeeQueue = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
+  // Both links open the operations page.
+  const canSeeOps = !!user?.permissions.includes(SYSTEM_VIEW);
+  const canSeeQueue =
+    canSeeOps && !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
 
   if (holds.length === 0) return null;
 
@@ -103,11 +107,13 @@ export function HoldBanners({
                   </Link>
                 </Button>
               )}
-              {showOpsLink && !(canSeeQueue && hold.waiting > 0) && (
-                <Button variant="ghost" size="sm" asChild>
-                  <Link to="/admin/system">{t('ops.hold.openOps')}</Link>
-                </Button>
-              )}
+              {showOpsLink &&
+                canSeeOps &&
+                !(canSeeQueue && hold.waiting > 0) && (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link to="/admin/system">{t('ops.hold.openOps')}</Link>
+                  </Button>
+                )}
               {canRelease && (
                 <Button
                   size="sm"

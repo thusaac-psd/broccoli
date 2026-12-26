@@ -5,6 +5,7 @@ import {
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import type { ContestProblem, ContestSummary } from '@broccoli/web-sdk/contest';
 import {
   isAlreadyDone,
@@ -25,6 +26,7 @@ import {
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
+import { CONTEST_CREATE, CONTEST_DELETE } from '@broccoli/web-sdk/permissions';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -1251,6 +1253,9 @@ export function AdminContestsTab() {
     defaultSortOrder: 'desc',
   });
 
+  const { user } = useAuth();
+  const canCreate = !!user?.permissions.includes(CONTEST_CREATE);
+  const canDelete = !!user?.permissions.includes(CONTEST_DELETE);
   const [createOpen, setCreateOpen] = useState(false);
   const actions = useContestActions();
 
@@ -1354,16 +1359,23 @@ export function AdminContestsTab() {
           setSearchParams(params, { replace: true });
         }}
         actions={
-          <Button size="sm" onClick={handleCreateContest}>
-            <Plus className="h-4 w-4" />
-            {t('admin.createContest')}
-          </Button>
+          canCreate && (
+            <Button size="sm" onClick={handleCreateContest}>
+              <Plus className="h-4 w-4" />
+              {t('admin.createContest')}
+            </Button>
+          )
         }
-        selection={{
-          getRowId: (row) => row.id,
-          selected,
-          onSelectedChange: (next) => setSelected(next as Set<number>),
-        }}
+        // Deleting is all a selection is for.
+        selection={
+          canDelete
+            ? {
+                getRowId: (row) => row.id,
+                selected,
+                onSelectedChange: (next) => setSelected(next as Set<number>),
+              }
+            : undefined
+        }
         rowLabel={(row) => row.title}
         bulkActions={
           <BulkDeleteContests
