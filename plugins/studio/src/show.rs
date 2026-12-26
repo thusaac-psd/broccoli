@@ -76,8 +76,14 @@ pub const UNHEARD_MS: i64 = 60_000;
 pub const AUTO_FROM: &[&str] = &["board", "team", "first-solve"];
 /// The scene of the standings, which Auto goes back to.
 pub const STANDINGS: &str = "board";
+/// The standings' param for their page, 0-based: none for the first.
+pub const PAGE: &str = "page";
+/// The standings' param for the team they are centred on, whatever page.
+pub const AROUND: &str = "around";
 /// The most teams Auto remembers showing, newest kept.
 pub const SHOWN_MAX: usize = 4096;
+/// The shot param that holds the bar's notice.
+pub const NOTICE: &str = "notice";
 /// The longest text in a reason.
 pub const WHY_TEXT_MAX: usize = 120;
 
@@ -715,9 +721,24 @@ pub fn standings(page: u32) -> Shot {
         params: Map::new(),
     };
     if page > 0 {
-        shot.params.insert("page".into(), Value::from(page));
+        shot.params.insert(PAGE.into(), Value::from(page));
     }
     shot
+}
+
+/// `shot`, one of Auto's, with the notice the bar carries on `on_air`: every
+/// scene Auto cuts between has the bar (`WITH_NOTICE` in the console's
+/// `Composer.tsx`), and a notice stays until the director takes it off.
+fn keeping_notice(mut shot: Shot, on_air: &Shot) -> Shot {
+    if let Some(notice) = on_air.params.get(NOTICE) {
+        shot.params.insert(NOTICE.into(), notice.clone());
+    }
+    shot
+}
+
+/// Whether two shots are one, a danmaku aired over either aside.
+fn same_shot(one: &Shot, other: &Shot) -> bool {
+    without_chat(one) == without_chat(other)
 }
 
 /// `show` as it stands at `now_ms`, with suggestions last posted at
@@ -959,7 +980,7 @@ pub fn apply(
             if shot.scene == "team" && !screens {
                 shot.params.insert("view".into(), Value::from("cam"));
             }
-            let shot = shot.checked()?;
+            let shot = keeping_notice(shot.checked()?, &show.program);
             next.previous = Some(show.program.clone());
             next.program = shot.clone();
             next.on_air_at_ms = Some(now_ms);
@@ -983,7 +1004,7 @@ pub fn apply(
                 return Err((Refusal::AutoWaits, "The standings are on air".into()));
             }
             next.previous = Some(show.program.clone());
-            next.program = standings(0);
+            next.program = keeping_notice(standings(0), &show.program);
             next.on_air_at_ms = Some(now_ms);
             next.auto.own = None;
             next.auto.own_stakes = None;
@@ -994,9 +1015,12 @@ pub fn apply(
             if show.program.scene != STANDINGS {
                 return Err((Refusal::AutoWaits, "The standings are not on air".into()));
             }
-            // A page is no cut: the standings stay on air, and Undo still
-            // puts back what was on air before them.
-            next.program = standings(page);
+            // A page is no cut: the standings stay on air as they are, and
+            // Undo still puts back what was on air before them.
+            next.program.params.remove(PAGE);
+            if page > 0 {
+                next.program.params.insert(PAGE.into(), Value::from(page));
+            }
             next.auto.paged_at_ms = Some(now_ms);
         }
         Move::ChatOff => {
@@ -1434,6 +1458,28 @@ mod tests {
         assert_eq!(twice.auto.last, off.auto.last);
         let (code, _) = apply(&show, read.version, Move::Undo, 15_100, "lee").unwrap_err();
         assert_eq!(code, Refusal::ShowChanged);
+    }
+
+    #[test]
+    fn auto_keeps_the_bars_notice_as_it_cuts_pages_and_goes_back() {
+        let mut board = shot("board");
+        board.params.insert(NOTICE.into(), json!("Lunch at noon"));
+        let show = auto_on(board.clone());
+        let paged = apply(&show, show.version, Move::AutoPage(2), 60_000, "dana").unwrap();
+        assert_eq!(
+            Value::Object(paged.program.params.clone()),
+            json!({ "notice": "Lunch at noon", "page": 2 })
+        );
+        let first = apply(&paged, paged.version, Move::AutoPage(0), 120_000, "dana").unwrap();
+        assert_eq!(first.program, board);
+        let on_team = cut(&paged, 7, true, 121_000).unwrap();
+        assert_eq!(
+            on_team.program.params.get(NOTICE),
+            Some(&json!("Lunch at noon"))
+        );
+        assert_eq!(on_team.auto.own, Some(on_team.program.clone()));
+        let back = apply(&on_team, on_team.version, Move::AutoReturn, 190_000, "dana").unwrap();
+        assert_eq!(back.program, board);
     }
 
     #[test]
