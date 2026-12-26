@@ -541,8 +541,8 @@ pub struct ProblemScore {
     pub(crate) score: f64,
     /// The maximum this cell's score was judged against.
     pub(crate) max_score: f64,
-    /// Whether the participant has a judged submission to the problem: a
-    /// cell of 0 they tried is rejected, one they did not is untried.
+    /// Whether a run of the participant's counts on the problem: a cell of
+    /// 0 they tried is rejected, one they did not is untried.
     #[serde(skip)]
     pub(crate) tried: bool,
 }
@@ -679,14 +679,15 @@ fn compute_scoreboard(
                 let mut problem_score_times = Vec::with_capacity(problem_ids.len());
                 let mut prob_scores = Vec::with_capacity(problem_ids.len());
                 for &pid in &problem_ids {
-                    let stored = scoreboard_cells.get(&(participant.user_id, pid)).copied();
-                    let tried = stored.is_some();
-                    let cell = stored.unwrap_or_default();
+                    let cell = scoreboard_cells
+                        .get(&(participant.user_id, pid))
+                        .copied()
+                        .unwrap_or_default();
                     total += cell.score;
                     problem_score_times.push(cell.score_time_seconds);
                     prob_scores.push(ProblemScore {
                         problem_id: pid,
-                        tried,
+                        tried: cell.tried,
                         score: round_score(cell.score),
                         max_score: round_score(
                             cell.judged_max_score
