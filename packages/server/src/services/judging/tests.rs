@@ -1071,7 +1071,7 @@ async fn lease_refresh_covers_a_current_judgement_beside_a_newer_deferred_one() 
     )
     .await;
 
-    let counts = refresh_leases(&db, "srv-a", &live).await.unwrap();
+    let counts = refresh_leases(&db, "srv-a", &live, None).await.unwrap();
     assert_eq!(counts.judgements, 1);
     let reclaimed = reclaim_abandoned(
         &db,
@@ -1112,7 +1112,7 @@ async fn lease_refresh_covers_only_live_dispatches() {
     )
     .await;
 
-    let counts = refresh_leases(&db, "srv", &live).await.unwrap();
+    let counts = refresh_leases(&db, "srv", &live, None).await.unwrap();
     assert_eq!(counts.judgements, 1, "only the live dispatch's lease");
     let reclaimed = reclaim_abandoned(
         &db,
@@ -1333,40 +1333,45 @@ async fn a_spent_dispatch_budget_finalizes_and_dead_letters_once_per_submission(
     );
 }
 
+/// Work claimed long ago whose dispatch makes progress or waits its turn is
+/// nobody's to take back; a wedged one, live but idle, loses its lease and is
+/// requeued with the retry its attempt cost.
 #[tokio::test]
-async fn a_dispatch_past_the_in_flight_cap_is_stuck_even_with_a_fresh_lease() {
+async fn only_idle_work_is_taken_back_however_long_ago_it_was_claimed() {
     let (_pg, db) = crate::test_support::postgres().await;
+    let live = LiveDispatches::default();
     new_submission(&db).await;
-    let claimed = claim_one(&db, "wedged").await;
+    let waiting = claim_one(&db, "srv").await.judgement;
+    let waiting_dispatch = dispatch_of(&live, &waiting);
+    let _turn = waiting_dispatch.progress().wait();
+    new_submission(&db).await;
+    let wedged = claim_one(&db, "srv").await.judgement;
+    let _wedged_dispatch = dispatch_of(&live, &wedged);
     exec(
         &db,
-        "UPDATE submission_judgement SET leased_at = NOW() - INTERVAL '2 hours'",
+        "UPDATE submission_judgement SET leased_at = NOW() - INTERVAL '2 hours', \
+         lease_heartbeat_at = NOW() - INTERVAL '1 minute'",
     )
     .await;
-    let stuck = |cap| Abandoned::Stuck {
-        timeout_secs: 21_600,
-        max_inflight_secs: cap,
-    };
 
-    let ignored = reclaim_abandoned(&db, Unit::Judgement, stuck(None), RetryBudget::new(5), 10)
+    let counts = refresh_leases(&db, "srv", &live, Some(std::time::Duration::ZERO))
         .await
         .unwrap();
-    assert_eq!(ignored, Reclaimed::default(), "no cap, fresh heartbeat");
-
-    let reclaimed = reclaim_abandoned(
-        &db,
-        Unit::Judgement,
-        stuck(Some(3600)),
-        RetryBudget::new(5),
-        10,
-    )
-    .await
-    .unwrap();
-    assert_eq!(reclaimed.requeued, 1);
-    assert_eq!(
-        judgement(&db, claimed.judgement.id).await.status,
-        SubmissionStatus::Queued
-    );
+    assert_eq!(counts.judgements, 1, "only the waiting one's lease");
+    for abandoned in [
+        Abandoned::Stuck { timeout_secs: 30 },
+        Abandoned::LeaseLapsed { lease_ttl_secs: 30 },
+    ] {
+        reclaim_abandoned(&db, Unit::Judgement, abandoned, RetryBudget::new(5), 10)
+            .await
+            .unwrap();
+    }
+    let taken_back = judgement(&db, wedged.id).await;
+    assert_eq!(taken_back.status, SubmissionStatus::Queued);
+    assert_eq!(taken_back.dispatch_retries, 1);
+    let kept = judgement(&db, waiting.id).await;
+    assert_eq!(kept.status, SubmissionStatus::Pending);
+    assert_eq!(kept.dispatch_retries, 0);
 }
 
 #[tokio::test]
@@ -1838,7 +1843,7 @@ async fn lease_refresh_skips_a_judgement_a_rejudge_holds() {
     .await
     .unwrap()
     .unwrap();
-    let counts = refresh_leases(&db, "srv", &live).await.unwrap();
+    let counts = refresh_leases(&db, "srv", &live, None).await.unwrap();
     assert_eq!(counts.judgements, 1, "the held judgement is skipped");
     txn.commit().await.unwrap();
 }

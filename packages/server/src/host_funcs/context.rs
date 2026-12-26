@@ -121,6 +121,11 @@ impl OperationHostDeps {
         self.dispatch.as_ref().map(|d| d.faults())
     }
 
+    /// The progress of the unit these operations work for.
+    pub fn progress(&self) -> Option<crate::services::judging::Progress> {
+        self.dispatch.as_ref().map(|d| d.progress().clone())
+    }
+
     /// `options` for a plugin call made for the same dispatch as these deps.
     pub fn call_options(
         &self,

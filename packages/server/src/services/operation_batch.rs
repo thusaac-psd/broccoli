@@ -269,7 +269,7 @@ pub async fn start_operation_batch(
             }
             deps.operation_waiters.insert(
                 correlation_id.clone(),
-                OperationWaiter::new(op_tx, evaluate_case, deps.faults().cloned()),
+                OperationWaiter::new(op_tx, evaluate_case, deps.dispatch.as_ref()),
             );
             spawn_waiter_forwarder(correlation_id.clone(), op_rx, batch_tx);
             // Checked once the waiter is in: a fleet that stops taking work

@@ -38,8 +38,7 @@ recovery is a requeue:
   without spending a retry (`release_leases`);
 - the lease steal requeues work whose lease lapsed for `lease_ttl_secs`, and
   the stuck-job detector requeues work with no heartbeat for
-  `stuck_job_timeout_secs` or dispatched more than `max_inflight_secs` ago
-  (`reclaim_abandoned`);
+  `stuck_job_timeout_secs` (`reclaim_abandoned`);
 - the SystemError-retry reaper requeues a current judgement that finalized as
   a `SystemError` that does not stand (`retry_system_errors`).
 
@@ -64,6 +63,15 @@ it, before its dispatch waits for a dispatcher permit or prepares its input,
 until the last clone of its `Dispatch` is dropped. A unit the server owns but
 no longer works on (its task was lost) keeps its old heartbeat, so its lease
 lapses and a peer steals it.
+
+A live unit that makes no progress for `dlq.max_idle_secs` (default 1 hour)
+loses its lease as well, so a wedged dispatch is recovered while its server
+lives. Progress is an operation that starts or finishes. A unit waiting for a
+dispatcher permit, for room to publish its operations or for a worker to take
+them is not idle, and how long ago it was claimed never counts: a server claims
+far more than its workers run at once, so under a backlog work is often old and
+healthy. Each server keeps this in memory (`judging::Progress`), so progress
+writes nothing to the database.
 
 ## Claiming
 

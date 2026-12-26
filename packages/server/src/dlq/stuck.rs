@@ -1,9 +1,9 @@
 //! Stuck-job detector: the safety net behind the lease steal. It requeues
-//! in-flight work with no heartbeat for `stuck_job_timeout_secs` or
-//! dispatched more than `max_inflight_secs` ago (which also catches a wedged
-//! job whose live server keeps its lease fresh), and finalizes work whose
-//! dispatch-retry budget is spent as `SystemError` with a DLQ entry. Every
-//! age is measured on the database clock. See
+//! in-flight work with no heartbeat for `stuck_job_timeout_secs`, and
+//! finalizes work whose dispatch-retry budget is spent as `SystemError` with a
+//! DLQ entry. Every age is measured on the database clock. A wedged job on a
+//! live server loses its heartbeat too: the lease refresh leaves out work that
+//! made no progress for `max_idle_secs` (`judging::refresh_leases`). See
 //! [`crate::services::judging::reclaim_abandoned`].
 
 use common::db::DatabaseConnection;
@@ -27,7 +27,6 @@ pub async fn run_stuck_job_detector(state: AppState, config: DlqConfig) {
     info!(
         timeout_secs = config.stuck_job_timeout_secs,
         scan_interval_secs = config.stuck_job_scan_interval_secs,
-        max_inflight_secs = config.max_inflight_secs,
         "Starting stuck job detector"
     );
 
@@ -55,7 +54,6 @@ pub async fn detect_once(state: &AppState, config: &DlqConfig) -> anyhow::Result
     observe_old_queued_backlog(&state.db).await?;
     let abandoned = Abandoned::Stuck {
         timeout_secs: config.stuck_job_timeout_secs,
-        max_inflight_secs: (config.max_inflight_secs != 0).then_some(config.max_inflight_secs),
     };
     let budget = RetryBudget::new(state.config.server.max_dispatch_retries);
     // Recovery requeues for the claim fiber, which leaves work to a replica

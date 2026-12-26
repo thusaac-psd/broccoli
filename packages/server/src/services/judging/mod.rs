@@ -108,7 +108,9 @@ mod unit;
 pub(crate) mod tests;
 
 pub(crate) use budget::RetryBudget;
-pub use dispatch::{Dispatch, DispatchedUnit, LiveDispatches, LiveUnit, NotOwned};
+pub use dispatch::{
+    Dispatch, DispatchedUnit, LiveDispatches, LiveUnit, NotOwned, Progress, Waiting,
+};
 #[cfg(test)]
 pub(crate) use fault::SystemErrorClass;
 pub(crate) use fault::{CallEnd, DispatchFailure};

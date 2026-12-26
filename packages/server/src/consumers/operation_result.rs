@@ -240,9 +240,10 @@ fn handle_reply(
             let task_id = notification.task_id;
             // The start is timed by this server's monotonic clock on
             // receipt, never by the worker's clock.
-            let case = waiters
-                .get(&task_id)
-                .and_then(|waiter| waiter.evaluate_case.clone());
+            let case = waiters.get_mut(&task_id).and_then(|mut waiter| {
+                waiter.moved();
+                waiter.evaluate_case.clone()
+            });
             let outcome = if case.is_some_and(|case| {
                 evaluate_batches.mark_case_started(
                     &case.batch_id,
@@ -261,7 +262,8 @@ fn handle_reply(
         TaskReply::Completed { result } => {
             let task_id = result.task_id.clone();
             let task_success = result.success;
-            let outcome = if let Some((_, waiter)) = waiters.remove(&task_id) {
+            let outcome = if let Some((_, mut waiter)) = waiters.remove(&task_id) {
+                waiter.moved();
                 if let (Some(fault), Some(faults)) = (result.fault, &waiter.faults) {
                     faults.record(fault, result.error.clone().unwrap_or_default());
                 }

@@ -134,8 +134,10 @@ pub async fn start_evaluate_batch_with(
         }
     };
 
+    let progress = deps.operation_deps.progress();
     spawn_fanout(
         deps.fanout.clone(),
+        progress,
         resolved_inputs,
         batch_tx,
         move |tc_input, batch_tx| {
@@ -207,11 +209,14 @@ fn record_problem_failure(
 /// outstanding are bounded by the live worker slots (see
 /// [`crate::dispatcher::fanout`]) whatever the incoming batch size.
 ///
+/// While a case waits for its permit, `progress`'s unit waits its turn.
+///
 /// Every case gets exactly one result: `run_case` delivers it, and a
 /// [`DispatchGuard`] delivers one for every case not yet handed off if the
 /// loop unwinds.
 fn spawn_fanout<F, Fut>(
     fanout: crate::dispatcher::fanout::Fanout,
+    progress: Option<crate::services::judging::Progress>,
     inputs: Vec<BuildEvalOpsInput>,
     batch_tx: BatchSender<TestCaseVerdict>,
     run_case: F,
@@ -227,7 +232,9 @@ fn spawn_fanout<F, Fut>(
         };
         for tc_input in inputs {
             let tc_id = tc_input.test_case_id;
+            let waiting = progress.as_ref().map(|p| p.wait());
             let permit = fanout.acquire().await;
+            drop(waiting);
             // Claim BEFORE spawning: the spawned task owns the delivery from
             // here on, so an unwind must not deliver this case again.
             guard.claim(tc_id);
@@ -272,6 +279,7 @@ fn spawn_staged_dispatch(
 
     spawn_fanout(
         fanout,
+        operation_deps.progress(),
         resolved_inputs,
         batch_tx,
         move |tc_input, batch_tx| {

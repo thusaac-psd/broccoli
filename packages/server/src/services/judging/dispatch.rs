@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use plugin_core::executor::CallLocals;
 
@@ -64,34 +65,145 @@ impl DispatchedUnit {
 /// these units' leases fresh, so a unit this server owns but no longer works
 /// on (its task panicked or was lost) lapses and is stolen instead of being
 /// kept alive by a server that never finishes it, and a unit whose dispatch
-/// is still preparing or waiting for a dispatcher permit keeps its lease.
+/// is still preparing or waiting for a dispatcher permit keeps its lease. A
+/// live unit that makes no progress for too long ([`Progress`]) is wedged and
+/// loses its lease the same way.
 #[derive(Clone, Debug, Default)]
-pub struct LiveDispatches(Arc<Mutex<HashMap<DispatchedUnit, usize>>>);
+pub struct LiveDispatches(Arc<Mutex<HashMap<DispatchedUnit, Live>>>);
+
+#[derive(Debug, Default)]
+struct Live {
+    holders: usize,
+    progress: Progress,
+}
+
+/// When a live unit last moved: an operation of its started or finished, or
+/// something it waited its turn for was granted. While it waits its turn (a
+/// dispatcher permit, a fan-out slot, a worker for a queued operation) it is
+/// never idle, however long the queue: the fleet is busy with other work, and
+/// taking the unit back would only put it at the end of the same queue.
+///
+/// Kept in memory on this server's monotonic clock and read by the lease
+/// refresh, so a result costs the database nothing.
+#[derive(Clone, Debug, Default)]
+pub struct Progress(Arc<Mutex<ProgressState>>);
+
+#[derive(Debug)]
+struct ProgressState {
+    last: Instant,
+    waits: usize,
+    /// It was reported as wedged since it last moved.
+    reported: bool,
+}
+
+impl Default for ProgressState {
+    fn default() -> Self {
+        Self {
+            last: Instant::now(),
+            waits: 0,
+            reported: false,
+        }
+    }
+}
+
+/// A unit waiting its turn; dropping it ends the wait, which is progress.
+#[derive(Debug)]
+pub struct Waiting(Progress);
+
+impl Progress {
+    /// The unit moved now.
+    pub fn moved(&self) {
+        let mut state = self.state();
+        state.last = Instant::now();
+        state.reported = false;
+    }
+
+    /// The unit waits its turn until the returned guard is dropped.
+    pub fn wait(&self) -> Waiting {
+        self.state().waits += 1;
+        Waiting(self.clone())
+    }
+
+    /// How long the unit has not moved at `now`, or `None` while it waits its
+    /// turn.
+    fn idle(&self, now: Instant) -> Option<Duration> {
+        let state = self.state();
+        (state.waits == 0).then(|| now.saturating_duration_since(state.last))
+    }
+
+    /// Whether this is the first report of the unit as wedged since it last
+    /// moved.
+    fn report(&self) -> bool {
+        !std::mem::replace(&mut self.state().reported, true)
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, ProgressState> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.moved();
+        self.0.state().waits -= 1;
+    }
+}
 
 impl LiveDispatches {
     /// Makes `unit` live until the returned entry is dropped. `needs_loaded`
     /// says whether this replica had every plugin the unit needs loaded when
     /// it claimed it (see [`Dispatch::missing_plugin`]).
     pub fn enter(&self, unit: DispatchedUnit, needs_loaded: bool) -> LiveUnit {
-        *self.units().entry(unit).or_default() += 1;
+        let progress = {
+            let mut units = self.units();
+            let live = units.entry(unit).or_default();
+            live.holders += 1;
+            live.progress.clone()
+        };
         LiveUnit {
             live: self.clone(),
             unit,
+            progress,
             needs_loaded,
             needed: None,
         }
     }
 
-    /// The ids and epochs of the live units of `kind`, as two parallel lists.
-    pub(crate) fn leases(&self, kind: Unit) -> (Vec<i32>, Vec<i32>) {
+    /// The ids and epochs of the live units of `kind` whose lease this server
+    /// keeps at `now`, as two parallel lists: every one but those idle for
+    /// `max_idle` or more ([`Progress`]), which are wedged. `None` never calls
+    /// a unit wedged.
+    pub(crate) fn leases(
+        &self,
+        kind: Unit,
+        now: Instant,
+        max_idle: Option<Duration>,
+    ) -> (Vec<i32>, Vec<i32>) {
         self.units()
-            .keys()
-            .filter(|unit| unit.kind() == kind)
-            .map(|unit| unit.lease())
+            .iter()
+            .filter(|(unit, _)| unit.kind() == kind)
+            .filter(|(unit, live)| {
+                let wedged = max_idle
+                    .zip(live.progress.idle(now))
+                    .filter(|(max, idle)| idle >= max);
+                if let Some((_, idle)) = wedged
+                    && live.progress.report()
+                {
+                    tracing::warn!(
+                        ?unit,
+                        idle_secs = idle.as_secs(),
+                        "Judging work makes no progress; its lease lapses so it is taken back"
+                    );
+                }
+                wedged.is_none()
+            })
+            .map(|(unit, _)| unit.lease())
             .unzip()
     }
 
-    fn units(&self) -> std::sync::MutexGuard<'_, HashMap<DispatchedUnit, usize>> {
+    fn units(&self) -> std::sync::MutexGuard<'_, HashMap<DispatchedUnit, Live>> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -103,6 +215,7 @@ impl LiveDispatches {
 pub struct LiveUnit {
     live: LiveDispatches,
     unit: DispatchedUnit,
+    progress: Progress,
     needs_loaded: bool,
     /// The keys the unit needs (`providers::Needs`), when the claim knows
     /// them: a plugin the dispatch reaches for outside them is not one the
@@ -127,6 +240,11 @@ impl LiveUnit {
         self.unit
     }
 
+    /// When the unit last moved, for what drives it.
+    pub fn progress(&self) -> &Progress {
+        &self.progress
+    }
+
     /// Whether every plugin the unit needs was loaded here when it was
     /// claimed.
     pub fn needs_loaded(&self) -> bool {
@@ -137,9 +255,9 @@ impl LiveUnit {
 impl Drop for LiveUnit {
     fn drop(&mut self) {
         let mut units = self.live.units();
-        if let Some(count) = units.get_mut(&self.unit) {
-            *count -= 1;
-            if *count == 0 {
+        if let Some(live) = units.get_mut(&self.unit) {
+            live.holders -= 1;
+            if live.holders == 0 {
                 units.remove(&self.unit);
             }
         }
@@ -191,6 +309,11 @@ impl Dispatch {
 
     pub fn unit(&self) -> DispatchedUnit {
         self.0.live.unit
+    }
+
+    /// When this dispatch's unit last moved ([`Progress`]).
+    pub fn progress(&self) -> &Progress {
+        &self.0.live.progress
     }
 
     /// The faults this dispatch's operations met.
@@ -260,6 +383,35 @@ mod tests {
         judgement_id: 2,
         judge_epoch: 3,
     };
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// Work that moves is never wedged however long ago it was claimed, nor
+    /// is work that waits its turn; only a unit that does neither for the
+    /// whole time loses its lease, and it keeps it again once it moves.
+    #[test]
+    fn only_work_that_neither_moves_nor_waits_loses_its_lease() {
+        let live = LiveDispatches::default();
+        let unit = live.enter(UNIT, true);
+        let leased = |now, max_idle| live.leases(Unit::Judgement, now, max_idle).0 == [2];
+        let later = Instant::now() + HOUR + Duration::from_secs(1);
+        assert!(leased(Instant::now(), Some(HOUR)));
+        assert!(!leased(later, Some(HOUR)), "idle for the whole time");
+        assert!(leased(later, None), "no limit");
+
+        let waiting = unit.progress().wait();
+        let second = unit.progress().wait();
+        assert!(leased(later, Some(HOUR)), "it waits its turn");
+        drop(waiting);
+        assert!(leased(later, Some(HOUR)), "it still waits for another");
+        drop(second);
+        assert!(!leased(Instant::now() + HOUR, Some(HOUR)));
+        let last = unit.progress().state().last;
+        assert!(
+            leased(last + HOUR / 2, Some(HOUR)),
+            "idle is measured from when it last moved"
+        );
+    }
 
     #[test]
     fn a_seeded_call_shares_the_dispatchs_faults() {
