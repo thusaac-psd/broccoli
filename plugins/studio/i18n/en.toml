@@ -415,6 +415,8 @@
 'studio.slates.editor.discardTitle' = 'Discard unsaved changes?'
 'studio.slates.editor.discardBody' = 'Your changes to this slate are not saved yet.'
 'studio.slates.editor.discard' = 'Discard'
+'studio.slates.editor.stay' = 'Keep editing'
+'studio.slates.kit.discardBody' = 'Your changes to the logos and colours are not saved yet.'
 'studio.slates.editor.importBad' = 'That file is not a slate export.'
 'studio.slates.editor.importMissing' = 'Imported. {count} pictures are not uploaded here yet ({hashes}); upload them, then pick them again.'
 'studio.slates.editor.conflictTitle' = 'Someone else saved this slate'

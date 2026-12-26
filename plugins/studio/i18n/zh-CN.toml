@@ -415,6 +415,8 @@
 'studio.slates.editor.discardTitle' = '放弃未保存的改动？'
 'studio.slates.editor.discardBody' = '你对这个图文页的改动还没有保存。'
 'studio.slates.editor.discard' = '放弃'
+'studio.slates.editor.stay' = '继续编辑'
+'studio.slates.kit.discardBody' = '你对标志与配色的改动还没有保存。'
 'studio.slates.editor.importBad' = '这个文件不是导出的图文页。'
 'studio.slates.editor.importMissing' = '已导入。有 {count} 张图片还没有上传到这里（{hashes}），请上传后重新选择。'
 'studio.slates.editor.conflictTitle' = '其他人已保存了这个图文页'

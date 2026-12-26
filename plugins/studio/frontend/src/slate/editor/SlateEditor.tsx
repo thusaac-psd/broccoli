@@ -50,7 +50,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Link, useLocation } from 'react-router';
+import { useBlocker, useLocation } from 'react-router';
 
 import { useBroadcastApi } from '../../console/api.ts';
 import { useConsoleKey } from '../../console/console-key.ts';
@@ -549,13 +549,19 @@ function Workbench({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Leaving the page with unsaved changes asks first.
+  // Leaving the page with unsaved changes asks first, by a link or by
+  // closing it.
+  const unsaved = dirty || kitDirty;
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      unsaved && currentLocation.pathname !== nextLocation.pathname,
+  );
   useEffect(() => {
-    if (!dirty && !kitDirty) return;
+    if (!unsaved) return;
     const onLeave = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onLeave);
     return () => window.removeEventListener('beforeunload', onLeave);
-  }, [dirty, kitDirty]);
+  }, [unsaved]);
 
   const viewport = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<'fit' | 1>('fit');
@@ -817,18 +823,23 @@ function Workbench({
         </div>
       </div>
 
-      {view === 'kit' ? (
-        <KitPanel
-          api={api}
-          assets={assets}
-          artwork={feed.slates.artwork}
-          want={feed.slates.want}
-          onUpload={upload}
-          preview={slate && data ? { slate, data } : null}
-          onDirty={setKitDirty}
-          slateUp={slateUp(feed.show.data)}
-        />
-      ) : view === 'pictures' ? (
+      {/* A kit with unsaved changes stays, unseen, under the other views: it
+          holds them. */}
+      {view === 'kit' || kitDirty ? (
+        <div className={view === 'kit' ? 'contents' : 'hidden'}>
+          <KitPanel
+            api={api}
+            assets={assets}
+            artwork={feed.slates.artwork}
+            want={feed.slates.want}
+            onUpload={upload}
+            preview={slate && data ? { slate, data } : null}
+            onDirty={setKitDirty}
+            slateUp={slateUp(feed.show.data)}
+          />
+        </div>
+      ) : null}
+      {view === 'kit' ? null : view === 'pictures' ? (
         <PicturesPanel
           assets={assets}
           artwork={feed.slates.artwork}
@@ -1139,6 +1150,45 @@ function Workbench({
         </DialogContent>
       </Dialog>
       {confirmDialog}
+      <Dialog
+        open={blocker.state === 'blocked'}
+        onOpenChange={(next) => {
+          if (!next && blocker.state === 'blocked') blocker.reset();
+        }}
+      >
+        <DialogContent
+          className="max-w-md"
+          fullScreenOnPhone={false}
+          data-testid="slate-leave"
+        >
+          <DialogHeader>
+            <DialogTitle>{t('studio.slates.editor.discardTitle')}</DialogTitle>
+            <DialogDescription>
+              {t(
+                dirty
+                  ? 'studio.slates.editor.discardBody'
+                  : 'studio.slates.kit.discardBody',
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => blocker.reset?.()}
+            >
+              {t('studio.slates.editor.stay')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => blocker.proceed?.()}
+            >
+              {t('studio.slates.editor.discard')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
