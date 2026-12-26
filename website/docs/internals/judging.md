@@ -24,12 +24,13 @@ pass and compares nothing. So under batch, the checker score is the only way
 partial credit reaches the aggregator.
 
 The communication evaluator, used by interactive problems, computes its own
-fractional score directly from the interactor's stdout, bypassing
-`interpret_fused_result` and the checker abstraction. It parses the
-manager's first stdout line as an `f64`, clamps it to `[0.0, 1.0]`, and writes
-it straight onto `TestCaseVerdict.score`. A capped score below `1.0` still
-yields `Verdict::WrongAnswer`, not a partial Accepted
-(`communication-evaluator/src/interpret.rs:263-299`).
+score, bypassing `interpret_fused_result` and the checker abstraction. A
+testlib interactor's exit code is read as a testlib checker's is
+(`server-sdk/src/evaluator/testlib.rs`). A CMS manager's score is the first line
+of its stdout, which `evaluator::credit` reads as a number from 0 to 1. A score
+below `1.0` yields `Verdict::WrongAnswer`, not a partial Accepted. A score
+outside that range is the problem's failure, never full marks, for a manager and
+a testlib program alike.
 
 A manager that fails on its own (exits non-zero, dies of its own signal, or
 prints no valid score) is the problem's failure, which stands
@@ -50,8 +51,8 @@ The evaluator is chosen by `problem_type` through the registry
 The contest format plugin only decides how the per test verdicts and scores
 it receives become a contest score: ICPC collapses them to all or nothing, IOI
 sums them into subtask totals. Interactive (`interactive`) and communication
-(`communication`) problems share the communication evaluator, and output only
-problems reuse the batch evaluator (`batch`). Either way the evaluator
+(`communication`) problems share the communication evaluator, and `batch`
+problems, the only other type, use the batch evaluator. Either way the evaluator
 produces the same `TestCaseVerdict` shape, and ICPC or IOI aggregates it
 identically.
 

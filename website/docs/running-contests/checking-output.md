@@ -39,6 +39,23 @@ A `testlib` checker needs only its `.cpp` file. Broccoli provides `testlib.h`
 for `#include "testlib.h"`. To use a different version, upload your own
 `testlib.h` next to the checker and Broccoli compiles against it instead.
 
+### Partial scores
+
+A testlib checker awards part of a test's points with `quitp(score, ...)`. The
+score is a fraction from 0 to 1, whatever the test is worth: `quitp(0.3, ...)`
+gives 30% of its points. A score of 1 is Accepted and a lower one is Wrong
+Answer. IOI contests count the fraction, and ICPC contests only count Accepted.
+
+A score outside 0 to 1, such as `quitp(30, ...)` meaning 30 points, is never
+rounded to full marks. The submission ends as a System Error that stands, naming
+the score, until you fix the checker and rejudge.
+
+`quitf(_pc(30), ...)` ends the same way. testlib sets no scale for its number,
+so use `quitp` instead.
+
+A checker that crashes, uses up its CPU time limit or ends with `_fail` also
+ends the submission as a System Error that stands.
+
 ## Tolerances for numbers
 
 `tokens-float` accepts a number when it differs from the expected one by no
