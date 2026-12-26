@@ -399,6 +399,11 @@
   opacity: 0;
   animation: bc-flash var(--bc-flash) var(--bc-ease-io) both;
 }
+@media (prefers-reduced-motion: reduce) {
+  .bc-screen .cell .flash {
+    animation: none;
+  }
+}
 
 /* Run ticker */
 .bc-screen .ticker {

@@ -4553,6 +4553,40 @@ test.describe('on-air motion', () => {
     await expect(cell.locator('.face.out')).toHaveCSS('opacity', '1');
   });
 
+  test('a solve lights its cell through every render until the light ends, then never again', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      studio('GET /show', () => show('board')),
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const flash = page.locator('.bc-screen .board .cell .flash');
+    await expect(page.locator('.bc-screen .board .row').first()).toBeVisible();
+    await settled(page);
+    await expect(flash).toHaveCount(0);
+    await hold(page);
+    const j = rows[2]!.cells.findIndex((cell) => cell.status !== 'solved');
+    // The team solves it and climbs a place with it.
+    const solver = {
+      ...rows[2]!,
+      cells: rows[2]!.cells.map((cell, k) =>
+        k === j ? { status: 'solved' as const, solved_minute: 60 } : cell,
+      ),
+    };
+    rows = [rows[0]!, solver, rows[1]!, ...rows.slice(3)] as typeof rows;
+    await page.clock.runFor(3_000);
+    await expect(flash).toHaveCount(1);
+    // The page draws four times a second: the light outlives every render.
+    await page.clock.runFor(2_000);
+    await expect(flash).toHaveCount(1);
+    await flash.evaluate((el) => el.getAnimations()[0]!.finish());
+    await expect(flash).toHaveCount(0);
+    await page.clock.runFor(5_000);
+    await expect(flash).toHaveCount(0);
+  });
+
   test('an untried cell that gets a result fills in from nothing, never a frame with only its outline', async ({
     page,
   }) => {
