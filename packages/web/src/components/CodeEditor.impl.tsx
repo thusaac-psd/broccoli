@@ -1,6 +1,6 @@
 import '@/lib/monaco-setup';
 
-import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { API_LIMITS } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import {
   type QueryState,
@@ -26,6 +26,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   QueryErrorState,
+  useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
@@ -33,17 +34,21 @@ import type { Monaco } from '@monaco-editor/react';
 import Editor from '@monaco-editor/react';
 import {
   ChevronDown,
-  ChevronRight,
   Maximize2,
   Minimize2,
   Play,
   Plus,
-  Terminal,
   Upload,
-  X,
 } from 'lucide-react';
 import type { editor } from 'monaco-editor';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { toast } from 'sonner';
 
 import { KeybindingModeDropdown } from '@/components/KeybindingModeDropdown';
@@ -52,6 +57,8 @@ import type { SupportedLanguage } from '@/features/problem/utils/supported-langu
 import type { SubmissionEntry } from '@/features/submission/hooks/use-submissions';
 import { useEditorKeybindings } from '@/lib/use-editor-keybindings';
 
+import { ClosableTab } from './ClosableTab';
+import { checkCases, checkCode, type PayloadRefusal } from './code-checks';
 import {
   applyEditorUploads,
   type EditorDraft,
@@ -59,15 +66,22 @@ import {
   getConfiguredFilenames,
   nextNewFilename,
   normalizeEditorFiles,
+  putBackFile,
   readEditorUploads,
   rememberLastLanguage,
   restoreEditorDraft,
   saveEditorDraft,
+  sourceFiles,
 } from './code-editor-draft';
+import { type CustomRun, runInFlight } from './custom-run';
+import { CustomRunPanel } from './CustomRunPanel';
 
 export type { EditorFile } from './code-editor-draft';
 
 type Language = SupportedLanguage;
+
+/** What `putBackFile` takes after the draft. */
+type PutBack = [file: EditorFile, index: number, insteadOf?: string];
 
 export interface CodeEditorProps {
   onSubmit?: (files: EditorFile[], language: string) => void;
@@ -76,7 +90,14 @@ export interface CodeEditorProps {
     language: string,
     customTestCases: { input: string; expected_output?: string | null }[],
   ) => void;
-  latestRun?: SubmissionEntry | null;
+  latestRun: SubmissionEntry | null;
+  /** The custom test cases, which the page keeps while the editor is away. */
+  customRun: CustomRun;
+  onCustomRunChange: (change: (run: CustomRun) => CustomRun) => void;
+  /** The most code the server takes; not checked here until it is known. */
+  codeMaxBytes?: number;
+  /** Shown beside Submit: the latest result while nothing else shows it. */
+  latestResult?: ReactNode;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   /** Unique key for persisting code to localStorage (e.g. problem ID). */
@@ -102,6 +123,21 @@ export interface CodeEditorProps {
   languages: QueryState<ProblemLanguages>;
 }
 
+const UNDO_TOAST_MS = 10_000;
+
+/** Files a submission may carry besides the languages' own sources. */
+const OTHER_UPLOADS = [
+  'h',
+  'hpp',
+  'txt',
+  'json',
+  'xml',
+  'md',
+  'sh',
+  'yml',
+  'yaml',
+];
+
 const EXT_TO_MONACO: Record<string, string> = {
   cpp: 'cpp',
   cc: 'cpp',
@@ -114,6 +150,11 @@ const EXT_TO_MONACO: Record<string, string> = {
   java: 'java',
   js: 'javascript',
   ts: 'typescript',
+  rs: 'rust',
+  go: 'go',
+  kt: 'kotlin',
+  pas: 'pascal',
+  pp: 'pascal',
   json: 'json',
   xml: 'xml',
   txt: 'plaintext',
@@ -165,6 +206,10 @@ function CodeEditorContent({
   onSubmit,
   onRun,
   latestRun,
+  customRun,
+  onCustomRunChange,
+  codeMaxBytes = Infinity,
+  latestResult,
   isFullscreen,
   onToggleFullscreen,
   storageKey: storageKeyProp,
@@ -180,7 +225,7 @@ function CodeEditorContent({
 }) {
   const { t, lookup, locale } = useTranslation();
   const label = useIdentifierLabel();
-  const errorMessage = useErrorMessage();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const { user, isLoading: authLoading } = useAuth();
   // Scope the localStorage draft keys by the signed-in user so a shared contest
   // machine never surfaces one contestant's in-progress solution to the next.
@@ -196,11 +241,7 @@ function CodeEditorContent({
   const isGated = gating?.isBlocked ?? false;
   // A run still on its way or being judged holds Run back: each click would
   // queue another run on the same workers that judge submissions.
-  const runInFlight =
-    !!latestRun &&
-    (latestRun.status === 'submitting' ||
-      (latestRun.status === 'polling' && !latestRun.codeRun?.result));
-  const isRunGated = (gating?.isRunBlocked ?? false) || runInFlight;
+  const isRunGated = (gating?.isRunBlocked ?? false) || runInFlight(latestRun);
 
   const [draft, setDraft] = useState(() =>
     restoreEditorDraft(
@@ -256,6 +297,9 @@ function CodeEditorContent({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Warn once per editor, not on every keystroke, when drafts cannot be saved.
   const draftUnsavedWarned = useRef(false);
+  // The names of the source files the contestant agreed to send together.
+  const agreedSources = useRef<string | null>(null);
+  const undoToast = useRef<string | number | undefined>(undefined);
   const uploadState = useRef({ generation: 0 });
   const vimStatusRef = useRef<HTMLDivElement | null>(null);
   const [editorInstance, setEditorInstance] =
@@ -275,6 +319,27 @@ function CodeEditorContent({
       pendingUpload.generation++;
     };
   }, [storageKey, selectedLanguage.id]);
+
+  // An undo has no editor to put the file back into once this one is gone.
+  useEffect(() => () => void toast.dismiss(undoToast.current), []);
+
+  const offerUndo = useCallback(
+    (message: string, language: Language, ...file: PutBack) => {
+      undoToast.current = toast.info(message, {
+        duration: UNDO_TOAST_MS,
+        action: {
+          label: t('editor.undo'),
+          onClick: () =>
+            setDraft((prev) =>
+              prev.language.id === language.id
+                ? putBackFile(prev, ...file)
+                : prev,
+            ),
+        },
+      });
+    },
+    [t],
+  );
 
   // Do not save the previous problem's file under a newly selected problem's
   // key while the restore effect above is still updating the editor state.
@@ -366,7 +431,17 @@ function CodeEditorContent({
 
   const closeFile = useCallback(
     (filename: string) => {
-      if (isFormatLocked) return;
+      if (isFormatLocked || files.length <= 1) return;
+      const index = files.findIndex((file) => file.filename === filename);
+      const closed = files[index];
+      if (closed?.content.trim()) {
+        offerUndo(
+          t('editor.fileClosed', { file: filename }),
+          selectedLanguage,
+          closed,
+          index,
+        );
+      }
       setDraft((prev) => {
         const current = normalizeEditorFiles(
           prev.language,
@@ -386,7 +461,7 @@ function CodeEditorContent({
         };
       });
     },
-    [isFormatLocked, submissionFormat],
+    [files, isFormatLocked, offerUndo, selectedLanguage, submissionFormat, t],
   );
 
   const processUploadedFiles = useCallback(
@@ -399,12 +474,23 @@ function CodeEditorContent({
         return;
       }
 
-      // The first uploaded file with a known extension picks the language.
+      if (read.reencoded.length > 0) {
+        toast.warning(
+          t('editor.uploadReencoded', {
+            files: formatList(read.reencoded, locale),
+          }),
+        );
+      }
+
+      // The first uploaded file with a known extension picks the language,
+      // the one being written when several share the extension.
       const language =
         read.files
           .map((file) => file.filename.split('.').pop()?.toLowerCase() ?? '')
           .map((ext) =>
-            availableLanguages.find((lang) => lang.extensions.includes(ext)),
+            [selectedLanguage, ...availableLanguages].find((lang) =>
+              lang.extensions.includes(ext),
+            ),
           )
           .find((lang) => lang !== undefined) ?? selectedLanguage;
       // An upload in another language lands in that language's saved draft.
@@ -450,6 +536,16 @@ function CodeEditorContent({
       for (const { from, to } of preview.loadedInto) {
         toast.info(t('editor.uploadLoadedInto', { from, to }));
       }
+      if (preview.replaced) {
+        const { file, index, by } = preview.replaced;
+        offerUndo(
+          t('editor.uploadReplaced', { by, file: file.filename }),
+          language,
+          file,
+          index,
+          by,
+        );
+      }
       if (preview.skipped.length > 0) {
         toast.warning(
           t('editor.uploadSkipped', {
@@ -466,6 +562,7 @@ function CodeEditorContent({
       availableLanguages,
       draft,
       locale,
+      offerUndo,
       selectedLanguage,
       storageKey,
       submissionFormat,
@@ -485,60 +582,79 @@ function CodeEditorContent({
     }
   };
 
-  const handleSubmit = () => {
-    if (onSubmit) {
-      onSubmit(files, selectedLanguage.id);
-    }
-    if (storageKey) {
-      rememberLastLanguage(localStorage, storageKey, selectedLanguage.id);
+  const refusalText = (refusal: PayloadRefusal): string => {
+    switch (refusal.kind) {
+      case 'emptyFile':
+        return t(
+          isFormatLocked ? 'editor.requiredFileEmpty' : 'editor.fileEmpty',
+          { file: refusal.filename },
+        );
+      case 'codeTooLong':
+        return t('editor.codeTooLong', {
+          max: formatKibibytes(refusal.maxBytes / 1024),
+        });
+      case 'caseTooLong':
+        return t('editor.caseTooLong', {
+          index: refusal.index + 1,
+          max: formatKibibytes(refusal.maxBytes / 1024),
+        });
     }
   };
 
-  const [customTestCases, setCustomTestCases] = useState([
-    { input: '', expectedOutput: '' },
-  ]);
-  const [activeTestCase, setActiveTestCase] = useState(0);
-  const [showCustomInput, setShowCustomInput] = useState(false);
-
-  const updateTestCase = useCallback(
-    (index: number, field: 'input' | 'expectedOutput', value: string) => {
-      setCustomTestCases((prev) =>
-        prev.map((tc, i) => (i === index ? { ...tc, [field]: value } : tc)),
-      );
-    },
-    [],
-  );
-
-  const addTestCase = useCallback(() => {
-    setCustomTestCases((prev) => {
-      if (prev.length >= 10) return prev;
-      const next = [...prev, { input: '', expectedOutput: '' }];
-      setActiveTestCase(next.length - 1);
-      return next;
+  // Sends the files once they are what the server takes and what the
+  // contestant means: with several sources open, which one runs is the
+  // language's rule, not the tab on screen, so each set of names is agreed to
+  // once.
+  const sendChecked = (
+    refusal: PayloadRefusal | null,
+    confirmLabel: string,
+    send: () => void,
+  ) => {
+    if (refusal) {
+      toast.error(refusalText(refusal));
+      return;
+    }
+    const names = sourceFiles({ language: selectedLanguage, files }).map(
+      (file) => file.filename,
+    );
+    const agreed = names.join('\n');
+    if (
+      isFormatLocked ||
+      names.length <= 1 ||
+      agreedSources.current === agreed
+    ) {
+      send();
+      return;
+    }
+    confirm({
+      title: t('editor.severalSources.title', { count: names.length }),
+      description: t('editor.severalSources.description', {
+        files: formatList(names, locale),
+      }),
+      confirmLabel,
+      onConfirm: () => {
+        agreedSources.current = agreed;
+        send();
+      },
     });
-  }, []);
+  };
 
-  const removeTestCase = useCallback(
-    (index: number) => {
-      setCustomTestCases((prev) => {
-        if (prev.length <= 1) return prev;
-        const next = prev.filter((_, i) => i !== index);
-        if (activeTestCase >= next.length) {
-          setActiveTestCase(next.length - 1);
-        }
-        return next;
-      });
-    },
-    [activeTestCase],
-  );
+  const handleSubmit = () => {
+    sendChecked(checkCode(files, codeMaxBytes), t('editor.submit'), () => {
+      onSubmit?.(files, selectedLanguage.id);
+      if (storageKey) {
+        rememberLastLanguage(localStorage, storageKey, selectedLanguage.id);
+      }
+    });
+  };
 
   const handleRun = () => {
     if (!onRun || isRunGated) return;
-    if (!showCustomInput) {
-      setShowCustomInput(true);
+    if (!customRun.open) {
+      onCustomRunChange((run) => ({ ...run, open: true }));
       return;
     }
-    const tcs = customTestCases.map((tc) => ({
+    const tcs = customRun.cases.map((tc) => ({
       input: tc.input,
       // Stored answer files end with a single trailing newline, and exact
       // checkers compare byte-for-byte. Normalize the user's expected output
@@ -550,7 +666,15 @@ function CodeEditorContent({
           ? null
           : `${tc.expectedOutput.trimEnd()}\n`,
     }));
-    onRun(files, selectedLanguage.id, tcs);
+    sendChecked(
+      checkCode(files, codeMaxBytes) ??
+        checkCases(tcs, API_LIMITS.customTestCaseMaxBytes),
+      t('editor.run'),
+      () => {
+        onCustomRunChange((run) => ({ ...run, sent: customRun.cases }));
+        onRun(files, selectedLanguage.id, tcs);
+      },
+    );
   };
 
   const handleEditorDidMount = (
@@ -642,7 +766,12 @@ function CodeEditorContent({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".c,.cpp,.cc,.cxx,.h,.hpp,.py,.java,.js,.ts,.txt,.json,.xml,.md,.sh,.yml,.yaml"
+        accept={[
+          ...availableLanguages.flatMap((lang) => lang.extensions),
+          ...OTHER_UPLOADS,
+        ]
+          .map((ext) => `.${ext}`)
+          .join(',')}
         className="hidden"
         onChange={handleFileInputChange}
       />
@@ -704,37 +833,18 @@ function CodeEditorContent({
   const fileTabs = (
     <div className="flex items-center gap-0 overflow-x-auto border-b">
       {files.map((file) => (
-        <button
+        <ClosableTab
           key={file.filename}
-          type="button"
-          onClick={() => selectFile(file.filename)}
-          className={`group flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
-            file.filename === activeFile.filename
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground/30'
-          }`}
-        >
-          <span>{file.filename}</span>
-          {files.length > 1 && !isFormatLocked && (
-            <span
-              role="button"
-              tabIndex={0}
-              onClick={(e) => {
-                e.stopPropagation();
-                closeFile(file.filename);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.stopPropagation();
-                  closeFile(file.filename);
-                }
-              }}
-              className="opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity"
-            >
-              <X className="h-3 w-3" />
-            </span>
-          )}
-        </button>
+          label={file.filename}
+          active={file.filename === activeFile.filename}
+          onSelect={() => selectFile(file.filename)}
+          onClose={
+            files.length > 1 && !isFormatLocked
+              ? () => closeFile(file.filename)
+              : undefined
+          }
+          closeLabel={t('editor.closeFile', { file: file.filename })}
+        />
       ))}
       {!isFormatLocked && (
         <WithTooltip content={t('editor.addFile')}>
@@ -789,251 +899,10 @@ function CodeEditorContent({
     </div>
   );
 
-  // Auto-expand custom input panel when a run completes
-  useEffect(() => {
-    if (latestRun && latestRun.status !== 'submitting') {
-      setShowCustomInput(true);
-    }
-  }, [latestRun?.status]);
-
-  const runResult = latestRun?.codeRun?.result;
-  const runTcResults = runResult?.test_case_results ?? [];
-  const activeTc = customTestCases[activeTestCase];
-  const activeRunTc = runTcResults.find((r) => r.run_index === activeTestCase);
-  const activeCustomTc =
-    latestRun?.codeRun?.custom_test_cases?.[activeTestCase];
-  const activeHasExpected = activeCustomTc?.expected_output != null;
-
-  const customInputPanel = (
-    <div className="flex flex-col gap-1.5">
-      <button
-        type="button"
-        onClick={() => setShowCustomInput((v) => !v)}
-        className="flex items-center gap-1.5 px-1 py-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors self-start"
-      >
-        {showCustomInput ? (
-          <ChevronDown className="h-3 w-3" />
-        ) : (
-          <ChevronRight className="h-3 w-3" />
-        )}
-        <Terminal className="h-3 w-3" />
-        {t('editor.customInput')}
-      </button>
-      {showCustomInput && (
-        <div className="flex flex-col gap-2">
-          {/* Test case tabs */}
-          <div
-            className="flex items-center gap-0 text-xs overflow-x-auto"
-            style={{ scrollbarWidth: 'none' }}
-          >
-            {customTestCases.map((_, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setActiveTestCase(i)}
-                className={`group flex items-center gap-1 px-2.5 py-1 rounded-t-md border-b-2 whitespace-nowrap transition-colors ${
-                  i === activeTestCase
-                    ? 'border-primary text-foreground font-medium'
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t('editor.caseLabel', { index: i + 1 })}
-                {customTestCases.length > 1 && (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeTestCase(i);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.stopPropagation();
-                        removeTestCase(i);
-                      }
-                    }}
-                    className="opacity-0 group-hover:opacity-100 hover:text-destructive ml-0.5"
-                  >
-                    <X className="h-3 w-3" />
-                  </span>
-                )}
-              </button>
-            ))}
-            {customTestCases.length < 10 && (
-              <WithTooltip content={t('editor.addTestCase')}>
-                <button
-                  aria-label={t('editor.addTestCase')}
-                  type="button"
-                  onClick={addTestCase}
-                  className="px-1.5 py-1 text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </WithTooltip>
-            )}
-          </div>
-
-          {/* Active test case editor */}
-          {activeTc && (
-            <div className="grid grid-cols-2 gap-2">
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">
-                  {t('editor.stdin')}
-                </label>
-                <textarea
-                  aria-label={t('editor.stdin')}
-                  value={activeTc.input}
-                  onChange={(e) =>
-                    updateTestCase(activeTestCase, 'input', e.target.value)
-                  }
-                  placeholder={t('editor.inputPlaceholder')}
-                  spellCheck={false}
-                  className="w-full resize-y rounded-md border bg-muted/50 px-3 py-2 font-mono text-sm leading-relaxed placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring min-h-[4.5rem] max-h-[12rem]"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-muted-foreground">
-                  {t('editor.expectedOutput')}
-                  <span className="ml-1 text-muted-foreground font-normal">
-                    ({t('editor.optional')})
-                  </span>
-                </label>
-                <textarea
-                  aria-label={t('editor.expectedOutput')}
-                  value={activeTc.expectedOutput}
-                  onChange={(e) =>
-                    updateTestCase(
-                      activeTestCase,
-                      'expectedOutput',
-                      e.target.value,
-                    )
-                  }
-                  placeholder={t('editor.expectedOutputPlaceholder')}
-                  spellCheck={false}
-                  className="w-full resize-y rounded-md border bg-muted/50 px-3 py-2 font-mono text-sm leading-relaxed placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring min-h-[4.5rem] max-h-[12rem]"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Run status / results */}
-          {latestRun &&
-            (latestRun.status === 'submitting' ||
-              (latestRun.status === 'polling' && !runResult)) && (
-              <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm text-muted-foreground animate-pulse">
-                {t('editor.running')}
-              </div>
-            )}
-          {latestRun &&
-            (latestRun.status === 'rejected' ||
-              latestRun.status === 'error') && (
-              <div
-                role="alert"
-                className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-              >
-                {errorMessage(latestRun.error, t('toast.submission.runError'))}
-              </div>
-            )}
-          {runResult && latestRun?.status === 'done' && activeRunTc && (
-            <div className="rounded-md border bg-muted/30 overflow-hidden">
-              <div className="flex items-center gap-3 px-3 py-1.5 border-b bg-muted/50 text-xs">
-                {latestRun.codeRun?.status === 'CompilationError' ? (
-                  <span className="font-medium text-amber-600 dark:text-amber-400">
-                    {t('editor.compilationError')}
-                  </span>
-                ) : activeHasExpected ? (
-                  <span
-                    className={
-                      activeRunTc.verdict === 'Accepted'
-                        ? 'font-medium text-green-600 dark:text-green-400'
-                        : 'font-medium text-red-600 dark:text-red-400'
-                    }
-                  >
-                    {activeRunTc.verdict}
-                  </span>
-                ) : (
-                  <span className="font-medium text-foreground">
-                    {t('editor.executed')}
-                  </span>
-                )}
-                {activeRunTc.time_used != null && (
-                  <span className="text-muted-foreground">
-                    {t('result.timeValue', { value: activeRunTc.time_used })}
-                  </span>
-                )}
-                {activeRunTc.memory_used != null && (
-                  <span className="text-muted-foreground">
-                    {formatKibibytes(activeRunTc.memory_used)}
-                  </span>
-                )}
-              </div>
-              {runResult.compile_output && (
-                <div className="px-3 py-2 border-b">
-                  <div className="text-xs font-medium text-muted-foreground mb-1">
-                    {t('editor.compilerOutput')}
-                  </div>
-                  <pre className="font-mono text-xs whitespace-pre-wrap text-foreground/80 max-h-[8rem] overflow-y-auto">
-                    {runResult.compile_output}
-                  </pre>
-                </div>
-              )}
-              {activeRunTc.stdout != null && (
-                <div className="px-3 py-2">
-                  <div className="text-xs font-medium text-muted-foreground mb-1">
-                    {t('editor.stdout')}
-                  </div>
-                  <pre className="font-mono text-sm whitespace-pre-wrap text-foreground max-h-[10rem] overflow-y-auto">
-                    {activeRunTc.stdout || t('editor.emptyOutput')}
-                  </pre>
-                </div>
-              )}
-              {activeRunTc.stderr && (
-                <div className="px-3 py-2 border-t">
-                  <div className="text-xs font-medium text-muted-foreground mb-1">
-                    {t('editor.stderr')}
-                  </div>
-                  <pre className="font-mono text-xs whitespace-pre-wrap text-foreground/70 max-h-[6rem] overflow-y-auto">
-                    {activeRunTc.stderr}
-                  </pre>
-                </div>
-              )}
-              {!runResult.compile_output &&
-                !activeRunTc.stdout &&
-                !activeRunTc.stderr && (
-                  <div className="px-3 py-2 text-sm text-muted-foreground">
-                    {t('editor.noOutput')}
-                  </div>
-                )}
-            </div>
-          )}
-          {/* Compilation error shown once (not per test case) */}
-          {runResult &&
-            latestRun?.status === 'done' &&
-            latestRun.codeRun?.status === 'CompilationError' &&
-            !activeRunTc && (
-              <div className="rounded-md border bg-muted/30 overflow-hidden">
-                <div className="flex items-center gap-3 px-3 py-1.5 border-b bg-muted/50 text-xs">
-                  <span className="font-medium text-amber-600 dark:text-amber-400">
-                    {t('editor.compilationError')}
-                  </span>
-                </div>
-                {runResult.compile_output && (
-                  <div className="px-3 py-2">
-                    <pre className="font-mono text-xs whitespace-pre-wrap text-foreground/80 max-h-[8rem] overflow-y-auto">
-                      {runResult.compile_output}
-                    </pre>
-                  </div>
-                )}
-              </div>
-            )}
-        </div>
-      )}
-    </div>
-  );
-
   const actionButtons = (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="flex gap-2">
+      <div className="flex items-center gap-2">
+        {latestResult}
         <Button variant="outline" onClick={handleRun} disabled={isRunGated}>
           <Play className="mr-2 h-4 w-4" />
           {t('editor.run')}
@@ -1062,9 +931,14 @@ function CodeEditorContent({
       {fileTabs}
       <div className="flex-1 flex flex-col gap-3 p-3 min-h-0">
         {editorArea}
-        {customInputPanel}
+        <CustomRunPanel
+          run={customRun}
+          onChange={onCustomRunChange}
+          latest={latestRun}
+        />
         {actionButtons}
       </div>
+      {confirmDialog}
     </div>
   );
 }

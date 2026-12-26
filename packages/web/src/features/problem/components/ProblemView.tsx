@@ -50,6 +50,7 @@ import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import type { EditorFile } from '@/components/CodeEditor';
+import { NEW_CUSTOM_RUN } from '@/components/custom-run';
 import { ProblemClarifications } from '@/features/clarification/components/ProblemClarifications';
 import { ContestCountdownMini } from '@/features/contest/components/ContestCountdown';
 import { ContestRegisterGate } from '@/features/contest/components/ContestRegisterGate';
@@ -130,6 +131,7 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
   const [isCodeFullscreen, setIsCodeFullscreen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<CopiedNotice>(null);
+  const [customRun, setCustomRun] = useState(NEW_CUSTOM_RUN);
   const [contestType, setContestType] = useState<string | undefined>(undefined);
   const [targetWorkers, setTargetWorkers] = useState<string[]>([]);
   const apiClient = useApiClient();
@@ -606,6 +608,9 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
                   onSubmit={handleSubmit}
                   onRun={handleRun}
                   latestRun={submissions.latestRun}
+                  customRun={customRun}
+                  onCustomRunChange={setCustomRun}
+                  codeMaxBytes={loadedData(registries)?.code_max_bytes}
                   storageKey={storageKey}
                   contestType={effectiveContestType}
                   onContestTypeChange={!contestId ? setContestType : undefined}
@@ -676,9 +681,26 @@ function ContestTimeNotStartedGate({ opensAt }: { opensAt: number | null }) {
   return null;
 }
 
-/** Holds Submit back while a submission is on its way to the server. */
+/**
+ * How long Submit stays held once the server answered: longer than the gap
+ * between the two clicks of a slow double click, whose second one would send
+ * the same code again.
+ */
+const DOUBLE_CLICK_MS = 1_500;
+
+/**
+ * Holds Submit back while a submission is on its way to the server, and for
+ * a moment after.
+ */
 function SubmitInFlightGate({ inFlight }: { inFlight: boolean }) {
-  useSubmitGate('submit-in-flight', inFlight);
+  const [held, setHeld] = useState(false);
+  if (inFlight && !held) setHeld(true);
+  useEffect(() => {
+    if (inFlight || !held) return;
+    const timer = setTimeout(() => setHeld(false), DOUBLE_CLICK_MS);
+    return () => clearTimeout(timer);
+  }, [inFlight, held]);
+  useSubmitGate('submit-in-flight', inFlight || held);
   return null;
 }
 
