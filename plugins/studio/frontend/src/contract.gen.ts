@@ -112,6 +112,10 @@ export type AgentReport = {
    * reaches without a break; none while it keeps none.
    */
   replay_secs: number | null;
+  /**
+   * The name the machine goes by now, whatever name it enrolled under.
+   */
+  hostname: string;
 };
 
 /**
@@ -136,6 +140,12 @@ export type AgentView = {
    * yet confirmed it is the machine at that seat.
    */
   reenrolled: boolean;
+  /**
+   * It counts as enrolled again because its beats now come from another
+   * machine, or from one renamed: a lab image copied after it enrolled
+   * makes many machines share one enrolment.
+   */
+  identity_changed: boolean;
   /**
    * The team the seat plan seats at this machine, when it is not the
    * machine's own: the feed carries another team's name. Staff may have

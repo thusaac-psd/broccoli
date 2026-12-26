@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
@@ -200,6 +201,10 @@ pub struct Report {
     /// How many seconds back the webcam kept for replays reaches without a
     /// break; none while it keeps none.
     pub replay_secs: Option<f64>,
+    /// The machine's name now, and [`machine_id`]: studio tells by them two
+    /// machines that share one enrolment.
+    pub hostname: String,
+    pub machine_id: String,
 }
 
 /// Whether this platform follows on-demand feeds: the gate is checked on
@@ -293,6 +298,22 @@ pub fn hostname() -> String {
         .or_else(|_| std::fs::read_to_string("/etc/hostname"))
         .unwrap_or_default();
     name.trim().to_string()
+}
+
+/// A hash of the machine's own id, or nothing where it has none. Hashed, as
+/// `machine-id(5)` asks of a program that shows the id to others.
+pub fn machine_id() -> String {
+    std::fs::read_to_string("/etc/machine-id")
+        .map(|id| hash_id(&id))
+        .unwrap_or_default()
+}
+
+fn hash_id(id: &str) -> String {
+    let id = id.trim();
+    if id.is_empty() {
+        return String::new();
+    }
+    hex::encode(Sha256::digest(format!("broccoli-capture {id}")))
 }
 
 fn client() -> anyhow::Result<reqwest::Client> {
@@ -890,6 +911,7 @@ pub async fn run(
         "{}/api/v1/p/studio/api/plugins/studio/capture/beat?secret={}",
         enrolment.server, enrolment.secret
     );
+    let machine_id = machine_id();
     let mut feeds = [Feed::new(Kind::Cam), Feed::new(Kind::Screen)];
     let mut token: Option<String> = None;
     // Restarts of every feed's ffmpeg and of its on-demand publisher.
@@ -1083,6 +1105,8 @@ pub async fn run(
                 rates: feeds.iter().filter_map(|feed| feed.rate(now)).collect(),
                 cpu_busy,
                 replay_secs: replays.kept_secs(),
+                hostname: hostname(),
+                machine_id: machine_id.clone(),
             };
             next_beat = now + beat_every;
             let sent = Instant::now();
@@ -1548,6 +1572,16 @@ mod tests {
         );
         assert_eq!(redact("no address here"), "no address here");
         assert_eq!(redact("agent: none"), "agent: none");
+    }
+
+    #[test]
+    fn a_machine_is_told_apart_without_showing_its_id() {
+        let one = hash_id("0123456789abcdef0123456789abcdef\n");
+        assert_eq!(one.len(), 64);
+        assert_eq!(one, hash_id("0123456789abcdef0123456789abcdef"));
+        assert_ne!(one, hash_id("0123456789abcdef0123456789abcdee"));
+        assert!(!one.contains("0123456789abcdef"));
+        assert_eq!(hash_id("\n"), "");
     }
 
     #[test]

@@ -1076,11 +1076,16 @@ test.describe('team machines', () => {
             const body = request.postDataJSON() as Record<string, unknown>;
             writes.push({ method: request.method(), path, body });
             if (path.endsWith('/confirm')) {
-              const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
+              const ids =
+                path === '/confirm'
+                  ? (body as { agents: number[] }).agents
+                  : [Number(/\/agents\/(\d+)/.exec(path)?.[1])];
               current = {
                 ...current,
                 agents: current.agents.map((agent) =>
-                  agent.id === id ? { ...agent, reenrolled: false } : agent,
+                  ids.includes(agent.id)
+                    ? { ...agent, reenrolled: false, identity_changed: false }
+                    : agent,
                 ),
               };
               return route.fulfill({ json: current });
@@ -1250,7 +1255,7 @@ test.describe('team machines', () => {
         locale === 'en' ? 'Held, confirm it' : '待确认',
       );
       await expect(rows.nth(8)).toContainText(
-        locale === 'en' ? 'Enrolled again' : '重新登记过',
+        locale === 'en' ? 'Enrolled again' : '重新注册过',
       );
       // 200 rows get the page's whole width, not a column beside the QR.
       const pageWidth = (await page.getByTestId('studio-setup').boundingBox())!
@@ -1334,6 +1339,85 @@ test.describe('team machines', () => {
     await again.getByRole('button', { name: 'It is ours' }).click();
     await expect(again).toHaveCount(0);
     expect(writes.map((w) => w.path)).toEqual(['/agents/10/confirm']);
+  });
+
+  test('confirms every machine that enrolled again at once, but not one another machine uses', async ({
+    page,
+  }) => {
+    const state = { ...capture(), started: false };
+    state.agents = state.agents.slice(8, 14).map((agent, i) => ({
+      ...agent,
+      reenrolled: i < 4,
+      identity_changed: i === 3,
+      report: agent.report && {
+        ...agent.report,
+        hostname: i === 3 ? 'lab-a-55' : agent.hostname,
+      },
+    }));
+    const writes = await machines(page, state);
+    const again = page.locator('[data-testid="machine"][data-reenrolled]');
+    await expect(again).toHaveCount(4);
+    // Before the start the preflight says what the start would do.
+    await expect(check(page, 'machines')).toContainText(
+      '4 machines enrolled again. Once the contest starts, they send nothing until you confirm them',
+    );
+    await page.getByRole('button', { name: 'Confirm all 3' }).click();
+    await page
+      .getByRole('alertdialog', { name: 'Are these 3 machines yours?' })
+      .getByRole('button', { name: 'They are ours' })
+      .click();
+    await expect(again).toHaveCount(1);
+    await expect(again).toContainText(
+      'Now used by another machine, or renamed: lab-a-55',
+    );
+    await expect(
+      page.getByRole('button', { name: /^Confirm all/ }),
+    ).toHaveCount(0);
+    expect(writes).toEqual([
+      { method: 'POST', path: '/confirm', body: { agents: [9, 10, 11] } },
+    ]);
+  });
+
+  test('names a machine whose team the seat plan has elsewhere', async ({
+    page,
+  }) => {
+    const state = { ...capture(), started: false };
+    state.agents = state.agents.slice(14, 18).map((agent, i) => ({
+      ...agent,
+      plan_team: i === 1 ? 'Team Seventeen' : null,
+      plan_machine: i === 1 ? 'lab-a-99' : null,
+    }));
+    await machines(page, state);
+    const off = page.locator('[data-testid="machine"][data-off-plan]');
+    await expect(off).toHaveCount(1);
+    await expect(page.getByTestId('machine').first()).toHaveAttribute(
+      'data-off-plan',
+      'true',
+    );
+    await expect(off).toContainText('Seat plan has Team Seventeen here');
+    await expect(off).toContainText('Seat plan has its team at lab-a-99');
+    await expect(check(page, 'machines')).toContainText(
+      'press Assign from seat plan',
+    );
+  });
+
+  test('says capture ended with the contest, and keeps it on when asked', async ({
+    page,
+  }) => {
+    const writes = await machines(page, { ...capture(), over: true });
+    const first = page.getByTestId('machine').first();
+    await expect(first).toHaveAttribute('data-state', 'over');
+    // Nothing is left to do, so the preflight has no line for them.
+    await expect(check(page, 'machines')).toHaveCount(0);
+    const keep = page.getByRole('switch', {
+      name: 'Keep capturing after the contest',
+    });
+    await expect(keep).not.toBeChecked();
+    await keep.click();
+    await expect(keep).toBeChecked();
+    expect(writes).toEqual([
+      { method: 'PUT', path: '', body: { after_end: true } },
+    ]);
   });
 
   test('says machines wait while no relay is set', async ({ page }) => {

@@ -976,6 +976,7 @@
 'studio.setup.machines.planTeam' = 'Seat plan has {team} here'
 'studio.setup.machines.planMachine' = 'Seat plan has its team at {hostname}'
 'studio.setup.machines.reenrolled' = 'Enrolled again'
+'studio.setup.machines.identityChanged' = 'Now used by another machine, or renamed: {hostname}'
 'studio.setup.machines.confirm' = 'It is ours'
 'studio.setup.machines.confirmAll.open' = 'Confirm all {n}'
 'studio.setup.machines.confirmAll.title' = '{n, plural, one {Is this # machine yours?} other {Are these # machines yours?}}'

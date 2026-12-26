@@ -1072,6 +1072,7 @@ mod tests {
             seen_secs_ago: Some(1.0),
             report: None,
             reenrolled,
+            identity_changed: false,
             plan_team: None,
             plan_machine: None,
         };

@@ -654,7 +654,8 @@ function OnDemandFeeds({
 
 /**
  * Confirms every machine that enrolled again in one press, as after the lab
- * was reinstalled. One alone is confirmed on its row.
+ * was reinstalled. One alone is confirmed on its row, and so is one whose
+ * enrolment another machine uses: that one needs a look first.
  */
 function ConfirmAll({
   contestId,
@@ -854,7 +855,9 @@ function Machines({
           ) : null}
           <ConfirmAll
             contestId={contestId}
-            machines={capture.agents.filter((agent) => agent.reenrolled)}
+            machines={capture.agents.filter(
+              (agent) => agent.reenrolled && !agent.identity_changed,
+            )}
           />
           <AssignFromSeatPlan contestId={contestId} />
         </div>
@@ -1052,7 +1055,11 @@ function MachineRow({
             {machine.reenrolled ? (
               <span className="flex flex-wrap items-center gap-x-2 text-xs">
                 <span className="text-amber-700 dark:text-amber-400">
-                  {t('studio.setup.machines.reenrolled')}
+                  {machine.identity_changed
+                    ? t('studio.setup.machines.identityChanged', {
+                        hostname: machine.report?.hostname || '?',
+                      })
+                    : t('studio.setup.machines.reenrolled')}
                 </span>
                 <Button
                   type="button"

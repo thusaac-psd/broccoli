@@ -281,6 +281,12 @@ const STATEMENTS: &[&str] = &[
     "#,
     // The publish token before the last beat's (`capture::may_publish`).
     "ALTER TABLE studio_capture_agent ADD COLUMN IF NOT EXISTS publish_hash_before TEXT",
+    // The machine the enrolment was first heard from, by the hostname and
+    // the hardware id it reports, and whether another has used it since
+    // (`capture::beat`).
+    "ALTER TABLE studio_capture_agent ADD COLUMN IF NOT EXISTS identity TEXT",
+    "ALTER TABLE studio_capture_agent \
+       ADD COLUMN IF NOT EXISTS identity_changed BOOLEAN NOT NULL DEFAULT false",
     // Slates (`slate::Slate`): full frames laid out by staff. `version`
     // grows by one with every save, and a save names the version it read.
     r#"

@@ -453,6 +453,49 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     let t2 = token(&beat(renewed.clone()).await);
     assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
 
+    // A lab image copied after it enrolled gives two machines one secret:
+    // the enrolment sends nothing until staff confirm the machine it is.
+    let beat_as = |hostname: &'static str, id: &'static str| {
+        let (app, secret) = (&app, renewed.clone());
+        async move {
+            let mut report = report();
+            report["hostname"] = json!(hostname);
+            report["machine_id"] = json!(id);
+            let res = app.post_without_token(&beat_route(&secret), &report).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    let confirm = |id: i64| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let route = studio(contest, &format!("capture/agents/{id}/confirm"));
+            let res = app.post_with_token(&route, &json!({}), admin).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    confirm(lab2).await;
+    let t2 = token(&beat_as("lab-02", "one").await);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    beat_as("lab-02", "two").await;
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 403);
+    assert_eq!(beat_as("lab-02", "one").await["idle"], "unconfirmed");
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    let row = listed(&res.body, "lab-02");
+    assert_eq!(row["identity_changed"], true, "{}", res.text);
+    assert_eq!(row["reenrolled"], true, "{}", res.text);
+    assert!(row["report"].get("machine_id").is_none(), "{}", res.text);
+    // A renamed machine is the same case, and one confirm puts it right.
+    assert_eq!(
+        listed(&confirm(lab2).await, "lab-02")["identity_changed"],
+        false
+    );
+    let t2 = token(&beat_as("lab-20", "one").await);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+
     // Forgetting a machine ends its secret at once.
     let res = app
         .post_with_token(

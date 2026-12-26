@@ -299,17 +299,19 @@ async fn a_relay_never_takes_another_relays_mediamtx_for_its_own() {
         stands().await.as_deref() == Some("degraded")
     })
     .await;
-    let feeds = format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/relay/feeds");
-    let res = app.get_with_token(&feeds, &admin).await;
-    assert_eq!(res.body["heard_secs_ago"], Value::Null, "{}", res.text);
+    // It has reported nothing, which its disk shows: the claim of the
+    // contest at its start already counts as hearing it.
+    let recording = format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/recording");
+    let res = app.get_with_token(&recording, &admin).await;
+    assert_eq!(res.body["disk"], Value::Null, "{}", res.text);
 
     left_behind.kill().await.unwrap();
     until("the relay serves once the ports are free", || async {
         stands().await.as_deref() == Some("live")
     })
     .await;
-    let res = app.get_with_token(&feeds, &admin).await;
-    assert!(res.body["heard_secs_ago"].is_number(), "{}", res.text);
+    let res = app.get_with_token(&recording, &admin).await;
+    assert!(res.body["disk"].is_object(), "{}", res.text);
     stop.cancel();
     running.await.unwrap().unwrap();
     let _ = std::fs::remove_dir_all(dir);

@@ -193,6 +193,13 @@ pub struct AgentReport {
     /// How many seconds back the webcam it keeps in memory for replays
     /// reaches without a break; none while it keeps none.
     pub replay_secs: Option<f64>,
+    /// The name the machine goes by now, whatever name it enrolled under.
+    pub hostname: String,
+    /// A hash of the machine's own id. It is compared with the enrolment's
+    /// ([`AgentReport::identity`]) and kept out of the stored report.
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, ts(skip))]
+    pub machine_id: String,
 }
 
 /// One feed's measured rate, as an agent reports it.
@@ -213,6 +220,8 @@ const CAMERAS_MAX: usize = 8;
 const NAME_MAX: usize = 100;
 const ERROR_MAX: usize = 300;
 const VERSION_MAX: usize = 32;
+/// The longest hash of a machine's id: SHA-256 in hexadecimal.
+const MACHINE_ID_MAX: usize = 64;
 /// The highest frame rate a report keeps.
 const FPS_MAX: u32 = 240;
 /// The longest webcam a report says it keeps, in seconds.
@@ -225,6 +234,16 @@ fn cut(text: &str, max: usize) -> String {
 }
 
 impl AgentReport {
+    /// Which machine sent this: a lab image copied after it enrolled gives
+    /// many machines one secret, and this tells them apart.
+    fn identity(&self) -> String {
+        format!(
+            "{} {}",
+            cut(self.hostname.trim(), HOSTNAME_MAX),
+            cut(&self.machine_id, MACHINE_ID_MAX)
+        )
+    }
+
     /// The report cut to what is kept: a machine never stores more than a
     /// few hundred bytes.
     pub fn trimmed(self) -> Self {
@@ -284,6 +303,8 @@ impl AgentReport {
                 .replay_secs
                 .filter(|value| value.is_finite())
                 .map(|value| value.clamp(0.0, REPLAY_SECS_MAX)),
+            hostname: cut(self.hostname.trim(), HOSTNAME_MAX),
+            machine_id: String::new(),
         }
     }
 }
@@ -658,7 +679,8 @@ pub fn enrol(
              ON CONFLICT (contest_id, hostname) DO UPDATE \
                SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
                    seen_at = NULL, report = NULL, publish_hash = NULL, \
-                   publish_hash_before = NULL, reenrolled_at = now() \
+                   publish_hash_before = NULL, reenrolled_at = now(), \
+                   identity = NULL, identity_changed = false \
                WHERE COALESCE(studio_capture_agent.seen_at, studio_capture_agent.enrolled_at) \
                      < now() - make_interval(secs => $4::float8)",
             hash_of(1)
@@ -679,6 +701,11 @@ pub fn enrol(
 
 /// Records the beat of the agent holding `secret` and answers what it
 /// does next; none for a secret no machine holds.
+///
+/// A beat from another machine than the first one heard marks the enrolment
+/// as one that enrolled again: its feeds may show another team's desk, so
+/// it waits for staff to confirm it, which takes the next one heard as the
+/// machine.
 pub fn beat(
     host: &Host,
     secret: &str,
@@ -725,11 +752,16 @@ pub fn beat(
     } else {
         String::new()
     };
+    let identity = report.identity();
     let report = serde_json::to_value(report.trimmed())
         .map_err(|e| SdkError::Other(format!("the agent report: {e}")))?;
     let recorded = host.db.execute_with_args(
         &format!(
             "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb, \
+                    identity = COALESCE(identity, $4), \
+                    identity_changed = identity_changed OR COALESCE(identity <> $4, false), \
+                    reenrolled_at = CASE WHEN identity <> $4 AND NOT identity_changed \
+                      THEN now() ELSE reenrolled_at END, \
                     publish_hash_before = CASE WHEN $3 = '' THEN NULL ELSE publish_hash END, \
                     publish_hash = CASE WHEN $3 = '' THEN NULL ELSE {} END \
              WHERE secret_hash = {}",
@@ -740,6 +772,7 @@ pub fn beat(
             Value::from(secret),
             Value::from(report.to_string()),
             Value::from(token.clone()),
+            Value::from(identity),
         ],
     )?;
     if recorded == 0 {
@@ -1005,10 +1038,16 @@ pub fn forget(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkEr
     Ok(removed > 0)
 }
 
+/// What a confirmed machine's row is set to: its next beat says which
+/// machine it is from then on.
+const CONFIRMED_SQL: &str = "reenrolled_at = NULL, identity = NULL, identity_changed = false";
+
 /// Staff confirm a re-enrolled machine is the one at its seat.
 pub fn confirm(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkError> {
     let confirmed = host.db.execute_with_args(
-        "UPDATE studio_capture_agent SET reenrolled_at = NULL WHERE contest_id = $1 AND id = $2",
+        &format!(
+            "UPDATE studio_capture_agent SET {CONFIRMED_SQL} WHERE contest_id = $1 AND id = $2"
+        ),
         &[Value::from(contest_id), Value::from(agent_id)],
     )?;
     Ok(confirmed > 0)
@@ -1018,9 +1057,11 @@ pub fn confirm(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkE
 /// their page listed, so one that enrols meanwhile still waits for them.
 pub fn confirm_all(host: &Host, contest_id: i32, agent_ids: &[i64]) -> Result<(), SdkError> {
     host.db.execute_with_args(
-        "UPDATE studio_capture_agent SET reenrolled_at = NULL \
-         WHERE contest_id = $1 AND reenrolled_at IS NOT NULL \
-           AND id IN (SELECT v::bigint FROM jsonb_array_elements_text($2::jsonb) j(v))",
+        &format!(
+            "UPDATE studio_capture_agent SET {CONFIRMED_SQL} \
+             WHERE contest_id = $1 AND reenrolled_at IS NOT NULL \
+               AND id IN (SELECT v::bigint FROM jsonb_array_elements_text($2::jsonb) j(v))"
+        ),
         &[
             Value::from(contest_id),
             Value::from(json!(agent_ids).to_string()),
@@ -1138,6 +1179,10 @@ pub struct AgentView {
     /// It enrolled again under a name already enrolled, and staff have not
     /// yet confirmed it is the machine at that seat.
     pub reenrolled: bool,
+    /// It counts as enrolled again because its beats now come from another
+    /// machine, or from one renamed: a lab image copied after it enrolled
+    /// makes many machines share one enrolment.
+    pub identity_changed: bool,
     /// The team the seat plan seats at this machine, when it is not the
     /// machine's own: the feed carries another team's name. Staff may have
     /// assigned by hand, so nothing follows the plan until they apply it.
@@ -1222,7 +1267,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
             "WITH plan AS ({PLAN_SQL}) \
              SELECT a.id, a.hostname, a.user_id, u.username, u.display_name, cu.room, cu.seat, \
                 a.stopped, extract(epoch FROM now() - a.seen_at)::float8 AS seen_secs_ago, a.report, \
-                a.reenrolled_at IS NOT NULL AS reenrolled, \
+                a.reenrolled_at IS NOT NULL AS reenrolled, a.identity_changed, \
                 CASE WHEN here.user_id IS DISTINCT FROM a.user_id \
                   THEN COALESCE(NULLIF(hu.display_name, ''), hu.username) END AS plan_team, \
                 CASE WHEN lower(btrim(cu.machine)) <> lower(a.hostname) \
@@ -1625,7 +1670,7 @@ mod tests {
         let row = json!({
             "id": 1, "hostname": "lab-a-01", "user_id": null, "username": null,
             "display_name": null, "room": null, "seat": null, "stopped": false,
-            "seen_secs_ago": 900.0, "reenrolled": false,
+            "seen_secs_ago": 900.0, "reenrolled": false, "identity_changed": false,
             "report": {"cameras": [], "screen": true, "cam_running": true,
                        "screen_running": true, "restarts": 0, "version": "0.1.0"},
         });

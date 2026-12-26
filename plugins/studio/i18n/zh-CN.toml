@@ -976,6 +976,7 @@
 'studio.setup.machines.planTeam' = '座位表上这台是 {team}'
 'studio.setup.machines.planMachine' = '座位表上该队在 {hostname}'
 'studio.setup.machines.reenrolled' = '重新注册过'
+'studio.setup.machines.identityChanged' = '换了机器或改了主机名：{hostname}'
 'studio.setup.machines.confirm' = '确认是本机'
 'studio.setup.machines.confirmAll.open' = '全部确认（{n} 台）'
 'studio.setup.machines.confirmAll.title' = '这 {n} 台机器都是你们的吗？'
