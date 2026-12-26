@@ -52,6 +52,7 @@ const machine = (
     restarts: 0,
     last_error: null,
     version: '1.0.0',
+    hostname: 'a-01',
     no_tee: false,
     copy_lost: [],
     hub: false,
@@ -62,6 +63,9 @@ const machine = (
     cpu_busy: null,
   },
   reenrolled: false,
+  identity_changed: false,
+  plan_team: null,
+  plan_machine: null,
   ...over,
 });
 
@@ -74,12 +78,18 @@ test('names machines gone silent and those to confirm, never one staff stopped',
       machine('a-02', { seen_secs_ago: 40 }),
       machine('a-03', { seen_secs_ago: 40, stopped: true }),
       machine('a-04', { reenrolled: true }),
+      machine('a-05', { plan_team: 'Team 8' }),
     ],
   } as Capture;
-  assert.deepEqual(machineTrouble(view), { silent: ['a-02'], held: ['a-04'] });
+  assert.deepEqual(machineTrouble(view), {
+    silent: ['a-02'],
+    held: ['a-04'],
+    moved: ['a-05'],
+  });
   assert.deepEqual(machineTrouble({ ...view, paused: true }), {
     silent: [],
     held: [],
+    moved: [],
   });
 });
 

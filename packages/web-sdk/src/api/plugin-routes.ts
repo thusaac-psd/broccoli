@@ -47,7 +47,10 @@ export interface PluginRoutes<Routes> {
   /** `PluginApi.post` of one of the plugin's routes. */
   post<Path extends PathOf<Routes, 'POST'>>(
     path: Path,
-    ...given: Given<Address<Path> & Body<RouteOf<Routes, `POST ${Path}`>>>
+    ...given: Given<
+      Address<Path> &
+        Body<RouteOf<Routes, `POST ${Path}`>> & { signal?: AbortSignal }
+    >
   ): Promise<IdempotentResult<AnswerOf<RouteOf<Routes, `POST ${Path}`>>>>;
   /** `PluginApi.send` to one of the plugin's routes. */
   send<Method extends PluginSendMethod, Path extends PathOf<Routes, Method>>(
@@ -61,6 +64,7 @@ interface AnyGiven {
   path?: Record<string, string | number>;
   query?: Query;
   body?: object;
+  signal?: AbortSignal;
 }
 
 /** `path` with its names in braces filled in, and its query string. */
@@ -88,7 +92,7 @@ export function createPluginRoutes<Routes>(
     get: (path: string, given: AnyGiven = {}) =>
       api.get(addressed(path, given)),
     post: (path: string, given: AnyGiven = {}) =>
-      api.post(addressed(path, given), given.body),
+      api.post(addressed(path, given), given.body, given.signal),
     send: (method: PluginSendMethod, path: string, given: AnyGiven = {}) =>
       api.send(method, addressed(path, given), given.body),
   };

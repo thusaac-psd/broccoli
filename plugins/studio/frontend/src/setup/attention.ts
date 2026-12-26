@@ -2,7 +2,7 @@ import type { Venue } from '../contract.gen.ts';
 import { LIMITS } from '../contract.gen.ts';
 import type { Capture } from '../feed/types.ts';
 import { SILENT_MS } from '../venue/usage.ts';
-import { machineState } from './machines.ts';
+import { machineState, offPlan } from './machines.ts';
 
 /** How long before a contest's start its broadcast is watched, as Operations
     watches its sources. */
@@ -30,22 +30,26 @@ export function relayTrouble(
   return heardSecsAgo >= LIMITS.RELAY_QUIET_SECS ? 'silent' : null;
 }
 
-/** The hostnames of machines gone silent that should capture, and of those
-    held until staff confirm them. */
+/** The hostnames of machines gone silent that should capture, of those held
+    until staff confirm them, and of those whose team the seat plan puts
+    elsewhere: their feed carries another team's name. */
 export function machineTrouble(view: Capture): {
   silent: string[];
   held: string[];
+  moved: string[];
 } {
   const silent: string[] = [];
   const held: string[] = [];
-  if (view.paused) return { silent, held };
+  const moved: string[] = [];
+  if (view.paused) return { silent, held, moved };
   for (const machine of view.agents) {
     if (machine.stopped) continue;
     const state = machineState(machine, view);
     if (state === 'silent') silent.push(machine.hostname);
     if (state === 'unconfirmed') held.push(machine.hostname);
+    if (offPlan(machine)) moved.push(machine.hostname);
   }
-  return { silent, held };
+  return { silent, held, moved };
 }
 
 /** The names of the paired screens unheard at `readAtMs`, when `venue` was

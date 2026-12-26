@@ -6,7 +6,7 @@ import {
   useApiClient,
   usePluginRoutes,
 } from '@broccoli/web-sdk/api';
-import { useCallback, useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import type {
   Assignment,
@@ -20,9 +20,16 @@ import type {
   RecordingSetting,
   Routes,
 } from '../contract.gen.ts';
-import type { Shot, Show } from '../feed/types.ts';
+import type { Show } from '../feed/types.ts';
 import type { Source } from './model.ts';
+import {
+  createMoveQueue,
+  type Move,
+  type Moved,
+  type QueueOptions,
+} from './move-queue.ts';
 
+export type { Move };
 export type { LogEntry, Looking, LowerThird as LowerThirdPreset, Presets };
 
 /** The server's refusal of a move made on an older show than the current. */
@@ -32,68 +39,81 @@ const PRESETS_CHANGED = 'studio.PRESETS_CHANGED';
 
 const CONTEST = '/api/plugins/studio/contests/{contest_id}';
 
-/** A move the console makes on the show. */
-export type Move =
-  | { kind: 'preview'; shot: Shot }
-  | { kind: 'take' }
-  | { kind: 'undo' }
-  | { kind: 'hold'; held: boolean }
-  | { kind: 'pin'; run: number | null }
-  | { kind: 'update-slate'; slate: number }
-  | { kind: 'auto-on' }
-  | { kind: 'auto-off' }
-  | { kind: 'auto-pause'; paused: boolean }
-  | { kind: 'chat-preview'; msgId: string }
-  | { kind: 'chat-off' };
-
 /** Posts `mv`, made on the show at `version`, to its route. */
 function postMove(
   routes: PluginRoutes<Routes>,
   path: { contest_id: number },
   version: number,
   mv: Move,
+  signal: AbortSignal,
 ): Promise<IdempotentResult<Show>> {
   switch (mv.kind) {
     case 'preview':
       return routes.post(`${CONTEST}/preview`, {
         path,
+        signal,
         body: { version, shot: mv.shot },
       });
     case 'hold':
       return routes.post(`${CONTEST}/hold`, {
         path,
+        signal,
         body: { version, held: mv.held },
       });
     case 'pin':
       return routes.post(`${CONTEST}/pin`, {
         path,
+        signal,
         body: { version, run: mv.run },
       });
     case 'update-slate':
       return routes.post(`${CONTEST}/slates/{slate_id}/update-on-air`, {
         path: { ...path, slate_id: mv.slate },
+        signal,
         body: { version },
       });
     case 'take':
-      return routes.post(`${CONTEST}/take`, { path, body: { version } });
+      return routes.post(`${CONTEST}/take`, {
+        path,
+        signal,
+        body: { version },
+      });
     case 'undo':
-      return routes.post(`${CONTEST}/undo`, { path, body: { version } });
+      return routes.post(`${CONTEST}/undo`, {
+        path,
+        signal,
+        body: { version },
+      });
     case 'auto-on':
-      return routes.post(`${CONTEST}/auto/on`, { path, body: { version } });
+      return routes.post(`${CONTEST}/auto/on`, {
+        path,
+        signal,
+        body: { version },
+      });
     case 'auto-off':
-      return routes.post(`${CONTEST}/auto/off`, { path, body: { version } });
+      return routes.post(`${CONTEST}/auto/off`, {
+        path,
+        signal,
+        body: { version },
+      });
     case 'auto-pause':
       return routes.post(`${CONTEST}/auto/pause`, {
         path,
+        signal,
         body: { version, paused: mv.paused },
       });
     case 'chat-preview':
       return routes.post(`${CONTEST}/danmaku/preview`, {
         path,
+        signal,
         body: { version, msg_id: mv.msgId },
       });
     case 'chat-off':
-      return routes.post(`${CONTEST}/danmaku/off`, { path, body: { version } });
+      return routes.post(`${CONTEST}/danmaku/off`, {
+        path,
+        signal,
+        body: { version },
+      });
     default:
       return mv satisfies never;
   }
@@ -123,9 +143,6 @@ export function moveFailure(error: unknown): MoveFailure {
   }
 }
 
-/** A move's outcome: the show after it, or `unknown` when the answer was lost. */
-export type Moved = { show: Show } | { unknown: true };
-
 /**
  * The studio's routes for one contest, as the signed-in director: the
  * moves, the show as staff read it, and its log.
@@ -137,14 +154,19 @@ export function useStudioApi(contestId: number) {
     const switchCapture = (change: CaptureSwitch) =>
       routes.send('PUT', `${CONTEST}/capture`, { path, body: change });
     return {
-      move: async (version: number, mv: Move): Promise<Moved> => {
-        const result = await postMove(routes, path, version, mv);
+      move: async (
+        version: number,
+        mv: Move,
+        signal: AbortSignal,
+      ): Promise<Moved> => {
+        const result = await postMove(routes, path, version, mv, signal);
         if (result.settled && result.data) return { show: result.data };
         return { unknown: true };
       },
       show: () => routes.get(`${CONTEST}/show`, { path }),
-      log: (limit = 50) =>
-        routes.get(`${CONTEST}/log`, { path, query: { limit } }),
+      /** The latest moves, newest first, with edits of Preview or without. */
+      log: (limit: number, previews: boolean) =>
+        routes.get(`${CONTEST}/log`, { path, query: { limit, previews } }),
       /** The whole log, oldest first, for its CSV file. */
       logExport: () => routes.get(`${CONTEST}/log/export`, { path }),
       crib: () => routes.get(`${CONTEST}/crib`, { path }),
@@ -392,48 +414,14 @@ export function useBroadcastApi(contestId: number) {
   );
 }
 
-/**
- * Runs moves one at a time, in the order asked, each on the newest show the
- * console knows: the feed's read (`latest`) or the answer to the move before
- * it, which a move queued behind it must build on before React renders it.
- * Two quick presses never race each other to the server. A move that needs
- * an earlier one to have gone through is given that one's outcome as
- * `needs`: it keeps its place in the order, and is dropped when `needs` is
- * false. `onShow` hears every show a move answers.
- */
+/** The console's moves in order (`createMoveQueue`), one queue a console. */
 export function useMoveQueue(
-  move: (version: number, mv: Move) => Promise<Moved>,
-  latest: () => Show | null,
-  onShow: (show: Show) => void,
+  move: QueueOptions['move'],
+  latest: QueueOptions['latest'],
+  onShow: QueueOptions['onShow'],
 ) {
-  const tail = useRef<Promise<unknown>>(Promise.resolve());
-  const answered = useRef<Show | null>(null);
-  return useCallback(
-    (
-      mv: Move,
-      needs?: Promise<boolean>,
-    ): Promise<Moved | { dropped: true }> => {
-      const run = async () => {
-        if (needs && !(await needs)) return { dropped: true } as const;
-        const read = latest();
-        const last = answered.current;
-        const show = !read
-          ? last
-          : last && last.version > read.version
-            ? last
-            : read;
-        if (!show) throw new Error('no show');
-        const moved = await move(show.version, mv);
-        if ('show' in moved) {
-          answered.current = moved.show;
-          onShow(moved.show);
-        }
-        return moved;
-      };
-      const next = tail.current.then(run, run);
-      tail.current = next.catch(() => undefined);
-      return next;
-    },
-    [latest, move, onShow],
-  );
+  const options = useRef<QueueOptions>({ move, latest, onShow });
+  options.current = { move, latest, onShow };
+  const [queue] = useState(() => createMoveQueue(() => options.current));
+  return queue;
 }

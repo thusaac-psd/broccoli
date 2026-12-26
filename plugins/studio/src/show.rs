@@ -72,7 +72,8 @@ pub const MANUAL_QUIET_MS: i64 = 20_000;
 pub const UNHEARD_MS: i64 = 60_000;
 /// The scenes Auto may cut away from, whoever put them on air: never a
 /// slate, a break, the desk, the ceremony or anything else the director
-/// put up on purpose.
+/// put up on purpose. The console's `auto.ts` holds the same list, pinned by
+/// its test.
 pub const AUTO_FROM: &[&str] = &["board", "team", "first-solve"];
 /// The scene of the standings, which Auto goes back to.
 pub const STANDINGS: &str = "board";

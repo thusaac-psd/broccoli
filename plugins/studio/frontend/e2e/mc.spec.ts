@@ -105,6 +105,53 @@ test.describe('MC tablet', () => {
     expect(unanswered).toEqual([]);
   });
 
+  test('names the team up next, marks it in the list, and opens it when pressed', async ({
+    page,
+  }) => {
+    await open(page, [
+      studio('GET /show', () => ({
+        ...show('team', { team: 1003 }),
+        preview: { scene: 'team', params: { team: 1005 } },
+      })),
+    ]);
+    const next = page.locator('[data-cell="next"]');
+    const name = board(false).rows.find(
+      (r) => r.user_id === 1005,
+    )!.display_name;
+    await expect(page.locator('[data-cell="air"]')).toContainText('今天也要AC');
+    await expect(next).toContainText(`Team card · ${name}`);
+    await expect(
+      page
+        .getByRole('list', { name: 'Teams' })
+        .getByRole('button')
+        .filter({ hasText: name })
+        .getByText('Next'),
+    ).toBeVisible();
+    await next.click();
+    await expect(page.getByTestId('mc-team')).toContainText(name);
+  });
+
+  test('a suggestion about no team or problem only reads', async ({ page }) => {
+    await open(page, [studio('GET /show', () => show('board'))], {
+      suggestions: () => ({
+        ...SERVED,
+        list: [
+          {
+            id: 'freeze-soon',
+            shot: { scene: 'board', params: {} },
+            reason: { key: 'freeze-soon', minutes: 5 },
+            stakes: 'normal',
+            expires_at_seconds: 99_999,
+          },
+        ],
+      }),
+    });
+    await page.getByRole('tab', { name: 'Suggestions' }).click();
+    const list = page.getByRole('list', { name: 'Suggestions' });
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await expect(list.getByRole('button')).toHaveCount(0);
+  });
+
   test('during a replay, says which story it replays and opens its team', async ({
     page,
   }) => {

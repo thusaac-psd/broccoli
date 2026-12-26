@@ -2,18 +2,22 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { LiveReason, LiveState } from '@broccoli/web-sdk/live';
 import type { ReactNode } from 'react';
 
-import { type ClockView, formatClock } from '../clock.ts';
+import { type ClockView, contestTime, formatClock } from '../clock.ts';
 import type { Standing } from './model.ts';
 
 interface Props {
   title: string;
   clock: ClockView | null;
   heldBack: boolean;
+  /** How far into the contest the board holds results back; undefined
+      without a freeze, null while the board does not say. */
+  holdsFromSeconds: number | null | undefined;
   live: LiveState;
   /** Why the console reads on its own pace while not live. */
   liveReason?: LiveReason;
   /** How often the console reads what is on air while not live. */
   pollMs: number;
+  /** How the overlays stand; other pages have the Overlays tab. */
   counts: Record<Standing, number>;
   held: boolean;
   /** How long this console's own reads (the show, the board, the runs)
@@ -27,7 +31,7 @@ interface Props {
 
 /**
  * The console's top line: the contest clock, the freeze, how the console
- * hears changes, and the sources, each a dot and plain words. A source
+ * hears changes, and the overlays, each a dot and plain words. An overlay
  * silent turns its dot red and pulsing, behind or lagging amber, so it is
  * seen from across the desk without shouting in colour.
  */
@@ -35,6 +39,7 @@ export function StatusStrip({
   title,
   clock,
   heldBack,
+  holdsFromSeconds,
   live,
   liveReason,
   pollMs,
@@ -77,9 +82,15 @@ export function StatusStrip({
       >
         {heldBack
           ? t('studio.screen.bar.held')
-          : clock?.toHoldMs != null && clock.state !== 'before'
+          : clock?.toHoldMs != null
             ? formatClock(clock.toHoldMs)
-            : t('studio.console.status.noFreeze')}
+            : clock?.state !== 'before' || holdsFromSeconds === undefined
+              ? t('studio.console.status.noFreeze')
+              : holdsFromSeconds === null
+                ? '–'
+                : t('studio.console.status.freezeAt', {
+                    time: contestTime(holdsFromSeconds),
+                  })}
       </Cell>
       {notUpdatingMs !== null ? (
         <Cell
@@ -134,7 +145,9 @@ export function StatusStrip({
           {t('studio.console.held')}
         </Cell>
       ) : null}
-      <div className="ml-auto flex items-center gap-3">{actions}</div>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3">
+        {actions}
+      </div>
     </div>
   );
 }

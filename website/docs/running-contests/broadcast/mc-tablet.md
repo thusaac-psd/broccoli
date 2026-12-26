@@ -17,7 +17,8 @@ tablet needs no account. A page opened without a key asks for one.
 ## On air and next
 
 The top of the page shows **On air**, what the stream shows, and **Next**, what
-the director has in Preview. The crib opens whatever is on air, so a team card
+the director has in Preview, each with its team or problem. Tap either to open
+it in the crib. The team lists mark both. The crib opens whatever is on air, so a team card
 on the stream brings up that team's card on the tablet. Open another team or
 problem to read ahead, and choose **Follow on air** to go back to following the
 stream.
@@ -28,8 +29,7 @@ replays, so you can talk over it.
 ## The crib
 
 **Teams** lists every team on the public board with its rank, school and how to
-say its name. Use **Find a team** to search by team, username or member. A
-team's card shows how to say its name, its school, short name and members, where
+say its name. Search by team, school, member or seat. A team's card shows how to say its name, its school, short name and members, where
 it stands on the board, and its latest runs with first solves marked.
 
 **Problems** lists every problem with how many teams solved and tried it. A
@@ -41,6 +41,12 @@ contest starts, so nothing gives a problem away early.
 leader or a first solve, each with where its team stands and how its problem
 goes. Tap one to open its team or problem in the crib. When the suggestions stop
 updating, the list says how long ago they last did.
+
+## Keep the screen on
+
+The page keeps the tablet awake while it is open. Browsers allow that only over
+`https`, so if your server's address starts with `http://`, turn off auto-lock in
+the tablet's settings before the show.
 
 ## When the tablet loses the network
 

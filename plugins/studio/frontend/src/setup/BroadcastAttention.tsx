@@ -3,7 +3,13 @@ import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { AttentionItem } from '@broccoli/web-sdk/ui';
-import { MonitorX, RadioTower, ShieldQuestion, Tv } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  MonitorX,
+  RadioTower,
+  ShieldQuestion,
+  Tv,
+} from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 
@@ -23,8 +29,8 @@ const NAMED = 3;
 
 /**
  * The broadcast's gear that needs a person, among what needs attention in
- * the contest: a relay, a team machine or a venue screen gone quiet, or a
- * machine held until staff confirm it. A contest with no relay and no paired
+ * the contest: a relay, a team machine or a venue screen gone quiet, a
+ * machine held until staff confirm it, or one filming a team that moved. A contest with no relay and no paired
  * screen has no line, nor has one more than half an hour from its start.
  */
 export function BroadcastAttention({ contestId }: { contestId: number }) {
@@ -70,7 +76,9 @@ function Lines({ contestId }: { contestId: number }) {
 
   const trouble = relayed && relay ? relayTrouble(relay.heard_secs_ago) : null;
   const machines =
-    relayed && capture ? machineTrouble(capture) : { silent: [], held: [] };
+    relayed && capture
+      ? machineTrouble(capture)
+      : { silent: [], held: [], moved: [] };
   const screens = venue && silentScreens(venue, readAt);
   const named = (names: string[]) =>
     names.length <= NAMED ? format.list(names) : undefined;
@@ -106,6 +114,18 @@ function Lines({ contestId }: { contestId: number }) {
             count: machines.held.length,
           })}
           detail={named(machines.held)}
+        >
+          <Link to={`${setup}?tab=machines`} />
+        </AttentionItem>
+      ) : null}
+      {machines.moved.length > 0 ? (
+        <AttentionItem
+          icon={ArrowLeftRight}
+          label={t('studio.attention.machinesMoved', {
+            count: machines.moved.length,
+          })}
+          detail={named(machines.moved)}
+          urgent
         >
           <Link to={`${setup}?tab=machines`} />
         </AttentionItem>

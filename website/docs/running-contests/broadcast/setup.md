@@ -143,10 +143,9 @@ settings to show them.
 
 ## Revoke a key
 
-Choose **Revoke** beside a key. Every overlay opened with it stops at its last
-frame, and the key cannot be restored. Hide the overlay in OBS if that frame
-must leave the stream. Make a new key and open the overlays with it to bring
-them back. **Show revoked keys** lists the keys you have revoked. The list also
+Choose **Revoke** beside a key. Every overlay opened with it goes blank, and
+the key cannot be restored. Make a new key and open the overlays with it to
+bring them back. **Show revoked keys** lists the keys you have revoked. The list also
 shows when each key was last used.
 
 The director console makes a key of its own the first time a browser opens it

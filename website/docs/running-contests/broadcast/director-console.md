@@ -31,24 +31,32 @@ it when something on the board should not go out yet. **Release frame** lets
 them move again. A team's live video keeps playing on a held frame: to take a
 team off air, cut to **Paused** or a **Hold card**.
 
-When two people direct at once, the console that moves first wins. The other
-console tells you the show changed and keeps your Preview, so check Program
-before you take again.
+Consoles share one Preview. When someone sets it on another console, yours
+follows and says **Preview set by** with their name, so check who set it before
+you take. An edit you have not finished typing stays yours. When two people
+move at once, the first move wins and the other console says the show changed.
+
+A move the server does not answer within five seconds may or may not have
+reached the air. The console says so, drops any move you made after it, and
+reads the show again. Check Program before you go on.
 
 ## Scenes
 
 | Key | Scene         | What it shows                                                                                        |
 | --- | ------------- | ---------------------------------------------------------------------------------------------------- |
-| 1   | Board         | The standings. Centre the board on a team, turn its pages, and mark a problem.                       |
+| 1   | Board         | The standings. Centre the board on a team, or turn its pages.                                         |
 | 2   | Team card     | One team, with its photo, rank, school and logo, members, problems and latest runs.                  |
-| 3   | Problem stats | How many teams solved and tried each problem, and who solved it first. Mark one problem if you like. |
-| 4   | First solve   | The first team to solve a problem. The board stays up until the public board shows the solve.        |
-| 5   | Lower third   | A name and a role, for whoever is on camera.                                                         |
-| 6   | Paused        | The contest is paused, with a reason and what happens next.                                          |
-| 7   | Hold card     | A full screen card with your text, **Back shortly** by default.                                      |
-| 8   | Clear         | Nothing. OBS shows only its own sources.                                                             |
+| 3   | Split         | Up to eight teams at once, chosen by hand or stepping down the board.                                          |
+| 4   | Problem stats | How many teams solved and tried each problem, and who solved it first. Mark one problem if you like. |
+| 5   | First solve   | The first team to solve a problem. The board stays up until the public board shows the solve.        |
+| 6   | Lower third   | A name and a role, for whoever is on camera.                                                         |
+| 7   | Paused        | The contest is paused, with a reason and what happens next.                                          |
+| 8   | Hold card     | A full screen card with your text, **Back shortly** by default.                                      |
+| 9   | Clear         | Nothing. OBS shows only its own sources.                                                             |
+|     | Ceremony      | The awards ceremony. Offered only in a contest that has one.                                         |
+|     | Slates        | Opens the **Slates** tab, to pick a full screen card you designed.                                   |
 
-Every scene but the hold card and Clear carries a bar along the bottom with the
+Every scene but the hold card, Clear and a slate carries a bar along the bottom with the
 contest clock. Add a **Notice on the bar** to put a line of text there. The
 console offers a few ready lines, such as **One hour to go**.
 
@@ -56,9 +64,31 @@ A team card or first solve that has nothing to show keeps the board up. A team
 that is not on the public board, or a problem nobody has solved there yet, never
 reaches the stream.
 
+## Finding a team
+
+The area under the monitors shows the standings, the feed wall, or both. Search
+either by team, school, member or seat.
+
+- **Standings**: the board as the stream shows it. Click a team to put its card
+  in Preview, or a problem's letter for its stats. While you build a split, a
+  click adds the team or removes it.
+- **Feed wall**: the teams' live feeds in a grid, which you can narrow to the top
+  teams, one school or the teams suggested now. Click a picture to put that team
+  in Preview, then **Take** on the picture.
+- **Side by side**: the standings and the wall next to each other. A wide window
+  opens this way.
+
+## Slates
+
+The **Slates** tab lists the cards made for the contest, such as a welcome or a
+sponsor page. Click one to put it in Preview, then take it. To draw or change
+one, choose **Slates** at the top of the console.
+
 ## Keys
 
-The console works from the keyboard. Keys do nothing while you type in a field.
+The console works from the keyboard. Keys do nothing while you type in a field
+or have a menu open. **Enter** or **Esc** leaves a field, and the keys work
+again.
 
 | Key                | Does                                             |
 | ------------------ | ------------------------------------------------ |
@@ -68,7 +98,8 @@ The console works from the keyboard. Keys do nothing while you type in a field.
 | R                  | Put the offered replay in Preview.               |
 | 1 to 5             | Put that suggestion's shot in Preview.           |
 | /                  | Search for a team on the board or the team card. |
-| Shift+1 to Shift+8 | Pick a scene, in the order of the table above.   |
+| Shift+1 to Shift+9 | Pick a scene, in the order of the table above.   |
+| Esc                | Turn Auto off.                                   |
 
 ## Suggestions
 
@@ -124,10 +155,12 @@ It shows a team again only 90 seconds later for one of the biggest stories, and
 
 - **A move by hand** keeps Auto quiet for 20 seconds. After that, Auto may move
   on from **Board**, **Team card** or **First solve**, whoever put it on air.
-- **Pin this shot** keeps the shot on air until you unpin it or put another shot
-  on air yourself. A replay over it returns to it, still pinned.
+- **Pin this shot**, beside the switch, keeps the shot on air until you choose
+  **Unpin** or put another shot on air yourself. A replay over it returns to it,
+  still pinned.
 - Auto never leaves any other scene, such as **Hold card**, **Paused**, a slate
   or the ceremony, and never moves while the frame is held.
+- While Auto waits for one of these, the switch says which.
 - When the suggestions stop, the switch says **Waiting for suggestions** and
   Auto makes no move. After a minute without them, Auto turns itself off and
   every console says so.
@@ -156,7 +189,8 @@ time beneath, then the shot it replaced comes back by itself.
 ## Overlay health
 
 **Overlays** lists every overlay page that has reported to Broccoli, and the
-status strip along the top counts them.
+status strip along the top counts them. **Other pages** below lists the MC
+tablets, OBS docks and venue screens, which the strip does not count.
 
 | Status         | Means                                                             |
 | -------------- | ----------------------------------------------------------------- |
@@ -166,5 +200,11 @@ status strip along the top counts them.
 | Silent         | No report for ten seconds. It still shows its last frame.         |
 
 A silent overlay usually means its OBS machine lost the network or the browser
-source was hidden. Refresh the source in OBS. **Log** lists every move, newest
-first, with who made it and when.
+source was hidden. Refresh the source in OBS. If the page was closed for good,
+choose **Forget** on its row; a page that reports again comes back.
+
+## Log
+
+**Log** lists every move, newest first, with the team or problem it showed, who
+made it and when. Edits to Preview are left out until you turn on **Show Preview
+edits**.

@@ -256,7 +256,7 @@ Run it with the teams at their machines, before the contest starts.
 | A venue screen shows **Lost its key**               | Forget it under **Venue screens** and pair it again.                                                                                                                                                                        |
 | The danmaku tab says the agent is silent            | Check the danmaku service on the streaming machine. The broadcast runs on without danmaku.                                                                                                                                  |
 | Bilibili refuses the 身份码                         | Ask the streamer for the current 身份码, then run `danmaku init` and `danmaku install` again. The agent reads it only when it starts, and the install restarts it.                                                                                                                                                       |
-| A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays stop at their last frame, so open them again with the new key.                                                                                                                                      |
+| A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays go blank, so open them again with the new key.                                                                                                                                      |
 
 ## After the contest
 
