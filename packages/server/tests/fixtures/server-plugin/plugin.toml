@@ -207,7 +207,8 @@ default = ""
 type = "string"
 default = ""
 
-# A problem config whose validate function refuses `refuse = true`.
+# A problem config whose validate function refuses `refuse = true` and finds
+# an issue while the problem has fewer tests than `needs_tests`.
 [config.checked]
 description = "Fixture config checked by the plugin"
 scopes = ["problem"]
@@ -216,6 +217,10 @@ validate = "validate_checked"
 [config.checked.properties.refuse]
 type = "boolean"
 default = false
+
+[config.checked.properties.needs_tests]
+type = "integer"
+default = 0
 
 # A config the bundle tests store and move between servers.
 [config.bundled]

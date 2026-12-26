@@ -131,6 +131,7 @@ extern "ExtismHost" {
     fn submission_update(input: String) -> String;
     fn code_run_update(input: String) -> String;
     fn config_set(input: String);
+    fn submission_query_test_cases(input: String) -> String;
 }
 
 #[plugin_fn]
@@ -684,7 +685,8 @@ pub fn config_write(input: String) -> FnResult<String> {
     })?)
 }
 
-/// The `checked` namespace's validate function: refuses `refuse = true`.
+/// The `checked` namespace's validate function: refuses `refuse = true`, and
+/// has an issue while the problem has fewer tests than `needs_tests`.
 #[plugin_fn]
 pub fn validate_checked(input: String) -> FnResult<String> {
     let input: serde_json::Value = serde_json::from_str(&input)?;
@@ -693,7 +695,21 @@ pub fn validate_checked(input: String) -> FnResult<String> {
     } else {
         Vec::new()
     };
-    Ok(serde_json::json!({ "errors": errors }).to_string())
+    let needed = input["config"]["needs_tests"].as_u64().unwrap_or(0) as usize;
+    let mut issues = Vec::new();
+    if needed > 0 {
+        // SAFETY: extism host call with a string payload.
+        let answer = unsafe { submission_query_test_cases(input["problem_id"].to_string())? };
+        let answer: serde_json::Value = serde_json::from_str(&answer)?;
+        let tests = answer["data"].as_array().map_or(0, Vec::len);
+        if tests < needed {
+            issues.push(serde_json::json!({
+                "path": "needs_tests",
+                "message": format!("{tests} of {needed} tests"),
+            }));
+        }
+    }
+    Ok(serde_json::json!({ "errors": errors, "issues": issues }).to_string())
 }
 
 // -- `[server.archive]` ----------------------------------------------------

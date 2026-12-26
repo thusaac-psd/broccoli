@@ -16,6 +16,9 @@
 //! its namespace's schema and `validate` function (`write_config`). Test
 //! data never passes through the plugin.
 //!
+//! A preview tries the import in a transaction it rolls back
+//! ([`try_import`]), so it says what the import would.
+//!
 //! A package is staged in the blob store, by content hash, so the setter
 //! reviews it and imports it without uploading it twice; every read of it
 //! (a preview, an import) unpacks the stored archive and runs the analysis
@@ -23,10 +26,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use broccoli_api_types::plugin::FieldError;
 use broccoli_api_types::visibility::Provided;
 use broccoli_server_sdk::types::{
-    PACKAGE_BLOB, PACKAGE_LINK_SCHEME, PACKAGE_TEXT, PackageAnalyzeInput, PackageEntry,
-    PackageNoteLevel, PackagePlan, PackageStatement,
+    PACKAGE_BLOB, PACKAGE_LINK_SCHEME, PACKAGE_TEXT, PackageAnalyzeInput, PackageConfig,
+    PackageEntry, PackageNoteLevel, PackagePlan, PackageStatement, PackageTest,
 };
 use common::storage::{BoxReader, ContentHash};
 use plugin_core::manifest::{ConfigScope, PackageFormat};
@@ -40,7 +44,7 @@ use crate::models::problem_package::{
     PackagePreview, PackageStatementView, PackageTestGroupView,
 };
 use crate::plugin_lifecycle::ServedHere;
-use crate::services::config_issues::ConfigChecker;
+use crate::services::config_issues::{ConfigChecker, ConfigIssue, Subject, issues_of};
 use crate::services::import_job::{ImportResult, Progress};
 use crate::services::plugin_config::{
     ConfigChange, ConfigTarget, Reads, RowSettings, SchemaSource, check_schema, write_config,
@@ -49,7 +53,7 @@ use crate::services::test_data::{OnConfigBreak, TestDataEdit};
 use crate::state::AppState;
 use crate::upload_limits::{BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_BYTES, LARGE_UPLOAD_LIMIT_BYTES};
 use crate::utils::filename::{validate_flat_filename, validate_virtual_path};
-use crate::utils::test_case_body::{StoredBody, TestCaseFile, new_test_case};
+use crate::utils::test_case_body::{PreparedTestCaseBody, StoredBody, TestCaseFile, new_test_case};
 use crate::utils::zip_unpack::{UnpackBudget, entry_path, open_archive};
 
 /// The largest file whose text a format reads; a larger one is listed only.
@@ -340,7 +344,8 @@ pub(crate) async fn preview_job(
     format: Option<&str>,
 ) -> Result<ImportResult, AppError> {
     let package = open_staged(state, hash).await?;
-    let (_, analysis) = analyze(state, package, format).await?;
+    let (package, mut analysis) = analyze(state, package, format).await?;
+    try_import(state, package, &mut analysis).await?;
     Ok(ImportResult::PackagePreview {
         preview: preview(staged_name(state, user_id, hash), &analysis),
     })
@@ -663,6 +668,51 @@ async fn check_plan(
             ));
         }
     }
+    let scores = crate::models::problem::TEST_CASE_SCORE;
+    for test in plan.tests.iter().filter(|t| !scores.contains(&t.score)) {
+        let note = host_note(
+            PackageNoteLevel::Error,
+            "badScore",
+            format!(
+                "Test '{}' is worth {} points; a test may be worth {} to {}",
+                test.label,
+                test.score,
+                scores.start(),
+                scores.end()
+            ),
+        );
+        notes.push(with(
+            with(with(note, "label", &test.label), "score", test.score),
+            "max",
+            scores.end(),
+        ));
+    }
+    // Any statement may be the one imported, each with its title.
+    let titles: BTreeSet<&str> = if plan.statements.is_empty() {
+        BTreeSet::from([title_of(plan, None)])
+    } else {
+        plan.statements
+            .iter()
+            .map(|s| title_of(plan, Some(s)))
+            .collect()
+    };
+    for title in titles {
+        if crate::models::shared::validate_title(title).is_err() {
+            let note = host_note(
+                PackageNoteLevel::Error,
+                "badTitle",
+                format!(
+                    "The title '{title}' must be 1 to {} characters",
+                    crate::models::shared::TITLE_MAX_CHARS
+                ),
+            );
+            notes.push(with(
+                with(note, "title", title),
+                "max",
+                crate::models::shared::TITLE_MAX_CHARS,
+            ));
+        }
+    }
     for file in plan.attachments.iter().chain(&plan.checker_source) {
         if validate_flat_filename(&file.filename).is_err() {
             notes.push(with(
@@ -849,8 +899,8 @@ async fn check_plan(
             continue;
         }
         // The schema's verdict on the settings as the import would write
-        // them; the plugin's own check runs as the import writes them, when
-        // the problem's test data exists to check against.
+        // them; the plugin's own check needs the problem's test data
+        // ([`try_import`]).
         let mut value = config.config.clone();
         substitute_package_files(&mut value, &mut |kind, _| {
             Ok(match kind {
@@ -866,30 +916,250 @@ async fn check_plan(
             &value,
         ) {
             for error in errors {
-                let note = host_note(
+                notes.push(config_note(
                     PackageNoteLevel::Error,
-                    "configRefused",
-                    format!(
-                        "{}'s '{}' settings are refused at {}: {}",
-                        config.plugin, config.namespace, error.path, error.message
-                    ),
-                );
-                let params = [
-                    ("plugin", config.plugin.as_str()),
-                    ("namespace", config.namespace.as_str()),
-                    ("path", error.path.as_str()),
-                    ("message", error.message.as_str()),
-                ];
-                notes.push(
-                    params
-                        .into_iter()
-                        .fold(note, |note, (name, value)| with(note, name, value)),
-                );
+                    &config.plugin,
+                    &config.namespace,
+                    &error,
+                ));
             }
         }
         applied.push(true);
     }
     Ok(applied)
+}
+
+/// What a plugin finds wrong with the settings a package gives a problem: an
+/// error keeps it from importing, a warning is for the setter to fix after.
+fn config_note(
+    level: PackageNoteLevel,
+    plugin: &str,
+    namespace: &str,
+    error: &FieldError,
+) -> PackageNoteView {
+    let (code, verb) = if level == PackageNoteLevel::Error {
+        ("configRefused", "are refused")
+    } else {
+        ("configIssue", "need fixing once imported")
+    };
+    let note = host_note(
+        level,
+        code,
+        format!(
+            "{plugin}'s '{namespace}' settings {verb}, at {}: {}",
+            error.path, error.message
+        ),
+    );
+    [
+        ("plugin", plugin),
+        ("namespace", namespace),
+        ("path", &error.path),
+        ("message", &error.message),
+    ]
+    .into_iter()
+    .fold(note, |note, (name, value)| with(note, name, value))
+}
+
+/// Tries the import `analysis` stands for, as far as its plugins judge it:
+/// the problem, its tests without their bodies and its configs are written
+/// as [`import`] writes them, in a transaction that is rolled back, and what
+/// the plugins refuse or find missing is noted. So a package the preview
+/// calls importable is one the import takes. Nothing is stored: a config
+/// that names a stored file is tried with a placeholder for its hash.
+async fn try_import(
+    state: &AppState,
+    package: Package,
+    analysis: &mut Analysis,
+) -> Result<(), AppError> {
+    if !analysis.importable() {
+        return Ok(());
+    }
+    let plan = &analysis.plan;
+    let configs = applied_configs(plan, &analysis.applied);
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    for config in &configs {
+        visit_texts(&config.config, &mut |path| {
+            paths.insert(path.to_string());
+        });
+    }
+    paths.extend(plan.checker_source.iter().map(|f| f.path.clone()));
+    let (package, texts) = blocking(package, move |package| {
+        paths
+            .into_iter()
+            .map(|path| {
+                let text = package.text(&path, MAX_TEXT_BYTES)?;
+                Ok((path, text))
+            })
+            .collect::<Result<BTreeMap<_, _>, AppError>>()
+    })
+    .await?;
+    let text_of = |path: &str| texts.get(path).cloned().unwrap_or_default();
+
+    let mut writes = Vec::with_capacity(configs.len() + 1);
+    for config in configs {
+        let mut value = config.config;
+        substitute_package_files(&mut value, &mut |kind, path| {
+            Ok(serde_json::Value::String(match kind {
+                FileUse::Text => text_of(path),
+                FileUse::Blob => "0".repeat(64),
+            }))
+        })?;
+        writes.push((config.plugin, config.namespace, value));
+    }
+    let checker_format = plan.checker_format.clone().unwrap_or_default();
+    let checker = plan
+        .checker_source
+        .iter()
+        .map(|f| checker_file(&f.filename, text_of(&f.path)))
+        .collect();
+    writes.extend(checker_write(state, &checker_format, checker));
+    if writes.is_empty() {
+        return Ok(());
+    }
+
+    let now = state.clock.now();
+    let txn = sea_orm::TransactionTrait::begin(&state.db).await?;
+    let model = problem::ActiveModel {
+        // Below every id a problem gets, so a preview uses none of those up.
+        id: Set(-rand::random_range(1..=i32::MAX)),
+        title: Set(plan.title.clone()),
+        content: Set(String::new()),
+        time_limit: Set(plan.time_limit_ms.unwrap_or(DEFAULT_TIME_LIMIT_MS)),
+        memory_limit: Set(plan.memory_limit_kb.unwrap_or(DEFAULT_MEMORY_LIMIT_KB)),
+        problem_type: Set(plan.problem_type.clone().unwrap_or_default()),
+        checker_format: Set(checker_format),
+        default_contest_type: Set(String::new()),
+        show_test_details: Set(false),
+        is_public: Set(false),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    let edit = TestDataEdit::of_new_problem(txn, model.clone());
+    for (position, test) in plan.tests.iter().enumerate() {
+        let body = |path: Option<&str>| PreparedTestCaseBody {
+            inline_text: String::new(),
+            blob_hash: None,
+            size: path.and_then(|p| package.size(p)).unwrap_or(0) as i64,
+            preview: String::new(),
+        };
+        let input = body(Some(&test.input));
+        let output = body(test.output.as_deref());
+        planned_test(model.id, position, test, input, output, now)?
+            .insert(edit.db())
+            .await?;
+    }
+    let mut found = Vec::new();
+    for (plugin_id, namespace, value) in writes {
+        match write_problem_config(state, &edit, model.id, &plugin_id, &namespace, value).await {
+            Ok(()) => {}
+            Err(AppError::InvalidConfig(errors)) => {
+                found.extend(errors.iter().map(|error| {
+                    config_note(PackageNoteLevel::Error, &plugin_id, &namespace, error)
+                }));
+            }
+            Err(other) => return Err(other),
+        }
+    }
+    let outcome = issues_of(
+        edit.db(),
+        &ConfigChecker::of(state),
+        Subject::flag_of(model.id),
+        Reads::Through(edit.txn()),
+    )
+    .await?;
+    for issue in outcome.issues.iter().filter_map(ConfigIssue::of_stored) {
+        found.extend(issue.errors.iter().map(|error| {
+            config_note(
+                PackageNoteLevel::Warning,
+                &issue.plugin_id,
+                &issue.namespace,
+                error,
+            )
+        }));
+    }
+    drop(edit);
+    analysis.notes.extend(found);
+    analysis
+        .notes
+        .sort_by_key(|note| std::cmp::Reverse(note.level));
+    Ok(())
+}
+
+/// The configs of `plan` an import writes.
+fn applied_configs(plan: &PackagePlan, applied: &[bool]) -> Vec<PackageConfig> {
+    plan.configs
+        .iter()
+        .zip(applied)
+        .filter(|(_, applied)| **applied)
+        .map(|(config, _)| config.clone())
+        .collect()
+}
+
+/// A checker source file as its plugin's config holds it.
+fn checker_file(filename: &str, content: String) -> serde_json::Value {
+    serde_json::json!({ "filename": filename, "content": content })
+}
+
+/// The config that stores a checker's source `files`, when there are any and
+/// a plugin compiles them for `checker_format`.
+fn checker_write(
+    state: &AppState,
+    checker_format: &str,
+    files: Vec<serde_json::Value>,
+) -> Option<(String, String, serde_json::Value)> {
+    if files.is_empty() {
+        return None;
+    }
+    let (plugin_id, namespace) = state.plugin_lifecycle.checker_source_of(checker_format)?;
+    Some((plugin_id, namespace, serde_json::json!({ "files": files })))
+}
+
+/// The row of a plan's `test`, the `position`th.
+fn planned_test(
+    problem_id: i32,
+    position: usize,
+    test: &PackageTest,
+    input: PreparedTestCaseBody,
+    output: PreparedTestCaseBody,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<crate::entity::test_case::ActiveModel, AppError> {
+    let position = i32::try_from(position)
+        .map_err(|_| AppError::Validation("The package holds too many tests".into()))?;
+    let label = test.label.trim().to_string();
+    let mut row = new_test_case(problem_id, position, label, input, output, now);
+    row.score = Set(test.score);
+    row.is_sample = Set(test.sample);
+    Ok(row)
+}
+
+/// Writes one config of the problem `edit` creates, checked as every config
+/// write is.
+async fn write_problem_config(
+    state: &AppState,
+    edit: &TestDataEdit,
+    problem_id: i32,
+    plugin_id: &str,
+    namespace: &str,
+    value: serde_json::Value,
+) -> Result<(), AppError> {
+    let (_, change) = write_config(
+        edit.db(),
+        state.plugins.as_ref(),
+        SchemaSource::of(state),
+        Reads::Through(edit.txn()),
+        &ConfigTarget::problem(problem_id),
+        plugin_id,
+        namespace,
+        value,
+        RowSettings::KEPT,
+    )
+    .await?;
+    // The import's recheck of the whole problem covers every config of it.
+    drop(change);
+    Ok(())
 }
 
 /// How a config value uses a package file.
@@ -1052,6 +1322,15 @@ fn statement<'a>(plan: &'a PackagePlan, language: Option<&str>) -> Option<&'a Pa
         .or_else(|| plan.statements.first())
 }
 
+/// The title a problem imported with `statement` takes: the statement's own,
+/// else the package's.
+fn title_of<'a>(plan: &'a PackagePlan, statement: Option<&'a PackageStatement>) -> &'a str {
+    statement
+        .map(|s| s.title.trim())
+        .filter(|t| !t.is_empty())
+        .unwrap_or(plan.title.trim())
+}
+
 /// What an import sets that the package may not say.
 pub(crate) struct ImportChoices {
     pub(crate) statement_language: Option<String>,
@@ -1111,11 +1390,7 @@ pub(crate) async fn import(
     }
     let plan = analysis.plan;
     let chosen = statement(&plan, choices.statement_language.as_deref());
-    let title = chosen
-        .map(|s| s.title.trim())
-        .filter(|t| !t.is_empty())
-        .unwrap_or(plan.title.trim())
-        .to_string();
+    let title = title_of(&plan, chosen).to_string();
     // A problem holds a statement; a package without one starts with its
     // title, for the setter to write the rest in the editor.
     let content = chosen
@@ -1161,12 +1436,7 @@ pub(crate) async fn import(
     let attachments = plan.attachments.clone();
     let additional = plan.additional_files.clone();
     let checker_files = plan.checker_source.clone();
-    let mut configs = Vec::new();
-    for (config, applied) in plan.configs.iter().zip(&analysis.applied) {
-        if *applied {
-            configs.push(config.clone());
-        }
-    }
+    let configs = applied_configs(&plan, &analysis.applied);
     progress.set_total(tests.len() as u64);
     let unpacking = progress.clone();
     let (mut package, unpacked) = blocking(package, move |package| {
@@ -1195,10 +1465,8 @@ pub(crate) async fn import(
         }
         let mut checker = Vec::new();
         for file in &checker_files {
-            checker.push(serde_json::json!({
-                "filename": file.filename,
-                "content": package.text(&file.path, MAX_TEXT_BYTES)?,
-            }));
+            let content = package.text(&file.path, MAX_TEXT_BYTES)?;
+            checker.push(checker_file(&file.filename, content));
         }
         Ok((bodies, files, checker))
     })
@@ -1262,19 +1530,10 @@ pub(crate) async fn import(
     let db = edit.db();
 
     for (position, (test, (input, output))) in plan.tests.iter().zip(prepared).enumerate() {
-        let position = i32::try_from(position)
-            .map_err(|_| AppError::Validation("The package holds too many tests".into()))?;
-        let mut row = new_test_case(
-            model.id,
-            position,
-            test.label.trim().to_string(),
-            input.prepared().await?,
-            output.prepared().await?,
-            now,
-        );
-        row.score = Set(test.score);
-        row.is_sample = Set(test.sample);
-        row.insert(db).await?;
+        let (input, output) = (input.prepared().await?, output.prepared().await?);
+        planned_test(model.id, position, test, input, output, now)?
+            .insert(db)
+            .await?;
     }
 
     let mut stored = stored_files.into_iter();
@@ -1328,35 +1587,14 @@ pub(crate) async fn import(
         model
     };
 
-    let target = ConfigTarget::problem(model.id);
     let mut writes = written_configs;
-    if !checker.is_empty()
-        && let Some((plugin_id, namespace)) =
-            state.plugin_lifecycle.checker_source_of(&checker_format)
-    {
-        writes.push((
-            plugin_id,
-            namespace,
-            serde_json::json!({ "files": checker }),
-        ));
-    }
+    writes.extend(checker_write(state, &checker_format, checker));
     for (plugin_id, namespace, value) in writes {
-        let (_, change) = write_config(
-            db,
-            state.plugins.as_ref(),
-            SchemaSource::of(state),
-            Reads::Through(edit.txn()),
-            &target,
-            &plugin_id,
-            &namespace,
-            value,
-            RowSettings::KEPT,
-        )
-        .await?;
-        // The problem's own recheck below covers every problem-scope write.
-        drop(change);
+        write_problem_config(state, &edit, model.id, &plugin_id, &namespace, value).await?;
     }
-    edit.commit(state, OnConfigBreak::Refuse).await?;
+    // What a plugin finds missing but does not refuse is in the preview's
+    // warnings and the problem's config issues, for the setter to fix.
+    edit.commit(state, OnConfigBreak::Allow).await?;
     ConfigChange::of_problem(model.id)
         .recheck(&state.db, &ConfigChecker::of(state), Reads::Committed)
         .await;
