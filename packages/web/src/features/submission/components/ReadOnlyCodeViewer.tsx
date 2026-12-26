@@ -1,15 +1,17 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useTheme } from '@broccoli/web-sdk/theme';
-import { Badge, Skeleton } from '@broccoli/web-sdk/ui';
+import { Badge, Button, Skeleton } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { ChevronDown, FileText, GripHorizontal } from 'lucide-react';
+import { ChevronDown, Copy, FileText, GripHorizontal } from 'lucide-react';
 import { Suspense, useCallback, useRef, useState } from 'react';
+import { toast } from 'sonner';
 
 import { lazyImpl } from '@/components/lazy-impl';
 import {
   LANG_DISPLAY,
   LANG_TO_MONACO,
 } from '@/features/submission/utils/source-language';
+import { copyText } from '@/lib/clipboard';
 
 // Monaco loads when the source is first opened, not with the page.
 const SourceEditor = lazyImpl(
@@ -61,6 +63,11 @@ export function ReadOnlyCodeViewer({
 
   if (files.length === 0) return null;
 
+  const copy = async (content: string) => {
+    if (await copyText(content)) toast.success(t('problem.copiedSimple'));
+    else toast.error(t('common.copyFailed'));
+  };
+
   const activeFile = files[activeIndex] ?? files[0];
   const lineCount = activeFile.content.split('\n').length;
   const autoHeight = Math.min(Math.max(lineCount * 19, 80), 400);
@@ -74,32 +81,42 @@ export function ReadOnlyCodeViewer({
   return (
     <div className="overflow-hidden rounded-lg border border-border">
       {/* Header */}
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        className={cn(
-          'flex w-full cursor-pointer items-center justify-between gap-2 border-none px-3 py-2',
-          'bg-muted/50 hover:bg-muted transition-colors',
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate font-mono text-xs text-foreground">
-            {t('submissionDetail.sourceCode')}
-          </span>
-          {langLabel && (
-            <Badge variant="outline" className="px-1.5 py-0 text-xs">
-              {langLabel}
-            </Badge>
-          )}
-        </div>
-        <ChevronDown
-          className={cn(
-            'h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200',
-            open && 'rotate-180',
-          )}
-        />
-      </button>
+      <div className="flex items-stretch bg-muted/50">
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 border-none px-3 py-2 transition-colors hover:bg-muted"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate font-mono text-xs text-foreground">
+              {t('submissionDetail.sourceCode')}
+            </span>
+            {langLabel && (
+              <Badge variant="outline" className="px-1.5 py-0 text-xs">
+                {langLabel}
+              </Badge>
+            )}
+          </div>
+          <ChevronDown
+            className={cn(
+              'h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200',
+              open && 'rotate-180',
+            )}
+          />
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-auto rounded-none border-l px-3 text-xs text-muted-foreground"
+          // The file on its tab, so a copy pastes back as one file.
+          onClick={() => void copy(activeFile.content)}
+        >
+          <Copy className="mr-1 h-3 w-3" />
+          {t('problem.copy')}
+        </Button>
+      </div>
 
       {/* Collapsible body — CSS grid-template-rows animation */}
       <div
