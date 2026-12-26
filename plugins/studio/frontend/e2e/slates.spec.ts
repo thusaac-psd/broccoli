@@ -4,7 +4,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import type { Floor } from '../src/contract.gen';
+import type { Floor, Venue } from '../src/contract.gen';
 import { board, broadcastKey, FEED, floor, png, show } from './data';
 import { keyOf, studio } from './studio';
 
@@ -93,6 +93,8 @@ class FakeSlates {
     kit: { sponsors: [], tone: 'dark' },
   };
   kitSaves: Record<string, unknown>[] = [];
+  /** What the venue's screens show. */
+  venue: Venue = { version: 0, plan: { groups: [] }, screens: [] };
   /** Where the teams sit. */
   floor: Floor = { places: [] };
   /** The contest's delivery feeds, as the feed lookup lists them. */
@@ -150,6 +152,7 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
       studio('GET /show', () => show(state.program, { slate: 3 })),
       ['GET', at(`${FEED}/board`), () => board(false)],
       studio('GET /floor', () => state.floor),
+      studio('GET /venue', () => state.venue),
       ['GET', /^\/contests\/1\/feeds$/, () => state.feeds],
       [
         'GET',
@@ -456,6 +459,100 @@ test.describe('slate editor', () => {
     await listed;
     // Deleted, and not asked for again.
     expect(asked).toEqual(['DELETE']);
+  });
+});
+
+/** Three paired screens in the hall, two of them on slate 3. */
+const HALL: Venue = {
+  version: 1,
+  plan: {
+    groups: [
+      {
+        id: 'hall',
+        name: '',
+        item: { kind: 'shot', shot: { scene: 'slate', params: { slate: 3 } } },
+      },
+    ],
+  },
+  screens: [null, null, { kind: 'program' } as const].map((item, i) => ({
+    id: i + 1,
+    name: `Projector ${i + 1}`,
+    group: 'hall',
+    item,
+    code: null,
+    paired_at_ms: 0,
+    seen_at_ms: 0,
+    report: null,
+    agent: null,
+    key_id: null,
+    key_waiting: false,
+  })),
+};
+
+test.describe('slate editor and what surrounds it', () => {
+  test.skip(
+    ({ viewport }) => (viewport?.width ?? 0) < 1000,
+    'laid out at laptop width',
+  );
+
+  test('a link out asks before it drops unsaved changes', async ({ page }) => {
+    await open(page);
+    await page.getByLabel('Slate name').fill('Welcome back');
+    const nav = page.getByRole('navigation', { name: 'Studio', exact: true });
+    await nav.getByRole('link', { name: 'Broadcast setup' }).click();
+    const leave = page.getByTestId('slate-leave');
+    await leave.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(page).toHaveURL(/\/slates$/);
+    await expect(page.getByLabel('Slate name')).toHaveValue('Welcome back');
+
+    await nav.getByRole('link', { name: 'Broadcast setup' }).click();
+    await leave.getByRole('button', { name: 'Discard' }).click();
+    await expect(page).toHaveURL(/\/studio\/setup$/);
+  });
+
+  test('a kit’s unsaved changes stay while another view is open', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator('[data-view="kit"]').click();
+    await page.locator('[data-colour="accent"] input').last().fill('#ff8800');
+    await expect(page.getByTestId('kit-dirty')).toBeVisible();
+    await page.locator('[data-view="slates"]').click();
+    await expect(page.locator('[data-edit-block="a"]')).toBeVisible();
+    await expect(page.getByTestId('kit-panel')).toBeHidden();
+    await page.locator('[data-view="kit"]').click();
+    await expect(
+      page.locator('[data-colour="accent"] input').last(),
+    ).toHaveValue('#ff8800');
+    await expect(page.getByTestId('kit-dirty')).toBeVisible();
+  });
+
+  test('says how many venue screens a save or a delete changes', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    state.venue = HALL;
+    await open(page, state);
+    await expect(page.getByTestId('slate-on-screens')).toContainText(
+      'Shown on 2 venue screens',
+    );
+    await page.getByTestId('slate-menu').click();
+    await page.getByRole('menuitem', { name: 'Delete slate' }).click();
+    await expect(page.getByTestId('slate-delete-screens')).toContainText(
+      'It is on 2 venue screens',
+    );
+  });
+
+  test('narrower than the rail of slates, its menu lists them', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.setViewportSize({ width: 800, height: 1000 });
+    await expect(page.getByTestId('slate-rail')).toBeHidden();
+    await page.getByTestId('slate-menu').click();
+    await expect(
+      page.getByRole('menuitemradio', { name: 'Welcome' }),
+    ).toBeChecked();
   });
 });
 

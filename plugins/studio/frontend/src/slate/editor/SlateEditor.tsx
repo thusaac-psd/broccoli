@@ -17,6 +17,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
@@ -718,7 +720,27 @@ function Workbench({
                   {t('studio.slates.editor.slateMenu')}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
+              <DropdownMenuContent
+                align="start"
+                className="max-h-[70svh] overflow-y-auto"
+              >
+                {/* Below lg the rail of slates has no room: they are here. */}
+                <DropdownMenuRadioGroup
+                  className="lg:hidden"
+                  value={open ? String(open.base.id) : ''}
+                  onValueChange={(id) => {
+                    if (Number(id) !== open?.base.id) {
+                      leaving(() => load(Number(id)));
+                    }
+                  }}
+                >
+                  {(slates ?? []).map((s) => (
+                    <DropdownMenuRadioItem key={s.id} value={String(s.id)}>
+                      <span className="max-w-64 truncate">{s.name}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                </DropdownMenuRadioGroup>
                 <DropdownMenuItem
                   onSelect={() =>
                     leaving(
@@ -882,7 +904,7 @@ function Workbench({
       ) : (
         <div className="grid min-h-0 flex-1 lg:grid-cols-[10rem_minmax(0,1fr)_18rem]">
           <nav
-            className="flex min-h-0 flex-col gap-2 overflow-y-auto border-r p-2 max-lg:hidden"
+            className="flex min-h-0 flex-col gap-2 overflow-y-auto border-r p-2 max-lg:hidden!"
             aria-label={t('studio.slates.editor.pick')}
             data-testid="slate-rail"
           >
