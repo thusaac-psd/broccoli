@@ -94,6 +94,24 @@ pub fn verdict_of_exit(exit_code: i32, stderr: &str) -> CheckerVerdict {
     }
 }
 
+/// Whether `stderr` holds the outcome line testlib writes before it exits,
+/// whatever the outcome. A program without one is not a testlib program, or
+/// did not end through testlib.
+pub fn names_outcome(stderr: &str) -> bool {
+    const OUTCOMES: [&str; 7] = [
+        "ok ",
+        "wrong answer ",
+        "wrong output format ",
+        "FAIL ",
+        "points ",
+        "unexpected eof ",
+        "partially correct (",
+    ];
+    stderr
+        .lines()
+        .any(|line| OUTCOMES.iter().any(|outcome| line.starts_with(outcome)))
+}
+
 /// A system error that is the checker's own failure, which every attempt
 /// repeats, so it stands.
 fn checker_failure(failure: String) -> CheckerVerdict {
@@ -256,6 +274,16 @@ mod tests {
         let v = verdict_of_exit(7, "points 1.0 perfect\n");
         assert_eq!(v.verdict, Verdict::Accepted);
         assert_eq!(v.score, 1.0);
+    }
+
+    #[test]
+    fn an_outcome_line_tells_a_testlib_program() {
+        for stderr in ["ok \n", "debug\nwrong answer 3 is wrong\n", "points 0.5\n"] {
+            assert!(names_outcome(stderr), "{stderr:?}");
+        }
+        for stderr in ["", "correct\n", "Traceback (most recent call last):\n"] {
+            assert!(!names_outcome(stderr), "{stderr:?}");
+        }
     }
 
     /// `_pc(0)` exits 0 as `_ok` does and `_pc(1)` exits 1 as `_wa` does, so

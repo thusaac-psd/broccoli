@@ -20,13 +20,12 @@ fn load_comm_config(host: &Host, problem_id: i32) -> Result<config::CommConfig, 
 #[plugin_fn]
 pub fn init() -> FnResult<String> {
     let host = Host::new();
-    for problem_type in ["communication", "interactive"] {
-        host.registry.register_evaluator(
-            problem_type,
-            "evaluate_communication",
-            false,
-            SampleCheck::ServerOnly,
-        )?;
+    for (problem_type, function) in [
+        ("communication", "evaluate_communication"),
+        ("interactive", "evaluate_interactive"),
+    ] {
+        host.registry
+            .register_evaluator(problem_type, function, false, SampleCheck::ServerOnly)?;
     }
     host.log.info("Communication evaluator registered")?;
     Ok("ok".to_string())
@@ -99,6 +98,19 @@ fn problem_failure(test_case_id: i32, failure: String) -> TestCaseVerdict {
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn evaluate_communication(input: String) -> FnResult<String> {
+    evaluate(input, config::ManagerProtocol::Cms)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn evaluate_interactive(input: String) -> FnResult<String> {
+    evaluate(input, config::ManagerProtocol::Testlib)
+}
+
+/// Judge one case of a problem whose type stands for the manager protocol
+/// `of_type`.
+#[cfg(target_arch = "wasm32")]
+fn evaluate(input: String, of_type: config::ManagerProtocol) -> FnResult<String> {
     let host = Host::new();
     let req: BuildEvalOpsInput = serde_json::from_str(&input)?;
     let tc_id = req.test_case_id;
@@ -106,6 +118,7 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
 
     let sandbox_config = evaluator::SandboxConfig::load(&host)?;
     let comm_config = load_comm_config(&host, problem_id)?;
+    let protocol = comm_config.manager_protocol.resolve(of_type);
 
     let additional_filenames: std::collections::HashSet<&str> = req
         .additional_file_refs
@@ -136,7 +149,10 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
 
     // What validation lists as the problem's config issues fails judging as
     // the problem's own fault.
-    if let Some(issue) = comm_config.unjudgeable() {
+    if let Some(issue) = comm_config
+        .unjudgeable()
+        .or_else(|| comm_config.one_contestant(protocol))
+    {
         return Ok(serde_json::to_string(&problem_failure(
             tc_id,
             issue.message,
@@ -154,6 +170,7 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
         &manager_lang,
         &comm_config.manager_sources,
         &comm_config,
+        protocol,
         &sandbox_config,
     )
     .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
@@ -185,13 +202,18 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
     }
     let result = results.remove(0);
 
-    let verdict = interpret::interpret_result(
+    let mut verdict = interpret::interpret_result(
         tc_id,
         &result,
         comm_config.num_processes as usize,
-        comm_config.manager_protocol,
+        protocol,
         req.time_limit_ms,
     );
+    if comm_config.manager_protocol == config::ManagerProtocolSetting::ByType
+        && protocol == config::ManagerProtocol::Testlib
+    {
+        verdict = interpret::require_testlib_outcome(verdict, &result);
+    }
 
     Ok(serde_json::to_string(&verdict)?)
 }

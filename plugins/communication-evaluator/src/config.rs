@@ -28,12 +28,35 @@ pub struct CommConfig {
     pub manager_sources: Vec<ManagerSourceEntry>,
     pub manager_time_limit_s: f64,
     pub manager_memory_limit_kb: u32,
-    pub manager_protocol: ManagerProtocol,
+    pub manager_protocol: ManagerProtocolSetting,
+}
+
+/// The `manager_protocol` setting.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagerProtocolSetting {
+    /// What the problem's type is named for: an `interactive` problem runs a
+    /// testlib interactor, a `communication` problem a CMS manager. A testlib
+    /// interactor run as a CMS manager waits for its contestant as its
+    /// contestant waits for it, and every submission runs out of time.
+    ByType,
+    Cms,
+    Testlib,
+}
+
+impl ManagerProtocolSetting {
+    /// The protocol of a problem whose type stands for `of_type`.
+    pub fn resolve(self, of_type: ManagerProtocol) -> ManagerProtocol {
+        match self {
+            Self::ByType => of_type,
+            Self::Cms => ManagerProtocol::Cms,
+            Self::Testlib => ManagerProtocol::Testlib,
+        }
+    }
 }
 
 /// How the manager talks to the contestants and says its verdict.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagerProtocol {
     /// CMS: the manager reads the test on stdin, gets each contestant's two
     /// FIFOs as arguments, and prints the score (0 to 1) as the first line of
@@ -52,6 +75,10 @@ impl CommConfig {
     /// manager to run. It is a config issue, since the setter uploads the
     /// manager when they will; judging the problem meanwhile fails as the
     /// problem's own fault.
+    ///
+    /// A check of the config does not know the problem's type, so a manager
+    /// whose protocol follows it is checked again when it judges
+    /// ([`Self::one_contestant`]).
     pub fn unjudgeable(&self) -> Option<ConfigViolation> {
         self.manager_sources.is_empty().then(|| {
             ConfigViolation::new(
@@ -62,20 +89,25 @@ impl CommConfig {
         })
     }
 
+    /// A testlib interactor's standard input and output serve one contestant,
+    /// so a problem that runs one with more cannot be judged.
+    pub fn one_contestant(&self, protocol: ManagerProtocol) -> Option<ConfigViolation> {
+        (protocol == ManagerProtocol::Testlib && self.num_processes != 1).then(|| {
+            ConfigViolation::new(
+                "num_processes",
+                "a testlib interactor talks to exactly one contestant",
+            )
+            .key("communication-evaluator.config.testlibOneProcess")
+        })
+    }
+
     /// What the `communication` namespace refuses beyond its schema: two
     /// manager sources with one filename, of which the sandbox would keep
     /// only one.
     pub fn violations(&self) -> Vec<ConfigViolation> {
         let mut seen = HashSet::new();
-        let one_contestant = (self.manager_protocol == ManagerProtocol::Testlib
-            && self.num_processes != 1)
-            .then(|| {
-                ConfigViolation::new(
-                    "num_processes",
-                    "a testlib interactor talks to exactly one contestant",
-                )
-                .key("communication-evaluator.config.testlibOneProcess")
-            });
+        let one_contestant =
+            self.one_contestant(self.manager_protocol.resolve(ManagerProtocol::Cms));
         let filenames = self
             .manager_sources
             .iter()
@@ -230,7 +262,7 @@ pub(crate) mod tests {
     fn a_testlib_interactor_serves_exactly_one_contestant() {
         let two = CommConfig {
             num_processes: 2,
-            manager_protocol: ManagerProtocol::Testlib,
+            manager_protocol: ManagerProtocolSetting::Testlib,
             ..default_comm()
         };
         let paths: Vec<_> = two.violations().into_iter().map(|v| v.path).collect();
@@ -241,10 +273,35 @@ pub(crate) mod tests {
         };
         assert_eq!(one.violations(), []);
         let cms = CommConfig {
-            manager_protocol: ManagerProtocol::Cms,
+            manager_protocol: ManagerProtocolSetting::Cms,
             ..two
         };
         assert_eq!(cms.violations(), []);
+    }
+
+    /// With nothing stored the type decides, so choosing Interactive for a
+    /// testlib interactor is enough.
+    #[test]
+    fn an_unset_protocol_follows_the_problem_type() {
+        let default = default_comm().manager_protocol;
+        for of_type in [ManagerProtocol::Cms, ManagerProtocol::Testlib] {
+            assert_eq!(default.resolve(of_type), of_type);
+            assert_eq!(
+                ManagerProtocolSetting::Cms.resolve(of_type),
+                ManagerProtocol::Cms
+            );
+            assert_eq!(
+                ManagerProtocolSetting::Testlib.resolve(of_type),
+                ManagerProtocol::Testlib
+            );
+        }
+        let two = CommConfig {
+            num_processes: 2,
+            ..default_comm()
+        };
+        assert_eq!(two.violations(), [], "the type may stand for CMS");
+        assert!(two.one_contestant(ManagerProtocol::Testlib).is_some());
+        assert!(two.one_contestant(ManagerProtocol::Cms).is_none());
     }
 
     #[test]

@@ -213,6 +213,37 @@ pub fn interpret_result(
     }
 }
 
+/// `verdict` of a manager run as a testlib interactor only because the
+/// problem's type stands for one. testlib writes its outcome before it exits,
+/// so a manager that decided without one is most likely a CMS manager, whose
+/// exit code is no verdict: it would accept every submission by exiting 0.
+pub fn require_testlib_outcome(
+    verdict: TestCaseVerdict,
+    result: &OperationResult,
+) -> TestCaseVerdict {
+    let manager = result
+        .task_results
+        .get("run_manager")
+        .map(|run| &run.sandbox_result);
+    let undecided = manager.is_some_and(|manager| {
+        manager.exit_code.is_some() && !testlib::names_outcome(&manager.stderr)
+    });
+    if !undecided || !matches!(verdict.verdict, Verdict::Accepted | Verdict::WrongAnswer) {
+        return verdict;
+    }
+    let failure = "The manager ran as a testlib interactor, by the problem's type, and ended \
+                   without testlib's outcome on stderr: if it is a CMS manager, set the manager \
+                   protocol to cms"
+        .to_string();
+    TestCaseVerdict {
+        verdict: Verdict::SystemError,
+        score: 0.0,
+        message: Some(failure.clone()),
+        problem_failure: Some(failure),
+        ..verdict
+    }
+}
+
 /// The contestants' resources: their CPU time added up and the most memory
 /// any of them used.
 struct Usage {
@@ -1382,6 +1413,42 @@ mod tests {
             1000,
         );
         assert!(interactor.problem_failure.is_some(), "{interactor:?}");
+    }
+
+    /// A CMS manager under a type that stands for testlib exits 0 with its
+    /// score on stdout, or 1 on arguments it does not expect: neither is a
+    /// verdict.
+    #[test]
+    fn a_manager_without_a_testlib_outcome_is_not_read_by_its_exit_code() {
+        let judged = |code: i32, stderr: &str| {
+            let run = ExecutionResult {
+                stderr: stderr.to_string(),
+                ..ok_sandbox(code, 0.1, 1024)
+            };
+            let result = manager_run(code == 0, run);
+            let verdict = interpret_result(42, &result, 1, ManagerProtocol::Testlib, 1000);
+            require_testlib_outcome(verdict, &result)
+        };
+        for (code, stderr) in [(0, ""), (0, "correct\n"), (1, "Traceback\n")] {
+            let verdict = judged(code, stderr);
+            assert_eq!(verdict.verdict, Verdict::SystemError, "{stderr:?}");
+            assert!(verdict.problem_failure.is_some(), "{verdict:?}");
+        }
+        assert_eq!(judged(0, "ok 3 queries\n").verdict, Verdict::Accepted);
+        assert_eq!(
+            judged(1, "wrong answer too many\n").verdict,
+            Verdict::WrongAnswer
+        );
+        // A contestant's own failure stands whatever the manager is.
+        let crashed = operation(vec![
+            task_result("run_contestant_0", false, ok_sandbox(1, 0.1, 1024)),
+            task_result("run_manager", true, ok_sandbox(0, 0.1, 1024)),
+        ]);
+        let verdict = interpret_result(42, &crashed, 1, ManagerProtocol::Testlib, 1000);
+        assert_eq!(
+            require_testlib_outcome(verdict, &crashed).verdict,
+            Verdict::RuntimeError
+        );
     }
 
     /// `quitf(_pc(0), ...)` exits 0, as acceptance does.
