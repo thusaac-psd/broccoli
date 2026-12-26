@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import type { RefreshOutcome } from '../api/refresh-session.ts';
 import {
   createSession,
+  EXPIRED_HINT,
+  followHint,
   INITIAL_SESSION,
   nextRefreshInMs,
   sentAs,
@@ -215,6 +217,7 @@ test('a session restored once the server answers again refetches what failed mea
   assert.deepEqual(sessionEffects(unreachable, active), {
     hint: '7',
     queries: 'refetch',
+    toasts: null,
   });
 });
 
@@ -235,11 +238,13 @@ test('a sign-in or sign-out clears cached data and sets the hint for every tab',
   assert.deepEqual(sessionEffects(INITIAL_SESSION, active), {
     hint: '7',
     queries: 'clear',
+    toasts: 'dismiss',
   });
   const out = transition(active, { type: 'signed-out' });
   assert.deepEqual(sessionEffects(active, out), {
     hint: SIGNED_OUT_HINT,
     queries: 'clear',
+    toasts: 'dismiss',
   });
 });
 
@@ -252,6 +257,7 @@ test('a restored session writes its hint and keeps what was fetched', () => {
   assert.deepEqual(sessionEffects(INITIAL_SESSION, active), {
     hint: '7',
     queries: null,
+    toasts: null,
   });
 });
 
@@ -299,6 +305,7 @@ test('finding no session on load writes no hint', () => {
   assert.deepEqual(sessionEffects(INITIAL_SESSION, out), {
     hint: null,
     queries: null,
+    toasts: null,
   });
 });
 
@@ -315,6 +322,7 @@ test('a background renewal has no outside effects', () => {
   assert.deepEqual(sessionEffects(active, renewed), {
     hint: null,
     queries: null,
+    toasts: null,
   });
 });
 
@@ -366,5 +374,61 @@ test('a renewal that comes back as another user switches accounts', () => {
   assert.deepEqual(sessionEffects(alice, bob), {
     hint: '8',
     queries: 'clear',
+    toasts: 'dismiss',
   });
+});
+
+/** Two tabs of one browser, each hearing the hints the other stores. */
+function twoTabs(refresh: () => Promise<RefreshOutcome>) {
+  const tabs = [sessionWith(refresh).session, sessionWith(refresh).session];
+  let stored: string | null = null;
+  tabs.forEach((tab, i) =>
+    tab.subscribe((next, prev) => {
+      const { hint } = sessionEffects(prev, next);
+      if (hint === null || hint === stored) return;
+      stored = hint;
+      followHint(tabs[1 - i], hint);
+    }),
+  );
+  return { a: tabs[0], b: tabs[1], hint: () => stored };
+}
+
+test('a session the server ended is expired in every tab', async () => {
+  const { a, b, hint } = twoTabs(async () => ({ status: 'rejected' }));
+  b.dispatch({ type: 'signed-in', session: login('jwt-1') });
+  a.dispatch({ type: 'signed-in', session: login('jwt-1') });
+  await a.refresh();
+
+  assert.equal(hint(), EXPIRED_HINT);
+  for (const tab of [a, b]) {
+    const state = tab.getState();
+    assert.equal(state.status === 'signedOut' && state.expired, true);
+  }
+});
+
+test('a sign-out in one tab is a plain sign-out in the others', async () => {
+  const { a, b } = twoTabs(async () => refreshed('jwt-2'));
+  b.dispatch({ type: 'signed-in', session: login('jwt-1') });
+  a.dispatch({ type: 'signed-in', session: login('jwt-1') });
+  await a.signOut(async () => undefined);
+
+  const state = b.getState();
+  assert.equal(state.status === 'signedOut' && state.expired, false);
+});
+
+test('a signed-out tab picks up a sign-in made in another', async () => {
+  const pending = deferred<RefreshOutcome>();
+  const { a, b, hint } = twoTabs(() => pending.promise);
+  a.dispatch({ type: 'no-session' });
+  b.dispatch({ type: 'no-session' });
+  a.dispatch({ type: 'signed-in', session: login('jwt-1') });
+
+  // It asks before it sends anything, and says nothing meanwhile that would
+  // sign the other tab out again.
+  assert.equal(b.getState().status, 'bootstrapping');
+  assert.equal(hint(), '7');
+  const request = b.sendAs();
+  pending.resolve(refreshed('jwt-2'));
+  assert.equal((await request).token, 'jwt-2');
+  assert.equal(a.getState().status, 'active');
 });
