@@ -811,8 +811,8 @@ fn board_rows(body: &Value) -> Vec<BoardRowSeen> {
 
 /// The board an overlay reads on air is the scoreboard the same viewer
 /// reads, in the contest-neutral shape: every row with its rank, total and a
-/// partial cell where the board shows every score; untried cells where it
-/// shows only totals; and no rows at all while it is shown to organizers
+/// partial cell where the board shows every score; hidden problem results
+/// where it shows only totals; and no rows at all while it is shown to organizers
 /// only. An IOI board never holds results back for a reveal.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
@@ -888,6 +888,11 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     assert_eq!(res.body["held_back"], false, "{}", res.text);
     assert!(res.body.get("holds_from_seconds").is_none(), "{}", res.text);
     assert_eq!(res.body["full"], true, "{}", res.text);
+    assert!(
+        res.body.get("problem_results_hidden").is_none(),
+        "{}",
+        res.text
+    );
     assert_eq!(res.body["problems"][0]["label"], "A", "{}", res.text);
     assert_eq!(res.body["problems"][0]["max_score"], 100.0, "{}", res.text);
     assert_eq!(
@@ -923,6 +928,7 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     let key = broadcast_key(&app, totals, &admin).await;
     let res = read_on_air(&app, &key, &format!("{IOI}/{totals}/board")).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["problem_results_hidden"], true, "{}", res.text);
     for (who, _, _, cells) in board_rows(&res.body) {
         assert_eq!(
             cells,

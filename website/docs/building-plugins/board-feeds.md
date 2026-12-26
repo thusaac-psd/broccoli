@@ -51,6 +51,7 @@ route.
 | `held_back`          | bool              | The board holds results back from this viewer now, as a frozen board does.                                                              |
 | `holds_from_seconds` | integer, optional | Where the board holds results back from, in seconds of contest time, while a hold is on or still to come. An overlay counts down to it. |
 | `full`               | bool              | `rows` holds every team. When `false` it holds at most the viewer's own row.                                                            |
+| `problem_results_hidden` | bool, optional | The board shows this viewer no problem's result: every cell is `untried`, whatever its team did, and an overlay says the results are hidden instead of counting them. Left out when false. |
 | `problems`           | array             | The problems in board order: `id`, `label`, `name` (the problem's title, once the contest has started), and `max_score` (the most a cell can score) in a contest that scores problems. |
 | `rows`               | array             | Every team in board order: ranked teams by rank, then the unranked.                                                                     |
 | `penalty`            | object, optional  | What a rejected try costs, in a contest that ranks by time and penalty: `minutes_per_try`, and `compile_error_counts` (a try that did not compile counts as rejected). A reader that ranks the runs itself needs it to reach the board's order. |
@@ -125,6 +126,6 @@ or `penalty_minutes`, and a cell is `solved` at full marks, `partial` with some,
 `rejected` with none, each with its `score`, and each problem carries its
 `max_score`. A team whose only run is still being judged shows `untried`: the
 run feed carries that run. An IOI board never holds results back, so `held_back`
-is always `false`. Where the feedback level shows only totals, every cell is
-`untried`; with `scoreboard_visibility` set to `admins_only` a broadcast key
+is always `false`. Where the feedback level shows no problem's score,
+`problem_results_hidden` is `true` and every cell is `untried`; with `scoreboard_visibility` set to `admins_only` a broadcast key
 reads `full: false` and no rows until the contest ends.

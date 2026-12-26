@@ -25,6 +25,12 @@ pub struct BoardFeed {
     /// `rows` holds every team. When false `rows` holds at most the
     /// viewer's own row: the contest keeps its board to itself.
     pub full: bool,
+    /// The board shows this viewer no problem's result, only what the rows
+    /// carry themselves (a total, or nothing): every cell reads
+    /// [`CellStatus::Untried`] whatever its team did, so an overlay says the
+    /// results are hidden instead of counting the cells.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub problem_results_hidden: bool,
     /// The contest's problems, in board order. Every row's `cells` follows
     /// this order.
     pub problems: Vec<BoardProblem>,
@@ -189,6 +195,7 @@ mod tests {
             held_back: true,
             holds_from_seconds: Some(14_400),
             full: true,
+            problem_results_hidden: false,
             problems: vec![
                 BoardProblem {
                     id: 10,
@@ -299,6 +306,7 @@ mod tests {
             held_back: false,
             holds_from_seconds: None,
             full: true,
+            problem_results_hidden: false,
             problems: vec![BoardProblem {
                 id: 10,
                 label: "A".into(),

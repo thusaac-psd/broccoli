@@ -711,6 +711,7 @@ mod tests {
             held_back,
             holds_from_seconds: Some(4 * 3600),
             full: true,
+            problem_results_hidden: false,
             problems: vec![
                 BoardProblem {
                     id: 10,

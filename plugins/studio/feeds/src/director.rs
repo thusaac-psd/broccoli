@@ -517,6 +517,7 @@ mod tests {
             held_back: false,
             holds_from_seconds: None,
             full: true,
+            problem_results_hidden: false,
             problems: Vec::new(),
             rows: Vec::new(),
             penalty: None,
