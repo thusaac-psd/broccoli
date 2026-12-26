@@ -1384,6 +1384,71 @@ mod judgement_history {
         );
     }
 
+    /// A rejudge that ran slower but gave every case the same verdict and
+    /// score changed no case: time and memory vary between runs.
+    #[tokio::test]
+    async fn a_case_that_only_ran_slower_is_not_a_change() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin_slow", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "History Problem").await;
+        let (submission_id, old_id, current_id) =
+            seed_history(&app, "admin_slow", problem_id).await;
+        for (judgement_id, time) in [(old_id, 10), (current_id, 25)] {
+            test_case_result::Entity::update_many()
+                .set(test_case_result::ActiveModel {
+                    verdict: Set(Verdict::Accepted),
+                    score: Set(100.0),
+                    time_used: Set(Some(time)),
+                    memory_used: Set(Some(time * 100)),
+                    ..Default::default()
+                })
+                .filter(test_case_result::Column::JudgementId.eq(judgement_id))
+                .exec(&app.db)
+                .await
+                .unwrap();
+        }
+
+        let res = app
+            .get_with_token(&routes::submission_judgements(submission_id), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body[0]["case_changes"], 0, "{}", res.text);
+    }
+
+    /// Applying and discarding a judgement that is still running conflict
+    /// alike with its state.
+    #[tokio::test]
+    async fn a_running_judgement_is_neither_applied_nor_discarded() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin_running", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "History Problem").await;
+        let (submission_id, old_id, _) = seed_history(&app, "admin_running", problem_id).await;
+        submission_judgement::ActiveModel {
+            id: Set(old_id),
+            status: Set(SubmissionStatus::Running),
+            is_finalized: Set(false),
+            finalized_at: Set(None),
+            verdict: Set(None),
+            ..Default::default()
+        }
+        .update(&app.db)
+        .await
+        .unwrap();
+
+        for route in [
+            routes::submission_judgement_apply(submission_id, old_id),
+            routes::submission_judgement_discard(submission_id, old_id),
+        ] {
+            let res = app.post_with_token(&route, &json!({}), &admin).await;
+            assert_eq!(res.status, 409, "{route}: {}", res.text);
+            assert_eq!(res.body["code"], "CONFLICT");
+        }
+    }
+
     #[tokio::test]
     async fn testcase_pages_and_expanded_outputs_are_bounded_and_authorized() {
         let app = TestApp::spawn().await;

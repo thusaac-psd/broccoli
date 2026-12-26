@@ -564,6 +564,9 @@ async fn build_visible_judgement(
     );
     response.status = response::shown_status(response.status, response.parked_by.as_ref());
     if visibility.has_view_all && !response.is_current {
+        // A case changed when its verdict or score did, the rule of the web's
+        // `testCaseDiffStatus`: its time, memory and checker output differ
+        // from run to run whatever changed.
         let row = state
             .db
             .query_one_raw(Statement::from_sql_and_values(
@@ -584,9 +587,7 @@ async fn build_visible_judgement(
              FULL OUTER JOIN current_results c
              ON c.test_case_id = r.test_case_id
              WHERE r.id IS NULL OR c.id IS NULL OR
-               (r.verdict, r.score, r.time_used, r.memory_used, r.checker_output)
-               IS DISTINCT FROM
-               (c.verdict, c.score, c.time_used, c.memory_used, c.checker_output)",
+               (r.verdict, r.score) IS DISTINCT FROM (c.verdict, c.score)",
                 [sub.id.into(), response.id.into()],
             ))
             .await?;
