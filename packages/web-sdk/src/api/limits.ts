@@ -13,6 +13,8 @@ export const API_LIMITS = {
   archiveContestsMax: 50,
   /** The longest title of a canned reply, in characters. */
   cannedReplyTitleMaxChars: 80,
+  /** How long a judge's claim on a question holds without activity, in seconds. */
+  claimLapseSecs: 600,
   /** The most accounts one import request creates. */
   createUsersMax: 1000,
   /** The longest display name, in characters. */

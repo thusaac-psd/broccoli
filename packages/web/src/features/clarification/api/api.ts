@@ -105,12 +105,13 @@ export async function claimClarification(
   contestId: number,
   clarificationId: number,
   claimed: boolean,
+  takeOver: boolean,
 ): Promise<Clarification> {
   const { data, error } = await apiClient.POST(
     '/contests/{id}/clarifications/{clarification_id}/claim',
     {
       params: { path: { id: contestId, clarification_id: clarificationId } },
-      body: { claimed },
+      body: { claimed, take_over: takeOver },
     },
   );
   if (error) throw error;

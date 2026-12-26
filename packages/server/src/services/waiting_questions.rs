@@ -1,10 +1,13 @@
-//! The questions waiting on a judge, across the active contests, for the
-//! staff alerts (`services::ops_alerts`).
+//! The threads waiting on a judge, across the active contests, for the staff
+//! alerts (`services::ops_alerts`).
 //!
 //! A question waits when it is not resolved and nobody but its asker has
 //! written in it last: it has no answer, or the asker followed up after the
 //! latest answer. It has waited since the question, or since the asker's
-//! first follow-up after that answer. Only contests between their activation
+//! first follow-up after that answer. A direct message waits the same way
+//! once its recipient writes back: they are its asker, and the message
+//! itself is the judges' first word. The desk's queue reads the same rule
+//! (`needsAnswer` in the web app's `features/clarification/queue.ts`). Only contests between their activation
 //! and deactivation count, so an old contest's forgotten question does not
 //! alert forever.
 
@@ -39,39 +42,53 @@ pub struct Waiting {
     pub contest_id: Option<i32>,
 }
 
-/// Each waiting question and since when it waits: `waiting`, for the
+/// Each waiting thread and since when it waits: `waiting`, for the
 /// queries below to read.
 macro_rules! waiting_cte {
     () => {
         r#"
 WITH open_q AS (
-    SELECT id, contest_id, author_id, problem_id, content, created_at
+    SELECT id, contest_id, clarification_type, problem_id, content, created_at,
+           CASE WHEN clarification_type = 'direct_message'
+                THEN recipient_id ELSE author_id END AS asker_id
     FROM clarification
-    WHERE clarification_type = 'question' AND NOT resolved
+    WHERE NOT resolved
+      AND (clarification_type = 'question'
+           OR (clarification_type = 'direct_message' AND recipient_id IS NOT NULL))
 ),
-answered AS (
+replied AS (
     SELECT r.clarification_id, MAX(r.created_at) AS at
     FROM clarification_reply r
     JOIN open_q q ON q.id = r.clarification_id
-    WHERE r.author_id <> q.author_id
+    WHERE r.author_id <> q.asker_id
     GROUP BY r.clarification_id
 ),
+answered AS (
+    SELECT q.id AS clarification_id,
+           COALESCE(r.at, CASE WHEN q.clarification_type = 'direct_message'
+                               THEN q.created_at END) AS at
+    FROM open_q q
+    LEFT JOIN replied r ON r.clarification_id = q.id
+),
 waiting AS (
-    SELECT q.id, q.contest_id, q.author_id, q.problem_id, q.content,
+    SELECT q.id, q.contest_id, q.clarification_type, q.asker_id, q.problem_id, q.content,
            a.at AS answered_at,
            CASE WHEN a.at IS NULL THEN q.created_at
                 ELSE (SELECT MIN(f.created_at) FROM clarification_reply f
                       WHERE f.clarification_id = q.id
-                        AND f.author_id = q.author_id
+                        AND f.author_id = q.asker_id
                         AND f.created_at > a.at)
            END AS since
     FROM open_q q
-    LEFT JOIN answered a ON a.clarification_id = q.id
+    JOIN answered a ON a.clarification_id = q.id
 )
 "#
     };
 }
 
+/// What waits in each contest on judge `$1`, or on any judge when it is null:
+/// one assigned to problems of a contest is not told of the questions about
+/// its others, as `services::judge_scope` leaves them off their desk.
 const WAITING_SQL: &str = concat!(
     waiting_cte!(),
     r#"
@@ -79,8 +96,16 @@ SELECT contest_id,
        COUNT(*)::bigint AS waiting,
        EXTRACT(EPOCH FROM (NOW() - MIN(since)))::float8 AS oldest_secs,
        MAX(since) AS newest_at
-FROM waiting
+FROM waiting w
 WHERE since IS NOT NULL
+  AND ($1::int IS NULL
+       OR w.clarification_type <> 'question'
+       OR w.problem_id IS NULL
+       OR NOT EXISTS (SELECT 1 FROM contest_problem_judge j
+                      WHERE j.contest_id = w.contest_id AND j.user_id = $1)
+       OR EXISTS (SELECT 1 FROM contest_problem_judge j
+                  WHERE j.contest_id = w.contest_id AND j.user_id = $1
+                    AND j.problem_id = w.problem_id))
 GROUP BY contest_id
 "#
 );
@@ -95,14 +120,14 @@ SELECT w.id, w.contest_id, w.since,
        COALESCE((SELECT f.content FROM clarification_reply f
                  WHERE w.answered_at IS NOT NULL
                    AND f.clarification_id = w.id
-                   AND f.author_id = w.author_id
+                   AND f.author_id = w.asker_id
                    AND f.created_at > w.answered_at
                  ORDER BY f.created_at DESC, f.id DESC LIMIT 1),
                 w.content) AS text,
        u.username, u.display_name,
        cp.label AS problem_label, p.title AS problem_title
 FROM waiting w
-JOIN "user" u ON u.id = w.author_id
+JOIN "user" u ON u.id = w.asker_id
 LEFT JOIN contest_problem cp
        ON cp.contest_id = w.contest_id AND cp.problem_id = w.problem_id
 LEFT JOIN problem p ON p.id = w.problem_id
@@ -127,10 +152,19 @@ pub struct Arrived {
     pub problem_title: Option<String>,
 }
 
-/// The questions waiting on a judge in the contests active at `now`.
-pub async fn read<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<Waiting, DbErr> {
+/// The questions waiting in the contests active at `now` on `judge`, or on
+/// any judge when it is `None`.
+pub async fn read<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+    judge: Option<i32>,
+) -> Result<Waiting, DbErr> {
     let per_contest = db
-        .query_all_raw(Statement::from_string(DbBackend::Postgres, WAITING_SQL))
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            WAITING_SQL,
+            [judge.into()],
+        ))
         .await?
         .iter()
         .map(|row| ContestWaiting::from_query_result(row, ""))

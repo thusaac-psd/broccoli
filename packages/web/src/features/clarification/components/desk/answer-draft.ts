@@ -11,3 +11,30 @@ export const EMPTY_DRAFT: AnswerDraft = {
   publish: false,
   resolve: true,
 };
+
+type Drafts = Record<number, AnswerDraft>;
+
+const stores = new Map<
+  string,
+  { read: () => Drafts; write: (d: Drafts) => void }
+>();
+
+/**
+ * The answers judge `viewerId` has begun in contest `contestId`, by thread,
+ * kept until the tab closes or reloads.
+ */
+export function keptDrafts(contestId: number, viewerId: number) {
+  const key = `${contestId}:${viewerId}`;
+  let store = stores.get(key);
+  if (!store) {
+    let drafts: Drafts = {};
+    store = {
+      read: () => drafts,
+      write: (next) => {
+        drafts = next;
+      },
+    };
+    stores.set(key, store);
+  }
+  return store;
+}

@@ -19,6 +19,7 @@ import { JudgeDesk } from '@/features/clarification/components/desk/JudgeDesk';
 import { PostAnnouncementDialog } from '@/features/clarification/components/PostAnnouncementDialog';
 import { SendDirectMessageDialog } from '@/features/clarification/components/SendDirectMessageDialog';
 import {
+  useClarificationJudges,
   useClarifications,
   useCreateClarification,
 } from '@/features/clarification/hooks/use-clarifications';
@@ -56,6 +57,8 @@ export default function ContestQAPage() {
   const listState = useQueryState(clarificationsQuery);
   const createMutation = useCreateClarification(id);
   const { choices } = useProblemChoices(id);
+  // A judge assigned to problems announces about those or the contest.
+  const mine = useClarificationJudges(id, isAdmin).data?.mine;
   const clarifications =
     listState.status === 'data' || listState.status === 'empty'
       ? listState.data
@@ -133,7 +136,11 @@ export default function ContestQAPage() {
           {/* A judge turns the tone for new questions on where they work. */}
           <NotifyMenu />
           <PostAnnouncementDialog
-            problems={choices}
+            problems={
+              mine && mine.length > 0
+                ? choices.filter((c) => mine.includes(c.id))
+                : choices
+            }
             onSubmit={(content, problemId) =>
               createMutation.mutateAsync({
                 content,

@@ -90,7 +90,8 @@ impl JudgeScope {
 
     /// Whether the caller may change who answers which problem in the
     /// contest: an unscoped judge only, so a scoped one cannot widen their
-    /// own scope.
+    /// own scope. A system administrator may whatever their scope, so an
+    /// assignment never leaves a contest with nobody to change it.
     pub fn assigns(&self) -> bool {
         matches!(self, Self::All)
     }

@@ -19,6 +19,7 @@ import {
   useSetReplyPublic,
 } from '../../hooks/use-clarifications';
 import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
+import { useParticipantPlaces } from '../../hooks/use-participants';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
 import {
   deskList,
@@ -31,7 +32,7 @@ import {
   viewCounts,
 } from '../../queue';
 import { ProblemFilterSelect } from '../problem-tags';
-import { type AnswerDraft, EMPTY_DRAFT } from './answer-draft';
+import { type AnswerDraft, EMPTY_DRAFT, keptDrafts } from './answer-draft';
 import { DeskBulkAnswer } from './DeskBulkAnswer';
 import { DeskQueue, DeskViewTabs } from './DeskQueue';
 import { DeskThread } from './DeskThread';
@@ -80,7 +81,11 @@ export function JudgeDesk({
   // back button on a phone returns to the list.
   const bulkParam = params.get('bulk') === '1';
   const bulk = bulkParam && checked.size > 0;
-  const [drafts, setDrafts] = useState<Record<number, AnswerDraft>>({});
+  // Kept while the judge reads the problem or the team's code on another
+  // page, so an answer half written is there on the way back.
+  const kept = keptDrafts(contestId, viewerId);
+  const [drafts, setDrafts] = useState<Record<number, AnswerDraft>>(kept.read);
+  useEffect(() => kept.write(drafts), [kept, drafts]);
   const [bulkDraft, setBulkDraft] = useState<AnswerDraft>(EMPTY_DRAFT);
 
   const { choices: allChoices, byId } = useProblemChoices(contestId);
@@ -94,6 +99,7 @@ export function JudgeDesk({
         : allChoices,
     [allChoices, mine],
   );
+  const placeOf = useParticipantPlaces(contestId);
   const items = useMemo(
     () => deskList(clarifications, view, problem, search),
     [clarifications, view, problem, search],
@@ -169,8 +175,14 @@ export function JudgeDesk({
   const setPublic = useSetReplyPublic(contestId);
 
   const draftFor = (id: number) => drafts[id] ?? EMPTY_DRAFT;
-  const setDraft = (id: number, draft: AnswerDraft) =>
+  const setDraft = (id: number, draft: AnswerDraft) => {
     setDrafts((all) => ({ ...all, [id]: draft }));
+    // A thread that opened by itself, as the first of the list, stays open
+    // once the judge writes in it, whatever tops the list meanwhile.
+    if (requestedId === null) {
+      update((next) => next.set('id', String(id)), true);
+    }
+  };
 
   const sendReply = async (c: Clarification) => {
     const draft = draftFor(c.id);
@@ -185,6 +197,7 @@ export function JudgeDesk({
         clarificationId: c.id,
         content: draft.content,
         isPublic: draft.publish,
+        // Answered, a message waits on nobody and has nothing to close.
         resolve: c.clarification_type === 'question' && draft.resolve,
       });
     } catch {
@@ -353,6 +366,7 @@ export function JudgeDesk({
           {bulk && checkedQuestions.length > 0 ? (
             <DeskBulkAnswer
               contestId={contestId}
+              viewerId={viewerId}
               questions={checkedQuestions}
               problems={byId}
               draft={bulkDraft}
@@ -372,14 +386,23 @@ export function JudgeDesk({
                   ? byId.get(selected.problem_id)
                   : undefined
               }
+              place={placeOf(
+                selected.clarification_type === 'direct_message'
+                  ? selected.recipient_id
+                  : selected.author_id,
+              )}
               viewerId={viewerId}
               draft={draftFor(selected.id)}
               onDraftChange={(d) => setDraft(selected.id, d)}
               onSend={() => void sendReply(selected)}
               sending={reply.isPending}
-              onClaim={(claimed) => {
+              onClaim={(claimed, takeOver = false) => {
                 claimInFlight.current = claim
-                  .mutateAsync({ clarificationId: selected.id, claimed })
+                  .mutateAsync({
+                    clarificationId: selected.id,
+                    claimed,
+                    takeOver,
+                  })
                   .catch(() => undefined);
               }}
               onResolve={(resolved) =>

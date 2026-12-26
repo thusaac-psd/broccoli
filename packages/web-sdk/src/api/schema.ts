@@ -1607,7 +1607,7 @@ export interface paths {
     get?: never;
     /**
      * Set who answers the questions about a problem
-     * @description Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, so a judge cannot widen their own scope. Replaces the problem's judges with those named, at most 50, each an account holding `contest:manage`; an empty list clears them. A judge assigned to any problem answers only the questions about their problems and the general ones.
+     * @description Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, so a judge cannot widen their own scope, or holds `system:admin`. Only a caller with `system:admin` may name themself. Replaces the problem's judges with those named, at most 50, each an account holding `contest:manage`; an empty list clears them. A judge assigned to any problem answers only the questions about their problems and the general ones.
      */
     put: operations['setProblemJudges'];
     post?: never;
@@ -1672,7 +1672,7 @@ export interface paths {
     put?: never;
     /**
      * Claim a question to answer it, or release it
-     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
+     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; with `take_over` it takes over a question another judge holds, and without it their claim of the last ten minutes stands and the answer names them. A release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
      */
     post: operations['claimClarification'];
     delete?: never;
@@ -1732,7 +1732,7 @@ export interface paths {
     put?: never;
     /**
      * Reply to a clarification
-     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; a staff reply also releases the question's claim.
+     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; without it, a reply from the question's author or the message's recipient opens a resolved thread again; a staff reply also releases the question's claim.
      */
     post: operations['replyClarification'];
     delete?: never;
@@ -5094,6 +5094,13 @@ export interface components {
     ClaimClarificationRequest: {
       /** @example true */
       claimed: boolean;
+      /**
+       * @description Claim it even while another judge holds it. Without this, a question
+       *     another judge claimed in the last few minutes stays theirs, and the
+       *     answer says who holds it.
+       * @example false
+       */
+      take_over?: boolean;
     };
     /** @description A judge, as the judge assignments name one. */
     ClarificationJudge: {

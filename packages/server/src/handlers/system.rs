@@ -338,8 +338,12 @@ pub async fn list_staff_alerts(
     } else {
         // The operations figures are not this viewer's: read only what
         // their alerts need.
-        let questions =
-            crate::services::waiting_questions::read(&state.db, state.clock.now()).await?;
+        let questions = crate::services::waiting_questions::read(
+            &state.db,
+            state.clock.now(),
+            Some(auth_user.user_id),
+        )
+        .await?;
         crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
             questions,
             ..Default::default()
@@ -369,7 +373,8 @@ pub(crate) async fn read_overview(state: &AppState) -> Result<SystemOverviewResp
         offline_workers(state, queue_state, &workers, &incompatible_workers).await?;
     let intake = state.worker_slots.intake();
     let client_issues = crate::services::client_issues::recent(&state.db).await?;
-    let questions = crate::services::waiting_questions::read(&state.db, state.clock.now()).await?;
+    let questions =
+        crate::services::waiting_questions::read(&state.db, state.clock.now(), None).await?;
     let on_air = crate::services::broadcast_watch::read(&state.db, state.clock.now()).await?;
 
     let alerts = crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
