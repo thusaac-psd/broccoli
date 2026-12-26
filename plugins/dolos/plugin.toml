@@ -15,6 +15,10 @@ permissions = ["logger", "sql", "config:read", "timer"]
 [server.sql]
 read = ["problem.content", "submission.files"]
 
+# Keeps the pairs, matches, decisions and references in a contest's archive.
+[server.archive]
+function = "archive_contest"
+
 # Runs queued checks and the periodic sweep (lost runs, after-contest checks).
 [[server.timers]]
 function = "on_timer"

@@ -2409,3 +2409,80 @@ async fn the_automatic_check_waits_for_judging_and_follows_a_later_end() {
     sql(&app, "UPDATE submission SET status = 'Pending'").await;
     assert_ne!(swept().await, second);
 }
+
+/// What the reviewers decided is people's work: the contest's archive keeps it
+/// with the results and the references it was made on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_keeps_the_pairs_decisions_and_references() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    let res = app
+        .post_with_token(
+            &format!("{url}/references"),
+            &json!({"references": [{ "problem_id": s.problem_id, "language": "cpp",
+                                     "label": "model", "source": CPP_ORIGINAL }]}),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
+        .await;
+    checks_finished(&app, s.contest_id, &s.admin).await;
+    let pairs = app
+        .get_with_token(&format!("{url}/pairs?min_similarity=90"), &s.admin)
+        .await;
+    let pair = pairs.body["data"][0]["id"].clone();
+    let res = app
+        .post_with_token(
+            &format!("{url}/reviews"),
+            &json!({ "pair_ids": [pair], "status": "confirmed", "note": "same structs" }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let mut files = std::collections::HashMap::new();
+    let mut cursor = Value::Null;
+    loop {
+        let input = json!({ "contest_id": s.contest_id, "cursor": cursor });
+        let plugins = &app.state().plugins;
+        let output = plugins
+            .call_raw(
+                "dolos",
+                "archive_contest",
+                serde_json::to_vec(&input).unwrap(),
+                plugins.get_config().background_call(),
+            )
+            .await
+            .unwrap();
+        let output: Value = serde_json::from_slice(&output).unwrap();
+        for file in output["files"].as_array().unwrap() {
+            let rows: Vec<Value> = file["content"]
+                .as_str()
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            files.insert(file["path"].as_str().unwrap().to_owned(), rows);
+        }
+        cursor = output["cursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    let pair_row = files["pairs/0001.jsonl"]
+        .iter()
+        .find(|row| row["id"] == pair)
+        .expect("the confirmed pair");
+    assert_eq!(pair_row["review"], "confirmed");
+    let decision = &files["pair-decisions/0001.jsonl"][0];
+    assert_eq!(decision["status"], "confirmed");
+    assert_eq!(decision["note"], "same structs");
+    assert_eq!(decision["reviewer"], "dolos_admin");
+    assert_eq!(decision["left_username"], "alice");
+    assert!(!files["ai-matches/0001.jsonl"].is_empty());
+    assert_eq!(files["ai-references/0001.jsonl"][0]["source"], CPP_ORIGINAL);
+    // Nobody decided on an AI match, so no file says so.
+    assert!(!files.contains_key("ai-decisions/0001.jsonl"));
+}

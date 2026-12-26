@@ -320,6 +320,13 @@ still need review. The file omits code, IP addresses and session data.
 An export freezes results at the time you start it. If a selection expires
 after a new comparison, refresh and select the rows again.
 
+## Keep the results
+
+A [contest archive](./archives.md) holds, under `plugins/dolos/`, the pairs and
+AI matches of the last check, every decision with its note and reviewer, and
+the AI references. Archive the contest after the review, since an archive keeps
+the decisions as they are when it is made.
+
 ## Settings
 
 The check reads the **Similarity check** settings of the dolos plugin. You can
