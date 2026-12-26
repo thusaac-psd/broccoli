@@ -11,8 +11,8 @@ use broccoli_server_sdk::types::{
 use serde_yaml::Value;
 
 use crate::common::{
-    Communication, Subtask, apply_subtasks, attach, basename, communication_config, dirname, error,
-    info, language_of, link_markdown, spread_scores, warning,
+    Communication, Rounding, Subtask, apply_subtasks, attach, basename, communication_config,
+    dirname, error, info, language_of, link_markdown, spread_scores, warning,
 };
 use crate::stack;
 
@@ -197,10 +197,11 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
             groups = Some((parsed, if kind == "GroupMin" { stack::GROUP_MIN } else { stack::GROUP_MUL }));
         }
         (Some("Sum"), Some(per_test)) if number(Some(per_test)).is_some() => {
-            let per_test = number(Some(per_test)).unwrap_or(0.0).round() as i32;
-            for test in &mut plan.tests {
-                test.score = per_test;
-            }
+            let per_test = number(Some(per_test)).unwrap_or(0.0);
+            let members: Vec<usize> = (0..plan.tests.len()).collect();
+            let mut rounding = Rounding::default();
+            rounding.award(plan, &members, &vec![per_test; members.len()]);
+            rounding.note(plan, false);
             return;
         }
         _ => {}
@@ -259,6 +260,7 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
                     .iter()
                     .map(|t| t.label.clone())
                     .collect(),
+                depends_on: Vec::new(),
             });
         }
         next = end;
@@ -269,13 +271,6 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
             "Tests in groups worth no points become samples",
         ));
     }
-    plan.notes.push(
-        info(
-            "subtasks",
-            format!("{} groups become subtasks", subtasks.len()),
-        )
-        .with("count", subtasks.len()),
-    );
     apply_subtasks(plan, &subtasks);
 }
 
@@ -291,6 +286,21 @@ fn read_judging(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePla
         let name = basename(p);
         name.starts_with("manager.") && language_of(name).is_some()
     });
+    // CMS runs `check/manager` as a program, whatever it was built from.
+    if manager.is_none()
+        && let Some(program) = in_dir("check").find(|p| {
+            let name = basename(p);
+            name == "manager" || name.starts_with("manager.")
+        })
+    {
+        plan.notes.push(
+            error(
+                "managerSource",
+                format!("The task runs its solutions against the manager {program}, but the package holds no C, C++, Java or Python source of it; add the source as check/manager.cpp and import the package again"),
+            )
+            .with("file", program),
+        );
+    }
 
     // Graders and stubs compiled with solutions, with their headers.
     let solution_file = |p: &&str| {
@@ -542,6 +552,43 @@ mod tests {
             plan.tests.iter().all(|t| t.score == 10),
             "three tests counted by their files"
         );
+    }
+
+    #[test]
+    fn a_manager_without_its_source_is_an_error() {
+        let mut files = package("name: t\n");
+        files.push(("check/manager", "ELF"));
+        let plan = analyze(&input(&files));
+        let note = plan
+            .notes
+            .iter()
+            .find(|n| n.key.ends_with(".managerSource"))
+            .unwrap_or_else(|| panic!("{:?}", plan.notes));
+        assert_eq!(note.level, PackageNoteLevel::Error);
+    }
+
+    #[test]
+    fn fractional_points_per_test_keep_the_total() {
+        let plan = analyze(&input(&package(
+            "name: t\nn_input: 3\nscore_type: Sum\nscore_type_parameters: 33.3333333\n",
+        )));
+        let scores: Vec<i32> = plan.tests.iter().map(|t| t.score).collect();
+        assert_eq!(scores, [34, 33, 33]);
+    }
+
+    #[test]
+    fn groups_past_the_tests_are_left_out() {
+        let plan = analyze(&input(&package(
+            "name: t\nn_input: 3\nscore_type: GroupMin\nscore_type_parameters: [[40, 2], [30, 5], [30, 2]]\n",
+        )));
+        let subtasks = plan.configs[0].config["subtasks"].as_array().unwrap();
+        assert_eq!(subtasks.len(), 2, "{subtasks:?}");
+        let left_out = plan
+            .notes
+            .iter()
+            .find(|n| n.key.ends_with(".emptySubtasks"))
+            .unwrap();
+        assert_eq!(left_out.params["names"], "Subtask 3");
     }
 
     #[test]

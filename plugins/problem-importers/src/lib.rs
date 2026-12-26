@@ -93,6 +93,7 @@ mod tests {
             })
             .collect();
         for source in [
+            include_str!("common.rs"),
             include_str!("polygon.rs"),
             include_str!("icpc.rs"),
             include_str!("cms.rs"),

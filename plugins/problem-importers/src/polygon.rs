@@ -4,7 +4,7 @@
 //! and `statements/` the statements in LaTeX, section by section in each
 //! language's `problem-properties.json`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use broccoli_server_sdk::types::{
     PACKAGE_LINK_SCHEME, PackageAdditionalFile, PackageAnalyzeInput, PackageFile, PackagePlan,
@@ -13,8 +13,9 @@ use broccoli_server_sdk::types::{
 use roxmltree::{Document, Node};
 
 use crate::common::{
-    Communication, Subtask, apply_subtasks, attach, basename, communication_config, error, info,
-    join, language_of, spread_scores, statement_markdown, unlink_package_file, warning,
+    Communication, Rounding, Subtask, apply_subtasks, attach, basename, communication_config,
+    dirname, error, image_missing, info, join, language_of, spread_scores, statement_markdown,
+    unlink_package_file, warning,
 };
 use crate::latex;
 use crate::stack;
@@ -119,7 +120,7 @@ struct XmlGroup {
     name: String,
     points: Option<f64>,
     each_test: bool,
-    has_dependencies: bool,
+    depends_on: Vec<String>,
 }
 
 pub fn analyze(input: &PackageAnalyzeInput) -> PackagePlan {
@@ -232,13 +233,20 @@ fn read_testset(
                 name: g.attribute("name")?.to_string(),
                 points: g.attribute("points").and_then(|p| p.parse().ok()),
                 each_test: g.attribute("points-policy") == Some("each-test"),
-                has_dependencies: child(g, "dependencies")
-                    .is_some_and(|d| children(d, "dependency").next().is_some()),
+                depends_on: child(g, "dependencies")
+                    .into_iter()
+                    .flat_map(|d| children(d, "dependency"))
+                    .filter_map(|d| d.attribute("group").map(str::to_string))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
             })
         })
         .collect();
 
     let width = tests.len().to_string().len().max(2);
+    // The points of each test the plan holds, as the package states them.
+    let mut exact: Vec<f64> = Vec::new();
     let mut missing_inputs = 0usize;
     let mut missing_generated = 0usize;
     let mut missing_answers = 0usize;
@@ -262,12 +270,13 @@ fn read_testset(
             missing_answers += 1;
             continue;
         };
+        exact.push(test.points.unwrap_or(0.0));
         plan.tests.push(PackageTest {
             label: format!("{index:0width$}"),
             input: input_path,
             output,
             sample: test.sample,
-            score: test.points.map_or(0, |p| p.round() as i32),
+            score: 0,
             group: test.group.clone().filter(|g| !g.is_empty()),
         });
     }
@@ -304,63 +313,131 @@ fn read_testset(
     }
 
     let any_points = tests.iter().any(|t| t.points.is_some_and(|p| p > 0.0));
-    let scored_groups: Vec<&XmlGroup> = groups
-        .iter()
-        .filter(|g| {
-            let total: f64 = tests
-                .iter()
-                .filter(|t| t.group.as_deref() == Some(&g.name))
-                .filter_map(|t| t.points)
-                .sum();
-            g.points.unwrap_or(total).max(total) > 0.0
-        })
-        .collect();
-    if !scored_groups.is_empty() {
-        let subtasks: Vec<Subtask> = scored_groups
+    let is_scored = |g: &XmlGroup| {
+        let total: f64 = tests
             .iter()
-            .map(|g| {
-                let members: Vec<&PackageTest> = plan
-                    .tests
-                    .iter()
-                    .filter(|t| t.group.as_deref() == Some(&g.name))
-                    .collect();
-                let total: f64 = members.iter().map(|t| f64::from(t.score)).sum();
-                Subtask {
-                    name: format!("Group {}", g.name),
-                    method: if g.each_test {
-                        stack::SUM
-                    } else {
-                        stack::ALL_OR_NOTHING
-                    },
-                    max_score: if g.each_test {
-                        total
-                    } else {
-                        g.points.unwrap_or(total)
-                    },
-                    labels: members.iter().map(|t| t.label.clone()).collect(),
-                }
-            })
-            .collect();
-        plan.notes.push(
-            info(
-                "subtasks",
-                format!(
-                    "{} groups become subtasks, scored as Polygon scores them",
-                    subtasks.len()
-                ),
-            )
-            .with("count", subtasks.len()),
-        );
-        apply_subtasks(plan, &subtasks);
-        if groups.iter().any(|g| g.has_dependencies) {
-            plan.notes.push(warning(
-                "groupDependencies",
-                "Some groups depend on others on Polygon. Subtasks here are scored on their own, so check the scores",
-            ));
+            .filter(|t| t.group.as_deref() == Some(&g.name))
+            .filter_map(|t| t.points)
+            .sum();
+        g.points.unwrap_or(total).max(total) > 0.0
+    };
+    // The groups with points, and every one they wait for, directly or
+    // through others: a group worth nothing still gates them.
+    let mut needed: BTreeSet<&str> = BTreeSet::new();
+    let mut waiting: Vec<&XmlGroup> = groups.iter().filter(|g| is_scored(g)).collect();
+    while let Some(group) = waiting.pop() {
+        if needed.insert(&group.name) {
+            waiting.extend(groups.iter().filter(|g| group.depends_on.contains(&g.name)));
         }
-    } else if !any_points {
+    }
+    let everything: Vec<usize> = (0..plan.tests.len()).collect();
+    let mut rounding = Rounding::default();
+    rounding.award(plan, &everything, &exact);
+    if !needed.is_empty() {
+        let mut rounding = Rounding::default();
+        let subtask_name = |group: &String| format!("Group {group}");
+        let mut subtasks = Vec::new();
+        for group in groups.iter().filter(|g| needed.contains(g.name.as_str())) {
+            let members: Vec<usize> = everything
+                .iter()
+                .copied()
+                .filter(|i| plan.tests[*i].group.as_deref() == Some(&group.name))
+                .collect();
+            let points: Vec<f64> = members.iter().map(|i| exact[*i]).collect();
+            let total: f64 = points.iter().sum();
+            let sums = group.each_test && total > 0.0;
+            if sums {
+                rounding.award(plan, &members, &points);
+            }
+            subtasks.push(Subtask {
+                name: subtask_name(&group.name),
+                method: if sums {
+                    stack::SUM
+                } else {
+                    stack::ALL_OR_NOTHING
+                },
+                max_score: if group.each_test {
+                    total
+                } else {
+                    group.points.unwrap_or(total)
+                },
+                labels: members
+                    .iter()
+                    .map(|i| plan.tests[*i].label.clone())
+                    .collect(),
+                depends_on: group.depends_on.iter().map(subtask_name).collect(),
+            });
+        }
+        rounding.note(plan, true);
+        apply_subtasks(plan, &subtasks);
+    } else if any_points {
+        rounding.note(plan, false);
+    } else {
         spread_scores(&mut plan.tests);
     }
+}
+
+/// The files a C or C++ source includes in quotes. Those a standard library
+/// has under the same name (`"vector"`, `"bits/stdc++.h"`) are not the
+/// package's.
+fn quoted_includes(source: &str) -> impl Iterator<Item = &str> {
+    source
+        .lines()
+        .filter_map(|line| {
+            let directive = line.trim_start().strip_prefix('#')?.trim_start();
+            let name = directive.strip_prefix("include")?.trim_start();
+            name.strip_prefix('"')?
+                .split_once('"')
+                .map(|(name, _)| name)
+        })
+        .filter(|name| name.contains('.') && !name.starts_with("bits/"))
+}
+
+/// Adds the package's headers that `source` includes, directly or through
+/// others, to `sources`, noting each it lacks. A source here is a flat set
+/// of files, so an include that names a folder cannot be found.
+fn bundle_includes(
+    input: &PackageAnalyzeInput,
+    source: &str,
+    sources: &mut Vec<PackageFile>,
+    plan: &mut PackagePlan,
+) {
+    let mut unread = vec![source.to_string()];
+    let mut met: BTreeSet<String> = BTreeSet::from(["testlib.h".to_string()]);
+    while let Some(path) = unread.pop() {
+        for name in input.text(&path).into_iter().flat_map(quoted_includes) {
+            if !met.insert(name.to_string()) {
+                continue;
+            }
+            let found = [join(dirname(&path), name), join("files", name)]
+                .into_iter()
+                .find(|p| !name.contains('/') && input.has(p));
+            match found {
+                Some(found) => {
+                    unread.push(found.clone());
+                    sources.push(PackageFile {
+                        path: found,
+                        filename: name.to_string(),
+                    });
+                }
+                None => plan.notes.push(
+                    warning(
+                        "includeMissing",
+                        format!("{path} includes {name}, which is not beside it in the package; add it to the source in the editor"),
+                    )
+                    .with("source", &path)
+                    .with("file", name),
+                ),
+            }
+        }
+    }
+}
+
+fn no_testlib() -> broccoli_server_sdk::types::PackageNote {
+    warning(
+        "noTestlib",
+        "The package holds no testlib.h, which its checker or interactor includes; add it to the source in the editor",
+    )
 }
 
 fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) {
@@ -432,12 +509,14 @@ fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) 
             path: path.clone(),
             filename: basename(&path).to_string(),
         }];
-        if let Some(testlib) = &testlib {
-            sources.push(PackageFile {
+        match &testlib {
+            Some(testlib) => sources.push(PackageFile {
                 path: testlib.clone(),
                 filename: "testlib.h".into(),
-            });
+            }),
+            None => plan.notes.push(no_testlib()),
         }
+        bundle_includes(input, &path, &mut sources, plan);
         let language = language_of(&path).unwrap_or("cpp");
         plan.configs.push(communication_config(
             &sources,
@@ -476,7 +555,7 @@ fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) 
                 "check.cpp"
             };
             plan.checker_source.push(PackageFile {
-                path,
+                path: path.clone(),
                 filename: filename.into(),
             });
             match &testlib {
@@ -484,11 +563,11 @@ fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) 
                     path: testlib.clone(),
                     filename: "testlib.h".into(),
                 }),
-                None => plan.notes.push(warning(
-                    "noTestlib",
-                    "The package holds no testlib.h, which the checker includes; add it to the checker source",
-                )),
+                None => plan.notes.push(no_testlib()),
             }
+            let mut headers = Vec::new();
+            bundle_includes(input, &path, &mut headers, plan);
+            plan.checker_source.extend(headers);
             let shown = if name.is_empty() {
                 "check.cpp".to_string()
             } else {
@@ -627,13 +706,7 @@ fn read_statements(
             if input.has(&image) {
                 attach(plan, &image, &tag);
             } else {
-                plan.notes.push(
-                    warning(
-                        "imageMissing",
-                        format!("The statement shows {image}, which is not in the package"),
-                    )
-                    .with("file", &image),
-                );
+                plan.notes.push(image_missing(&image));
                 content = unlink_package_file(&content, &image);
             }
         }
@@ -758,6 +831,76 @@ mod tests {
                 r#"{"name":"А плюс Б","legend":"Сложите числа.","input":"Два числа.","output":"Сумма."}"#,
             ),
         ]
+    }
+
+    /// The full package with `from` in its problem.xml replaced by `to`.
+    fn package_with(from: &str, to: &str) -> Vec<(&'static str, &'static str)> {
+        assert!(XML.contains(from));
+        let xml: &'static str = Box::leak(XML.replace(from, to).into_boxed_str());
+        let mut files = full_package();
+        files[0] = ("problem.xml", xml);
+        files
+    }
+
+    #[test]
+    fn group_dependencies_are_kept_through_groups_worth_nothing() {
+        let plan = analyze(&input(&package_with(
+            r#"<group name="1" points="40" points-policy="complete-group"/>"#,
+            r#"<group name="1" points="40" points-policy="complete-group"><dependencies><dependency group="0"/></dependencies></group>"#,
+        )));
+        assert_eq!(
+            plan.configs[0].config["subtasks"],
+            serde_json::json!([
+                {"name": "Group 0", "scoring_method": "all_or_nothing", "max_score": 0.0, "test_cases": ["01"]},
+                {"name": "Group 1", "scoring_method": "all_or_nothing", "max_score": 40.0, "test_cases": ["02", "03"], "depends_on": ["Group 0"]},
+                {"name": "Group 2", "scoring_method": "sum", "max_score": 15.0, "test_cases": ["04"]}
+            ])
+        );
+        crate::common::tests::assert_subtask_points(&plan);
+    }
+
+    #[test]
+    fn a_group_with_points_and_no_tests_is_left_out() {
+        let plan = analyze(&input(&package_with(
+            "</groups>",
+            r#"<group name="3" points="5" points-policy="complete-group"/></groups>"#,
+        )));
+        let subtasks = plan.configs[0].config["subtasks"].as_array().unwrap();
+        assert_eq!(subtasks.len(), 2);
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.key.ends_with(".emptySubtasks") && n.params["names"] == "Group 3")
+        );
+    }
+
+    #[test]
+    fn the_headers_a_checker_includes_come_with_it() {
+        let mut files = full_package();
+        files.retain(|(p, _)| *p != "files/check.cpp");
+        files.extend([
+            (
+                "files/check.cpp",
+                "#include \"testlib.h\"\n#include <vector>\n# include \"geo.h\"\n#include \"bits/stdc++.h\"\n",
+            ),
+            ("files/geo.h", "#include \"point.h\"\n#include \"gone.h\"\n"),
+            ("files/point.h", "#include \"geo.h\"\n"),
+            ("files/unused.h", ""),
+        ]);
+        let plan = analyze(&input(&files));
+        let names: Vec<&str> = plan
+            .checker_source
+            .iter()
+            .map(|f| f.filename.as_str())
+            .collect();
+        assert_eq!(names, ["check.cpp", "testlib.h", "geo.h", "point.h"]);
+        let missing: Vec<&str> = plan
+            .notes
+            .iter()
+            .filter(|n| n.key.ends_with(".includeMissing"))
+            .map(|n| n.params["file"].as_str())
+            .collect();
+        assert_eq!(missing, ["gone.h"]);
     }
 
     #[test]

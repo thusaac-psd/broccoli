@@ -105,7 +105,9 @@ const POLYGON_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
       <groups>
         <group name="0" points="0" points-policy="each-test"/>
         <group name="1" points="30" points-policy="complete-group"/>
-        <group name="2" points="70" points-policy="complete-group"/>
+        <group name="2" points="70" points-policy="complete-group">
+          <dependencies><dependency group="1"/></dependencies>
+        </group>
       </groups>
     </testset>
   </judging>
@@ -176,7 +178,7 @@ async fn a_polygon_package_imports_with_its_checker_and_subtasks() {
         subtasks["subtasks"],
         json!([
             {"name": "Group 1", "scoring_method": "all_or_nothing", "max_score": 30.0, "test_cases": ["02"]},
-            {"name": "Group 2", "scoring_method": "all_or_nothing", "max_score": 70.0, "test_cases": ["03"]}
+            {"name": "Group 2", "scoring_method": "all_or_nothing", "max_score": 70.0, "test_cases": ["03"], "depends_on": ["Group 1"]}
         ])
     );
 }

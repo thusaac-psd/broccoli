@@ -19,6 +19,15 @@ read = [
     "statements/*/problem-properties.json",
     "statements/*/problem.tex",
     "statement-sections/*/*.tex",
+    # The checker, the interactor and the headers they include.
+    "files/*.c",
+    "files/*.cc",
+    "files/*.cpp",
+    "files/*.cxx",
+    "files/*.h",
+    "files/*.hh",
+    "files/*.hpp",
+    "files/*.hxx",
 ]
 analyze = "analyze_polygon"
 
@@ -31,7 +40,9 @@ read = [
     "problem.yaml",
     "domjudge-problem.ini",
     ".timelimit",
-    "data/**/testdata.yaml",
+    # `test_group.yaml` (2025-09), `testdata.yaml` (legacy) and the settings
+    # of single tests.
+    "data/**/*.yaml",
     "problem_statement/*.tex",
     "problem_statement/*.md",
     "statement/*.tex",

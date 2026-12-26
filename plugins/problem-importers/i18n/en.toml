@@ -19,10 +19,8 @@
 'problem-importers.note.answersMissing' = "{count, plural, one {# test has} other {# tests have}} no answer file. Build a Full package on Polygon, which includes them."
 'problem-importers.note.ansFilesMissing' = "{count, plural, one {# test has} other {# tests have}} no .ans file."
 'problem-importers.note.subtasks' = '{count, plural, one {# test group becomes a subtask} other {# test groups become subtasks}}.'
-'problem-importers.note.groupDependencies' = "Some groups depend on others on Polygon. Here each subtask scores on its own, so check the scores."
 'problem-importers.note.graderLanguage' = "{file}'s language is unknown, so it is left out."
 'problem-importers.note.interactorChecker' = "Polygon also checks the interactor's output with a checker. Here the interactor's verdict decides, so make sure it judges the answer."
-'problem-importers.note.noTestlib' = "testlib.h is missing; add it to the checker source."
 'problem-importers.note.checker' = 'The checker {name} runs as a testlib checker.'
 'problem-importers.note.checkerLanguage' = "The checker {file} is in {language}; checkers here must be C or C++. Port it and import the package again."
 'problem-importers.note.defaultChecker' = 'The package names no checker; outputs are compared token by token.'
@@ -45,3 +43,9 @@
 'problem-importers.note.samples' = "Tests in 0-point groups become samples."
 'problem-importers.note.manager' = "The manager talks to each solution the way CMS runs it."
 'problem-importers.note.cmsChecker' = "The checker {file} uses the CMS protocol, not testlib; port it to a testlib checker and import the package again."
+'problem-importers.note.emptySubtasks' = "These groups have no tests, so they are left out: {names}."
+'problem-importers.note.scoresRounded' = "Tests are worth whole points here, so fractional points were rounded. The total is unchanged."
+'problem-importers.note.totalRounded' = "Tests are worth whole points here, so the package's {from} points became {to}. Check the scores."
+'problem-importers.note.includeMissing' = "{source} includes {file}, which is not beside it in the package. Add it to the source in the editor."
+'problem-importers.note.managerSource' = "The manager {file} has no source code in the package. Add it as check/manager.cpp and import the package again."
+'problem-importers.note.noTestlib' = "testlib.h is missing; add it to the checker or interactor source."

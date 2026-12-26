@@ -359,6 +359,7 @@ fn read_tests(input: &PackageAnalyzeInput, scoring: bool, plan: &mut PackagePlan
                 .iter()
                 .map(|i| plan.tests[*i].label.clone())
                 .collect(),
+            depends_on: Vec::new(),
         });
     }
     if plan.tests.iter().any(|t| !t.sample && t.group.is_none()) {
