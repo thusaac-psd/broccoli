@@ -81,6 +81,17 @@ const SOURCES_POLL_MS = 3_000;
 /** The capture machines' code changes rarely: read now and then. */
 const CAPTURE_POLL_MS = 10_000;
 
+/** The page's tabs, as a link names them. */
+const TABS = [
+  'preflight',
+  'keys',
+  'notes',
+  'feeds',
+  'machines',
+  'recording',
+  'danmaku',
+] as const;
+
 /**
  * Setting up a contest's broadcast: a key for OBS with every address and an
  * OBS scene collection filled in, the console on a tablet by QR code, the
@@ -142,6 +153,10 @@ function Setup({ contestId }: { contestId: number }) {
   const feedsState = useQueryState(feedsQuery);
   const noRelay = feedsState.status === 'data' && !feedsState.data.relay_url;
 
+  // A link names the tab it leads to: `?tab=machines`.
+  const asked = new URLSearchParams(useLocation().search).get('tab');
+  const tab = TABS.find((each) => each === asked) ?? 'preflight';
+
   return (
     <PageLayout
       pageId="studio-setup"
@@ -170,7 +185,7 @@ function Setup({ contestId }: { contestId: number }) {
       }
     >
       <div data-testid="studio-setup">
-        <Tabs defaultValue="preflight" className="flex min-w-0 flex-col gap-3">
+        <Tabs defaultValue={tab} className="flex min-w-0 flex-col gap-3">
           <TabsList className="max-w-full self-start overflow-x-auto">
             <TabsTrigger value="preflight" className="gap-1.5">
               {verdict ? (
