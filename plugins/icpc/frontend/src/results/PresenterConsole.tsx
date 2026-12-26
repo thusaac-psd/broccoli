@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { cn } from '@broccoli/web-sdk/utils';
+import { cn, randomUuid } from '@broccoli/web-sdk/utils';
 import {
   type ReactNode,
   useCallback,
@@ -130,7 +130,7 @@ export function PresenterConsole({
   // passes on the clicker presses it receives; none while the presenter
   // picks a team to jump to.
   const [self] = useState(() => ({
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     started: performance.timeOrigin + performance.now(),
   }));
   const channel = useRef<BroadcastChannel | null>(null);

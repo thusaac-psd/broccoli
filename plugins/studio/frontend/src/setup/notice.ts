@@ -2,8 +2,9 @@ import type { RecordingMode } from '../feed/types.ts';
 import { REPLAY_KEEP_MINUTES } from './recording.ts';
 
 /**
- * The translation key of the line contestants are told, or null when the
- * contest neither captures nor records. Recording says what it records
+ * The translation key of the line contestants are told, or null when no
+ * machine captures: nothing is shown or recorded then, whatever the setting
+ * says. Recording says what it records
  * and for how many days (`{days}`), or for replays, the minutes
  * (`{minutes}`); capture alone says the feeds go to the broadcast and are
  * not kept.
@@ -18,6 +19,7 @@ export function noticeKey(notice: {
   | 'studio.notice.screens'
   | 'studio.notice.live'
   | null {
+  if (!notice.capture) return null;
   switch (notice.mode) {
     case 'both':
       return 'studio.notice.both';
@@ -28,7 +30,7 @@ export function noticeKey(notice: {
     case 'screens':
       return 'studio.notice.screens';
     case 'off':
-      return notice.capture ? 'studio.notice.live' : null;
+      return 'studio.notice.live';
     default:
       return notice.mode satisfies never;
   }
@@ -54,7 +56,7 @@ export function noticeText(
     days: notice.retention_days,
     minutes: REPLAY_KEEP_MINUTES,
   });
-  return notice.activity && notice.capture
+  return notice.activity
     ? t('studio.notice.withActivity', { notice: text })
     : text;
 }

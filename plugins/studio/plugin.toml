@@ -458,6 +458,13 @@ handler = "api_capture_confirm"
 
 [[server.routes]]
 method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/capture/confirm"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_confirm_all"
+
+[[server.routes]]
+method = "POST"
 path = "/api/plugins/studio/contests/{contest_id}/capture/seats"
 contest = "{contest_id}"
 permission = "contest:manage"
@@ -485,6 +492,14 @@ path = "/api/plugins/studio/contests/{contest_id}/recording/delete"
 contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_delete_recordings"
+
+# A relay no longer in use whose recordings staff deleted by hand.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/recording/relays/{instance}/forget"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_forget_recording_relay"
 
 # A playback token for one team's recordings, logged with who asked.
 [[server.routes]]
@@ -600,6 +615,7 @@ css = ["styles.css", "fonts.css"]
 ProgramScreen = "ProgramScreen"
 StudioConsole = "StudioConsole"
 StudioNavItem = "StudioNavItem"
+BroadcastAttention = "BroadcastAttention"
 BroadcastSetup = "BroadcastSetup"
 McScreen = "McScreen"
 DockScreen = "DockScreen"
@@ -620,6 +636,14 @@ component = "RecordingNotice"
 name = "sidebar.contest.staff"
 position = "append"
 component = "StudioNavItem"
+permission = "contest:manage"
+
+# The broadcast's gear gone quiet, among what needs attention on the staff's
+# overview.
+[[web.slots]]
+name = "contest-overview.attention"
+position = "append"
+component = "BroadcastAttention"
 permission = "contest:manage"
 
 [[web.routes]]

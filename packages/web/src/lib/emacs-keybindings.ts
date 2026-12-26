@@ -4,9 +4,8 @@
  * This replaces the `monaco-emacs` npm package which is incompatible with Vite/ESM
  * (it imports Monaco's AMD bundle which calls `define()`).
  */
+import { copyText } from '@broccoli/web-sdk/utils';
 import type * as monacoNs from 'monaco-editor';
-
-import { copyText } from './clipboard';
 
 interface EmacsState {
   disposables: monacoNs.IDisposable[];

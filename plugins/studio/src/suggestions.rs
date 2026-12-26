@@ -309,7 +309,8 @@ pub fn timed(mut post: Post, now_ms: i64) -> Result<Post, String> {
 /// shot plays must be up (its screen while `screens`, else its webcam), or
 /// cold unless `warm_only` (a cut to it plays its small copy until it
 /// warms; Auto asks `warm_only`, so it never cuts to one), and its machine
-/// must be neither paused, stopped nor awaiting confirmation.
+/// must be neither paused, stopped nor awaiting confirmation, with capture
+/// not over.
 pub fn showable(
     team: i32,
     relay: Option<&RelayStatus>,
@@ -341,7 +342,7 @@ pub fn showable(
     let Some(capture) = capture else {
         return true;
     };
-    if capture.paused {
+    if capture.paused || capture.over {
         return false;
     }
     capture
@@ -1075,8 +1076,13 @@ mod tests {
             seen_secs_ago: Some(1.0),
             report: None,
             reenrolled,
+            identity_changed: false,
+            plan_team: None,
+            plan_machine: None,
         };
         let capture = |paused, agents| CaptureView {
+            after_end: false,
+            over: false,
             code: None,
             code_expires_in_secs: None,
             paused,
@@ -1116,6 +1122,11 @@ mod tests {
             true,
             false
         ));
+        let over = CaptureView {
+            over: true,
+            ..capture(false, vec![agent(false, false)])
+        };
+        assert!(!showable(7, Some(&up), Some(&over), true, false));
     }
 
     fn listed(ids: &[(&str, i32, i64)]) -> Vec<Suggestion> {

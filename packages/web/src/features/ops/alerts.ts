@@ -2,11 +2,13 @@ import {
   CONTEST_MANAGE,
   DLQ_MANAGE,
   PLUGIN_MANAGE,
+  SYSTEM_VIEW,
 } from '@broccoli/web-sdk/permissions';
 
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import type { AlertKind, OpsAlert } from '../system/types';
+import { issuesHref } from './ops-links.ts';
 
 export type OpsTab =
   | 'queue'
@@ -131,7 +133,13 @@ export function alertPresentation(
       return {
         title: 'ops.alert.technical_reports.title',
         hint: 'ops.alert.technical_reports.hint',
-        action: { tab: 'issues', label: 'ops.action.viewReports' },
+        // The reports the alert counts, not the list as it opens by itself:
+        // one can wait for hours, past the window that starts with.
+        action: {
+          to: issuesHref({ kind: 'report', open: true, window: 1440 }),
+          label: 'ops.action.viewReports',
+          permission: SYSTEM_VIEW,
+        },
       };
     case 'questions_waiting':
       return {
@@ -182,11 +190,16 @@ export function seenAlerts(alerts: readonly OpsAlert[]): SeenAlerts {
   );
 }
 
+/** Minutes without a new dead letter after which the next one is news. The
+ * server uses the same number (`services::ops_alerts`), pinned by its test
+ * `browsers_wait_as_long_between_dead_letters`. */
+export const DEAD_LETTER_QUIET_MINUTES = 10;
+
 /**
  * The alerts in `now` that are news after `before`: what a notification
  * announces. An alert is news when it is raised, when it turns critical,
- * and when something was sent since (a later `newest_at`: another question
- * while questions already wait, another report). The server tells its
+ * and when something new came since (a later `newest_at`: another question
+ * while questions already wait, another worker gone offline). The server tells its
  * alert channels news by the same rule (`services::ops_alerts::news`).
  */
 export function newAlerts(
@@ -198,9 +211,11 @@ export function newAlerts(
     if (!seen) return true;
     if (a.severity === 'critical' && seen.severity !== 'critical') return true;
     if (a.newest_at == null) return false;
+    const quietMs =
+      a.kind === 'dead_letters' ? DEAD_LETTER_QUIET_MINUTES * 60_000 : 0;
     return (
       seen.newest_at == null ||
-      Date.parse(a.newest_at) > Date.parse(seen.newest_at)
+      Date.parse(a.newest_at) > Date.parse(seen.newest_at) + quietMs
     );
   });
 }

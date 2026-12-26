@@ -1,7 +1,8 @@
 // The director console's decisions, kept apart from React so they unit-test:
 // which sources need the director's eye, which teams a search finds, and
 // whether two shots are the same.
-import type { BoardRow, Shot, Show } from '../feed/types.ts';
+import { type Seats, teamMatch } from '../feed/team-search.ts';
+import type { BoardRow, FeedRun, RunFeed, Shot, Show } from '../feed/types.ts';
 
 /** One source as `listBroadcastSources` answers it. */
 export interface Source {
@@ -90,32 +91,24 @@ export function tally(
   return counts;
 }
 
-const fold = (text: string) => text.normalize('NFKC').toLowerCase();
-
 /**
- * The board rows a search finds, best first: by name, username, short
- * name, school or a member's name; a match at the start of a name before one inside it.
+ * The board rows a search finds (`teamMatch`), best first: a match at the
+ * start of a name before one inside it, then by rank. `seats` lets a seat
+ * find its team.
  */
-export function findTeams(rows: BoardRow[], query: string, max = 8) {
-  const q = fold(query.trim());
-  if (!q) return [];
-  const scored: { row: BoardRow; score: number }[] = [];
-  for (const row of rows) {
-    const names = [
-      row.display_name,
-      row.username,
-      row.short_name ?? '',
-      row.organization ?? '',
-      ...(row.members ?? []),
-    ].map(fold);
-    let score = -1;
-    for (const name of names) {
-      if (name.startsWith(q)) score = Math.max(score, 2);
-      else if (name.includes(q)) score = Math.max(score, 1);
-    }
-    if (score >= 0) scored.push({ row, score });
-  }
-  return scored
+export function findTeams(
+  rows: BoardRow[],
+  query: string,
+  max = 8,
+  seats?: Seats,
+) {
+  if (!query.trim()) return [];
+  return rows
+    .map((row) => ({
+      row,
+      score: teamMatch(row, query, seats?.get(row.user_id)),
+    }))
+    .filter(({ score }) => score > 0)
     .sort(
       (a, b) =>
         b.score - a.score ||
@@ -123,6 +116,13 @@ export function findTeams(rows: BoardRow[], query: string, max = 8) {
     )
     .slice(0, max)
     .map(({ row }) => row);
+}
+
+/** `team`'s runs in `feed`, latest first. */
+export function runsOf(feed: RunFeed | null, team: number): FeedRun[] {
+  return (feed?.runs ?? [])
+    .filter((run) => run.user_id === team)
+    .sort((a, b) => b.contest_seconds - a.contest_seconds || b.id - a.id);
 }
 
 /** Whether two shots draw the same: params compared by value. */

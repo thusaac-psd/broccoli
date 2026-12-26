@@ -12,6 +12,9 @@ import type { DlqListResponse } from '@/features/dlq/types';
 
 interface Props {
   data: DlqListResponse;
+  /** Whether filters narrow the list, so an empty one says nothing about the
+   * queue. */
+  filtered: boolean;
   onSelect: (id: number) => void;
   onPageChange: (page: number) => void;
   /** The messages picked for a bulk action. */
@@ -23,6 +26,7 @@ interface Props {
 
 export function DlqMessageList({
   data,
+  filtered,
   onSelect,
   onPageChange,
   picked,
@@ -35,7 +39,7 @@ export function DlqMessageList({
   if (messages.length === 0) {
     return (
       <p className="rounded-lg border px-3 py-6 text-center text-sm text-muted-foreground">
-        {t('dlq.list.empty.title')}
+        {t(filtered ? 'dlq.list.empty.filtered' : 'dlq.list.empty.title')}
       </p>
     );
   }

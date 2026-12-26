@@ -137,6 +137,8 @@ broccoli_server_sdk::refusal_codes! {
         /// A replay's clip was asked for while no replay is on air or in
         /// preview, or by a key that plays none.
         NoReplay = "NO_REPLAY",
+        /// A replay readied or taken after its offer ended.
+        ReplayExpired = "REPLAY_EXPIRED",
     }
 }
 

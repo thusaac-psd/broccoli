@@ -45,10 +45,12 @@ import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
+import { StaffOnly } from '../StaffOnly.tsx';
+import { StudioLinks } from '../StudioLinks.tsx';
 import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
-  CHECK_SOURCE,
+  CHECK_SOURCES,
   consoleAddress,
   directorInstallCommand,
   directorUninstallCommand,
@@ -62,7 +64,7 @@ import {
   relayUninstallCommand,
 } from './addresses.ts';
 import { DeskNotes } from './DeskNotes.tsx';
-import { machineNeedsAttention, troubleFirst } from './machines.ts';
+import { machineCounts } from './machines.ts';
 import { ObsExport } from './ObsExport.tsx';
 import {
   type Check as PreflightCheck,
@@ -80,6 +82,17 @@ const SOURCES_POLL_MS = 3_000;
 /** The capture machines' code changes rarely: read now and then. */
 const CAPTURE_POLL_MS = 10_000;
 
+/** The page's tabs, as a link names them. */
+const TABS = [
+  'preflight',
+  'keys',
+  'notes',
+  'feeds',
+  'machines',
+  'recording',
+  'danmaku',
+] as const;
+
 /**
  * Setting up a contest's broadcast: a key for OBS with every address and an
  * OBS scene collection filled in, the console on a tablet by QR code, the
@@ -95,7 +108,11 @@ export function BroadcastSetup() {
       <EmptyState className="p-8">{t('studio.console.noContest')}</EmptyState>
     );
   }
-  return <Setup key={contestId} contestId={contestId} />;
+  return (
+    <StaffOnly>
+      <Setup key={contestId} contestId={contestId} />
+    </StaffOnly>
+  );
 }
 
 function Setup({ contestId }: { contestId: number }) {
@@ -141,6 +158,10 @@ function Setup({ contestId }: { contestId: number }) {
   const feedsState = useQueryState(feedsQuery);
   const noRelay = feedsState.status === 'data' && !feedsState.data.relay_url;
 
+  // A link names the tab it leads to: `?tab=machines`.
+  const asked = new URLSearchParams(useLocation().search).get('tab');
+  const tab = TABS.find((each) => each === asked) ?? 'preflight';
+
   return (
     <PageLayout
       pageId="studio-setup"
@@ -149,6 +170,7 @@ function Setup({ contestId }: { contestId: number }) {
         label: t('studio.setup.back'),
         link: <Link to={`/contests/${contestId}/studio`} />,
       }}
+      subtitle={<StudioLinks contestId={contestId} />}
       actions={
         <div className="flex flex-wrap gap-2">
           <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />
@@ -168,7 +190,7 @@ function Setup({ contestId }: { contestId: number }) {
       }
     >
       <div data-testid="studio-setup">
-        <Tabs defaultValue="preflight" className="flex min-w-0 flex-col gap-3">
+        <Tabs defaultValue={tab} className="flex min-w-0 flex-col gap-3">
           <TabsList className="max-w-full self-start overflow-x-auto">
             <TabsTrigger value="preflight" className="gap-1.5">
               {verdict ? (
@@ -435,12 +457,13 @@ function MadeKeyDialog({
   const { t } = useTranslation();
   const origin = window.location.origin;
   const [main, backup] = OVERLAY_SOURCES;
+  const [mainCheck, backupCheck] = CHECK_SOURCES;
   const mainUrl = overlayAddress(origin, contestId, made.key, { source: main });
   const backupUrl = overlayAddress(origin, contestId, made.key, {
     source: backup,
   });
   const checkUrl = overlayAddress(origin, contestId, made.key, {
-    source: CHECK_SOURCE,
+    source: mainCheck,
     check: true,
   });
   const mcUrl = mcAddress(origin, contestId, made.key);
@@ -548,8 +571,16 @@ function MadeKeyDialog({
             <ObsExport
               contestId={contestId}
               label={made.label}
-              programUrl={mainUrl}
-              checkUrl={checkUrl}
+              addresses={{
+                main: { programUrl: mainUrl, checkUrl },
+                backup: {
+                  programUrl: backupUrl,
+                  checkUrl: overlayAddress(origin, contestId, made.key, {
+                    source: backupCheck,
+                    check: true,
+                  }),
+                },
+              }}
             />
           </div>
         )}
@@ -603,7 +634,11 @@ function KeyList({
   const revoke = (key: BroadcastKey) =>
     confirm({
       title: t('studio.setup.keys.revokeTitle', { label: keyName(key.label) }),
-      description: t('studio.setup.keys.revokeHint'),
+      description: t(
+        `studio.setup.keys.revokeHint.${
+          consoleKeyOwner(key.label) !== null ? 'console' : key.scope
+        }`,
+      ),
       confirmLabel: t('studio.setup.keys.revoke'),
       destructive: true,
       onConfirm: async () => {
@@ -826,26 +861,7 @@ function Preflight({
       capture.data.started &&
       capture.data.code !== null,
     machines:
-      capture.status === 'data' && capture.data.agents.length > 0
-        ? {
-            attention: troubleFirst(capture.data.agents, capture.data).filter(
-              ({ machine, state }) => machineNeedsAttention(machine, state),
-            ).length,
-            wayland: capture.data.agents.filter((a) => a.report?.wayland)
-              .length,
-            noTee: capture.data.agents.filter((a) => a.report?.no_tee).length,
-            copyLost: capture.data.agents.filter(
-              (a) => (a.report?.copy_lost.length ?? 0) > 0,
-            ).length,
-            fullRate: capture.data.on_demand
-              ? capture.data.agents.filter((a) => a.report?.fallback).length
-              : 0,
-            fullRateWhy: capture.data.on_demand
-              ? (capture.data.agents.find((a) => a.report?.fallback)?.report
-                  ?.fallback ?? undefined)
-              : undefined,
-          }
-        : undefined,
+      capture.status === 'data' ? machineCounts(capture.data) : undefined,
   }).map((check) =>
     check.id === 'key' && overlayKeys === null
       ? { ...check, state: 'unknown' as const }
@@ -892,7 +908,9 @@ function Preflight({
             />
             <div className="min-w-0">
               <div className="font-medium">
-                {t(`studio.setup.preflight.${check.id}.label`, check.values)}
+                {check.id === 'boardTeams' && check.reason === 'private'
+                  ? t('studio.setup.preflight.boardTeams.label.private')
+                  : t(`studio.setup.preflight.${check.id}.label`, check.values)}
               </div>
               {check.state !== 'ok' && check.state !== 'unknown' ? (
                 <div className="text-xs text-muted-foreground">

@@ -153,6 +153,33 @@ test('post sends form data as it is', async () => {
   );
 });
 
+test('an aborted post rejects as aborted, and the same one again reuses its key', async () => {
+  const sent: Sent[] = [];
+  const keys = createIdempotencyKeys(() => `key-${sent.length}`);
+  const api = createPluginApi({
+    fetch: (url, init) => {
+      sent.push({ url, init });
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('cut', 'AbortError')),
+        );
+      });
+    },
+    baseUrl: 'https://oj.test/api/v1',
+    pluginId: 'demo',
+    sendSettled: (operation, request) =>
+      settleIdempotent(sendIdempotent(keys, operation, request)),
+  });
+  for (let i = 0; i < 2; i += 1) {
+    const cut = new AbortController();
+    const post = api.post('/act', { a: 1 }, cut.signal);
+    cut.abort();
+    await assert.rejects(post, { name: 'AbortError' });
+  }
+  assert.equal(sent.length, 2);
+  assert.equal(keyOf(sent[0]!), keyOf(sent[1]!));
+});
+
 test('a different body gets a fresh key', async () => {
   const { api, sent } = client([json(502), json(200, {})]);
   await assert.rejects(api.post('/jobs', { file: 'a.cpp' }));

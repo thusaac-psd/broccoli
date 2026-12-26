@@ -103,15 +103,19 @@ export function OpsWatch() {
     const critical = fresh.some((a) => a.severity === 'critical');
     if (prefs.sound) playAlertTone(critical);
     if (prefs.desktop) {
-      const first = fresh[0]!;
-      const { title, hint } = alertPresentation(first);
-      const params = {
-        count: first.count ?? 0,
-        duration: duration(first.seconds ?? 0),
-      };
-      showDesktopNotification(t(title, params), t(hint, params), () =>
-        navigate(alertTarget(first, OPS_PATH)),
-      );
+      for (const alert of fresh) {
+        const { title, hint } = alertPresentation(alert);
+        const params = {
+          count: alert.count ?? 0,
+          duration: duration(alert.seconds ?? 0),
+        };
+        showDesktopNotification(
+          alert.kind,
+          t(title, params),
+          t(hint, params),
+          () => navigate(alertTarget(alert, OPS_PATH)),
+        );
+      }
     }
   }, [data, notifying, prefs.sound, prefs.desktop, t, duration, navigate]);
 

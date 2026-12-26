@@ -138,7 +138,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         .await;
     let code = res.body["code"].as_str().unwrap().to_string();
     let user = res.body["teams"][0]["user_id"].as_i64().unwrap();
-    let enrolment = capture::enrol(&app.base_url, &code, "lab-01")
+    let enrolment = capture::enrol(&app.base_url, &code, "lab-01", None)
         .await
         .unwrap();
     assert_eq!(enrolment.contest_id, contest);
@@ -168,7 +168,9 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
                 .post_without_token(
                     &format!("/api/v1/p/studio/api/plugins/studio/capture/beat?secret={secret}"),
                     &json!({ "cameras": [], "screen": true, "cam_running": true,
-                             "screen_running": true, "restarts": 0, "version": "test" }),
+                             "screen_running": true, "restarts": 0, "version": "test",
+                             "hostname": capture::hostname(),
+                             "machine_id": capture::machine_id() }),
                 )
                 .await;
             assert_eq!(res.status, 200, "{}", res.text);

@@ -40,6 +40,7 @@
         "@broccoli/web-sdk/screen",
         "@broccoli/web-sdk/utils",
         "@broccoli/web-sdk/auth",
+        "@broccoli/web-sdk/slot",
         "@broccoli/web-sdk/hooks",
         "@broccoli/web-sdk/ui"
       ]

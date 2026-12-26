@@ -2,8 +2,7 @@ import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { SwitchField } from '@/features/admin/components/SwitchField';
@@ -38,19 +37,18 @@ export function LiveUpdatesSwitch() {
   const queryClient = useQueryClient();
   const status = useQueryState(useLiveUpdatesStatus());
   const on = loadedData(status)?.on;
-  const [saving, setSaving] = useState(false);
-
-  const setOn = async (on: boolean) => {
-    setSaving(true);
-    const { error } = await apiClient
-      .PUT('/admin/settings/live-updates', { body: { on } })
-      .finally(() => setSaving(false));
-    if (error) {
-      toast.error(errorMessage(error, t('system.liveUpdates.saveFailed')));
-      return;
-    }
-    queryClient.setQueryData(LIVE_UPDATES_QUERY_KEY, { on });
-  };
+  const save = useMutation({
+    mutationFn: async (on: boolean) => {
+      const { error } = await apiClient.PUT('/admin/settings/live-updates', {
+        body: { on },
+      });
+      if (error) throw error;
+    },
+    onSuccess: (_, on) =>
+      queryClient.setQueryData(LIVE_UPDATES_QUERY_KEY, { on }),
+    onError: (error) =>
+      toast.error(errorMessage(error, t('system.liveUpdates.saveFailed'))),
+  });
 
   if (status.status === 'error') {
     return <QueryErrorState state={status} className="py-4" />;
@@ -61,8 +59,8 @@ export function LiveUpdatesSwitch() {
       label={t('system.liveUpdates.label')}
       description={t('system.liveUpdates.description')}
       checked={on === true}
-      disabled={on === undefined || saving}
-      onCheckedChange={(next) => void setOn(next)}
+      disabled={on === undefined || save.isPending}
+      onCheckedChange={(next) => save.mutate(next)}
     />
   );
 }

@@ -128,7 +128,7 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
         .await;
     let code = res.body["code"].as_str().unwrap().to_string();
     let user = res.body["teams"][0]["user_id"].as_i64().unwrap();
-    let enrolment = capture::enrol(&app.base_url, &code, "lab-01")
+    let enrolment = capture::enrol(&app.base_url, &code, "lab-01", None)
         .await
         .unwrap();
     let res = app
@@ -442,7 +442,7 @@ async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothin
         .await;
     let code = res.body["code"].as_str().unwrap().to_string();
     let user = res.body["teams"][0]["user_id"].as_i64().unwrap();
-    let enrolment = capture::enrol(&app.base_url, &code, "lab-02")
+    let enrolment = capture::enrol(&app.base_url, &code, "lab-02", None)
         .await
         .unwrap();
     let res = app

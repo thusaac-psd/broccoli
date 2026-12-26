@@ -19,6 +19,7 @@ import {
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { copyText } from '@broccoli/web-sdk/utils';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -32,6 +33,7 @@ import type {
 } from '../feed/types.ts';
 import { noticeText } from './notice.ts';
 import {
+  deletesFootage,
   estimateOf,
   formatBytes,
   freePercent,
@@ -264,6 +266,23 @@ function Setting({ contestId, view }: { contestId: number; view: Recording }) {
     (plan === 'full' && days !== view.retention_days);
   const estimate = estimateOf(view, mode);
   const onSave = () => {
+    if (deletesFootage(view, mode, days ?? view.retention_days)) {
+      confirm({
+        title: t('studio.setup.recording.shortenTitle'),
+        description:
+          mode === 'replays'
+            ? t('studio.setup.recording.shortenReplays', {
+                minutes: REPLAY_KEEP_MINUTES,
+              })
+            : t('studio.setup.recording.shortenDays', {
+                days: days ?? view.retention_days,
+              }),
+        confirmLabel: t('studio.setup.recording.shortenConfirm'),
+        destructive: true,
+        onConfirm: () => save.mutateAsync(),
+      });
+      return;
+    }
     if (plan !== 'full' || planOf(view.mode) === 'full') {
       save.mutate();
       return;
@@ -421,18 +440,21 @@ function Notice({ view }: { view: Recording }) {
   const id = useId();
   const [copied, setCopied] = useState(false);
   const text = noticeText(t, {
-    capture: view.machines > 0,
+    // The rules are written before any machine enrols, so a recording staff
+    // chose is worded all the same.
+    capture: view.machines > 0 || (view.chosen && view.mode !== 'off'),
     mode: view.mode,
     retention_days: view.retention_days,
     activity: view.activity,
   });
-  const copy = () => {
+  const copy = async () => {
+    if (await copyText(text)) {
+      setCopied(true);
+      return;
+    }
     const field = document.getElementById(id) as HTMLTextAreaElement | null;
     field?.select();
-    navigator.clipboard?.writeText(text).then(
-      () => setCopied(true),
-      () => toast.info(t('studio.setup.copyByHand')),
-    );
+    toast.info(t('studio.setup.copyByHand'));
   };
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3">
@@ -445,7 +467,7 @@ function Notice({ view }: { view: Recording }) {
           variant="outline"
           size="sm"
           disabled={!text}
-          onClick={copy}
+          onClick={() => void copy()}
         >
           {copied ? <Check /> : <Copy />}
           {t('studio.setup.recording.copy')}
@@ -514,6 +536,60 @@ function Opened({ view }: { view: Recording }) {
   );
 }
 
+/**
+ * Relays no longer in use that still hold recordings: a delete reaches one
+ * only when it runs again, so staff see where footage is left, and say when
+ * they deleted it there by hand.
+ */
+function LeftOn({ contestId, view }: { contestId: number; view: Recording }) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setRecording = useSetRecording(contestId);
+  const forget = useMutation({
+    mutationFn: studio.forgetRecordingRelay,
+    onSuccess: setRecording,
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.recording.failed'))),
+  });
+  if (view.left_on.length === 0) return null;
+  return (
+    <div
+      className={`${NOTE} flex flex-col gap-1`}
+      role="note"
+      data-testid="recording-left-on"
+    >
+      <p>
+        {t('studio.setup.recording.leftOn', {
+          path: `/var/lib/broccoli-feeds/c${contestId}/recordings`,
+        })}
+      </p>
+      <ul className="flex flex-col gap-1">
+        {view.left_on.map((relay) => (
+          <li
+            key={relay.instance}
+            className="flex flex-wrap items-center gap-x-2"
+          >
+            <span className="break-all font-mono">{relay.name || '—'}</span>
+            <span>{formatBytes(relay.recorded_bytes)}</span>
+            <Timestamp value={relay.reported_ms} />
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto p-0 text-xs"
+              disabled={forget.isPending}
+              onClick={() => forget.mutate(relay.instance)}
+            >
+              {t('studio.setup.recording.leftOnDone')}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Deletes every recording, once the person types the word to confirm. */
 function DeleteAll({
   contestId,
@@ -568,6 +644,7 @@ function DeleteAll({
           <Timestamp value={view.deleted_ms} />
         </p>
       ) : null}
+      <LeftOn contestId={contestId} view={view} />
       <Button
         type="button"
         variant="destructive"

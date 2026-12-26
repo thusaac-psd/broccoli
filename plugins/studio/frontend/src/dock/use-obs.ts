@@ -49,9 +49,10 @@ const openSocket = (address: string) =>
 /**
  * A connection to the OBS the dock runs in, signed in with `password`
  * (`null` while none is known), with its scenes, the scene on air and the
- * stream's health kept current.
+ * stream's health kept current. A new `attempt` connects afresh, with the
+ * same password too: OBS refused it before its own settings were put right.
  */
-export function useObs(password: string | null): Obs {
+export function useObs(password: string | null, attempt: number): Obs {
   const [link, setLink] = useState<ObsLink>('connecting');
   const [scenes, setScenes] = useState<string[]>([]);
   const [program, setProgram] = useState<string | null>(null);
@@ -181,7 +182,7 @@ export function useObs(password: string | null): Obs {
       obs.stop();
       setSocket(null);
     };
-  }, [password]);
+  }, [password, attempt]);
 
   return { link, scenes, program, stream, canvas, slow, socket };
 }

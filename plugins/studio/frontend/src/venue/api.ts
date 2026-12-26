@@ -1,4 +1,5 @@
 import { usePluginRoutes } from '@broccoli/web-sdk/api';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useMemo } from 'react';
 
 import type {
@@ -12,6 +13,15 @@ import type {
 } from '../contract.gen.ts';
 
 export type { Venue, VenueGroup, VenuePlan, VenueScreen as VenueScreenRow };
+
+/**
+ * The name a screen reports under in the contest's list of sources: its id,
+ * since the host takes only plain ASCII there and a screen's own name is
+ * whatever staff typed. Pages show the name.
+ */
+export function venueSource(id: number): string {
+  return `venue@${id}`;
+}
 
 const VENUE = '/api/plugins/studio/contests/{contest_id}/venue';
 
@@ -53,4 +63,24 @@ export function useVenueApi(contestId: number) {
         routes.send('POST', `${VENUE}/waiting/clear`, { path }),
     };
   }, [routes, contestId]);
+}
+
+/** The venue as staff read it, again every `pace` and on each change. */
+export function useVenue(
+  contestId: number,
+  { pace, enabled = true }: { pace: number; enabled?: boolean },
+) {
+  const api = useVenueApi(contestId);
+  return useLiveQuery<Venue>({
+    queryKey: ['studio', String(contestId), 'venue'],
+    queryFn: api.read,
+    enabled,
+    pace,
+    live: {
+      channel: contestChannel(contestId),
+      topics: 'studio.venue',
+      // How long each screen has been unheard moves with time.
+      livePace: null,
+    },
+  });
 }
