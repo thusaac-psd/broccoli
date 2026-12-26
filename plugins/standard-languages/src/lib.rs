@@ -1,7 +1,7 @@
 #[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::prelude::*;
 #[cfg(target_arch = "wasm32")]
-use broccoli_server_sdk::types::ResolveLanguageInput;
+use broccoli_server_sdk::types::{LanguageResolution, ResolveLanguageInput};
 #[cfg(target_arch = "wasm32")]
 use extism_pdk::{FnResult, plugin_fn};
 use serde::Deserialize;
@@ -61,9 +61,12 @@ pub fn resolve_standard_language(input: String) -> FnResult<String> {
         .unwrap_or(&[]);
 
     let tools = lang_config.tools(&overrides, extra_flags);
-    let result = language.resolve(&req, entry_point_config.as_ref(), &tools);
+    let resolution = match language.resolve(&req, entry_point_config.as_ref(), &tools) {
+        Ok(output) => LanguageResolution::Resolved(Box::new(output)),
+        Err(problem_failure) => LanguageResolution::ProblemFailed { problem_failure },
+    };
 
-    Ok(serde_json::to_string(&result)?)
+    Ok(serde_json::to_string(&resolution)?)
 }
 
 /// The compilation config of `language_id` where it is judged: the
@@ -170,6 +173,17 @@ impl LanguageCompilationConfig {
 pub struct EntryPointConfig {
     pub entry_point: Option<String>,
     pub extra_compile_flags: Option<Vec<String>>,
+}
+
+impl EntryPointConfig {
+    /// The entry point that is set: the settings form stores a cleared field
+    /// as an empty string.
+    pub fn entry_point(&self) -> Option<&str> {
+        self.entry_point
+            .as_deref()
+            .map(str::trim)
+            .filter(|entry_point| !entry_point.is_empty())
+    }
 }
 
 /// Override schema accepted by this resolver in `ResolveLanguageInput.overrides`.

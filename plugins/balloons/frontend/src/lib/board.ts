@@ -11,6 +11,7 @@ import type {
   SharedBoard,
   TeamCard,
 } from '../types.ts';
+import { PALETTE } from './palette.ts';
 
 /**
  * The page's board: the one every runner shares, with what the caller
@@ -107,21 +108,97 @@ export function colorClashes(problems: Problem[]): Problem[][] {
   return [...byColor.values()].filter((group) => group.length > 1);
 }
 
+/** One problem's balloon as a draft sets it. */
+export type ColorDraft = Pick<Problem, 'color' | 'color_name'>;
+
+/**
+ * `problems` with the unsaved colors of `draft` over them, and which of those
+ * change anything: a color someone else set meanwhile shows and stands.
+ */
+export function withDraft(
+  problems: Problem[],
+  draft: ReadonlyMap<number, ColorDraft>,
+): { shown: Problem[]; edited: Problem[] } {
+  const edited: Problem[] = [];
+  const shown = problems.map((saved) => {
+    const own = draft.get(saved.problem_id);
+    if (
+      !own ||
+      (own.color === saved.color &&
+        (own.color_name ?? '') === (saved.color_name ?? ''))
+    ) {
+      return saved;
+    }
+    const mine = { ...saved, ...own };
+    edited.push(mine);
+    return mine;
+  });
+  return { shown, edited };
+}
+
+/** The balloon settings of a contest, as the board tells them. */
+export type Settings = SharedBoard['settings'];
+
+/** Settings this page saved, and when, by the database's clock. */
+export interface SavedSettings {
+  settings: Settings;
+  /** Epoch seconds. */
+  at: number;
+}
+
+/** How long after a save a board may still have read what stood before it. */
+const SAVE_SETTLES_SECS = 1;
+
+/**
+ * The settings to show and to change from: the board's, or what this page
+ * saved while the board is behind the save, as a kept or shared answer is. A
+ * board read well after the save stands, since someone else has saved since.
+ */
+export function settingsShown(
+  board: Pick<SharedBoard, 'contest' | 'settings'>,
+  saved: SavedSettings | null,
+): Settings {
+  const read = board.settings;
+  if (!saved || board.contest.now > saved.at + SAVE_SETTLES_SECS) return read;
+  const { settings } = saved;
+  const has =
+    read.enabled === settings.enabled &&
+    read.hold_last_minutes === settings.hold_last_minutes &&
+    read.hold_saved === settings.hold_saved;
+  return has ? read : settings;
+}
+
+/** The entry of `rooms` that is `room`, trimmed and ignoring case. */
+export function roomIn(rooms: string[], room: string): string | undefined {
+  const key = (r: string) => r.trim().toLowerCase();
+  return rooms.find((r) => key(r) === key(room));
+}
+
+/** The palette colors no problem has yet, in palette order. */
+export function freeColors(problems: Problem[]): string[] {
+  const used = new Set(problems.map((p) => p.color?.toLowerCase()));
+  return PALETTE.map((c) => c.hex).filter((hex) => !used.has(hex));
+}
+
 /**
  * The balloons a move named that did not end where the runner meant them
- * to: another runner holds them or delivered them first.
+ * to: another runner holds them or delivered them first. A forced delivery
+ * is one another runner made, which stays theirs.
  */
 export function missedOutcomes(
   move: Move,
   outcomes: Outcome[],
   me: number,
+  force = false,
 ): Outcome[] {
   return outcomes.filter((outcome) => {
     switch (move) {
       case 'claim':
         return !(outcome.state === 'claimed' && outcome.runner_id === me);
       case 'deliver':
-        return outcome.state !== 'delivered' || outcome.runner_id !== me;
+        return (
+          outcome.state !== 'delivered' || (!force && outcome.runner_id !== me)
+        );
       case 'undeliver':
         // Undo hands the balloon back to whoever delivered it.
         return outcome.state !== 'claimed';

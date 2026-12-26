@@ -40,25 +40,22 @@ pub struct Window {
 
 impl Window {
     /// The window at `time` of a contestant with their own time `own`,
-    /// holding solves from the last `hold_minutes` minutes of the contest's
-    /// length on their clock: extra time is held too.
-    pub fn of(time: &ContestTime, own: &ParticipantTime, hold_minutes: i32) -> Self {
-        Self::holding(time, own, hold_minutes, false)
-    }
-
-    /// [`Window::of`], with the hold standing past the contest's close when
+    /// holding solves from when their clock reaches `hold_opens_ms`, a
+    /// contest time ([`ContestRow::hold_opens_ms`]): extra time is held too.
+    /// The hold ends with the contest's close, or stands past it when
     /// `past_close`: as a board that keeps its freeze until a reveal.
-    fn holding(
+    pub fn of(
         time: &ContestTime,
         own: &ParticipantTime,
-        hold_minutes: i32,
+        hold_opens_ms: Option<i64>,
         past_close: bool,
     ) -> Self {
         let theirs = time.for_participant(own);
         Window {
             from_ms: theirs.clock.start_ms,
             until_ms: theirs.clock.end_at_ms(time.now_ms),
-            hold_from_ms: hold_opens_ms(&theirs, time.clock.duration_ms(), hold_minutes)
+            hold_from_ms: hold_opens_ms
+                .map(|at| theirs.wall_ms(at))
                 .filter(|_| past_close || time.now_ms < time.closes_at_ms()),
         }
     }
@@ -77,35 +74,22 @@ pub struct Windows {
 }
 
 impl Windows {
+    /// The [`Window::of`] everyone, those in `own_times` on their own clock.
     pub fn of(
         time: &ContestTime,
         own_times: &HashMap<i32, ParticipantTime>,
-        hold_minutes: i32,
-    ) -> Self {
-        Self::holding(time, own_times, hold_minutes, false)
-    }
-
-    /// [`Windows::of`], with the hold standing past the contest's close when
-    /// `past_close`.
-    pub fn holding(
-        time: &ContestTime,
-        own_times: &HashMap<i32, ParticipantTime>,
-        hold_minutes: i32,
+        hold_opens_ms: Option<i64>,
         past_close: bool,
     ) -> Self {
+        let window = |own: &ParticipantTime| Window::of(time, own, hold_opens_ms, past_close);
         let mut by_user: Vec<(i32, Window)> = own_times
             .iter()
-            .map(|(user_id, own)| {
-                (
-                    *user_id,
-                    Window::holding(time, own, hold_minutes, past_close),
-                )
-            })
+            .map(|(user_id, own)| (*user_id, window(own)))
             .collect();
         by_user.sort_by_key(|(user_id, _)| *user_id);
         Windows {
             settled_ms: time.settled_elapsed_ms(),
-            default: Window::holding(time, &ParticipantTime::default(), hold_minutes, past_close),
+            default: window(&ParticipantTime::default()),
             by_user,
         }
     }
@@ -127,13 +111,6 @@ impl Windows {
             "windows": windows,
         })
     }
-}
-
-/// The wall instant, epoch milliseconds, at which the clock of `time` reaches
-/// the last `hold_minutes` minutes of a contest `duration_ms` long, as known
-/// at `time`; `None` without a hold window.
-pub fn hold_opens_ms(time: &ContestTime, duration_ms: i64, hold_minutes: i32) -> Option<i64> {
-    (hold_minutes > 0).then(|| time.wall_ms(duration_ms - i64::from(hold_minutes) * 60_000))
 }
 
 /// The solves of contest `$1` that earn a balloon, as relation `eligible`
@@ -239,6 +216,10 @@ pub struct ContestRow {
     /// The own time of every contestant timed apart from the contest, by
     /// user id: empty while everyone is on its clock.
     pub own_times: HashMap<i32, ParticipantTime>,
+    /// The contest time at which the hold opened, recorded while it was open
+    /// ([`record_hold`]); `None` when it has not, or was recorded for another
+    /// start.
+    pub hold_opened_ms: Option<i64>,
 }
 
 impl ContestRow {
@@ -247,32 +228,98 @@ impl ContestRow {
         self.time.now_ms as f64 / 1000.0
     }
 
+    /// The contest time at which the hold of the last `hold_minutes` minutes
+    /// opens, `None` without one. A hold that has opened never opens later:
+    /// an end moved later, or a shorter hold, would let go of the balloons it
+    /// held while the board still hides their solves. Only 0 ends it.
+    pub fn hold_opens_ms(&self, hold_minutes: i32) -> Option<i64> {
+        let opens = self.time.clock.duration_ms() - i64::from(hold_minutes) * 60_000;
+        (hold_minutes > 0).then(|| self.hold_opened_ms.map_or(opens, |at| at.min(opens)))
+    }
+
+    /// What [`record_hold`] has to record: where the hold opened, once the
+    /// contest is running inside it and no record of this start exists.
+    pub fn hold_to_record(&self, hold_minutes: i32) -> Option<i64> {
+        let opens = self.hold_opens_ms(hold_minutes)?.max(0);
+        (self.hold_opened_ms.is_none() && self.time.now_elapsed_ms() >= opens).then_some(opens)
+    }
+
     /// The contest's [`Windows`] holding the last `hold_minutes` minutes.
     pub fn windows(&self, hold_minutes: i32) -> Windows {
-        Windows::of(&self.time, &self.own_times, hold_minutes)
+        self.windows_holding(hold_minutes, false)
     }
 
     /// The contest's [`Windows`] holding the last `hold_minutes` minutes,
     /// past its close too when `past_close`.
     pub fn windows_holding(&self, hold_minutes: i32, past_close: bool) -> Windows {
-        Windows::holding(&self.time, &self.own_times, hold_minutes, past_close)
+        Windows::of(
+            &self.time,
+            &self.own_times,
+            self.hold_opens_ms(hold_minutes),
+            past_close,
+        )
     }
+}
+
+/// Records that the hold of `contest` opened at contest time `opened_ms`, for
+/// [`ContestRow::hold_opens_ms`]. The first read of a runner's page, or the
+/// first result, inside the hold records it. Of those that find it open at
+/// once, the first one's record stands; one for another start (the contest
+/// was rescheduled) is replaced. Written once a contest and start.
+pub fn record_hold(host: &Host, contest: &ContestRow, opened_ms: i64) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO balloon_hold (contest_id, start_ms, opened_ms) VALUES ($1, $2, $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET start_ms = EXCLUDED.start_ms, opened_ms = EXCLUDED.opened_ms \
+           WHERE balloon_hold.start_ms <> EXCLUDED.start_ms",
+        &[
+            Value::from(contest.id),
+            Value::from(contest.time.clock.start_ms),
+            Value::from(opened_ms),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Forgets where the hold of contest `contest_id` opened. Saving a hold of 0
+/// ends it, so a hold set again opens where its own minutes say: one opened
+/// by mistake (300 minutes for 30) is corrected by 0, then the right number.
+pub fn forget_hold(host: &Host, contest_id: i32) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "DELETE FROM balloon_hold WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(())
 }
 
 /// The contest `contest_id`, its clock and its contestants' own times, in two
 /// statements (the second reads only contestants timed apart).
 pub fn contest(host: &Host, contest_id: i32) -> Result<Option<ContestRow>, SdkError> {
+    let Some(mut contest) = contest_on_its_clock(host, contest_id)? else {
+        return Ok(None);
+    };
+    contest.own_times = participant_times(host, contest_id)?;
+    Ok(Some(contest))
+}
+
+/// [`contest`] without its contestants' own times, in one statement: enough to
+/// tell whether its hold is open, which no contestant's own clock moves.
+pub fn contest_on_its_clock(host: &Host, contest_id: i32) -> Result<Option<ContestRow>, SdkError> {
     #[derive(Deserialize)]
     struct Row {
         id: i32,
         title: String,
         #[serde(flatten)]
         time: ContestTimeRow,
+        hold_start_ms: Option<i64>,
+        hold_opened_ms: Option<i64>,
     }
     let mut p = Params::new();
     let id = p.bind(contest_id);
     let sql = format!(
-        "SELECT c.id, c.title, t.* FROM contest c, ({}) t \
+        "SELECT c.id, c.title, t.*, h.start_ms AS hold_start_ms, h.opened_ms AS hold_opened_ms \
+         FROM contest c CROSS JOIN ({}) t \
+         LEFT JOIN balloon_hold h ON h.contest_id = c.id \
          WHERE c.id = {id} AND c.deleted_at IS NULL",
         contest_time_sql(&id)
     );
@@ -280,11 +327,15 @@ pub fn contest(host: &Host, contest_id: i32) -> Result<Option<ContestRow>, SdkEr
     let Some(r) = row else {
         return Ok(None);
     };
+    let time = r.time.time();
     Ok(Some(ContestRow {
         id: r.id,
         title: r.title,
-        time: r.time.time(),
-        own_times: participant_times(host, contest_id)?,
+        hold_opened_ms: r
+            .hold_opened_ms
+            .filter(|_| r.hold_start_ms == Some(time.clock.start_ms)),
+        time,
+        own_times: HashMap::new(),
     }))
 }
 
@@ -312,6 +363,30 @@ pub fn problems(host: &Host, contest_id: i32) -> Result<Vec<ProblemRow>, SdkErro
     host.db.query_with_args(&sql, &p.into_args())
 }
 
+/// Those of `ids` the contest no longer has, with no label: their titles and
+/// colors, for balloons to fetch back.
+pub fn removed_problems(
+    host: &Host,
+    contest_id: i32,
+    ids: &[i32],
+) -> Result<Vec<ProblemRow>, SdkError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    host.db.query_with_args(
+        "SELECT pr.id AS problem_id, '' AS label, pr.title, bc.color, bc.color_name \
+         FROM problem pr \
+         LEFT JOIN balloon_color bc ON bc.contest_id = $1 AND bc.problem_id = pr.id \
+         WHERE pr.id = ANY(SELECT jsonb_array_elements_text($2::jsonb)::int) \
+           AND NOT EXISTS (SELECT 1 FROM contest_problem cp \
+                           WHERE cp.contest_id = $1 AND cp.problem_id = pr.id)",
+        &[
+            Value::from(contest_id),
+            serde_json::to_value(ids).unwrap_or(Value::Array(Vec::new())),
+        ],
+    )
+}
+
 /// A contestant: who they are and where they sit.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TeamRow {
@@ -320,6 +395,10 @@ pub struct TeamRow {
     pub display_name: String,
     pub room: Option<String>,
     pub seat: Option<String>,
+    /// Still in the contest, on an active account.
+    pub enrolled: bool,
+    /// Still in the contest, its results counting for nothing.
+    pub disqualified: bool,
 }
 
 /// The contestants of `users`, with their seats in contest `contest_id` if
@@ -329,7 +408,9 @@ pub fn teams(host: &Host, contest_id: i32, users: &[i32]) -> Result<Vec<TeamRow>
         return Ok(Vec::new());
     }
     host.db.query_with_args(
-        "SELECT u.id AS user_id, u.username, u.display_name, cu.room, cu.seat \
+        "SELECT u.id AS user_id, u.username, u.display_name, cu.room, cu.seat, \
+                (cu.user_id IS NOT NULL AND u.deleted_at IS NULL) AS enrolled, \
+                (cu.disqualified_at IS NOT NULL) AS disqualified \
          FROM \"user\" u \
          LEFT JOIN contest_user cu ON cu.contest_id = $1 AND cu.user_id = u.id \
          WHERE u.id = ANY(SELECT jsonb_array_elements_text($2::jsonb)::int)",
@@ -364,6 +445,9 @@ pub struct BalloonRow {
     pub runner_name: Option<String>,
     pub claimed_at: Option<f64>,
     pub delivered_at: Option<f64>,
+    /// Where it was delivered.
+    pub room: Option<String>,
+    pub seat: Option<String>,
 }
 
 /// Which balloons a read returns, narrowed in SQL so a poll moves only the
@@ -430,7 +514,8 @@ pub fn balloons(
                 COALESCE(e.held, false) AS held, \
                 b.state, b.runner_id, b.runner_name, \
                 EXTRACT(EPOCH FROM b.claimed_at)::float8 AS claimed_at, \
-                EXTRACT(EPOCH FROM b.delivered_at)::float8 AS delivered_at \
+                EXTRACT(EPOCH FROM b.delivered_at)::float8 AS delivered_at, \
+                b.room, b.seat \
          FROM eligible e \
          LEFT JOIN firsts f ON f.problem_id = e.problem_id AND f.user_id = e.user_id \
          FULL JOIN (SELECT * FROM balloon WHERE contest_id = $1) b \
@@ -507,7 +592,8 @@ pub struct CountRow {
 
 /// Every balloon of the contest counted by kind, room and problem, in one
 /// statement: the board's numbers without its rows. `room` `None` counts
-/// every room in. With `runner` `None` no balloon is anyone's own: what a
+/// every room in; a team with no room counts in each, so that a runner of
+/// some room takes its balloons. Rooms compare trimmed and case-folded. With `runner` `None` no balloon is anyone's own: what a
 /// runner carries counts as `out` or `fetch`, as everyone else sees it.
 pub fn counts(
     host: &Host,
@@ -540,7 +626,8 @@ pub fn counts(
            FULL JOIN (SELECT * FROM balloon WHERE contest_id = $1) b \
              ON b.user_id = e.user_id AND b.problem_id = e.problem_id \
          ) \
-         SELECT r.kind, COALESCE({room}::text IS NULL OR cu.room = {room}::text, false) AS in_room, \
+         SELECT r.kind, ({room}::text IS NULL OR COALESCE(lower(btrim(cu.room)), '') \
+                            IN ('', lower(btrim({room}::text)))) AS in_room, \
                 CASE WHEN GROUPING(r.problem_id) = 0 THEN r.problem_id END AS problem_id, \
                 COUNT(*) AS balloons, COUNT(DISTINCT r.user_id) AS teams \
          FROM r LEFT JOIN contest_user cu ON cu.contest_id = $1 AND cu.user_id = r.user_id \
@@ -632,13 +719,16 @@ pub fn in_hand(host: &Host, contest_id: i32, users: &[i32]) -> Result<Vec<Item>,
     )
 }
 
-/// The contest's contestants in short: how many, how many have no seat and
-/// the first few of them, and the rooms they sit in.
+/// The contest's contestants in short: how many, how many have no seat, how
+/// many have a seat but no room, the first few of each, and the rooms they
+/// sit in.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Roster {
     pub participants: i64,
     pub unseated: i64,
     pub unseated_names: Option<Vec<String>>,
+    pub roomless: i64,
+    pub roomless_names: Option<Vec<String>>,
     pub rooms: Option<Vec<String>>,
 }
 
@@ -646,12 +736,16 @@ pub fn roster(host: &Host, contest_id: i32, named: usize) -> Result<Roster, SdkE
     let mut p = Params::new();
     let id = p.bind(contest_id);
     let named = p.bind(named as i64);
+    let roomless = "cu.seat IS NOT NULL AND COALESCE(btrim(cu.room), '') = ''";
     let sql = format!(
         "SELECT COUNT(*) AS participants, \
                 COUNT(*) FILTER (WHERE cu.seat IS NULL) AS unseated, \
                 (array_agg(u.display_name ORDER BY u.display_name, u.id) \
                    FILTER (WHERE cu.seat IS NULL))[1:{named}] AS unseated_names, \
-                array_agg(DISTINCT cu.room) FILTER (WHERE cu.room IS NOT NULL) AS rooms \
+                COUNT(*) FILTER (WHERE {roomless}) AS roomless, \
+                (array_agg(u.display_name ORDER BY u.display_name, u.id) \
+                   FILTER (WHERE {roomless}))[1:{named}] AS roomless_names, \
+                array_agg(DISTINCT btrim(cu.room)) FILTER (WHERE btrim(cu.room) <> '') AS rooms \
          FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
          WHERE cu.contest_id = {id}"
@@ -671,7 +765,7 @@ pub enum Move {
     /// `force`, ones another runner holds.
     Release { force: bool },
     /// Hand balloons over: waiting ones, ones the runner holds, and, with
-    /// `force`, ones another runner holds.
+    /// `force`, ones another runner holds, which stay that runner's.
     Deliver { force: bool },
     /// Take back a delivery made by mistake: the balloon is again the
     /// runner's who delivered it, still to deliver.
@@ -731,22 +825,28 @@ fn move_sql(
             solving,
         ),
         // A balloon a runner holds is handed over whether or not the hold
-        // window covers it now; a waiting one only outside the window.
+        // window covers it now; a waiting one only outside the window. The
+        // runner who took it is the one who delivered it, whoever at the
+        // desk says so.
         Move::Deliver { force } => (
             format!(
                 "WITH {solves}, {}, {}, \
                  held AS ( \
                    UPDATE balloon b SET state = 'delivered', delivered_at = now(), \
-                          runner_id = r.id, runner_name = r.display_name \
-                   FROM want w, runner r, eligible e \
+                          room = cu.room, seat = cu.seat \
+                   FROM want w, runner r, eligible e, contest_user cu \
                    WHERE b.contest_id = $1 AND b.user_id = w.user_id AND b.problem_id = w.problem_id \
                      AND e.user_id = b.user_id AND e.problem_id = b.problem_id \
+                     AND cu.contest_id = b.contest_id AND cu.user_id = b.user_id \
                      AND b.state = 'claimed' AND ({force} OR b.runner_id = r.id) \
                    RETURNING b.user_id \
                  ) \
-                 INSERT INTO balloon (contest_id, user_id, problem_id, state, runner_id, runner_name, claimed_at, delivered_at) \
-                 SELECT $1, e.user_id, e.problem_id, 'delivered', r.id, r.display_name, now(), now() \
-                 FROM eligible e JOIN want w USING (user_id, problem_id) CROSS JOIN runner r \
+                 INSERT INTO balloon (contest_id, user_id, problem_id, state, runner_id, runner_name, claimed_at, delivered_at, room, seat) \
+                 SELECT $1, e.user_id, e.problem_id, 'delivered', r.id, r.display_name, now(), now(), \
+                        cu.room, cu.seat \
+                 FROM eligible e JOIN want w USING (user_id, problem_id) \
+                 JOIN contest_user cu ON cu.contest_id = $1 AND cu.user_id = e.user_id \
+                 CROSS JOIN runner r \
                  WHERE NOT e.held \
                  ORDER BY e.user_id, e.problem_id \
                  ON CONFLICT (contest_id, user_id, problem_id) DO NOTHING",
@@ -775,7 +875,8 @@ fn move_sql(
         Move::Undeliver => (
             format!(
                 "WITH {} \
-                 UPDATE balloon b SET state = 'claimed', claimed_at = now(), delivered_at = NULL \
+                 UPDATE balloon b SET state = 'claimed', claimed_at = now(), delivered_at = NULL, \
+                        room = NULL, seat = NULL \
                  FROM want w \
                  WHERE b.contest_id = $1 AND b.user_id = w.user_id AND b.problem_id = w.problem_id \
                    AND b.state = 'delivered'",
@@ -838,30 +939,49 @@ pub fn apply(
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ColorEntry {
     pub problem_id: i32,
-    pub color: String,
+    /// `None` takes the problem's color away.
+    pub color: Option<String>,
     #[serde(default)]
     pub color_name: String,
 }
 
-/// Replaces the contest's colors with `colors`: a problem not listed has no
-/// color, and an entry for a problem not in the contest is dropped.
+/// Sets or takes away the colors of the problems `colors` names and leaves
+/// every other as it is, so organizers setting different problems at once
+/// keep each other's. An entry for a problem not in the contest is dropped.
+///
+/// One contest's saves run one at a time: a save clears some rows and then
+/// writes others, so two that name the same problems the other way round
+/// would deadlock on each other's rows.
 pub fn set_colors(host: &Host, contest_id: i32, colors: &[ColorEntry]) -> Result<(), SdkError> {
+    let args = [
+        Value::from(contest_id),
+        serde_json::to_value(colors).unwrap_or(Value::Array(Vec::new())),
+    ];
+    const NAMED: &str =
+        "jsonb_to_recordset($2::jsonb) AS e(problem_id int, color text, color_name text)";
     let txn = host.db.begin()?;
     txn.execute_with_args(
-        "DELETE FROM balloon_color WHERE contest_id = $1",
+        "SELECT pg_advisory_xact_lock(hashtext('balloon_color'), $1::int)",
         &[Value::from(contest_id)],
     )?;
-    if !colors.is_empty() {
-        txn.execute_with_args(
+    txn.execute_with_args(
+        &format!(
+            "DELETE FROM balloon_color bc USING {NAMED} \
+             WHERE bc.contest_id = $1 AND bc.problem_id = e.problem_id AND e.color IS NULL"
+        ),
+        &args,
+    )?;
+    txn.execute_with_args(
+        &format!(
             "INSERT INTO balloon_color (contest_id, problem_id, color, color_name) \
-             SELECT $1, e.problem_id, e.color, e.color_name \
-             FROM jsonb_to_recordset($2::jsonb) AS e(problem_id int, color text, color_name text) \
-             JOIN contest_problem cp ON cp.contest_id = $1 AND cp.problem_id = e.problem_id",
-            &[
-                Value::from(contest_id),
-                serde_json::to_value(colors).unwrap_or(Value::Array(Vec::new())),
-            ],
-        )?;
-    }
+             SELECT $1, e.problem_id, e.color, e.color_name FROM {NAMED} \
+             JOIN contest_problem cp ON cp.contest_id = $1 AND cp.problem_id = e.problem_id \
+             WHERE e.color IS NOT NULL \
+             ORDER BY e.problem_id \
+             ON CONFLICT (contest_id, problem_id) DO UPDATE \
+               SET color = EXCLUDED.color, color_name = EXCLUDED.color_name"
+        ),
+        &args,
+    )?;
     txn.commit()
 }

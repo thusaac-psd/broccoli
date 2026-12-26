@@ -8,7 +8,7 @@ const BASE = '/p/balloons/api/plugins/balloons/contests/1';
 /** The board of a running contest: nothing held, one balloon waiting. */
 export const BOARD = {
   contest: { id: 1, title: 'Spring Training Contest 2026', now: 0 },
-  settings: { enabled: true, hold_last_minutes: 0 },
+  settings: { enabled: true, hold_last_minutes: 0, hold_saved: true },
   problems: [
     {
       problem_id: 1,
@@ -33,6 +33,8 @@ export const BOARD = {
   participant_count: 1,
   unseated_count: 0,
   unseated: [],
+  roomless_count: 0,
+  roomless: [],
 } satisfies Board;
 
 /** What the signed-in runner carries: nothing yet. */

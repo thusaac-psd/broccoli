@@ -54,7 +54,7 @@ export function useMoves(contestId: number, me: number) {
           return;
         }
         const outcomes = result.data?.items ?? [];
-        const missed = missedOutcomes(kind, outcomes, me);
+        const missed = missedOutcomes(kind, outcomes, me, options.force);
         if (missed.length > 0) {
           const names = [
             ...new Set(

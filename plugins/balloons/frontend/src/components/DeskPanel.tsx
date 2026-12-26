@@ -71,6 +71,15 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
           onConfirm: () => move('deliver', [itemOf(line)], { force: true }),
         });
 
+  const undo = (line: Line) =>
+    line.runner_id === board.me
+      ? void move('undeliver', [itemOf(line)])
+      : confirm({
+          title: t('balloons.desk.undoTitle', { runner: runner(line) }),
+          confirmLabel: t('balloons.action.undo'),
+          onConfirm: () => move('undeliver', [itemOf(line)]),
+        });
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -122,13 +131,14 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
       >
         {(line) => {
           const key = `${line.user_id}-${line.problem_id}`;
-          const problem = problems.get(line.problem_id);
+          const problem = problems.get(line.problem_id) ?? null;
           if (view === 'delivered') {
             return (
               <LineRow
                 key={key}
                 team={line.team}
                 problem={problem}
+                first={line.first_solve}
                 meta={t('balloons.desk.deliveredBy', {
                   runner: runner(line),
                   minutes: String(minutesSince(line.delivered_at, now)),
@@ -143,7 +153,7 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
                       action: t('balloons.action.undo'),
                       row: rowLabel(t, line.team),
                     })}
-                    onClick={() => void move('undeliver', [itemOf(line)])}
+                    onClick={() => undo(line)}
                   >
                     <Undo2 className="mr-1 h-4 w-4" aria-hidden />
                     {t('balloons.action.undo')}
@@ -158,6 +168,7 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
               key={key}
               team={line.team}
               problem={problem}
+              first={line.first_solve}
               alert={minutes >= STALE_CLAIM_MINUTES}
               meta={t('balloons.desk.outWith', {
                 runner: runner(line),

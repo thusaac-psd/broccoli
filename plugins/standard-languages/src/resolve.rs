@@ -22,7 +22,8 @@ pub struct LanguageMeta {
 /// like. Tool paths and flags come from the plugin config (see [`Tools`]).
 pub enum Kind {
     /// gcc-style: `tool flags... ./primary ./others... -o <bin> libs...`, run
-    /// `./<bin>`.
+    /// `./<bin>`. In every kind, `others` are the other files of the program
+    /// that `LanguageMeta::compiles`.
     Gcc { libs: &'static [&'static str] },
     /// `tool flags... ./primary -o <bin>`, run `./<bin>`. rustc reads the other
     /// files itself, through the `mod` items of the crate root.
@@ -321,20 +322,39 @@ pub struct Tools<'a> {
 }
 
 impl LanguageMeta {
+    /// How `req`'s files compile and run, or why the problem's entry point
+    /// leaves every submission nothing to compile: it names a file that is
+    /// neither the problem's nor the submission's, and a compile that asks
+    /// for it would blame the contestant.
     pub fn resolve(
         &self,
         req: &ResolveLanguageInput,
         entry_point_config: Option<&EntryPointConfig>,
         tools: &Tools<'_>,
-    ) -> ResolveLanguageOutput {
-        let mut resolved = self.resolve_files(req, entry_point_config, tools);
+    ) -> Result<ResolveLanguageOutput, String> {
+        // An entry point is a file of the contestants' program: a checker or
+        // a manager the problem compiles has its own.
+        let entry_point = entry_point_config
+            .and_then(EntryPointConfig::entry_point)
+            .filter(|_| !req.trusted);
+        if let Some(entry_point) = entry_point
+            && !collect_files(req).contains(&entry_point)
+        {
+            return Err(format!(
+                "the problem's {} entry point '{entry_point}' is neither one of its files nor a \
+                 file of the submission: change the entry point, add the file to the problem or \
+                 require it in the submission format",
+                self.display_name
+            ));
+        }
+        let mut resolved = self.resolve_files(req, entry_point, tools);
         if let Some(compile) = &mut resolved.compile {
             compile.start_failure = self.kind.start_failure(tools.tool);
             if !compile.start_failure.signs.is_empty() {
                 compile.start_failure.probe = self.start_probe(req, tools);
             }
         }
-        resolved
+        Ok(resolved)
     }
 
     /// The probe compile: the language's probe source, compiled with the
@@ -350,6 +370,7 @@ impl LanguageMeta {
             contest_id: req.contest_id,
             overrides: None,
             trusted: req.trusted,
+            memory_limit_kb: req.memory_limit_kb,
         };
         let compile = self.resolve_files(&probe_req, None, tools).compile?;
         Some(StartProbe {
@@ -361,21 +382,51 @@ impl LanguageMeta {
         })
     }
 
+    /// Whether `file` goes on the compile command as a source of its own, by
+    /// its extension. The rest (a header, a data file) only lies beside the
+    /// sources and in the compile's cache key: a header compiled by itself
+    /// fails when it relies on what its includer declares, and gcc hands a
+    /// file it does not know to the linker.
+    ///
+    /// A problem may hold a grader in C and one in C++, so a submission
+    /// compiles its own language's only. The problem's own program
+    /// (`trusted`) is one bundle, whose C and C++ files link together.
+    fn compiles(&self, file: &str, trusted: bool) -> bool {
+        let is_gcc = |language: &LanguageMeta| matches!(language.kind, Kind::Gcc { .. });
+        self.has_source_extension(file)
+            || (trusted
+                && is_gcc(self)
+                && LANGUAGES
+                    .iter()
+                    .any(|language| is_gcc(language) && language.has_source_extension(file)))
+    }
+
+    /// Whether `file` has one of the language's extensions, in any case.
+    fn has_source_extension(&self, file: &str) -> bool {
+        Path::new(file)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                self.extensions
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(ext))
+            })
+    }
+
     /// How `req`'s files compile and run, without the signs of a failure to
     /// start.
     fn resolve_files(
         &self,
         req: &ResolveLanguageInput,
-        entry_point_config: Option<&EntryPointConfig>,
+        entry_point: Option<&str>,
         tools: &Tools<'_>,
     ) -> ResolveLanguageOutput {
         let all_files = collect_files(req);
-        let entry_point = entry_point_config.and_then(|c| c.entry_point.as_deref());
         let (primary, basename) = resolve_primary(self, &all_files, entry_point);
         let others = || {
             all_files
                 .iter()
-                .filter(move |file| **file != primary)
+                .filter(move |file| **file != primary && self.compiles(file, req.trusted))
                 .map(|file| as_path(file))
         };
         let configured = || {
@@ -462,7 +513,11 @@ impl LanguageMeta {
                 command.extend(configured());
                 command.push(as_path(primary));
                 command.extend(others());
-                let run = jvm_run(tools.runner, ["-cp".to_string(), ".".to_string(), basename]);
+                let run = jvm_run(
+                    tools.runner,
+                    req.memory_limit_kb,
+                    ["-cp".to_string(), ".".to_string(), basename],
+                );
                 // javac writes one .class file per class, inner classes included.
                 (command, vec![OutputSpec::Glob("*.class".into())], run)
             }
@@ -477,7 +532,11 @@ impl LanguageMeta {
                     "-d".to_string(),
                     jar.clone(),
                 ]);
-                let run = jvm_run(tools.runner, ["-jar".to_string(), jar.clone()]);
+                let run = jvm_run(
+                    tools.runner,
+                    req.memory_limit_kb,
+                    ["-jar".to_string(), jar.clone()],
+                );
                 (command, vec![OutputSpec::File(jar)], run)
             }
         };
@@ -556,12 +615,13 @@ fn native_run(basename: &str) -> RunSpec {
     }
 }
 
-fn jvm_run<const N: usize>(runner: &str, target: [String; N]) -> RunSpec {
+fn jvm_run<const N: usize>(runner: &str, memory_limit_kb: u32, target: [String; N]) -> RunSpec {
     let mut command = vec![
         runner.to_string(),
         format!("-XX:ActiveProcessorCount={JAVA_ACTIVE_PROCESSORS}"),
         JAVA_THREAD_STACK.to_string(),
     ];
+    command.extend(jvm_heap(memory_limit_kb));
     command.extend(
         JVM_DIAGNOSTICS_TO_STDERR
             .iter()
@@ -574,6 +634,33 @@ fn jvm_run<const N: usize>(runner: &str, target: [String; N]) -> RunSpec {
         min_process_limit: Some(JAVA_MIN_PROCESS_LIMIT),
     }
 }
+
+/// The JVM's heap bounds under a memory limit of `memory_limit_kb`. Nothing in
+/// the sandbox tells the JVM its limit, so by default it sizes its heap from
+/// the machine's memory, 1/64 of it to start with: on a 64 GB machine that is
+/// 1 GB, a third of it young generation, and a program that only makes
+/// garbage passes a 256 MB limit before its first collection.
+///
+/// The heap starts at a quarter of the limit. The JVM collects before it
+/// grows it, so garbage alone never reaches the limit.
+///
+/// It may grow to twice the limit, so the sandbox, not the heap, stops a
+/// program that keeps more than the limit alive: Memory Limit Exceeded, where
+/// a full heap is an `OutOfMemoryError`, a Runtime Error. A maximum equal to
+/// the limit would also refuse an array that fits in it, since one object
+/// has to fit in the old generation, two thirds of the heap.
+fn jvm_heap(memory_limit_kb: u32) -> [String; 2] {
+    let limit = u64::from(memory_limit_kb);
+    [
+        format!("-Xms{}k", (limit / 4).max(JAVA_MIN_HEAP_KB)),
+        format!("-Xmx{}k", (limit * 2).max(2 * JAVA_MIN_HEAP_KB)),
+    ]
+}
+
+/// The initial heap under a limit too small for the JVM itself, in KB, which
+/// needs some 40 MB to start: a heap it accepts, with a maximum of twice that,
+/// so the sandbox reports the memory it ran out of.
+const JAVA_MIN_HEAP_KB: u64 = 4096;
 
 /// Send the JVM's own diagnostics to stderr. HotSpot prints its warnings
 /// (unified logging's default `all=warning:stdout`, such as `[warning][os,thread]
@@ -678,32 +765,30 @@ const JAVA_THREAD_STACK: &str = "-Xss64m";
 
 /// The primary source file and the basename of what it compiles to.
 ///
-/// Priority: the entry_point config, then the default source filename, then
+/// Priority: the configured entry point, then the default source filename, then
 /// the first file with a matching extension, then the first file. The basename
 /// falls back to the default filename's stem (`Main` for Java).
 fn resolve_primary<'a>(
     language: &LanguageMeta,
     all_files: &[&'a str],
-    entry_point: Option<&'a str>,
+    entry_point: Option<&str>,
 ) -> (&'a str, String) {
-    let primary = if let Some(ep) = entry_point {
-        all_files.iter().find(|f| **f == ep).copied().unwrap_or(ep)
-    } else {
-        all_files
-            .iter()
-            .find(|file| **file == language.default_filename)
-            .or_else(|| {
-                all_files.iter().find(|file| {
-                    Path::new(file)
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| language.extensions.contains(&ext))
-                })
-            })
-            .or(all_files.first())
-            .copied()
-            .unwrap_or_default()
-    };
+    let primary = all_files
+        .iter()
+        .find(|file| entry_point == Some(**file))
+        .or_else(|| {
+            all_files
+                .iter()
+                .find(|file| **file == language.default_filename)
+        })
+        .or_else(|| {
+            all_files
+                .iter()
+                .find(|file| language.has_source_extension(file))
+        })
+        .or(all_files.first())
+        .copied()
+        .unwrap_or_default();
 
     let stem = |file: &'a str| {
         Path::new(file)

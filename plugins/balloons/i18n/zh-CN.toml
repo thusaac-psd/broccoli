@@ -25,6 +25,8 @@
 'balloons.tab.setup' = '设置'
 'balloons.room.label' = '赛场'
 'balloons.room.all' = '全部赛场'
+'balloons.room.gone' = '座位表中已没有赛场“{room}”，现显示全部赛场。'
+'balloons.room.ok' = '知道了'
 'balloons.notice.off' = '本场比赛未启用气球。'
 'balloons.notice.offManager' = '气球未启用，志愿者暂时看不到此页面。可在“设置”中开启。'
 
@@ -33,6 +35,7 @@
 'balloons.row.labelNoSeat' = '{team}，无座位'
 'balloons.row.action' = '{action}：{row}'
 'balloons.row.noSeat' = '无座位'
+'balloons.row.noRoom' = '无赛场'
 'balloons.row.unknownTeam' = '未知队伍'
 'balloons.row.minutes' = '{minutes} 分钟'
 'balloons.row.firstSolve' = '{label} 题一血'
@@ -50,7 +53,7 @@
 'balloons.action.retrieved' = '已收回'
 
 # Lists
-'balloons.search.placeholder' = '座位号、队名或用户名'
+'balloons.search.placeholder' = '座位号、赛场、队名或题号'
 'balloons.search.noMatch' = '没有与“{query}”匹配的结果。'
 
 # Queue
@@ -58,23 +61,30 @@
 'balloons.queue.empty' = '暂无待送气球。'
 'balloons.queue.picked' = '已选 {teams} 队 · {balloons} 个气球'
 'balloons.queue.clear' = '取消选择'
+'balloons.queue.sort' = '排序'
+'balloons.queue.byWait' = '等待最久'
+'balloons.queue.bySeat' = '按座位'
 
 # Mine
 'balloons.mine.pickup' = '去气球台领取'
 'balloons.mine.empty' = '你手上没有气球。'
-'balloons.mine.revoked' = '重测后你手上有 {count} 个气球不再算通过，请勿送出，带回气球台。'
+'balloons.mine.revoked' = '你手上有 {count} 个气球不再有效，请勿送出，带回气球台。'
 
 # Fetch back
-'balloons.fetch.hint' = '重测后这些题目不再算通过。已送达的请从队伍处收回，未送出的请带回气球台。'
-'balloons.fetch.deliveredBy' = '已由 {runner} 送达，需从队伍处收回'
-'balloons.fetch.notDelivered' = '尚未送出，仍在 {runner} 手中'
+'balloons.fetch.hint' = '以下气球不再有效，请逐个收回。'
+'balloons.fetch.solveGone' = '不再算通过'
+'balloons.fetch.teamRemoved' = '队伍已移除'
+'balloons.fetch.teamDisqualified' = '队伍被取消资格'
+'balloons.fetch.problemRemoved' = '题目已移除'
+'balloons.fetch.deliveredBy' = '在队伍处，由 {runner} 送达'
+'balloons.fetch.notDelivered' = '仍在 {runner} 手中'
 'balloons.fetch.empty' = '没有需要收回的气球。'
 
 # Desk
 'balloons.desk.views' = '气球台列表'
 'balloons.desk.out' = '派送中'
 'balloons.desk.delivered' = '已送达'
-'balloons.desk.search' = '座位号、队名或志愿者'
+'balloons.desk.search' = '座位号、队名、题号或志愿者'
 'balloons.desk.you' = '我'
 'balloons.desk.outWith' = '{runner} · {minutes} 分钟'
 'balloons.desk.outEmpty' = '没有正在派送的气球。'
@@ -82,9 +92,11 @@
 'balloons.desk.deliveredEmpty' = '还没有送达的气球。'
 'balloons.desk.putBackTitle' = '把 {runner} 领取的气球退回队列？'
 'balloons.desk.deliverTitle' = '把 {runner} 领取的气球标记为已送达？'
+'balloons.desk.undoTitle' = '撤销 {runner} 的送达记录？'
 
 # Toasts
 'balloons.toast.delivered' = '已送达 {seat}'
+'balloons.toast.gaveBack' = '{seat} 的 {count} 个气球已退回队列'
 'balloons.toast.failed' = '操作失败，请重试。'
 'balloons.toast.someoneElse' = '有 {count} 个气球已被 {runner} 领取。'
 'balloons.toast.moved' = '有 {count} 个气球的状态已变化。'
@@ -110,11 +122,13 @@
 'balloons.setup.saveColors' = '保存颜色'
 'balloons.setup.colorsSaved' = '颜色已保存'
 'balloons.setup.autofill' = '自动填充 {count} 个颜色'
+'balloons.setup.pickByHand' = '调色板颜色不够用，还有 {count} 题需手动选色。'
 'balloons.setup.printSheet' = '打印颜色对照表'
 'balloons.setup.popupBlocked' = '请允许本站弹出窗口后再打印。'
 'balloons.setup.seatsTitle' = '座位'
 'balloons.setup.seated' = '已分配座位 {seated}/{total}'
 'balloons.setup.unseated' = '未分配：{names}'
+'balloons.setup.roomless' = '未分配赛场，会在所有赛场中显示：{names}'
 'balloons.setup.more' = '另外 {count} 人'
 'balloons.setup.openParticipants' = '分配座位'
 'balloons.sheet.title' = '气球颜色对照表 · {contest}'

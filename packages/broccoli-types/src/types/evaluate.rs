@@ -623,6 +623,27 @@ pub struct ResolveLanguageInput {
     /// applies to them.
     #[serde(default)]
     pub trusted: bool,
+    /// The memory limit the program will run under, in KB: the problem's for
+    /// a submission, its own for a checker or a manager. A runtime that sizes
+    /// itself from the machine (the JVM's heap) is told to size itself from
+    /// this instead. It never changes the compile, whose cache key every
+    /// limit shares.
+    pub memory_limit_kb: u32,
+}
+
+/// What a language resolver answers the host with. A caller of the resolver
+/// gets the output, or an error with the failure.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LanguageResolution {
+    Resolved(Box<ResolveLanguageOutput>),
+    /// The problem's own settings keep every submission from compiling, such
+    /// as an entry point that names a file nobody provides. The host records
+    /// it as the dispatch's fault, so the submission's system error stands
+    /// under `PROBLEM_FAILED`, as [`TestCaseVerdict::problem_failure`] does.
+    ProblemFailed {
+        problem_failure: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

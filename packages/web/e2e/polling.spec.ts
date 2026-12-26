@@ -23,6 +23,7 @@ test('a submission whose polls fail stays on screen and is asked for ever more s
         problem_title: 'Sum of Two Integers',
         user_id: 2,
         username: 'alice',
+        display_name: 'Alice',
         language: 'cpp',
         status: 'Running',
         judge_epoch: 1,

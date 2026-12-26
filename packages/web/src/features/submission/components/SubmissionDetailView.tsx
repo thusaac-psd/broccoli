@@ -1,5 +1,7 @@
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useLanguageName, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useProblemPresentation } from '@broccoli/web-sdk/problem';
 import { getVerdictBadge, submissionPhase } from '@broccoli/web-sdk/submission';
 import {
   type BackTarget,
@@ -14,6 +16,8 @@ import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
+import { AccountName } from '@/features/clarification/components/desk/AccountName';
+import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useCanReviewActivity } from '@/features/integrity/hooks';
 import { useContestTypeScoring } from '@/features/submission/hooks/use-contest-type-scoring';
 import { useJudgementConfigIssues } from '@/features/submission/hooks/use-judgement-config-issues';
@@ -47,6 +51,9 @@ export function SubmissionDetailView({
   const languageName = useLanguageName();
   const canReviewActivity = useCanReviewActivity();
   const scoringOf = useContestTypeScoring();
+  const { user } = useAuth();
+  const problems = useContestProblems(contestId);
+  const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const detail = useQueryState(useSubmissionDetail(submissionId));
   const submission = detail.status === 'data' ? detail.data : null;
 
@@ -117,6 +124,15 @@ export function SubmissionDetailView({
     scoringOf(submission.contest_type),
   );
 
+  const author = (
+    <AccountName
+      username={submission.username}
+      displayName={submission.display_name}
+    />
+  );
+  const problemLabel = hideLabels
+    ? undefined
+    : problems.data?.find((p) => p.problem_id === submission.problem_id)?.label;
   const problemLink = contestId
     ? `/contests/${contestId}/problems/${submission.problem_id}`
     : `/problems/${submission.problem_id}`;
@@ -162,22 +178,22 @@ export function SubmissionDetailView({
                 to={problemLink}
                 className="font-medium text-foreground hover:text-primary hover:underline transition-colors"
               >
-                {submission.problem_title}
+                {problemLabel
+                  ? `${problemLabel}. ${submission.problem_title}`
+                  : submission.problem_title}
               </Link>
             </MetaItem>
-            <MetaItem label={t('submissionDetail.user')}>
+            <MetaItem label={t('submissionDetail.user')} className="col-span-2">
               {contestId !== undefined && canReviewActivity ? (
                 <Link
                   to={`/contests/${contestId}/integrity/${submission.user_id}`}
                   title={t('integrity.openActivity')}
                   className="font-medium text-foreground hover:text-primary hover:underline transition-colors"
                 >
-                  {submission.username}
+                  {author}
                 </Link>
               ) : (
-                <span className="font-medium text-foreground">
-                  {submission.username}
-                </span>
+                author
               )}
             </MetaItem>
             <MetaItem label={t('submissionDetail.language')}>

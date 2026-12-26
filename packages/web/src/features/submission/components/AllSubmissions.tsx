@@ -200,8 +200,10 @@ export function AllSubmissions() {
     },
   });
 
+  const pagination = submissionsQuery.data?.pagination;
+
   const selection = useSubmissionSelection({
-    filterKey: ['all', filters, appliedContest],
+    matchingCount: pagination?.total ?? undefined,
     fetchMatching: () =>
       fetchAllPages((cursor) =>
         fetchPage({
@@ -212,8 +214,6 @@ export function AllSubmissions() {
         }),
       ),
   });
-
-  const pagination = submissionsQuery.data?.pagination;
 
   const languageOptions = useMemo(
     () =>

@@ -20,8 +20,15 @@ import { Link } from 'react-router';
 
 import { LIMITS } from '../contract.gen';
 import { balloonKeys, useBalloonsApi } from '../lib/api';
-import { colorClashes } from '../lib/board';
-import { isLight, PALETTE, paletteKey } from '../lib/palette';
+import {
+  colorClashes,
+  type ColorDraft,
+  freeColors,
+  type SavedSettings,
+  settingsShown,
+  withDraft,
+} from '../lib/board';
+import { inkOn, PALETTE, paletteKey } from '../lib/palette';
 import type { Board, Problem } from '../types';
 import { BalloonDot, useColorName } from './BalloonChip';
 
@@ -80,8 +87,13 @@ function SettingsSection({ board }: Props) {
   const errorMessage = useErrorMessage();
   const api = useBalloonsApi(board.contest.id);
   const queryClient = useQueryClient();
-  const [enabled, setEnabled] = useState(board.settings.enabled);
-  const [hold, setHold] = useState(String(board.settings.hold_last_minutes));
+  const [lastSave, setLastSave] = useState<SavedSettings | null>(null);
+  const saved = settingsShown(board, lastSave);
+  // Only what the organizer changed; the rest follows what is saved.
+  const [enabledDraft, setEnabled] = useState<boolean | null>(null);
+  const [holdDraft, setHold] = useState<string | null>(null);
+  const enabled = enabledDraft ?? saved.enabled;
+  const hold = holdDraft ?? String(saved.hold_last_minutes);
   const [saving, setSaving] = useState(false);
   const holdMinutes = Number(hold);
   const holdValid =
@@ -89,15 +101,30 @@ function SettingsSection({ board }: Props) {
     Number.isInteger(holdMinutes) &&
     holdMinutes >= 0 &&
     holdMinutes <= 600;
-  const dirty =
-    enabled !== board.settings.enabled ||
-    holdMinutes !== board.settings.hold_last_minutes;
+  const holdEdited = holdMinutes !== saved.hold_last_minutes;
+  const dirty = enabled !== saved.enabled || holdEdited;
 
   const save = async () => {
     setSaving(true);
+    // A hold nobody set stays the default, which follows the contest's length.
+    const holdSaved = saved.hold_saved || holdEdited;
     try {
-      await api.saveSettings({ enabled, hold_last_minutes: holdMinutes });
+      const at = await api.saveSettings({
+        enabled,
+        ...(holdSaved && { hold_last_minutes: holdMinutes }),
+      });
       toast.success(t('balloons.setup.saved'));
+      setLastSave({
+        settings: {
+          enabled,
+          hold_last_minutes: holdMinutes,
+          hold_saved: holdSaved,
+        },
+        at,
+      });
+      // What was changed again while saving stays to be saved.
+      setEnabled((own) => (own === enabledDraft ? null : own));
+      setHold((own) => (own === holdDraft ? null : own));
       await queryClient.invalidateQueries({
         queryKey: balloonKeys.all(board.contest.id),
       });
@@ -162,45 +189,41 @@ function ColorsSection({ board }: Props) {
   const api = useBalloonsApi(board.contest.id);
   const queryClient = useQueryClient();
   const colorName = useColorName();
-  const [draft, setDraft] = useState<Problem[]>(board.problems);
+  // Only the problems this organizer changed: a color another one saves
+  // meanwhile shows here, and saving leaves it alone.
+  const [draft, setDraft] = useState<ReadonlyMap<number, ColorDraft>>(
+    new Map(),
+  );
   const [saving, setSaving] = useState(false);
 
-  const dirty = draft.some((p) => {
-    const saved = board.problems.find((s) => s.problem_id === p.problem_id);
-    return (
-      (saved?.color ?? null) !== (p.color ?? null) ||
-      (saved?.color_name ?? '') !== (p.color_name ?? '')
-    );
-  });
-  const clashes = colorClashes(draft);
-  const missing = draft.filter((p) => !p.color);
+  const { shown, edited } = withDraft(board.problems, draft);
+  const clashes = colorClashes(shown);
+  const missing = shown.filter((p) => !p.color);
 
-  const update = (problemId: number, patch: Partial<Problem>) =>
-    setDraft((list) =>
-      list.map((p) => (p.problem_id === problemId ? { ...p, ...patch } : p)),
-    );
+  const update = (problemId: number, color: ColorDraft) =>
+    setDraft((current) => new Map(current).set(problemId, color));
 
-  /** Gives every problem without a color one no other problem has. */
+  const free = freeColors(shown);
+
+  /** Gives problems without a color ones no other problem has. */
   const autofill = () =>
-    setDraft((list) => {
-      const used = new Set(list.map((p) => p.color?.toLowerCase()));
-      const free = PALETTE.map((c) => c.hex).filter((hex) => !used.has(hex));
-      return list.map((p) =>
-        p.color ? p : { ...p, color: free.shift() ?? null, color_name: null },
-      );
+    setDraft((current) => {
+      const next = new Map(current);
+      missing.slice(0, free.length).forEach((p, i) => {
+        next.set(p.problem_id, { color: free[i] ?? null, color_name: null });
+      });
+      return next;
     });
 
   const save = async () => {
     setSaving(true);
     try {
       const result = await api.setColors(
-        draft
-          .filter((p): p is Problem & { color: string } => p.color !== null)
-          .map((p) => ({
-            problem_id: p.problem_id,
-            color: p.color,
-            color_name: p.color_name ?? '',
-          })),
+        edited.map((p) => ({
+          problem_id: p.problem_id,
+          color: p.color,
+          color_name: p.color_name ?? '',
+        })),
       );
       if (!result.settled) {
         toast.error(t(unsettledMessageKey(result.outcome)));
@@ -210,6 +233,11 @@ function ColorsSection({ board }: Props) {
       await queryClient.invalidateQueries({
         queryKey: balloonKeys.all(board.contest.id),
       });
+      // What was changed again while saving stays to be saved.
+      setDraft(
+        (current) =>
+          new Map([...current].filter(([id, own]) => draft.get(id) !== own)),
+      );
     } catch (error) {
       toast.error(errorMessage(error, t('balloons.setup.saveFailed')));
     } finally {
@@ -238,7 +266,7 @@ function ColorsSection({ board }: Props) {
     const heading = doc.createElement('h1');
     heading.textContent = doc.title;
     const table = doc.createElement('table');
-    for (const problem of draft) {
+    for (const problem of shown) {
       const tr = table.insertRow();
       const dotCell = tr.insertCell();
       const dot = doc.createElement('div');
@@ -246,7 +274,7 @@ function ColorsSection({ board }: Props) {
       dot.textContent = problem.label;
       if (problem.color) {
         dot.style.background = problem.color;
-        dot.style.color = isLight(problem.color) ? '#111' : '#fff';
+        dot.style.color = inkOn(problem.color);
       }
       dotCell.append(dot);
       tr.insertCell().textContent =
@@ -261,7 +289,7 @@ function ColorsSection({ board }: Props) {
   return (
     <Section id="balloons-colors" title={t('balloons.setup.colorsTitle')}>
       <ul className="flex flex-col divide-y rounded-lg border">
-        {draft.map((problem) => (
+        {shown.map((problem) => (
           <li
             key={problem.problem_id}
             className="flex items-center gap-3 px-3 py-1.5"
@@ -287,7 +315,10 @@ function ColorsSection({ board }: Props) {
               maxLength={LIMITS.MAX_COLOR_NAME_CHARS}
               disabled={!problem.color}
               onChange={(e) =>
-                update(problem.problem_id, { color_name: e.target.value })
+                update(problem.problem_id, {
+                  color: problem.color,
+                  color_name: e.target.value,
+                })
               }
             />
           </li>
@@ -303,12 +334,26 @@ function ColorsSection({ board }: Props) {
           })}
         </p>
       )}
+      {missing.length > free.length && (
+        <p className="text-sm text-muted-foreground">
+          {t('balloons.setup.pickByHand', {
+            count: missing.length - free.length,
+          })}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => void save()} disabled={!dirty || saving}>
+        <Button
+          onClick={() => void save()}
+          disabled={edited.length === 0 || saving}
+        >
           {t('balloons.setup.saveColors')}
         </Button>
         {missing.length > 0 && (
-          <Button variant="outline" onClick={autofill}>
+          <Button
+            variant="outline"
+            onClick={autofill}
+            disabled={free.length === 0}
+          >
             <Sparkles className="mr-1.5 h-4 w-4" aria-hidden />
             {t('balloons.setup.autofill', { count: missing.length })}
           </Button>
@@ -337,10 +382,12 @@ function ColorPicker({
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <WithTooltip
-          content={t('balloons.setup.pickColor', { label: problem.label })}
-        >
+      {/* The tooltip goes outside: it hands the trigger's click and state to
+          the button, which it would drop as the trigger's own child. */}
+      <WithTooltip
+        content={t('balloons.setup.pickColor', { label: problem.label })}
+      >
+        <PopoverTrigger asChild>
           <button
             type="button"
             className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -348,8 +395,8 @@ function ColorPicker({
           >
             <BalloonDot problem={problem} />
           </button>
-        </WithTooltip>
-      </PopoverTrigger>
+        </PopoverTrigger>
+      </WithTooltip>
       <PopoverContent className="w-64" align="start">
         <div className="grid grid-cols-5 gap-2">
           {PALETTE.map((c) => {
@@ -363,20 +410,15 @@ function ColorPicker({
                   aria-pressed={selected}
                   onClick={() => pick(c.hex)}
                   className={cn(
-                    'flex h-9 w-9 items-center justify-center rounded-full border',
-                    isLight(c.hex)
-                      ? 'border-foreground/25'
-                      : 'border-transparent',
+                    'flex h-9 w-9 items-center justify-center rounded-full border border-foreground/25',
                     selected && 'ring-2 ring-primary ring-offset-2',
                   )}
                   style={{ backgroundColor: c.hex }}
                 >
                   {selected && (
                     <Check
-                      className={cn(
-                        'h-4 w-4',
-                        isLight(c.hex) ? 'text-neutral-900' : 'text-white',
-                      )}
+                      className="h-4 w-4"
+                      style={{ color: inkOn(c.hex) }}
                       aria-hidden
                     />
                   )}
@@ -415,7 +457,12 @@ function SeatsSection({ board }: Props) {
   const { t } = useTranslation();
   const format = useFormat();
   const seated = board.participant_count - board.unseated_count;
-  const rest = board.unseated_count - board.unseated.length;
+  const named = (names: string[], count: number) => {
+    const rest = count - names.length;
+    return format.list(
+      rest > 0 ? [...names, t('balloons.setup.more', { count: rest })] : names,
+    );
+  };
   return (
     <Section id="balloons-seats" title={t('balloons.setup.seatsTitle')}>
       <p className="text-sm">
@@ -427,11 +474,14 @@ function SeatsSection({ board }: Props) {
       {board.unseated_count > 0 && (
         <p className="text-xs text-muted-foreground">
           {t('balloons.setup.unseated', {
-            names: format.list(
-              rest > 0
-                ? [...board.unseated, t('balloons.setup.more', { count: rest })]
-                : board.unseated,
-            ),
+            names: named(board.unseated, board.unseated_count),
+          })}
+        </p>
+      )}
+      {board.roomless_count > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t('balloons.setup.roomless', {
+            names: named(board.roomless, board.roomless_count),
           })}
         </p>
       )}

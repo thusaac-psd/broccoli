@@ -280,14 +280,14 @@ pub(crate) fn resolve_testlib_compile(
                 "flags": checker_compiler.flags,
             })),
             trusted: true,
+            memory_limit_kb: config.run_memory_limit_kb,
         })
         .map_err(|e| format!("Failed to resolve checker language: {e}"))?;
 
     // The resolver derived cache_inputs from the compile units only. Headers and
     // auxiliary files also shape the compiled binary (#include, data tables), so
     // they MUST be part of the compile cache key or edits to them serve a stale
-    // checker. (They cannot go through additional_files: the language resolver
-    // would put them on the compiler command line.)
+    // checker.
     extend_cache_inputs_with_bundle(&mut resolved, &filenames);
 
     Ok((resolved, config))

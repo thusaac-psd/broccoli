@@ -5,7 +5,7 @@
 
 use crate::handlers::{alert_channels, archive, contest, live, system, telemetry};
 use crate::models::shared::{self, PageWindow};
-use crate::models::{clarification, code_run, contest as contests, problem, user};
+use crate::models::{clarification, code_run, contest as contests, problem, submission, user};
 use crate::services::listed_rows;
 use crate::upload_limits;
 
@@ -189,6 +189,11 @@ pub const LIMITS: &[Limit] = &[
         "archiveContestsMax",
         archive::MAX_CONTESTS as u64,
         "The most contests one archive holds.",
+    ),
+    limit(
+        "bulkRejudgeMax",
+        submission::MAX_BULK_REJUDGE_IDS as u64,
+        "The most submissions one rejudge request takes.",
     ),
     limit(
         "messageMaxChars",

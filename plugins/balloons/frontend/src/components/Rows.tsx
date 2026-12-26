@@ -1,11 +1,11 @@
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
-import { Check, Star } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { minutesSince, waitTone } from '../lib/board';
 import type { Balloon, Problem, Team } from '../types';
-import { BalloonDot } from './BalloonChip';
+import { BalloonDot, useColorName } from './BalloonChip';
 
 /** "7 min", amber after 5 and red after 10. */
 export function Wait({ since, now }: { since: number | null; now: number }) {
@@ -25,35 +25,54 @@ export function Wait({ since, now }: { since: number | null; now: number }) {
   );
 }
 
-/** The seat, large, or a dash when the team has none. */
-function Seat({ team }: { team: Team | null }) {
+/**
+ * Where to walk: the seat, large, and the room under it. A list of one room
+ * (`room` off) names a room only for a team that has none.
+ */
+function Place({ team, room }: { team: Team | null; room: boolean }) {
   const { t } = useTranslation();
+  const where = room
+    ? team?.room
+    : team && !team.room
+      ? t('balloons.row.noRoom')
+      : null;
   return (
-    <span
-      className={cn(
-        'w-16 shrink-0 truncate text-lg font-bold leading-tight tabular-nums',
-        !team?.seat && 'text-sm font-medium text-muted-foreground',
+    <div className="w-20 shrink-0 wrap-anywhere">
+      <p
+        className={cn(
+          'leading-tight tabular-nums',
+          team?.seat
+            ? 'text-lg font-bold'
+            : 'text-sm font-medium text-muted-foreground',
+        )}
+      >
+        {team?.seat ?? t('balloons.row.noSeat')}
+      </p>
+      {where && (
+        <p className="text-xs leading-tight text-muted-foreground">{where}</p>
       )}
-      title={team?.seat ?? undefined}
-    >
-      {team?.seat ?? t('balloons.row.noSeat')}
-    </span>
+    </div>
   );
 }
 
-/** The team's name, and its room when the list spans rooms. */
-function Who({ team, room }: { team: Team | null; room: boolean }) {
+function TeamName({ team }: { team: Team | null }) {
   const { t } = useTranslation();
+  const name = team?.display_name ?? t('balloons.row.unknownTeam');
   return (
-    <p className="truncate text-sm font-medium lg:w-56 lg:shrink-0">
-      {team?.display_name ?? t('balloons.row.unknownTeam')}
-      {room && team?.room && (
-        <span className="ml-1.5 font-normal text-muted-foreground">
-          {team.room}
-        </span>
-      )}
+    <p
+      className="truncate text-sm font-medium lg:w-56 lg:shrink-0"
+      title={name}
+    >
+      {name}
     </p>
   );
+}
+
+/** The problems of `has` the contest still holds. */
+function ownedOf(has: number[], problems: Map<number, Problem>): Problem[] {
+  return has
+    .map((id) => problems.get(id))
+    .filter((p): p is Problem => p !== undefined);
 }
 
 /** The balloons owed, a star on a first solve, then the ones it has. */
@@ -68,30 +87,23 @@ function Balloons({
 }) {
   const { t } = useTranslation();
   const format = useFormat();
-  const owned = has
-    .map((id) => problems.get(id))
-    .filter((p): p is Problem => p !== undefined);
+  const owned = ownedOf(has, problems);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1 max-lg:mt-1">
       {balloons.map((b) => {
         const problem = problems.get(b.problem_id);
         if (!problem) return null;
         return (
-          <span key={b.problem_id} className="relative inline-flex">
-            <BalloonDot problem={problem} />
-            {b.first_solve && (
-              <Star
-                className="absolute -right-1 -top-1 h-3.5 w-3.5 fill-amber-400 text-amber-600"
-                aria-label={t('balloons.row.firstSolve', {
-                  label: problem.label,
-                })}
-              />
-            )}
-          </span>
+          <BalloonDot
+            key={b.problem_id}
+            problem={problem}
+            first={b.first_solve}
+          />
         );
       })}
       {owned.length > 0 && (
         <span
+          role="img"
           className="ml-1.5 inline-flex items-center gap-0.5 border-l pl-2 opacity-70"
           aria-label={t('balloons.row.has', {
             labels: format.list(owned.map((p) => p.label)),
@@ -111,12 +123,51 @@ function Balloons({
   );
 }
 
+/**
+ * What a row's checkbox says: a checkbox reads out its label alone, so the
+ * label names the room, the balloons, a first solve and what the team has.
+ */
+function useCheckLabel() {
+  const { t } = useTranslation();
+  const format = useFormat();
+  const colorName = useColorName();
+  return (
+    team: Team | null,
+    balloons: Balloon[],
+    has: number[],
+    problems: Map<number, Problem>,
+  ): string => {
+    const owned = ownedOf(has, problems);
+    const details = balloons.flatMap((b) => {
+      const problem = problems.get(b.problem_id);
+      if (!problem) return [];
+      const color = colorName(problem);
+      const { label } = problem;
+      return [
+        color
+          ? t('balloons.dot.label', { label, color })
+          : t('balloons.dot.labelNoColor', { label }),
+        ...(b.first_solve ? [t('balloons.row.firstSolve', { label })] : []),
+      ];
+    });
+    if (owned.length > 0) {
+      const labels = format.list(owned.map((p) => p.label));
+      details.push(t('balloons.row.has', { labels }));
+    }
+    return format.list([
+      ...(team?.room ? [team.room] : []),
+      rowLabel(t, team),
+      ...details,
+    ]);
+  };
+}
+
 interface TeamRowProps {
   team: Team | null;
   balloons: Balloon[];
   has: number[];
   problems: Map<number, Problem>;
-  /** Show the room beside the name: the list spans rooms. */
+  /** Show the room under the seat: the list spans rooms. */
   room: boolean;
   /** Right of the row: a wait, buttons. */
   end?: ReactNode;
@@ -139,7 +190,7 @@ export function TeamRow({
   selected,
   onToggle,
 }: TeamRowProps) {
-  const { t } = useTranslation();
+  const checkLabel = useCheckLabel();
   const first = balloons.some((b) => b.first_solve);
   const body = (
     <>
@@ -156,14 +207,13 @@ export function TeamRow({
           {selected && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
         </span>
       )}
-      <Seat team={team} />
+      <Place team={team} room={room} />
       <div className="min-w-0 flex-1 lg:flex lg:items-center lg:gap-4">
-        <Who team={team} room={room} />
+        <TeamName team={team} />
         <Balloons balloons={balloons} has={has} problems={problems} />
       </div>
     </>
   );
-  const label = rowLabel(t, team);
   return (
     <li
       className={cn(
@@ -177,7 +227,7 @@ export function TeamRow({
           type="button"
           role="checkbox"
           aria-checked={selected ?? false}
-          aria-label={label}
+          aria-label={checkLabel(team, balloons, has, problems)}
           onClick={onToggle}
           className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2.5 text-left"
         >
@@ -204,20 +254,30 @@ export function rowLabel(
     : t('balloons.row.labelNoSeat', { team: name });
 }
 
-/** One balloon on one line, for the desk and for fetching back. */
+/**
+ * One balloon on one line, for the desk and for fetching back. Its color is
+ * named in words: two colors on a phone may look alike.
+ */
 export function LineRow({
   team,
   problem,
+  first = false,
+  note,
   meta,
   end,
   alert,
 }: {
   team: Team | null;
-  problem: Problem | undefined;
-  meta: ReactNode;
+  problem: Problem | null;
+  first?: boolean;
+  /** Why the row is here, above who has the balloon. */
+  note?: string | null;
+  meta: string;
   end: ReactNode;
   alert?: boolean;
 }) {
+  const colorName = useColorName();
+  const color = problem && colorName(problem);
   return (
     <li
       className={cn(
@@ -226,7 +286,7 @@ export function LineRow({
       )}
     >
       {problem ? (
-        <BalloonDot problem={problem} />
+        <BalloonDot problem={problem} first={first} />
       ) : (
         <span
           aria-hidden
@@ -235,10 +295,20 @@ export function LineRow({
           ?
         </span>
       )}
-      <Seat team={team} />
+      <Place team={team} room />
       <div className="min-w-0 flex-1">
-        <Who team={team} room />
-        <p className="text-xs text-muted-foreground">{meta}</p>
+        <TeamName team={team} />
+        <p className="text-xs text-muted-foreground">
+          {[
+            // Its title names a problem that has no label left.
+            problem && !problem.label ? problem.title : null,
+            color,
+            note ?? meta,
+          ]
+            .filter((part) => !!part)
+            .join(' · ')}
+        </p>
+        {note && <p className="text-xs text-muted-foreground">{meta}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-1">{end}</div>
     </li>

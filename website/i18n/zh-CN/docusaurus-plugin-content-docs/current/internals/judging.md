@@ -21,13 +21,13 @@ sidebar_position: 1
 即自定义"运行代码"场景）给出固定的 `1.0` 通过分，不做比对。因此在批处理
 下，检查器给出的分数是部分得分到达聚合层的唯一途径。
 
-交互题使用的通信评测器（communication evaluator）则完全不同：它直接从交
-互器（interactor）的标准输出里算出自己的小数分数，不经过
-`interpret_fused_result`，也不涉及检查器这套抽象。它把管理程序
-（manager）标准输出的第一行解析成一个 `f64`，把它限制在 `[0.0, 1.0]` 范
-围内，然后原样写进 `TestCaseVerdict.score`。限制后只要分数不满 `1.0`，判
-定就是 `Verdict::WrongAnswer`，而不是"部分通过"
-（`communication-evaluator/src/interpret.rs:263-299`）。
+交互题使用的通信评测器（communication evaluator）则完全不同：它自己得出分数，
+不经过 `interpret_fused_result`，也不涉及检查器这套抽象。testlib 交互器的退出
+码与 testlib 检查器的读法相同（`server-sdk/src/evaluator/testlib.rs`）。CMS 管
+理程序（manager）的得分是其标准输出的第一行，由 `evaluator::credit` 读作 0 到
+1 之间的数。分数不满 `1.0` 时，判定是 `Verdict::WrongAnswer`，而不是"部分通
+过"。对管理程序和 testlib 程序都一样，超出该范围的分数是题目自身的故障，绝不会
+被当作满分。
 
 管理程序自身出错（以非零码退出、被其自身导致的信号终止，或未输出有效分数）
 是本题的失败，直接成立（`PROBLEM_FAILED`），无论选手程序多早退出：选手程序
@@ -43,8 +43,8 @@ sidebar_position: 1
 评测器由 `problem_type` 通过注册表选定（`dispatch.rs:15-20`），这个选择
 与赛制无关。赛制插件只负责把它收到的逐测试点判定和得分，折算成比赛得分：
 ICPC 把它们压成全部通过或不通过，IOI 把它们汇总为子任务总分。交互题
-（`interactive`）和通信题（`communication`）共用通信评测器，纯输出题则复用
-批处理评测器（`batch`）。无论哪种情况，产出的都是
+（`interactive`）和通信题（`communication`）共用通信评测器，此外唯一的题型
+`batch` 使用批处理评测器。无论哪种情况，产出的都是
 同样形态的 `TestCaseVerdict`，ICPC 或 IOI 都以相同方式聚合。
 
 ## 赛制的真实程度

@@ -5,7 +5,7 @@ import { AlertTriangle, Check, Undo2 } from 'lucide-react';
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
 import type { Board, Problem, TeamCard } from '../types';
-import { BalloonDot } from './BalloonChip';
+import { BalloonDot, useColorName } from './BalloonChip';
 import { PagedRows, searchable, SearchBox, useBalloonList } from './List';
 import { rowLabel, TeamRow } from './Rows';
 
@@ -32,6 +32,7 @@ export function MineView({
   giveBack,
 }: Props) {
   const { t } = useTranslation();
+  const colorName = useColorName();
   const api = useBalloonsApi(board.contest.id);
   const list = useBalloonList(
     board.contest.id,
@@ -64,8 +65,9 @@ export function MineView({
             const problem = problems.get(problem_id);
             if (!problem) return null;
             return (
-              <span key={problem_id} className="flex items-center gap-1">
+              <span key={problem_id} className="flex items-center gap-1.5">
                 <BalloonDot problem={problem} />
+                <span className="text-sm">{colorName(problem)}</span>
                 <span className="text-base font-semibold tabular-nums">
                   ×{count}
                 </span>
@@ -94,7 +96,7 @@ export function MineView({
             problems={problems}
             room
             end={
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-4">
                 <Button
                   variant="ghost"
                   size="icon"

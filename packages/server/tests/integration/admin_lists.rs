@@ -432,6 +432,16 @@ mod submissions {
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(super::ids(&res.body), vec![ids[0]]);
+
+        // Every row is in this contest, so a word of its title finds none.
+        let res = app
+            .get_with_token(
+                &format!("/api/v1/contests/{contest}/submissions?q=round"),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(super::ids(&res.body), Vec::<i64>::new());
     }
 
     #[tokio::test]

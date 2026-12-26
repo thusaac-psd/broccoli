@@ -9788,6 +9788,11 @@ export interface components {
        * @example 2025-10-01T14:30:00Z
        */
       created_at: string;
+      /**
+       * @description The name the submitter shows to others.
+       * @example Alice
+       */
+      display_name: string;
       files: components['schemas']['SubmissionFileDto'][];
       /**
        * Format: int32

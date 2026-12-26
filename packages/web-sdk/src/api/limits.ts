@@ -11,6 +11,8 @@ export const API_LIMITS = {
   answerQuestionsMax: 100,
   /** The most contests one archive holds. */
   archiveContestsMax: 50,
+  /** The most submissions one rejudge request takes. */
+  bulkRejudgeMax: 10000,
   /** The longest title of a canned reply, in characters. */
   cannedReplyTitleMaxChars: 80,
   /** How long a judge's claim on a question holds without activity, in seconds. */

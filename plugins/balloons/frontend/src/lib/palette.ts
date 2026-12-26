@@ -30,13 +30,27 @@ export function paletteKey(hex: string | null): PaletteKey | null {
   return PALETTE.find((c) => c.hex === lower)?.key ?? null;
 }
 
-/** Whether `hex` is light enough that it needs an outline and dark text. */
-export function isLight(hex: string): boolean {
-  const n = Number.parseInt(hex.slice(1), 16);
-  if (Number.isNaN(n) || hex.length !== 7) return false;
-  const r = (n >> 16) & 0xff;
-  const g = (n >> 8) & 0xff;
-  const b = n & 0xff;
-  // Relative luminance, by the sRGB weights.
-  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.6;
+/** The relative luminance of `#rrggbb`, 0 for black to 1 for white (WCAG). */
+function luminance(hex: string): number {
+  const channel = (at: number) => {
+    const c = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+
+/** The contrast ratio of two `#rrggbb` colors, from 1 to 21 (WCAG). */
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/**
+ * The text color that reads better on `hex`. Pure black and white: one of
+ * the two has a contrast of at least 4.5 on every color, custom ones too.
+ */
+export function inkOn(hex: string): '#000000' | '#ffffff' {
+  return contrast(hex, '#000000') >= contrast(hex, '#ffffff')
+    ? '#000000'
+    : '#ffffff';
 }

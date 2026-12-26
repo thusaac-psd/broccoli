@@ -3,6 +3,7 @@ mod interpret;
 mod outcome;
 mod run;
 mod sandbox;
+mod score;
 pub mod testlib;
 
 pub use detached::{
@@ -14,3 +15,4 @@ pub use interpret::{DEFAULT_CHECK_STEP_ID, interpret_fused_result};
 pub use outcome::{CompileOutcome, RunOutcome};
 pub use run::{evaluate_run, handle_code_run};
 pub use sandbox::{COMPILE_STDERR_FILE, SandboxConfig};
+pub use score::credit;

@@ -160,6 +160,8 @@
 'submissions.parkedBy.checker_language' = "等待评测：检查器所用的语言插件「{plugin}」已停用"
 'submissions.parkedBy.notLoaded' = "等待评测：插件「{plugin}」未加载"
 'submissions.bulkRejudge.queued' = "已将 {count} 条提交加入重测队列。"
+'submissions.selectingMatching' = "正在选中 {count} 条…"
+'submissions.selectMatchingError' = "无法选中全部匹配的提交。"
 'submissions.bulkRejudge.error' = "批量重测失败。"
 'submissions.bulkRejudge.applyImmediately' = "立即应用"
 'submissions.bulkRejudge.confirmTitle' = "重测 {count} 条提交？"

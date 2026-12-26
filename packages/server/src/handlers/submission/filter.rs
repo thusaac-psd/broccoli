@@ -135,6 +135,7 @@ pub(super) async fn apply_filter_to_judgement_response(
         status: Some(response.status),
         user_id: sub.user_id,
         username: user_model.username.clone(),
+        display_name: user_model.display_name.clone(),
         problem_id: sub.problem_id,
         problem_title: problem_model.title.clone(),
         contest_id: sub.contest_id,

@@ -31,9 +31,9 @@ const COMMUNICATION_SCHEMA = {
     manager_protocol: {
       type: 'string',
       title: 'Manager Protocol',
-      enum: ['cms', 'testlib'],
-      'x-enum-titles': ['CMS manager', 'testlib interactor'],
-      default: 'cms',
+      enum: ['by_type', 'cms', 'testlib'],
+      'x-enum-titles': ['By problem type', 'CMS manager', 'testlib interactor'],
+      default: 'by_type',
     },
     manager_language: {
       type: 'string',
