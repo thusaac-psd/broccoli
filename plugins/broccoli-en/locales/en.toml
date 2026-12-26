@@ -159,6 +159,8 @@
 'submissions.parkedBy.checker_language' = "Waiting: the checker's language plugin {plugin} is disabled"
 'submissions.parkedBy.notLoaded' = "Waiting: plugin {plugin} is not loaded"
 'submissions.bulkRejudge.queued' = "Queued {count, plural, one {# submission} other {# submissions}} for rejudge."
+'submissions.selectingMatching' = "Selecting {count}…"
+'submissions.selectMatchingError' = "Could not select every match."
 'submissions.bulkRejudge.error' = "Failed to bulk rejudge submissions."
 'submissions.bulkRejudge.applyImmediately' = "Apply immediately"
 'submissions.bulkRejudge.confirmTitle' = "{count, plural, one {Rejudge # submission?} other {Rejudge # submissions?}}"

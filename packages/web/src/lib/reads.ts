@@ -178,7 +178,6 @@ export const READS = {
     changedBy: ['submissions', 'judgements', 'submission-visibility'],
     heardOn: ['submissions'],
   },
-  'submission-selection-matching': { changedBy: ['submissions', 'judgements'] },
 
   // Accounts
   'admin-users': { changedBy: ['users'] },

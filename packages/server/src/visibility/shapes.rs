@@ -46,6 +46,7 @@ impl Governed for SubmissionResponse {
         "language",
         "user_id",
         "username",
+        "display_name",
         "problem_id",
         "problem_title",
         "contest_id",
@@ -226,6 +227,7 @@ mod tests {
         assert_every_answer_parses::<SubmissionResponse>(serde_json::json!({
             "id": 1, "files": [{"filename": "a.cpp", "content": "int main(){}"}],
             "language": "cpp", "status": "Judged", "user_id": 2, "username": "alice",
+            "display_name": "Alice",
             "problem_id": 3, "problem_title": "A", "contest_id": 4, "contest_type": "alpha",
             "judge_epoch": 1, "target_worker_id": "w", "created_at": "2026-01-01T00:00:00Z",
             "result": result, "withheld": null, "parked_by": parked_by,

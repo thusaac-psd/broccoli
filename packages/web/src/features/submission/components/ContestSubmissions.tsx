@@ -3,6 +3,7 @@ import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
+import { useProblemPresentation } from '@broccoli/web-sdk/problem';
 import {
   getStatusLabel,
   getVerdictFilterLabel,
@@ -182,6 +183,14 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
 
   // Filter options only; the list itself reports its own failure.
   const problems = useContestProblems(contestId);
+  const { hideLabels } = useProblemPresentation(contestId, user?.id);
+  const labels = useMemo(
+    () =>
+      new Map(
+        hideLabels ? [] : problems.data?.map((p) => [p.problem_id, p.label]),
+      ),
+    [hideLabels, problems.data],
+  );
 
   const languages = useSupportedLanguages();
 
@@ -231,8 +240,10 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     },
   });
 
+  const pagination = submissionsQuery.data?.pagination;
+
   const selection = useSubmissionSelection({
-    filterKey: ['contest', filters],
+    matchingCount: pagination?.total ?? undefined,
     fetchMatching: () =>
       fetchAllPages((cursor) =>
         fetchContestSubmissions(apiClient, {
@@ -244,8 +255,6 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
         }),
       ),
   });
-
-  const pagination = submissionsQuery.data?.pagination;
 
   const problemOptions = useMemo(
     () =>
@@ -417,6 +426,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
                   : SubmissionsTable.fullColumns
               }
               {...selection.tableSelection}
+              problemLabel={(id) => labels.get(id)}
               linkBuilder={(sub) =>
                 `/contests/${contestId}/submissions/${sub.id}`
               }
