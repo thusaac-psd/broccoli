@@ -71,8 +71,16 @@ export function isAskerReply(
 }
 
 /**
- * Since when the asker has waited: their question, or their latest
- * follow-up when it came after a judge's answer.
+ * Whether anything `c` shows this reader answers it: the replies they are
+ * shown hold one that is not the asker's.
+ */
+export function showsAnswer(c: Clarification): boolean {
+  return c.replies.some((r) => !isAskerReply(c, r));
+}
+
+/**
+ * Since when the asker has waited: their question, or their first word
+ * after a judge's last (an answer, or the message a judge sent them).
  */
 export function waitingSince(c: Clarification): string {
   let since = c.created_at;

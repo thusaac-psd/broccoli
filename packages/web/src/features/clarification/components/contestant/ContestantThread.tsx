@@ -19,7 +19,12 @@ import {
 import { useState } from 'react';
 
 import { isSendableMessage } from '../../message';
-import { foldReplies, isAskerReply, needsAnswer } from '../../queue';
+import {
+  foldReplies,
+  isAskerReply,
+  needsAnswer,
+  showsAnswer,
+} from '../../queue';
 import { MessageField } from '../MessageField';
 import { PinnedMark } from '../PinnedMark';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
@@ -151,7 +156,11 @@ export function ContestantThread({
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />
               {t('clarification.resolvedBy', {
-                name: c.resolved_by_name ?? '',
+                name: t(
+                  c.resolved_by === viewerId
+                    ? 'clarification.contestant.you'
+                    : 'clarification.contestant.judge',
+                ),
               })}
             </div>
           )}
@@ -232,7 +241,7 @@ export function ThreadStatus({
       </Badge>
     );
   }
-  if (c.author_id === viewerId && needsAnswer(c)) {
+  if ((c.author_id === viewerId && needsAnswer(c)) || !showsAnswer(c)) {
     return (
       <Badge
         variant="outline"
@@ -269,6 +278,13 @@ function ReplyBubble({
   fromAsker: boolean;
 }) {
   const { t } = useTranslation();
+  // A contestant reads a judge by their display name, never by the name
+  // they sign in with.
+  const judge = reply.author_display_name?.trim();
+  const judgeName =
+    judge && judge !== reply.author_name
+      ? judge
+      : t('clarification.contestant.judge');
   return (
     <li
       className={cn(
@@ -280,12 +296,9 @@ function ReplyBubble({
         <span className="font-medium text-foreground">
           {mine
             ? t('clarification.contestant.you')
-            : (reply.author_name ??
-              t(
-                fromAsker
-                  ? 'clarification.contestant.askedByOther'
-                  : 'clarification.contestant.judge',
-              ))}
+            : fromAsker
+              ? t('clarification.contestant.askedByOther')
+              : judgeName}
         </span>
         <Timestamp value={reply.created_at} format="time" />
         {!mine &&

@@ -23,7 +23,7 @@ import {
 export default function LoginForm() {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const { login } = useAuth();
+  const { user, login, logout } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const next = safeReturnPath(searchParams.get('next'));
@@ -61,15 +61,46 @@ export default function LoginForm() {
           if (!mounted.current) return;
         }
       }
-      navigate(next);
+      // Still submitting until the page is gone: the account that just
+      // signed in is not asked whether to continue. Back never returns to
+      // the form.
+      navigate(next, { replace: true });
     } catch (err) {
       if (mounted.current) {
         setError(errorMessage(err, t('auth.invalidCredentials')));
+        setIsSubmitting(false);
       }
-    } finally {
-      if (mounted.current) setIsSubmitting(false);
     }
   };
+
+  if (user && !isSubmitting) {
+    return (
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle className="text-2xl">{t('auth.loginTitle')}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="break-words text-sm">
+            {t('auth.signedInAs', { name: user.display_name || user.username })}
+          </p>
+        </CardContent>
+        <CardFooter className="gap-2">
+          <Button asChild className="flex-1">
+            <Link to={next} replace>
+              {t('auth.continue')}
+            </Link>
+          </Button>
+          <Button
+            variant="outline"
+            className="flex-1"
+            onClick={() => void logout()}
+          >
+            {t('auth.switchAccount')}
+          </Button>
+        </CardFooter>
+      </Card>
+    );
+  }
 
   return (
     <Card className="w-full max-w-md">
@@ -78,11 +109,16 @@ export default function LoginForm() {
       </CardHeader>
       <form onSubmit={handleSubmit}>
         <CardContent className="space-y-4">
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <div className="space-y-2">
             <Label htmlFor="username">{t('auth.username')}</Label>
             <Input
               id="username"
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
@@ -93,6 +129,7 @@ export default function LoginForm() {
             <Input
               id="password"
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required

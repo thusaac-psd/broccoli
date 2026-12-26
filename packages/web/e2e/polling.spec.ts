@@ -209,3 +209,29 @@ test('a running contest page notices an outage that starts while it is open, and
     steps: 12,
   });
 });
+
+test('without live updates, a start brought forward reaches a page waiting for it', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'contestant', { dateFollowsClock: true });
+  let moved = false;
+  await page.route('**/api/v1/contests/2', (route) =>
+    route.fulfill({
+      json: moved
+        ? contest(2, 'Upcoming Qualifier', 0, 180, 'running')
+        : contest(2, 'Upcoming Qualifier', 120, 300, 'upcoming'),
+    }),
+  );
+  await page.route('**/api/v1/contests/2/problems', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/contests/2');
+  await expect(page.getByText('Starts in')).toBeVisible();
+  moved = true;
+  await runClockUntil(
+    page,
+    () => expect(page.getByText('Ends in')).toBeVisible({ timeout: 500 }),
+    { steps: 6 },
+  );
+});

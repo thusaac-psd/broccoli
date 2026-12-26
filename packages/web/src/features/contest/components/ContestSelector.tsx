@@ -34,14 +34,26 @@ export function ContestSelector({
   // The badges follow the clock between fetches, as the contest page does.
   const now = useServerNow(10_000);
   const [draft, setDraft] = useState(search);
+  // The box follows a search it did not ask for (Back, the logo's link to
+  // the whole list) instead of putting its own text back into the URL.
+  const [asked, setAsked] = useState(search);
+  const [followed, setFollowed] = useState(search);
+  if (followed !== search) {
+    setFollowed(search);
+    if (search !== asked) {
+      setAsked(search);
+      setDraft(search);
+    }
+  }
 
   // Searches once typing pauses, not on every key.
   useEffect(() => {
-    if (draft.trim() === search) return;
-    const timer = setTimeout(
-      () => onSearchChange(draft.trim()),
-      SEARCH_DELAY_MS,
-    );
+    const next = draft.trim();
+    if (next === search) return;
+    const timer = setTimeout(() => {
+      setAsked(next);
+      onSearchChange(next);
+    }, SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [draft, search, onSearchChange]);
 

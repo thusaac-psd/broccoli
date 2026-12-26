@@ -5,6 +5,7 @@ import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { QueryErrorState } from '@broccoli/web-sdk/ui';
 import { useParams } from 'react-router';
 
+import { Markdown } from '@/components/Markdown';
 import { PageLayout } from '@/components/PageLayout';
 import { ContestAdminActions } from '@/features/contest/components/ContestAdminActions';
 import { ContestAttachmentsCard } from '@/features/contest/components/ContestAttachmentsCard';
@@ -62,12 +63,12 @@ export default function ContestOverviewPage() {
     <PageLayout
       pageId="contest-overview"
       title={contest?.title ?? t('contests.title')}
-      subtitle={contest?.description}
       contentClassName="flex flex-col gap-4"
     >
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_20rem]">
         <div className="min-w-0 space-y-4">
           <PluginOutageNotice outage={contest?.plugin_outage} />
+          {contest?.description && <Markdown>{contest.description}</Markdown>}
           {isStaff && contest && <ContestAttentionCard contest={contest} />}
           {!assistsOnly && <ContestProblemsCard contestId={id} />}
         </div>

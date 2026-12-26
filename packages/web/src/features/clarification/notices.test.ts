@@ -3,7 +3,12 @@ import { test } from 'node:test';
 
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 
-import { type NoticeRecord, noticesFor, surfaceNotices } from './notices.ts';
+import {
+  mergeNoticeRecord,
+  newlySeen,
+  noticesFor,
+  surfaceNotices,
+} from './notices.ts';
 
 const VIEWER = 2;
 
@@ -43,67 +48,104 @@ function reply(id: number, authorId: number) {
   };
 }
 
-const EMPTY: NoticeRecord = { seen: [], toasted: [] };
+const keysOf = (notices: readonly { key: string }[]) =>
+  notices.map((n) => n.key);
 
-test('an announcement posted while the viewer is on another contest page is surfaced', () => {
-  // The first poll, on a problem page: nothing posted yet.
-  const before = surfaceNotices(noticesFor([], VIEWER), null, false);
-  assert.deepEqual(before.unseen, []);
-  assert.deepEqual(before.toast, []);
+/** The record after a first visit that found nothing. */
+const VISITED = mergeNoticeRecord(null, surfaceNotices([], null, false).update);
 
-  // A later poll carries an announcement.
-  const after = surfaceNotices(
-    noticesFor([clarification(7, { content: 'Problem C is fixed' })], VIEWER),
-    before.record,
-    false,
-  );
-  assert.deepEqual(
-    after.toast.map((n) => [n.kind, n.content]),
-    [['announcement', 'Problem C is fixed']],
-  );
-  assert.equal(after.unseen.length, 1, 'the Q&A badge counts it');
+const question = (id: number, replies: ReturnType<typeof reply>[]) =>
+  clarification(id, {
+    author_id: VIEWER,
+    clarification_type: 'question',
+    is_public: false,
+    replies,
+  });
 
-  // The next poll toasts it no more, and the badge stays until Q&A is open.
-  const again = surfaceNotices(
-    noticesFor([clarification(7)], VIEWER),
-    after.record,
-    false,
-  );
+test('an announcement pops up on every page until it is dismissed, a reload included', () => {
+  const notices = noticesFor([clarification(7)], VIEWER);
+  for (const onQaPage of [false, true]) {
+    const shown = surfaceNotices(notices, VISITED, onQaPage);
+    assert.deepEqual(keysOf(shown.popup), ['announcement:7']);
+    assert.deepEqual(shown.toast, []);
+    assert.equal(shown.unseen.length, 1, 'the Q&A badge counts it');
+    // Nothing is recorded yet, so a reload pops it up again.
+    assert.equal(mergeNoticeRecord(VISITED, shown.update), VISITED);
+  }
+  const dismissed = mergeNoticeRecord(VISITED, { told: ['announcement:7'] });
+  const after = surfaceNotices(notices, dismissed, false);
+  assert.deepEqual(after.popup, []);
+  assert.equal(after.unseen.length, 1, 'the badge stays until Q&A shows it');
+});
+
+test('an answer is toasted once, and the badge stays until Q&A shows it', () => {
+  const notices = noticesFor([question(3, [reply(31, 1)])], VIEWER);
+  const first = surfaceNotices(notices, VISITED, false);
+  assert.deepEqual(keysOf(first.toast), ['reply:31']);
+  const told = mergeNoticeRecord(VISITED, first.update);
+  const again = surfaceNotices(notices, told, false);
   assert.deepEqual(again.toast, []);
   assert.equal(again.unseen.length, 1);
 });
 
-test('on a first visit what is already there is counted, not toasted, and what comes after is toasted', () => {
-  // No record in this browser: the first poll finds two older notices.
-  const first = surfaceNotices(
-    noticesFor([clarification(1), clarification(2)], VIEWER),
-    null,
-    false,
-  );
-  assert.deepEqual(first.toast, []);
+test('on a first visit what is already there is counted, not told, and what comes after is', () => {
+  const two = [clarification(1), clarification(2)];
+  const first = surfaceNotices(noticesFor(two, VIEWER), null, false);
+  assert.deepEqual([...first.popup, ...first.toast], []);
   assert.equal(first.unseen.length, 2, 'the Q&A badge counts them');
 
-  // An announcement posted after that is toasted, alone.
   const later = surfaceNotices(
-    noticesFor([clarification(1), clarification(2), clarification(3)], VIEWER),
-    first.record,
+    noticesFor([...two, clarification(3)], VIEWER),
+    mergeNoticeRecord(null, first.update),
     false,
   );
-  assert.deepEqual(
-    later.toast.map((n) => n.clarificationId),
-    [3],
-  );
+  assert.deepEqual(keysOf(later.popup), ['announcement:3']);
   assert.equal(later.unseen.length, 3);
 });
 
-test('opening the Q&A page sees everything it shows, without a toast', () => {
+test('the Q&A page sees only the notices of the threads it shows', () => {
+  const notices = noticesFor(
+    [question(3, [reply(31, 1)]), question(4, [reply(41, 1)])],
+    VIEWER,
+  );
+  const onQa = surfaceNotices(notices, VISITED, true);
+  assert.deepEqual(onQa.toast, [], 'the page puts a dot on it instead');
+  const seen = newlySeen(notices, VISITED, new Set([3]));
+  assert.deepEqual(seen, ['reply:31']);
+
+  // The thread a filter or an open thread hid is told on leaving the page.
+  const left = surfaceNotices(
+    notices,
+    mergeNoticeRecord(VISITED, { seen }),
+    false,
+  );
+  assert.deepEqual(keysOf(left.unseen), ['reply:41']);
+  assert.deepEqual(keysOf(left.toast), ['reply:41']);
+});
+
+test('a later answer in a thread already seen is a notice of its own', () => {
+  const record = mergeNoticeRecord(VISITED, { seen: ['reply:31'] });
+  const notices = noticesFor(
+    [question(3, [reply(31, 1), reply(32, 1)])],
+    VIEWER,
+  );
+  const { unseen } = surfaceNotices(notices, record, true);
+  assert.deepEqual(keysOf(unseen), ['reply:32']);
+});
+
+test('an announcement listed under its own popup is seen once the popup is dismissed', () => {
   const notices = noticesFor([clarification(7)], VIEWER);
-  const onQa = surfaceNotices(notices, EMPTY, true);
-  assert.deepEqual(onQa.toast, []);
-  assert.deepEqual(onQa.unseen, []);
-  const elsewhere = surfaceNotices(notices, onQa.record, false);
-  assert.deepEqual(elsewhere.unseen, []);
-  assert.deepEqual(elsewhere.toast, []);
+  const shown = new Set([7]);
+  assert.deepEqual(newlySeen(notices, VISITED, shown), []);
+  const dismissed = mergeNoticeRecord(VISITED, { told: ['announcement:7'] });
+  assert.deepEqual(newlySeen(notices, dismissed, shown), ['announcement:7']);
+});
+
+test('two tabs’ records merge into what either showed', () => {
+  const a = { seen: ['reply:1'], told: ['reply:1'] };
+  const merged = mergeNoticeRecord(a, { seen: ['reply:2'], told: [] });
+  assert.deepEqual(merged, { seen: ['reply:1', 'reply:2'], told: ['reply:1'] });
+  assert.equal(mergeNoticeRecord(merged, a), merged, 'nothing new: no write');
 });
 
 test('an answer to the viewer’s own question and a message to them are notices; their own words are not', () => {

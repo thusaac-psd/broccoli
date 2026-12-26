@@ -22,6 +22,7 @@ use crate::extractors::auth::{AuthUser, Authorized, ProblemEdit};
 use crate::extractors::path::AppPath;
 use crate::handlers::problem::require_problem_part_reachable;
 use crate::models::attachment::{AttachmentListResponse, AttachmentResponse};
+use crate::services::problem_changes::{problem_changed, touch};
 use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::blob::{
@@ -149,7 +150,9 @@ pub async fn upload_attachment(
         .await?
         .ok_or_else(|| AppError::Internal("problem_attachment missing after upsert".into()))?;
 
+    touch(&txn, problem_id, now).await?;
     txn.commit().await?;
+    problem_changed(&state, problem_id).await;
 
     Ok((StatusCode::CREATED, Json(AttachmentResponse::from(saved))))
 }
@@ -456,9 +459,13 @@ pub async fn delete_attachment(
     )
     .await?;
 
+    let txn = state.db.begin().await?;
     problem_attachment::Entity::delete_by_id(ref_uuid)
-        .exec(&state.db)
+        .exec(&txn)
         .await?;
+    touch(&txn, problem_id, state.clock.now()).await?;
+    txn.commit().await?;
+    problem_changed(&state, problem_id).await;
 
     Ok(StatusCode::NO_CONTENT)
 }

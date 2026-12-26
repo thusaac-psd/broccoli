@@ -143,6 +143,36 @@ export function contestPollPace(
 }
 
 /**
+ * How long after its end a contest may still be extended while pages show it:
+ * within it, a page that hears nothing live keeps asking.
+ */
+export const EXTENSION_WINDOW_MS = 60 * 60_000;
+
+/**
+ * The pace of the contest itself, which every view of it reads its phase
+ * from: `contestPollPace`, and while the page does not hear of the contest's
+ * changes live (`heard`), at most the seat's `runningPollMs` before the start,
+ * which an organizer may bring forward, and for `EXTENSION_WINDOW_MS` after
+ * the end, which one may extend.
+ */
+export function contestInfoPace(
+  contest: ContestPaceInputs,
+  nowMs: number,
+  seat: SeatPace = SEAT_PACE,
+  heard = false,
+): number | false {
+  const pace = contestPollPace(contest, nowMs, seat, heard);
+  if (heard) return pace;
+  const { ends_at, closes_at } = contest.timeline;
+  const mayMove =
+    contest.phase === 'upcoming' ||
+    (contest.phase === 'ended' &&
+      nowMs < Date.parse(closes_at ?? ends_at) + EXTENSION_WINDOW_MS);
+  if (!mayMove) return pace;
+  return Math.min(pace === false ? Infinity : pace, seat.runningPollMs);
+}
+
+/**
  * The pace of a contest plugin's board: while the board may still change
  * (`live`, as the plugin answers it), at most the seat's `liveBoardPollMs`;
  * and always when the contest's phase or outage turns over

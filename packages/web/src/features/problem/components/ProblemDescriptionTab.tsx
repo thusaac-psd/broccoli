@@ -1,7 +1,7 @@
 import { useApiBasePath } from '@broccoli/web-sdk/api';
-import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { StoredText } from '@broccoli/web-sdk/problem';
 import { Skeleton } from '@broccoli/web-sdk/ui';
+import { useCallback } from 'react';
 
 import { Markdown } from '@/components/Markdown';
 
@@ -33,6 +33,7 @@ interface ProblemSample {
 interface ProblemData {
   id: number;
   content: string;
+  updated_at: string;
   samples: ProblemSample[];
 }
 
@@ -41,7 +42,6 @@ interface ProblemDescriptionTabProps {
   /** The contest the problem is read through, if any. */
   contestId?: number;
   isLoading: boolean;
-  hasError: boolean;
   sampleContents: SampleContentMap;
   copiedKey: string | null;
   onCopySample: CopySampleHandler;
@@ -52,14 +52,20 @@ export function ProblemDescriptionTab({
   problem,
   contestId,
   isLoading,
-  hasError,
   sampleContents,
   copiedKey,
   onCopySample,
   onDownloadSample,
 }: ProblemDescriptionTabProps) {
-  const { t } = useTranslation();
   const apiBasePath = useApiBasePath();
+  const problemId = problem?.id;
+  const resolveUrl = useCallback(
+    (url: string | undefined) =>
+      problemId === undefined
+        ? url
+        : scopeAttachmentUrl(apiBasePath, url, problemId, contestId),
+    [apiBasePath, problemId, contestId],
+  );
 
   if (isLoading) {
     return (
@@ -71,25 +77,18 @@ export function ProblemDescriptionTab({
     );
   }
 
-  if (hasError) {
-    return (
-      <div className="text-sm text-destructive">{t('problem.loadError')}</div>
-    );
-  }
-
   if (!problem) return null;
-
-  const problemId = problem.id;
-  const resolveUrl = (url: string | undefined) =>
-    scopeAttachmentUrl(apiBasePath, url, problemId, contestId);
 
   return (
     <div className="prose prose-sm dark:prose-invert max-w-none">
-      <Markdown resolveUrl={resolveUrl}>{problem.content}</Markdown>
+      <Markdown resolveUrl={resolveUrl} revision={problem.updated_at}>
+        {problem.content}
+      </Markdown>
 
       <ProblemSamplesSection
         samples={problem.samples}
         resolveUrl={resolveUrl}
+        revision={problem.updated_at}
         sampleContents={sampleContents}
         copiedKey={copiedKey}
         onCopySample={onCopySample}

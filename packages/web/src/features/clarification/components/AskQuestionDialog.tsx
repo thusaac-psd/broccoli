@@ -1,12 +1,7 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import {
-  Button,
-  Label,
-  ShowMoreButton,
-  useShowMore,
-} from '@broccoli/web-sdk/ui';
-import { ChevronDown, Lightbulb, MessageCircle } from 'lucide-react';
+import { Label, ShowMoreButton, useShowMore } from '@broccoli/web-sdk/ui';
+import { ChevronDown, Lightbulb } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 
 import { ClampedText } from '@/features/clarification/components/ClampedText';
@@ -38,7 +33,7 @@ export function AskQuestionDialog({
   onSubmit: (content: string, problemId: number | null) => Promise<unknown>;
   /** The problem to start with, from a problem's page. */
   initialProblem?: number;
-  trigger?: ReactNode;
+  trigger: ReactNode;
 }) {
   const { t } = useTranslation();
   const pickerId = useId();
@@ -54,14 +49,7 @@ export function AskQuestionDialog({
 
   return (
     <ComposeMessageDialog
-      trigger={
-        trigger ?? (
-          <Button size="sm">
-            <MessageCircle className="mr-1.5 h-3.5 w-3.5" />
-            {t('clarification.ask.trigger')}
-          </Button>
-        )
-      }
+      trigger={trigger}
       title={t('clarification.ask.title')}
       placeholder={t('clarification.ask.placeholder')}
       hint={t('clarification.ask.hint')}

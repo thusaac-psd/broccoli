@@ -1,7 +1,7 @@
 import { currentPath, signInPath, useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
+import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   QueryErrorState,
@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
-import { AskQuestionDialog } from '@/features/clarification/components/AskQuestionDialog';
+import { AskQuestion } from '@/features/clarification/components/AskQuestion';
 import { ContestantQa } from '@/features/clarification/components/ContestantQa';
 import { JudgeDesk } from '@/features/clarification/components/desk/JudgeDesk';
 import { PostAnnouncementDialog } from '@/features/clarification/components/PostAnnouncementDialog';
@@ -29,6 +29,7 @@ import {
   type ProblemFilter,
   problemFilterParam,
 } from '@/features/clarification/queue';
+import { useContestContentGate } from '@/features/contest/hooks/use-contest-content-gate';
 import { NotifyMenu } from '@/features/ops/components/NotifyMenu';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
@@ -45,8 +46,6 @@ export default function ContestQAPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const id = Number(contestId ?? '0');
   const isAdmin = !!user?.permissions?.includes(CONTEST_MANAGE);
-  // Runners read the announcements but do not compete, so have nothing to ask.
-  const assistsOnly = !isAdmin && !!user?.permissions?.includes(CONTEST_ASSIST);
 
   // The contest layout polls this list; the page reads that poll.
   const clarificationsQuery = useClarifications(
@@ -59,6 +58,7 @@ export default function ContestQAPage() {
   const { choices } = useProblemChoices(id);
   // A judge assigned to problems announces about those or the contest.
   const mine = useClarificationJudges(id, isAdmin).data?.mine;
+  const { awaitingOwnStart } = useContestContentGate(id);
   const clarifications =
     listState.status === 'data' || listState.status === 'empty'
       ? listState.data
@@ -126,6 +126,7 @@ export default function ContestQAPage() {
         problems={choices}
         problem={problem}
         onProblemChange={setProblem}
+        awaitingStart={awaitingOwnStart}
       />
     );
 
@@ -160,20 +161,13 @@ export default function ContestQAPage() {
             }
           />
         </>
-      ) : assistsOnly ? null : (
-        <AskQuestionDialog
+      ) : (
+        <AskQuestion
           // A new problem filter starts the dialog on that problem.
           key={String(problem)}
-          problems={choices}
+          contestId={id}
           clarifications={clarifications}
           initialProblem={typeof problem === 'number' ? problem : undefined}
-          onSubmit={(content, problemId) =>
-            createMutation.mutateAsync({
-              content,
-              clarification_type: 'question',
-              problem_id: problemId,
-            })
-          }
         />
       )}
     </div>

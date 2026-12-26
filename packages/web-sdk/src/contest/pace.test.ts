@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import { PLUGIN_OUTAGE_POLL_MS } from '../hooks/poll.ts';
 import { LIVE_POLL_FACTOR } from '../live/pace.ts';
 import {
+  contestInfoPace,
   contestPollPace,
+  EXTENSION_WINDOW_MS,
   LIVE_BOARD_POLL_MS,
   liveBoardPace,
   nextPhaseChange,
@@ -98,6 +100,23 @@ test('a contest with nothing due and no outage is not polled', () => {
   );
   assert.equal(
     contestPollPace({ phase: 'unactivated', ...times }, start - 1, seat(0)),
+    false,
+  );
+});
+
+test('a page that hears nothing live asks whether the start or a recent end moved', () => {
+  const upcoming = { phase: 'upcoming', ...times } as const;
+  const day = 24 * 60 * 60_000;
+  assert.equal(contestInfoPace(upcoming, start - day, seat(0)), 60_000);
+  // The start, once nearer, is what it waits for.
+  assert.equal(contestInfoPace(upcoming, start - 5_000, seat(0)), 5_000);
+  assert.equal(contestInfoPace(upcoming, start - day, seat(0), true), day);
+
+  const ended = { phase: 'ended', ...times } as const;
+  assert.equal(contestInfoPace(ended, end + 1, seat(0)), 60_000);
+  assert.equal(contestInfoPace(ended, end + 1, seat(0), true), false);
+  assert.equal(
+    contestInfoPace(ended, end + EXTENSION_WINDOW_MS, seat(0)),
     false,
   );
 });

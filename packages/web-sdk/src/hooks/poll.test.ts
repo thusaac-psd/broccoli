@@ -7,6 +7,7 @@ import {
   POLL_BACKOFF_MAX_MS,
   POLL_SPREAD,
   pollInterval,
+  UNOPENED_POLL_MS,
 } from './poll.ts';
 
 interface Data {
@@ -114,6 +115,35 @@ test('a failure asking again cannot change stops polling, loaded or not', () => 
   }
 });
 
+test('a view opened before its contest asks again slowly, spread out, until it loads', () => {
+  const early = (chance: number) =>
+    pollInterval<Data>(() => false, { random: () => chance, opensLater: true });
+  const notFound = RequestError.fromBody(404, {});
+  const waiting = polled({ error: notFound, errorUpdateCount: 1 });
+  assert.equal(early(0)(waiting), UNOPENED_POLL_MS);
+  assert.equal(
+    early(1)(polled({ error: notFound, errorUpdateCount: 1 })),
+    UNOPENED_POLL_MS * (1 - POLL_SPREAD),
+  );
+  // It had loaded and is gone now, or may not be read at all.
+  assert.equal(
+    early(0)(
+      polled({
+        data: { done: false },
+        error: notFound,
+        dataUpdateCount: 1,
+        errorUpdateCount: 1,
+      }),
+    ),
+    false,
+  );
+  const forbidden = RequestError.fromBody(403, {});
+  assert.equal(
+    early(0)(polled({ error: forbidden, errorUpdateCount: 1 })),
+    false,
+  );
+});
+
 test('a failing poll waits a jittered backoff, never less than its pace', () => {
   assert.equal(nextPollDelay(1_000, 0, { random: () => 0 }), 1_000);
   // Equal jitter: somewhere in the upper half of the doubled wait.
@@ -180,18 +210,25 @@ test('a poll that has never loaded keeps asking whatever its pace says', () => {
     ),
     false,
   );
-  // With data on screen, the caller's `false` stops as before.
-  assert.equal(
-    stops(
-      polled({
-        data: { done: true },
-        error: serverError,
-        dataUpdateCount: 1,
-        errorUpdateCount: 1,
-      }),
-    ),
-    false,
-  );
+});
+
+test('data nothing polls is asked for again after a refresh that failed, until it succeeds', () => {
+  const stops = pollInterval<Data>(() => false, { random: () => 1 });
+  const query = polled({ data: { done: true }, dataUpdateCount: 1 });
+  assert.equal(stops(query), false);
+  for (const error of [serverError, RequestError.network()]) {
+    query.state.error = error;
+    query.state.errorUpdateCount += 1;
+    const wait = stops(query);
+    assert.ok(typeof wait === 'number' && wait > 0, String(wait));
+  }
+  query.state.error = null;
+  query.state.dataUpdateCount += 1;
+  assert.equal(stops(query), false);
+  // The server's answer to the question itself stands.
+  query.state.error = RequestError.fromBody(400, {});
+  query.state.errorUpdateCount += 1;
+  assert.equal(stops(query), false);
 });
 
 test("a failing poll waits at least the server's Retry-After, spread across seats", () => {

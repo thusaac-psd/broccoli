@@ -136,7 +136,8 @@ ORDER BY w.since DESC, w.id DESC
 "#
 );
 
-/// A question that began to wait: asked, or followed up after an answer.
+/// A thread that began to wait: a question asked, or followed up after an
+/// answer, or a judge's message written back to.
 #[derive(Debug, Clone, PartialEq, FromQueryResult)]
 pub struct Arrived {
     pub id: i32,
