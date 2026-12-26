@@ -5506,6 +5506,12 @@ export interface components {
     ClosedReason: 'disabled' | 'not_loaded';
     CodeRunJudgeResult: {
       compile_output?: string | null;
+      /**
+       * @description Why the run failed. Of a system error's codes, only one about what the
+       *     caller sent (`HostCode::is_about_the_input`) is shown to a caller
+       *     without `system:view`.
+       */
+      error_code?: string | null;
       error_message?: string | null;
       /** Format: date-time */
       judged_at?: string | null;

@@ -350,6 +350,15 @@ host_codes! {
     RejudgeFailed = "REJUDGE_FAILED";
 }
 
+impl HostCode {
+    /// Whether an outcome with this code is about what the caller sent, not
+    /// the platform or the problem, so whoever sent it is told the code: they
+    /// alone can fix it.
+    pub const fn is_about_the_input(self) -> bool {
+        matches!(self, Self::CustomInputRejected)
+    }
+}
+
 impl std::fmt::Display for HostCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())

@@ -10,6 +10,7 @@
 use broccoli_server_sdk::permissions as perm;
 use common::{SubmissionStatus, Verdict};
 
+use crate::error::HostCode;
 use crate::extractors::auth::AuthUser;
 
 /// Whether a response carries system-error diagnostics.
@@ -36,6 +37,17 @@ impl Diagnostics {
             Self::Hidden if is_system_error => None,
             Self::Hidden | Self::Shown => text,
         }
+    }
+
+    /// The error code of an outcome, as [`Self::filter`] shows its text, but
+    /// for a code about what the viewer sent, which they need to fix it
+    /// (`HostCode::is_about_the_input`).
+    pub fn filter_code(self, is_system_error: bool, code: Option<String>) -> Option<String> {
+        let about_input = code
+            .as_deref()
+            .and_then(HostCode::of)
+            .is_some_and(HostCode::is_about_the_input);
+        self.filter(is_system_error && !about_input, code)
     }
 
     /// `value`, a detail the platform decided (the worker a submission is
@@ -81,6 +93,23 @@ mod tests {
             Diagnostics::Shown.filter(true, Some("worker path")),
             Some("worker path")
         );
+    }
+
+    #[test]
+    fn a_system_errors_code_shows_only_when_it_is_about_the_input() {
+        let code = |c: &str| Some(c.to_string());
+        for (diagnostics, given, shown) in [
+            (Diagnostics::Hidden, "CUSTOM_INPUT_REJECTED", true),
+            (Diagnostics::Hidden, "CHECKER_FAILED", false),
+            (Diagnostics::Hidden, "judge.CUSTOM_INPUT_REJECTED", false),
+            (Diagnostics::Shown, "CHECKER_FAILED", true),
+        ] {
+            assert_eq!(
+                diagnostics.filter_code(true, code(given)).is_some(),
+                shown,
+                "{diagnostics:?} {given}"
+            );
+        }
     }
 
     #[test]

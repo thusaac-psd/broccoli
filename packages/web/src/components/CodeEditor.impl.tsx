@@ -1,6 +1,6 @@
 import '@/lib/monaco-setup';
 
-import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { errorCodeText, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import {
   type QueryState,
@@ -797,6 +797,10 @@ function CodeEditorContent({
   }, [latestRun?.status]);
 
   const runResult = latestRun?.codeRun?.result;
+  // Why a finished run failed, when the server names a cause for the viewer.
+  const runFailure = runResult?.error_code
+    ? errorCodeText(runResult.error_code, { lookup })
+    : undefined;
   const runTcResults = runResult?.test_case_results ?? [];
   const activeTc = customTestCases[activeTestCase];
   const activeRunTc = runTcResults.find((r) => r.run_index === activeTestCase);
@@ -934,6 +938,14 @@ function CodeEditorContent({
                 {errorMessage(latestRun.error, t('toast.submission.runError'))}
               </div>
             )}
+          {runFailure && latestRun?.status === 'done' && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            >
+              {runFailure}
+            </div>
+          )}
           {runResult && latestRun?.status === 'done' && activeRunTc && (
             <div className="rounded-md border bg-muted/30 overflow-hidden">
               <div className="flex items-center gap-3 px-3 py-1.5 border-b bg-muted/50 text-xs">
