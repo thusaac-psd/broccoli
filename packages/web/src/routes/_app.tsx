@@ -7,7 +7,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AppLayout } from '@/components/AppLayout';
 import { BaseProviders } from '@/components/BaseProviders';
-import { DocumentTitle } from '@/components/DocumentTitle';
+import { CountedDocumentTitle } from '@/components/DocumentTitle';
 import { SessionExpiredPrompt } from '@/components/SessionExpiredPrompt';
 import { SessionGate } from '@/components/SessionGate';
 import { SlotPermissionsBridge } from '@/components/SlotPermissionsBridge';
@@ -38,7 +38,7 @@ export default function AppShell() {
                   >
                     <ProblemPresentationProvider>
                       <SubmissionNavigationProvider>
-                        <DocumentTitle />
+                        <CountedDocumentTitle />
                         <ClientIssueWatcher />
                         <AppLayout>
                           <SessionGate>
