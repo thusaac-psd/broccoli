@@ -10,6 +10,10 @@
 //! problem's board score), clarifications, per-test runs and images. The
 //! `access` endpoint ([`access`]) lists exactly what is served, which is how
 //! a CLICS client learns it.
+//!
+//! A disqualified team is left out with its submissions. CLICS 2026-01 has no
+//! mark for a team off the scoreboard, whose rows are every team it lists,
+//! and a tool that ranks by itself (the resolver) would rank it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -108,7 +112,9 @@ pub struct Milestones {
 }
 
 impl Milestones {
-    /// The milestones after `reading`: each set once, when first passed.
+    /// The milestones after `reading`: each set once, when first passed. A
+    /// contest extended after its end is running again: it has not ended nor
+    /// thawed, and not frozen either while its freeze is still to come.
     pub fn after(&self, reading: &Reading) -> Self {
         let contest = &reading.contest;
         let start = contest.start_ms();
@@ -118,6 +124,18 @@ impl Milestones {
         let mut next = self.clone();
         if let Some(from) = reading.board.holds_from_seconds {
             next.freeze_from_seconds = Some(from);
+        }
+        if now < end {
+            next.ended_ms = None;
+            next.thawed_ms = None;
+            if !reading.board.held_back
+                && reading
+                    .board
+                    .holds_from_seconds
+                    .is_some_and(|from| elapsed < from * 1000)
+            {
+                next.frozen_ms = None;
+            }
         }
         // Seen as it starts, the start shown is the scheduled one: no pause
         // has moved it yet.
@@ -454,10 +472,8 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
             })
             .collect(),
     );
-    let organizations: BTreeSet<&str> = reading
-        .board
-        .rows
-        .iter()
+    let listed = || reading.board.rows.iter().filter(|row| !row.disqualified);
+    let organizations: BTreeSet<&str> = listed()
         .filter_map(|row| row.organization.as_deref())
         .filter(|name| !name.trim().is_empty())
         .collect();
@@ -473,14 +489,11 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
     );
     collections.insert(
         "teams",
-        reading
-            .board
-            .rows
-            .iter()
+        listed()
             .map(|row| (row.user_id.to_string(), team(row)))
             .collect(),
     );
-    let teams: BTreeSet<i32> = reading.board.rows.iter().map(|r| r.user_id).collect();
+    let teams: BTreeSet<i32> = listed().map(|r| r.user_id).collect();
     let problems: BTreeSet<i32> = reading
         .board
         .problems
@@ -763,6 +776,7 @@ mod tests {
             label: "A".into(),
             language: Some("cpp".into()),
             contest_seconds: 1260,
+            at_seconds: 1260,
             submitted_at_ms: START + 1_260_000,
             judged_at_ms: (status == RunStatus::Judged).then_some(START + 1_262_500),
             status,
@@ -905,14 +919,47 @@ mod tests {
     }
 
     #[test]
+    fn a_contest_extended_after_its_end_is_running_again() {
+        let ended = reading(false, START + 5 * 3_600_000 + 5_000, vec![]);
+        let m = Milestones::default().after(&ended);
+        assert!(m.ended_ms.is_some() && m.thawed_ms.is_some() && m.frozen_ms.is_some());
+        // Two hours more, the freeze again in the last one.
+        let mut extended = reading(false, START + 5 * 3_600_000 + 60_000, vec![]);
+        extended.contest.length_ms = 7 * 3_600_000;
+        extended.contest.ends_at_ms = START + 7 * 3_600_000;
+        extended.board.holds_from_seconds = Some(6 * 3600);
+        let m = m.after(&extended);
+        assert_eq!((m.ended_ms, m.thawed_ms, m.frozen_ms), (None, None, None));
+        assert_eq!(m.started_ms, Some(START));
+        let mut over = extended.clone();
+        over.at_ms = START + 7 * 3_600_000 + 1_000;
+        let m = m.after(&over);
+        assert_eq!(m.frozen_ms, Some(START + 6 * 3_600_000));
+        assert_eq!(m.ended_ms, Some(START + 7 * 3_600_000));
+        assert_eq!(m.thawed_ms, Some(over.at_ms));
+    }
+
+    #[test]
+    fn a_disqualified_team_is_left_out_with_its_submissions() {
+        let mut theirs = run(8, RunStatus::Judged, Some(Verdict::Accepted));
+        theirs.user_id = 2;
+        theirs.disqualified = true;
+        let ours = run(7, RunStatus::Judged, Some(Verdict::Accepted));
+        let r = reading(false, START + 60_000, vec![ours, theirs]);
+        let out = export(&r, &Milestones::default().after(&r));
+        let ids = |kind: &str| -> Vec<&String> { out.collections[kind].keys().collect() };
+        assert_eq!(ids("teams"), ["1"]);
+        assert_eq!(ids("submissions"), ["7"]);
+        assert_eq!(ids("judgements"), ["7"]);
+    }
+
+    #[test]
     fn the_scoreboard_is_the_boards_ranked_rows() {
         let r = reading(true, START + 4 * 3_600_000 + 60_000, vec![]);
         let out = export(&r, &Milestones::default().after(&r));
         assert_eq!(out.contest["scoreboard_type"], "pass-fail");
         let rows = out.scoreboard["rows"].as_array().unwrap();
-        // The disqualified team is a team, but not on the scoreboard.
         assert_eq!(rows.len(), 1);
-        assert_eq!(out.collections["teams"].len(), 2);
         assert_eq!(
             rows[0],
             json!({
