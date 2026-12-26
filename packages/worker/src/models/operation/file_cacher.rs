@@ -593,6 +593,14 @@ impl BlobStoreFileCacher {
                 .add(1, &[KeyValue::new("operation", "ensure_cached")]);
         }
 
+        // The blob is opened first, so one the store does not give leaves no
+        // temp file behind.
+        let mut reader = self
+            .store
+            .get_stream(hash)
+            .await
+            .map_err(|e| BlobError::of_store(e, hash_hex))?;
+
         let temp_path = self.cache_dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
         let mut temp_file = tokio::fs::File::create(&temp_path).await.map_err(|e| {
             format!(
@@ -601,12 +609,6 @@ impl BlobStoreFileCacher {
                 e
             )
         })?;
-
-        let mut reader = self
-            .store
-            .get_stream(hash)
-            .await
-            .map_err(|e| BlobError::of_store(e, hash_hex))?;
 
         let file_size = copy_between_runs(&mut reader, &mut temp_file, quiet)
             .await
@@ -926,6 +928,14 @@ mod tests {
 
         assert_eq!(fetched, Err(BlobError::Missing(absent.clone())));
         assert_eq!(warmed, Err(BlobError::Missing(absent)));
+        let temps = std::fs::read_dir(&cacher.cache_dir)
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                name.to_string_lossy().ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(temps, 0, "a failed fetch leaves no temp file");
     }
 
     #[tokio::test]

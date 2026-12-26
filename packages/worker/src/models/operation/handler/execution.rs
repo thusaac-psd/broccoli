@@ -1,5 +1,5 @@
 use super::super::cache_leader::LeaderRole;
-use super::super::file_cacher::FileCacher;
+use super::super::file_cacher::{Deterministic, FileCacher};
 use super::super::models::*;
 use super::super::sandbox::{
     DirectoryOptions, DirectoryRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus,
@@ -7,9 +7,11 @@ use super::super::sandbox::{
 };
 use super::super::task_cache::TaskCacheStore;
 use super::box_id::{BoxIds, next_channel_seq};
+use super::channels::{ChannelDirs, ChannelRoles};
+use super::environment::EnvironmentFiles;
 use super::metrics::{sandbox_exit_kind, sandbox_status_label, step_kind};
 use super::paths::{
-    create_fifo, platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
+    StepOutputs, platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
     validate_outputs, validate_pipe_name,
 };
 use super::start_probe;
@@ -18,6 +20,7 @@ use super::{EnvironmentList, OperationHandler, StepMetricRecord};
 use anyhow::{Context, Result, anyhow};
 use futures::future::{FutureExt, join_all};
 use std::collections::{HashMap, HashSet};
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -128,9 +131,14 @@ impl OperationHandler {
         let mut environments = HashMap::new();
         let mut channels_dir = None;
         let outcome = AssertUnwindSafe(async {
-            self.create_environments(operation, &mut environments)
+            let files: Vec<_> = operation
+                .environments
+                .iter()
+                .map(|env| EnvironmentFiles::split(env, &operation.tasks))
+                .collect();
+            self.create_environments(operation, &files, &mut environments)
                 .await?;
-            self.run_operation(operation, &environments, &mut channels_dir)
+            self.run_operation(operation, &files, &environments, &mut channels_dir)
                 .await
         })
         .catch_unwind()
@@ -170,21 +178,23 @@ impl OperationHandler {
         })
     }
 
-    /// Create one sandbox per environment, all at once, and load its files,
+    /// Create one sandbox per environment, all at once, and load the files it
+    /// starts with (see [`EnvironmentFiles`]),
     /// recording each sandbox in `environments` once it exists so the caller
     /// removes it whatever happens next. Returns the first failure.
     async fn create_environments(
         &self,
         operation: &OperationTask,
+        files: &[EnvironmentFiles<'_>],
         environments: &mut HashMap<String, EnvironmentList>,
     ) -> Result<()> {
         let box_ids = self.box_ids.reserve(operation.environments.len()).await?;
-        let created = join_all(operation.environments.iter().zip(box_ids).map(
-            |(env_config, box_id)| async move {
+        let created = join_all(operation.environments.iter().zip(files).zip(box_ids).map(
+            |((env_config, files), box_id)| async move {
                 debug!(env_id = %env_config.id, box_id = %box_id, "Initializing environment");
                 let working_dir = self.create_sandbox(box_id.as_str()).await;
                 let loaded = match &working_dir {
-                    Ok(dir) => self.load_environment_files(dir, &env_config.files_in).await,
+                    Ok(dir) => self.load_environment_files(dir, &files.first).await,
                     Err(_) => Ok(()),
                 };
                 (env_config, box_id, working_dir, loaded)
@@ -213,12 +223,13 @@ impl OperationHandler {
     }
 
     /// Everything after the environments exist: channels, keep-alives and the
-    /// execution layers. `channels_dir` is set as soon as the shared channels
-    /// directory exists, so the caller removes it whatever happens next.
+    /// execution layers. `channels_dir` is set before the operation's channels
+    /// directory is created, so the caller removes it whatever happens next.
     /// Returns the per-step results and whether every step succeeded.
     async fn run_operation(
         &self,
         operation: &OperationTask,
+        files: &[EnvironmentFiles<'_>],
         environments: &HashMap<String, EnvironmentList>,
         channels_dir: &mut Option<PathBuf>,
     ) -> Result<(HashMap<String, TaskExecutionResult>, bool)> {
@@ -227,6 +238,8 @@ impl OperationHandler {
         for name in &channel_names {
             validate_pipe_name(name)?;
         }
+        let roles = resolve_channel_roles(&operation.tasks, &operation.channels, &channel_names);
+        let mut channel_dirs = ChannelDirs::default();
         if !channel_names.is_empty() {
             let dir = std::env::temp_dir().join(format!(
                 "broccoli-channels-{}-{}-{}",
@@ -235,27 +248,32 @@ impl OperationHandler {
                 // Unique across restarts that reuse the pid.
                 rand::random::<u64>(),
             ));
-            tokio::fs::create_dir_all(&dir)
-                .await
-                .context("Failed to create shared channels directory")?;
             *channels_dir = Some(dir.clone());
-            create_channel_fifos(&dir, &operation.channels).await?;
+            channel_dirs =
+                ChannelDirs::create(&dir, &operation.channels, &operation.tasks, &roles)?;
         }
-        let shared_channels_dir = channels_dir.clone();
 
         let execution_layers = self.get_execution_order(operation)?;
         debug!(layers = ?execution_layers, "Task execution layers determined");
+        check_cached_steps_come_first(&operation.tasks, &execution_layers)?;
+        // The files each environment gets once its cached steps are done.
+        let mut later_files: HashMap<&str, &EnvironmentFiles<'_>> = operation
+            .environments
+            .iter()
+            .zip(files)
+            .map(|(env, files)| (env.id.as_str(), files))
+            .collect();
 
-        // Map each step id to its environment's working dir so a dependent step
-        // can mount a prior step's captured output file directly
+        // Map each step id to where its outputs are so a dependent step can
+        // mount a prior step's captured output file directly
         // (MountSource::StepOutput), no blob round-trip.
-        let step_working_dirs: HashMap<String, PathBuf> = operation
+        let step_outputs: HashMap<String, StepOutputs> = operation
             .tasks
             .iter()
             .filter_map(|t| {
                 environments
                     .get(&t.env_ref)
-                    .map(|env| (t.id.clone(), env.working_dir.clone()))
+                    .map(|env| (t.id.clone(), StepOutputs::of(t, &env.working_dir)))
             })
             .collect();
 
@@ -284,35 +302,34 @@ impl OperationHandler {
         let mut channel_keepalives: HashMap<String, Vec<(KeepAlive, Option<String>)>> =
             HashMap::new();
         let mut consumer_flags: HashMap<String, Arc<ConsumerDone>> = HashMap::new();
-        if let Some(ref dir) = shared_channels_dir {
-            let (producer_of, consumer_of) =
-                resolve_channel_roles(&operation.tasks, &operation.channels, &channel_names);
-            for channel in &operation.channels {
-                // Only manage a keep-alive for channels with an identifiable
-                // producer step. An orphan channel (consumed, never produced) gets
-                // no keep-alive; there is no safe moment to close a
-                // writer we can't tie to a producer's completion.
-                if let Some(producer_id) = producer_of.get(&channel.name)
-                    && let Some(file) = open_channel_keepalive(&dir.join(&channel.name))
-                {
-                    let consumer_done = consumer_of.get(&channel.name).map(|consumer_id| {
-                        consumer_flags
-                            .entry(consumer_id.clone())
-                            .or_default()
-                            .clone()
-                    });
-                    channel_keepalives
-                        .entry(producer_id.clone())
+        for channel in &operation.channels {
+            // Only manage a keep-alive for channels with an identifiable
+            // producer step. An orphan channel (consumed, never produced) gets
+            // no keep-alive; there is no safe moment to close a
+            // writer we can't tie to a producer's completion.
+            if let Some(producer_id) = roles.producer_of.get(&channel.name)
+                && let Some(dir) = channel_dirs.of(producer_id)
+                && let fifo_path = dir.join(&channel.name)
+                && let Some(file) = open_channel_keepalive(&fifo_path)
+            {
+                let consumer = roles.consumer_of.get(&channel.name);
+                let consumer_done = consumer.map(|consumer_id| {
+                    consumer_flags
+                        .entry(consumer_id.clone())
                         .or_default()
-                        .push((
-                            KeepAlive {
-                                fifo_path: dir.join(&channel.name),
-                                file,
-                                consumer_done,
-                            },
-                            consumer_of.get(&channel.name).cloned(),
-                        ));
-                }
+                        .clone()
+                });
+                channel_keepalives
+                    .entry(producer_id.clone())
+                    .or_default()
+                    .push((
+                        KeepAlive {
+                            fifo_path,
+                            file,
+                            consumer_done,
+                        },
+                        consumer.cloned(),
+                    ));
             }
         }
 
@@ -336,6 +353,18 @@ impl OperationHandler {
                         .map(|r: &TaskExecutionResult| r.success)
                         .unwrap_or(false)
                 });
+
+                // No step of this layer runs until all are set up, so the
+                // copying is beside no timed run.
+                if deps_ok
+                    && task.cache.is_none()
+                    && let Some(env) = environments.get(&task.env_ref)
+                    && let Some(files) = later_files.remove(task.env_ref.as_str())
+                {
+                    self.load_environment_files(&env.working_dir, &files.later)
+                        .await
+                        .context("Failed to load environment files")?;
+                }
 
                 // Hand this step the keep-alive fds for any channels it
                 // produces. They are released -- delivering EOF to the
@@ -362,9 +391,9 @@ impl OperationHandler {
                 let step_future = self.execute_step_with_deps(
                     task,
                     environments,
-                    &step_working_dirs,
+                    &step_outputs,
                     deps_ok,
-                    shared_channels_dir.as_deref(),
+                    channel_dirs.of(task_id),
                     &channel_names,
                     stop,
                 );
@@ -522,9 +551,9 @@ impl OperationHandler {
         &self,
         step: &Step,
         environments: &HashMap<String, EnvironmentList>,
-        step_working_dirs: &HashMap<String, PathBuf>,
+        step_outputs: &HashMap<String, StepOutputs>,
         deps_ok: bool,
-        shared_channels_dir: Option<&Path>,
+        channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
         stop: Stop,
     ) -> TaskExecutionResult {
@@ -630,8 +659,8 @@ impl OperationHandler {
             .execute_step(
                 step,
                 environments,
-                step_working_dirs,
-                shared_channels_dir,
+                step_outputs,
+                channels_dir,
                 channel_names,
                 stop,
             )
@@ -700,14 +729,14 @@ impl OperationHandler {
         result
     }
 
-    #[instrument(skip(self, step, environments, shared_channels_dir, channel_names))]
+    #[instrument(skip(self, step, environments, channels_dir, channel_names))]
     #[allow(clippy::too_many_arguments)]
     async fn execute_step(
         &self,
         step: &Step,
         environments: &HashMap<String, EnvironmentList>,
-        step_working_dirs: &HashMap<String, PathBuf>,
-        shared_channels_dir: Option<&Path>,
+        step_outputs: &HashMap<String, StepOutputs>,
+        channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
         stop: Stop,
     ) -> Result<TaskExecutionResult> {
@@ -723,23 +752,15 @@ impl OperationHandler {
                 .chain(step.cache.iter().flat_map(|cache| &cache.outputs)),
         )?;
         let (stdin_path, stdout_path, stderr_path) = self
-            .prepare_io(
-                &env.working_dir,
-                &step.io,
-                shared_channels_dir,
-                channel_names,
-            )
+            .prepare_io(&env.working_dir, &step.io, channel_names)
             .await?;
 
         let mut directory_rules = step.conf.directory_rules.clone();
-        if let Some(channels_dir) = shared_channels_dir {
+        if let Some(channels_dir) = channels_dir {
             directory_rules.push(DirectoryRule {
                 inside_path: PathBuf::from("/channels"),
                 outside_path: Some(channels_dir.to_path_buf()),
-                options: DirectoryOptions {
-                    read_write: true,
-                    ..Default::default()
-                },
+                options: DirectoryOptions::default(),
             });
         }
         for mount in &step.mounts {
@@ -748,14 +769,11 @@ impl OperationHandler {
                 // working dir (isolate cannot bind-mount a file, and the
                 // producer dir holds the contestant's source - never mount it).
                 MountSource::StepOutput { from_step, file } => {
-                    let src = resolve_step_output_src(
-                        from_step,
-                        file,
-                        step_working_dirs,
-                        &step.depends_on,
-                    )
-                    .await?;
-                    stage_step_output_file(&src, &mount.inside_path, &env.working_dir).await?;
+                    let src =
+                        resolve_step_output_src(from_step, file, step_outputs, &step.depends_on)
+                            .await?;
+                    stage_step_output_file(src.as_deref(), &mount.inside_path, &env.working_dir)
+                        .await?;
                 }
                 // PlatformTool is a read-only directory mount (the tools dir at
                 // the parent of inside_path) - see platform_tool_directory_rule.
@@ -889,6 +907,31 @@ impl OperationHandler {
     }
 }
 
+/// Refuse an operation that runs a cached step in an environment once another
+/// kind of step may have run there: that step saw the environment's every
+/// file, and what it left could carry them into the cached outputs.
+fn check_cached_steps_come_first(tasks: &[Step], layers: &[Vec<String>]) -> Result<()> {
+    let mut opened: HashSet<&str> = HashSet::new();
+    for layer in layers {
+        let steps = || tasks.iter().filter(|step| layer.contains(&step.id));
+        opened.extend(
+            steps()
+                .filter(|step| step.cache.is_none())
+                .map(|step| step.env_ref.as_str()),
+        );
+        for step in steps().filter(|step| step.cache.is_some()) {
+            if opened.contains(step.env_ref.as_str()) {
+                return Err(anyhow::Error::new(Deterministic(format!(
+                    "cached step '{}' runs in environment '{}' beside or after a step that is \
+                     not cached; an environment's cached steps come first",
+                    step.id, step.env_ref
+                ))));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A producer's keep-alive writer on one channel FIFO, plus the metadata the
 /// release routine needs to close it at the right moment. See
 /// `release_channel_keepalive`.
@@ -969,7 +1012,8 @@ fn step_consumed_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<S
     consumed
 }
 
-/// Resolve each channel to its producer/consumer step id for keep-alive wiring.
+/// Resolve each channel to its producer/consumer step id: the steps that get
+/// its FIFO, and the ones its keep-alive is wired to.
 ///
 /// Two sources, in priority order:
 ///  1. **stdio-pipe scan** -- a step whose stdout/stderr (producer) or stdin
@@ -979,9 +1023,9 @@ fn step_consumed_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<S
 ///     gaps the scan left. A step that opens a FIFO via a *raw argv path* (the
 ///     arbiter step on every channel, and a contestant step in
 ///     `fifo_args` mode) is not a `Pipe` on any stdio slot, so the scan cannot
-///     see it. Without this, such argv-opened endpoints get no keep-alive and a
-///     non-participating peer wedges until its isolate wall-time (up to the
-///     arbiter's 150s wall -> a slot-exhaustion vector).
+///     see it. Without this, such argv-opened endpoints get no FIFO and no
+///     keep-alive, and a non-participating peer wedges until its isolate
+///     wall-time (up to the arbiter's 150s wall -> a slot-exhaustion vector).
 ///
 /// `or_insert` keeps the scan authoritative where both agree; the explicit
 /// declaration only supplies what the scan could not observe.
@@ -989,7 +1033,7 @@ fn resolve_channel_roles(
     tasks: &[Step],
     channels: &[Channel],
     channel_names: &HashSet<String>,
-) -> (HashMap<String, String>, HashMap<String, String>) {
+) -> ChannelRoles {
     let mut producer_of: HashMap<String, String> = HashMap::new();
     let mut consumer_of: HashMap<String, String> = HashMap::new();
     for task in tasks {
@@ -1014,7 +1058,10 @@ fn resolve_channel_roles(
                 .or_insert_with(|| consumer.clone());
         }
     }
-    (producer_of, consumer_of)
+    ChannelRoles {
+        producer_of,
+        consumer_of,
+    }
 }
 
 /// Release all of a producer step's channel keep-alives CONCURRENTLY.
@@ -1203,8 +1250,8 @@ async fn hold_until_consumer_ends(keepalive: KeepAlive) {
 
 /// Cuts a channel whose consumer has finished while its producer still runs,
 /// so the producer sees what any pipe's writer sees once its reader has gone:
-/// the channel's path becomes `/dev/null`, so a producer that opens it only
-/// now writes to nothing instead of waiting for a reader forever, and the
+/// the channel's path in the producer's directory becomes `/dev/null`, so a
+/// producer that opens it only now writes to nothing instead of waiting for a reader forever, and the
 /// keep-alive (a reader too) closes, so a producer that already holds it
 /// open gets EPIPE (SIGPIPE, unless it ignores it) instead of blocking on a
 /// full pipe until its wall time.
@@ -1234,15 +1281,24 @@ fn cut_channel(keepalive: KeepAlive) {
 /// `O_RDONLY`/`O_WRONLY`, opening a FIFO read-write never blocks on the
 /// open-rendezvous, so holding this fd guarantees a concurrent consumer's
 /// `open(O_RDONLY)` returns immediately. Dropping it later delivers EOF.
+/// The path is opened without following a link and must be a FIFO.
 /// A failure here is non-fatal: the consumer simply reverts to relying on the
 /// worker hard-timeout backstop, so we warn and continue rather than abort the
 /// whole operation.
 fn open_channel_keepalive(fifo_path: &Path) -> Option<std::fs::File> {
-    match std::fs::OpenOptions::new()
+    let opened = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(fifo_path)
-    {
+        .and_then(|file| {
+            if file.metadata()?.file_type().is_fifo() {
+                Ok(file)
+            } else {
+                Err(std::io::Error::other("not a FIFO"))
+            }
+        });
+    match opened {
         Ok(file) => Some(file),
         Err(e) => {
             warn!(
@@ -1255,36 +1311,9 @@ fn open_channel_keepalive(fifo_path: &Path) -> Option<std::fs::File> {
     }
 }
 
-/// Create each channel's FIFO in `dir`, readable and writable by the sandbox
-/// users.
-async fn create_channel_fifos(dir: &Path, channels: &[Channel]) -> Result<()> {
-    for channel in channels {
-        let fifo_path = dir.join(&channel.name);
-        create_fifo(&fifo_path)
-            .with_context(|| format!("mkfifo failed for channel {}", channel.name))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Err(e) =
-                std::fs::set_permissions(&fifo_path, std::fs::Permissions::from_mode(0o666))
-            {
-                warn!(path = %fifo_path.display(), error = %e, "Failed to set permissions on channel FIFO");
-            }
-        }
-        debug!(channel = %channel.name, "Created shared channel FIFO");
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o777)) {
-            warn!(path = %dir.display(), error = %e, "Failed to set permissions on channels directory");
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod channel_keepalive_tests {
+    use super::super::paths::create_fifo;
     use super::*;
     use broccoli_types::types::{IOConfig, StepKind};
 
@@ -1383,6 +1412,23 @@ mod channel_keepalive_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Only a FIFO at the path itself is held open: a link there is not
+    /// followed, and nothing else is a channel.
+    #[test]
+    fn a_keepalive_opens_no_link_and_no_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        create_fifo(&fifo).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&fifo, &link).unwrap();
+        let regular = dir.path().join("regular");
+        std::fs::write(&regular, "").unwrap();
+
+        assert!(open_channel_keepalive(&fifo).is_some());
+        assert!(open_channel_keepalive(&link).is_none());
+        assert!(open_channel_keepalive(&regular).is_none());
+    }
+
     #[test]
     fn consumed_channels_counts_stdin_pipe_only() {
         let channels: HashSet<String> = ["sol_out".to_string()].into_iter().collect();
@@ -1474,8 +1520,10 @@ mod channel_keepalive_tests {
             },
         ];
 
-        let (producer_of, consumer_of) =
-            resolve_channel_roles(&[producer, consumer, manager], &channels, &channel_names);
+        let ChannelRoles {
+            producer_of,
+            consumer_of,
+        } = resolve_channel_roles(&[producer, consumer, manager], &channels, &channel_names);
 
         // Scan is authoritative for `piped` despite the conflicting declaration.
         assert_eq!(producer_of.get("piped"), Some(&"prod".to_string()));

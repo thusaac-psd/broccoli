@@ -425,3 +425,28 @@ fn drains_full_stdin_with_preview_on_early_mismatch() {
     assert_eq!(preview.len(), PREVIEW_BYTES);
     assert_eq!(preview, vec![b'w'; PREVIEW_BYTES]);
 }
+
+/// A token or line far larger than the memory the comparator may use is a
+/// wrong answer, not a comparator out of memory.
+#[test]
+fn an_oversized_token_is_wa_within_a_small_memory_cap() {
+    const CAP_KIB: usize = 64 * 1024;
+    let (_d, ans) = answer_file("aaaa");
+    for mode in ["tokens", "tokens-case-insensitive", "tokens-float", "lines"] {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &format!("ulimit -v {CAP_KIB}; exec \"$@\""), "sh"])
+            .args([env!("CARGO_BIN_EXE_broccoli-compare"), "--mode", mode])
+            .args(["--answer", &ans])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let chunk = vec![b'a'; 1024 * 1024];
+        for _ in 0..2 * CAP_KIB / 1024 {
+            stdin.write_all(&chunk).unwrap();
+        }
+        drop(stdin);
+        assert_eq!(child.wait().unwrap().code(), Some(1), "{mode}");
+    }
+}

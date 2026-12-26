@@ -23,7 +23,7 @@ use worker::models::operation::file_cacher::{BlobStoreFileCacher, UnavailableFil
 use worker::models::operation::handler::OperationHandler;
 use worker::models::operation::models::{
     Channel, Environment, IOConfig, IOTarget, MountSource, MountSpec, OperationResult,
-    OperationTask, OutputSpec, SessionFile, Step, StepKind,
+    OperationTask, OutputSpec, SessionFile, Step, StepCacheConfig, StepKind,
 };
 use worker::models::operation::sandbox::{
     DirectoryOptions, DirectoryRule, RunOptions, SandboxManager, SandboxStatus, Stop,
@@ -79,10 +79,13 @@ macro_rules! sandbox_suite {
             a_later_operation_never_sees_files_an_earlier_one_left,
             a_many_process_operation_gets_a_box_for_every_environment,
             shared_channel_fifo_between_two_environments,
+            a_step_reaches_only_its_own_channels,
             channel_pipe_io_redirect_between_environments,
             a_pipe_naming_no_channel_fails_the_step,
             step_output_mount_exposes_only_that_file_to_dependent_step,
             step_output_mount_without_declared_dependency_fails_the_step,
+            a_program_taking_its_files_permissions_still_wrote_them,
+            a_program_replacing_its_output_file_wrote_nothing,
             stdin_fifo_consumer_observes_eof_when_writer_closes,
             a_producer_whose_consumer_finished_is_never_blocked_writing,
             the_arbiter_ending_stops_the_steps_still_running,
@@ -92,6 +95,9 @@ macro_rules! sandbox_suite {
             a_step_the_stop_reaches_before_it_starts_never_runs,
             a_step_after_the_arbiter_runs_to_its_end,
             a_step_whose_own_pipe_kills_it_had_no_reader_finish,
+            a_cached_step_sees_only_the_files_it_declares,
+            a_later_file_replaces_a_link_the_cached_step_planted,
+            a_cached_step_after_an_uncached_one_in_its_box_is_refused,
             fused_builtin_stream_accepts_matching_output,
             fused_builtin_stream_rejects_mismatched_output,
             fused_solution_env_cannot_read_answer,
@@ -848,6 +854,37 @@ pub async fn the_default_limit_holds_a_step_to_one_process<B: Backend>() {
     );
 }
 
+/// `/dev/shm` belongs to the box: neither another box of the operation nor a
+/// later operation sees what a program wrote there. isolate-only, since the
+/// mock runs its steps on the host's own `/dev`.
+pub async fn shared_memory_never_leaves_the_box<B: Backend>() {
+    let handler = handler::<B>(None);
+    let path = format!("/dev/shm/broccoli-leftover-{}", rand::random::<u64>());
+    let mut other_box = sh("checker", "checker", &format!("test ! -e {path}"));
+    other_box.depends_on = vec!["solution".into()];
+    let first = handler
+        .execute(&operation(
+            vec![env("solution"), env("checker")],
+            vec![
+                sh(
+                    "solution",
+                    "solution",
+                    &format!("echo answer > {path} && grep -qx answer {path}"),
+                ),
+                other_box,
+            ],
+            vec![],
+        ))
+        .await
+        .unwrap();
+    assert!(first.success, "{first:?}");
+    let second = handler
+        .execute(&single_step(&format!("test ! -e {path}")))
+        .await
+        .unwrap();
+    assert!(second.success, "{second:?}");
+}
+
 pub async fn a_later_operation_never_sees_files_an_earlier_one_left<B: Backend>() {
     // One handler, so the second operation gets the box ids the first freed.
     let handler = handler::<B>(None);
@@ -888,7 +925,11 @@ pub async fn shared_channel_fifo_between_two_environments<B: Backend>() {
         ]
         .into_iter()
         .collect(),
-        vec![channel("pipe1")],
+        vec![Channel {
+            name: "pipe1".to_string(),
+            producer_step: Some("writer".to_string()),
+            consumer_step: Some("reader".to_string()),
+        }],
     );
 
     let (result, operation_result) = run_task::<B>("task-shared-channel", operation).await;
@@ -905,6 +946,84 @@ pub async fn shared_channel_fifo_between_two_environments<B: Backend>() {
         reader.sandbox_result.stdout.contains("hello-via-fifo"),
         "reader should receive data written via channel FIFO, got: '{}'",
         reader.sandbox_result.stdout
+    );
+}
+
+/// Two players each talk to a manager over a channel of their own: a player
+/// sees neither the other's FIFO nor a step without a channel any, and the
+/// manager reads what each wrote.
+pub async fn a_step_reaches_only_its_own_channels<B: Backend>() {
+    let channels = B::mounted("channels");
+    let player = |id: &str, own: &str, other: &str| {
+        sh(
+            id,
+            id,
+            &format!("test ! -e {channels}/{other} && echo {id} > {channels}/{own}"),
+        )
+    };
+    let mut manager = sh(
+        "manager",
+        "manager",
+        &format!("cat {channels}/from-p0 {channels}/from-p1"),
+    );
+    manager.conf.resource_limits.wall_time_limit = Some(20.0);
+    let declared = |player: &str| Channel {
+        name: format!("from-{player}"),
+        producer_step: Some(player.to_string()),
+        consumer_step: Some("manager".to_string()),
+    };
+    let op = operation(
+        ["p0", "p1", "manager", "bystander"].map(env).into(),
+        vec![
+            player("p0", "from-p0", "from-p1"),
+            player("p1", "from-p1", "from-p0"),
+            manager,
+            sh("bystander", "bystander", &format!("test ! -e {channels}")),
+        ],
+        vec![declared("p0"), declared("p1")],
+    );
+
+    let (_result, result) = run_task::<B>("task-own-channels", op).await;
+
+    assert!(result.success, "{result:?}");
+    assert_eq!(
+        result.task_results["manager"].sandbox_result.stdout.trim(),
+        "p0\np1"
+    );
+}
+
+/// A program can leave nothing in its channels directory, nor put anything in
+/// place of its FIFO, so neither end can plant a file for the other box or a
+/// link for the worker to follow. isolate-only: the mock's steps run as the
+/// worker's own user.
+pub async fn a_channels_directory_is_not_the_programs_to_change<B: Backend>() {
+    let mut player = sh(
+        "player",
+        "player",
+        "echo leak > /channels/for-the-other && exit 3; \
+         rm -f /channels/to-reader && exit 4; \
+         ln -sf /etc/passwd /channels/to-reader && exit 5; \
+         echo hello > /channels/to-reader",
+    );
+    player.io.stderr = file("stderr.txt");
+    let mut reader = sh("reader", "reader", "cat /channels/to-reader; ls /channels");
+    reader.conf.resource_limits.wall_time_limit = Some(20.0);
+    let op = operation(
+        vec![env("player"), env("reader")],
+        vec![player, reader],
+        vec![Channel {
+            name: "to-reader".to_string(),
+            producer_step: Some("player".to_string()),
+            consumer_step: Some("reader".to_string()),
+        }],
+    );
+
+    let (_result, result) = run_task::<B>("task-channels-read-only", op).await;
+
+    assert!(result.success, "{result:?}");
+    assert_eq!(
+        result.task_results["reader"].sandbox_result.stdout.trim(),
+        "hello\nto-reader"
     );
 }
 
@@ -1233,6 +1352,86 @@ pub async fn a_step_whose_own_pipe_kills_it_had_no_reader_finish<B: Backend>() {
 }
 
 // ---------------------------------------------------------------------------
+// What a cached step sees
+// ---------------------------------------------------------------------------
+
+/// A cached compile running `compile`, which declares only `main.src`, then a
+/// run of `run`, in a box whose environment also holds a test's `input.txt`.
+fn compile_and_run(compile: &str, run: &str) -> OperationTask {
+    let content = |text: &str| SessionFile::Content {
+        content: text.to_string(),
+    };
+    let mut environment = env("env-1");
+    environment.files_in = vec![
+        ("main.src".to_string(), content("source")),
+        ("input.txt".to_string(), content("hidden test")),
+    ];
+    let mut compile = sh("compile", "env-1", compile);
+    compile.kind = StepKind::Compile;
+    compile.cache = Some(StepCacheConfig {
+        key_inputs: vec!["main.src".to_string()],
+        outputs: vec![OutputSpec::file("main.bin")],
+    });
+    let mut run = sh("run", "env-1", run);
+    run.depends_on = vec!["compile".to_string()];
+    operation(vec![environment], vec![compile, run], vec![])
+}
+
+/// A compile that could read the test's input would carry it into the runs of
+/// other tests: it sees the files it declares, and the run sees every file.
+pub async fn a_cached_step_sees_only_the_files_it_declares<B: Backend>() {
+    let op = compile_and_run(
+        "test ! -e input.txt && cat main.src > main.bin",
+        "cat main.bin input.txt",
+    );
+    let result = handler::<B>(None).execute(&op).await.unwrap();
+    assert!(result.success, "{result:?}");
+    let stdout = &result.task_results["run"].sandbox_result.stdout;
+    assert!(stdout.contains("sourcehidden test"), "{stdout:?}");
+}
+
+/// The worker writes the later files into a box a program has owned: a link
+/// left at a file's path, or at a directory on its way, never leads the write
+/// out of the box.
+pub async fn a_later_file_replaces_a_link_the_cached_step_planted<B: Backend>() {
+    let outside = tools_dir();
+    let host_file = outside.join("host.txt");
+    std::fs::write(&host_file, "host").unwrap();
+    let mut op = compile_and_run(
+        &format!(
+            "ln -s {} input.txt && ln -s {} data",
+            host_file.display(),
+            outside.display()
+        ),
+        "cat input.txt data/host.txt",
+    );
+    let more = SessionFile::Content {
+        content: " and more".to_string(),
+    };
+    op.environments[0]
+        .files_in
+        .push(("data/host.txt".to_string(), more));
+
+    let result = handler::<B>(None).execute(&op).await.unwrap();
+
+    assert!(result.success, "{result:?}");
+    let stdout = &result.task_results["run"].sandbox_result.stdout;
+    assert!(stdout.contains("hidden test and more"), "{stdout:?}");
+    assert_eq!(std::fs::read_to_string(&host_file).unwrap(), "host");
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+/// An uncached step sees every file of its environment, so a cached step may
+/// not follow it there: the operation is malformed and fails as a whole.
+pub async fn a_cached_step_after_an_uncached_one_in_its_box_is_refused<B: Backend>() {
+    let mut op = compile_and_run("true", "true");
+    op.tasks[0].depends_on = vec!["run".to_string()];
+    op.tasks[1].depends_on = vec![];
+    let err = handler::<B>(None).execute(&op).await.unwrap_err();
+    assert!(err.to_string().contains("cached steps come first"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
 // Step output mounts: MountSource::StepOutput is the intra-op handoff. A
 // dependent step reads a prior step's captured output file directly from that
 // step's working dir, with NO blob round-trip, and sees ONLY that file
@@ -1314,6 +1513,47 @@ pub async fn step_output_mount_without_declared_dependency_fails_the_step<B: Bac
         !consumer.success,
         "a StepOutput mount without a declared dependency must fail the step"
     );
+}
+
+/// A producer whose standard output goes to `out.txt`, and a consumer that
+/// takes that file and prints its size.
+fn redirected_step_output_op<B: Backend>(producer_cmd: &str) -> OperationTask {
+    let mut op = step_output_op::<B>(producer_cmd, "wc -c < in.txt", vec!["producer".to_string()]);
+    op.tasks[0].io.stdout = file("out.txt");
+    op.tasks[0].io.stderr = file("err.txt");
+    op
+}
+
+/// A program can take the permissions off the files its output goes to, and
+/// off the box: what it wrote is its output all the same, read back inline
+/// and handed to the next step, never a sandbox failure to judge again.
+pub async fn a_program_taking_its_files_permissions_still_wrote_them<B: Backend>() {
+    let op = redirected_step_output_op::<B>("echo four; echo oops >&2; chmod 0 out.txt err.txt .");
+    let result = handler::<B>(None).execute(&op).await.unwrap();
+    assert!(result.success, "{result:?}");
+    let producer = &result.task_results["producer"].sandbox_result;
+    assert_eq!(producer.stdout, "four\n");
+    assert_eq!(producer.stderr, "oops\n");
+    let consumer = &result.task_results["consumer"].sandbox_result;
+    assert_eq!(consumer.stdout.trim(), "5");
+}
+
+/// A program that deletes the file its output goes to, or puts a FIFO, a link
+/// or a directory in its place, wrote nothing: the next step runs on an empty
+/// file.
+pub async fn a_program_replacing_its_output_file_wrote_nothing<B: Backend>() {
+    for replace in [
+        "true",
+        "mkfifo out.txt",
+        "ln -s /etc/passwd out.txt",
+        "mkdir out.txt",
+    ] {
+        let op = redirected_step_output_op::<B>(&format!("echo four; rm out.txt; {replace}"));
+        let result = handler::<B>(None).execute(&op).await.unwrap();
+        assert!(result.success, "{replace}: {result:?}");
+        let consumer = &result.task_results["consumer"].sandbox_result;
+        assert_eq!(consumer.stdout.trim(), "0", "{replace}");
+    }
 }
 
 // ---------------------------------------------------------------------------
