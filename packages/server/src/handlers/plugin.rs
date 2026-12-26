@@ -122,6 +122,7 @@ pub async fn list_registries(
         contest_types,
         practice_contest_types: crate::models::problem::practice_contest_types(&state).await,
         languages,
+        code_max_bytes: state.config.submission.max_size as u64,
         evaluators,
         contest_type_handlers,
         hooks,

@@ -974,7 +974,9 @@ impl Burst {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{contest_json, problem_json, submission_json, test_case_json};
+    use crate::test_support::{
+        contest_json, problem_json, registries, submission_json, test_case_json,
+    };
     use std::sync::Arc;
     use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
@@ -1180,17 +1182,11 @@ broccoli_plugin_admission_queued_total_created 123
 
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["problem-a"],
-                "checker_formats": ["exact"],
-                "default_checker_format": "lines",
-                "contest_types": ["alpha"],
-                "practice_contest_types": ["alpha"],
-                "languages": [],
-                "evaluators": [],
-                "contest_type_handlers": [],
-                "hooks": []
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(registries(
+                &["alpha"],
+                &["alpha"],
+                &["problem-a"],
+            )))
             .expect(1)
             .mount(&server)
             .await;

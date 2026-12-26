@@ -1275,14 +1275,25 @@ test.describe('program overlay', () => {
       ),
     ]);
     await expect.poll(() => asked.length).toBe(1);
+    // The page's clock moves only a second at a time from here: the second
+    // offer is given up on too, 10 s after it is made, and a clock running
+    // on by itself could reach that before the relay answers it.
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+    const secondsUntil = (check: () => Promise<void>) =>
+      expect(async () => {
+        await page.clock.runFor(1_000);
+        await check();
+      }).toPass();
     // Given up on, then asked again.
-    await page.clock.runFor(15_000);
-    await expect.poll(() => asked.length).toBe(2);
+    await secondsUntil(async () => expect(asked.length).toBe(2));
     // The feed leaves the air before the relay answers: nobody plays that
     // session, so it is ended rather than left on the relay.
     scene = show('board', {}, 2);
-    await page.clock.runFor(5_000);
-    await expect(page.locator('.bc-screen .focusbar')).toHaveCount(0);
+    await secondsUntil(() =>
+      expect(page.locator('.bc-screen .focusbar')).toHaveCount(0, {
+        timeout: 1_000,
+      }),
+    );
     await late[1]!();
     await expect.poll(() => ended).toEqual(['/session/2']);
   });

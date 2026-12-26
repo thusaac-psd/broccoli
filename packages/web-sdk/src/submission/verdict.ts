@@ -22,6 +22,8 @@ export function getVerdictLabel(verdict: Verdict, t: I18nContextValue['t']) {
       return t('result.memoryLimit');
     case 'RuntimeError':
       return t('result.runtimeError');
+    case 'CompilationError':
+      return t('result.compilationError');
     case 'SystemError':
       return t('result.systemError');
     case 'Skipped':
@@ -152,13 +154,18 @@ export function verdictToString(
   return String(verdict);
 }
 
-/** The host verdicts a submission list filters by, in the order offered. */
+/**
+ * The host verdicts a submission list filters by, in the order offered. A
+ * submission that did not compile shows that as its verdict, so it is one of
+ * them, though the server keeps it as a status.
+ */
 const FILTER_VERDICTS = [
   'Accepted',
   'WrongAnswer',
   'TimeLimitExceeded',
   'MemoryLimitExceeded',
   'RuntimeError',
+  'CompilationError',
   'SystemError',
   'Skipped',
   'Cancelled',

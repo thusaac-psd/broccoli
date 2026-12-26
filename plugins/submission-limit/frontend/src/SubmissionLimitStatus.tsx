@@ -6,11 +6,16 @@ import { nothingForThisViewer, usePluginApi } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  contestChannel,
+  SITE_CHANNEL,
+  useLiveQuery,
+} from '@broccoli/web-sdk/live';
 import { type ConfigSource, configSourceLabel } from '@broccoli/web-sdk/plugin';
 import { useSubmitGate } from '@broccoli/web-sdk/submission';
 import { QueryErrorState, RefreshFailedNotice } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
 interface Props {
@@ -28,7 +33,17 @@ interface LimitStatus {
   source: ConfigSource;
 }
 
+/** How often a page whose viewer has none left asks whether staff gave more. */
+const USED_UP_POLL_MS = 30_000;
+
 const ROUTES = '/api/plugins/submission-limit';
+
+/** Whether the viewer has no submission left, which closes Submit. */
+function usedUp(status: LimitStatus | null | undefined): boolean {
+  return (
+    status?.enabled === true && !status.unlimited && status.remaining === 0
+  );
+}
 
 export function SubmissionLimitStatus({
   submission,
@@ -42,7 +57,7 @@ export function SubmissionLimitStatus({
   const queryClient = useQueryClient();
 
   const viewerKey = viewerCacheKey(user);
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: [
       'submission-limit-status',
       contestId ?? null,
@@ -60,6 +75,16 @@ export function SubmissionLimitStatus({
             : `${ROUTES}/problems/${problemId}/status`,
         )
         .catch(nothingForThisViewer),
+    // No event tells of a raised limit, which opens Submit again. A lowered
+    // one the server's own check answers.
+    pace: (status) => (usedUp(status) ? USED_UP_POLL_MS : false),
+    // A submission made in another tab, or by a teammate on this account.
+    live: {
+      channel: contestId ? contestChannel(contestId) : SITE_CHANNEL,
+      topics: 'submission',
+      spreadMs: 0,
+      livePace: null,
+    },
   });
   const view = useQueryState(query);
   const { data: status } = query;
@@ -82,7 +107,7 @@ export function SubmissionLimitStatus({
 
   useSubmitGate(
     'submission-limit',
-    status?.enabled === true && !status.unlimited && status.remaining === 0,
+    usedUp(status),
     t('submission-limit.reached'),
   );
 

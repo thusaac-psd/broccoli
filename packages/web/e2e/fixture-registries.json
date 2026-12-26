@@ -27,6 +27,7 @@
       "template": "#include <iostream>\nusing namespace std;\n\nint main() {\n    // Your code here\n    return 0;\n}\n"
     }
   ],
+  "code_max_bytes": 2097152,
   "evaluators": [
     {
       "problem_type": "batch",

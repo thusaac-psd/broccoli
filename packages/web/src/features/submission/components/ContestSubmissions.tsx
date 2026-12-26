@@ -399,7 +399,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       <SubmissionSelectionBar selection={selection} contestId={contestId} />
 
       {/* Table */}
-      <div className="border rounded-lg overflow-hidden">
+      <div className="border rounded-lg overflow-x-auto">
         <QueryView
           query={submissionsQuery}
           loading={

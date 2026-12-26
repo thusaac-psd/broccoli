@@ -19,6 +19,10 @@ export const API_LIMITS = {
   claimLapseSecs: 600,
   /** The most accounts one import request creates. */
   createUsersMax: 1000,
+  /** The most input, or expected output, of one custom test case, in UTF-8 bytes. */
+  customTestCaseMaxBytes: 1048576,
+  /** The most custom test cases one test run takes. */
+  customTestCasesMax: 10,
   /** The longest display name, in characters. */
   displayNameMaxChars: 64,
   /** The longest reason for a disqualification, in characters. */

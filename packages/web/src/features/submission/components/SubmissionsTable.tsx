@@ -1,13 +1,8 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
 import { useLanguageName } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import type {
-  Submission,
-  SubmissionSummary,
-} from '@broccoli/web-sdk/submission';
 import {
   getVerdictBadge,
-  submissionViewKeys,
+  type SubmissionSummary,
 } from '@broccoli/web-sdk/submission';
 import {
   Badge,
@@ -21,7 +16,6 @@ import {
   formatKibibytes,
   getUserDisplayName,
 } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
 import {
   Check,
   ChevronDown,
@@ -34,10 +28,13 @@ import {
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 
+import { useContestTypeScoring } from '@/features/submission/hooks/use-contest-type-scoring';
+import { useSubmissionDetail } from '@/features/submission/hooks/use-submission-detail';
 import {
   useRestoreSubmissionScroll,
   useSubmissionNavigation,
 } from '@/features/submission/hooks/use-submission-navigation';
+import { getSubmissionScoreDisplay } from '@/features/submission/utils/score-display';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import { SubmissionResult } from './SubmissionResult';
@@ -47,6 +44,7 @@ export interface SubmissionsTableColumn {
     | 'problem'
     | 'user'
     | 'verdict'
+    | 'score'
     | 'language'
     | 'time'
     | 'memory'
@@ -85,6 +83,7 @@ const COLUMN_HEADERS: Record<SubmissionsTableColumn['key'], MessageKey> = {
   problem: 'overview.problem',
   user: 'overview.user',
   verdict: 'overview.verdict',
+  score: 'result.scoreLabel',
   language: 'overview.language',
   time: 'result.timeHeader',
   memory: 'result.memoryHeader',
@@ -93,7 +92,10 @@ const COLUMN_HEADERS: Record<SubmissionsTableColumn['key'], MessageKey> = {
 
 export interface SubmissionsTableProps {
   submissions: SubmissionSummary[];
-  /** Which columns to show. Defaults to verdict/language/time/memory/submitted. */
+  /**
+   * Which columns to show. Defaults to verdict/language/time/memory/submitted.
+   * A score column joins the verdict's when a row's contest type scores.
+   */
   columns?: SubmissionsTableColumn[];
   /** If true, rows are expandable and show full submission detail. Default true. */
   expandable?: boolean;
@@ -165,7 +167,16 @@ export function SubmissionsTable({
       setExpandedId(autoExpandId);
     }
   }
-  const cols = columns ?? DEFAULT_COLUMNS;
+  const scoringOf = useContestTypeScoring();
+  const scored = submissions.some(
+    (sub) => scoringOf(sub.contest_type) === 'scores',
+  );
+  const cols = (columns ?? DEFAULT_COLUMNS).flatMap<SubmissionsTableColumn>(
+    (col) =>
+      scored && col.key === 'verdict'
+        ? [col, { key: 'score', align: 'right' }]
+        : [col],
+  );
   const colSpan = cols.length + (expandable ? 1 : 0) + (selectable ? 1 : 0);
 
   const selectedVisibleCount = selectable
@@ -314,6 +325,7 @@ function SubmissionRow({
 }) {
   const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
+  const scoringOf = useContestTypeScoring();
   const { onSubmissionClick } = useSubmissionNavigation();
   const { label: verdictLabel, variant: verdictVariant } = getVerdictBadge(
     submission,
@@ -421,6 +433,26 @@ function SubmissionRow({
               </>
             )}
           </span>
+        </td>
+      );
+    },
+    score: () => {
+      const score = getSubmissionScoreDisplay(
+        submission,
+        submission.score,
+        t,
+        scoringOf(submission.contest_type),
+      );
+      return (
+        <td
+          key="score"
+          className={`${px} ${py} font-mono text-right whitespace-nowrap tabular-nums`}
+        >
+          {score.kind === 'score' ? (
+            score.value
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
         </td>
       );
     },
@@ -564,19 +596,7 @@ function SelectionCheckbox({
 }
 
 function ExpandedDetail({ submissionId }: { submissionId: number }) {
-  const apiClient = useApiClient();
-
-  const query = useQuery<Submission>({
-    queryKey: submissionViewKeys.detail(submissionId),
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET('/submissions/{id}', {
-        params: { path: { id: submissionId } },
-      });
-      if (error) throw error;
-      return data;
-    },
-    staleTime: 60_000,
-  });
+  const query = useSubmissionDetail(submissionId);
 
   return (
     <QueryView
