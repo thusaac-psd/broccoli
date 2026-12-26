@@ -267,6 +267,16 @@ struct TokenStream<R: Read> {
     partial: Vec<u8>,
 }
 
+/// A token or a line of a stream, read by a caller that names the longest one
+/// it can use. Reading stops at the first byte past that, so a program that
+/// prints one endless token costs the comparison no more memory than the
+/// answer it is compared with.
+#[derive(Debug, PartialEq, Eq)]
+enum Piece {
+    Whole(Vec<u8>),
+    TooLong,
+}
+
 impl<R: Read> TokenStream<R> {
     fn new(reader: R) -> Self {
         Self {
@@ -275,21 +285,48 @@ impl<R: Read> TokenStream<R> {
         }
     }
 
-    fn next_token(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+    /// The next token, [`Piece::TooLong`] when it is longer than `limit`
+    /// bytes. A stream is not read on after a token that is.
+    fn next_token(&mut self, limit: usize) -> std::io::Result<Option<Piece>> {
         while let Some(unit) = self.units.next_unit()? {
             if unit.is_whitespace() {
                 if !self.partial.is_empty() {
-                    return Ok(Some(std::mem::take(&mut self.partial)));
+                    return Ok(Some(Piece::Whole(std::mem::take(&mut self.partial))));
                 }
             } else {
                 unit.push_to(&mut self.partial);
+                if self.partial.len() > limit {
+                    return Ok(Some(Piece::TooLong));
+                }
             }
         }
         if self.partial.is_empty() {
             Ok(None)
         } else {
-            Ok(Some(std::mem::take(&mut self.partial)))
+            Ok(Some(Piece::Whole(std::mem::take(&mut self.partial))))
         }
+    }
+}
+
+/// The longest numeric token `tokens-float` reads. A number has no longest
+/// spelling (`1.000...`), and no solution writes one this long.
+const MAX_NUMBER_BYTES: usize = 1024 * 1024;
+
+/// How many times longer than its lower case a text can be, in bytes: U+212A,
+/// the Kelvin sign, takes three and its lower case `k` one.
+const MAX_LOWERCASE_SHRINK: usize = 3;
+
+/// The length past which no token matches `expected`.
+fn longest_match(expected: &[u8], mode: &TokenMode) -> usize {
+    let text = std::str::from_utf8(expected).ok();
+    match (mode, text) {
+        (TokenMode::CaseInsensitive, Some(text)) => {
+            text.to_lowercase().len() * MAX_LOWERCASE_SHRINK
+        }
+        (TokenMode::Float { .. }, Some(text)) if text.parse::<f64>().is_ok() => {
+            expected.len().max(MAX_NUMBER_BYTES)
+        }
+        _ => expected.len(),
     }
 }
 
@@ -343,15 +380,16 @@ pub fn compare_tokens<O: Read, A: Read>(
     let mut ans = TokenStream::new(answer);
 
     loop {
-        match (out.next_token()?, ans.next_token()?) {
-            (Some(o), Some(a)) => {
-                if !tokens_match(&a, &o, &mode) {
-                    return Ok(Verdict::WrongAnswer);
-                }
-            }
-            (None, None) => return Ok(Verdict::Accepted),
-            // One side has more tokens than the other -> count mismatch -> WA.
-            (Some(_), None) | (None, Some(_)) => return Ok(Verdict::WrongAnswer),
+        let Some(Piece::Whole(expected)) = ans.next_token(usize::MAX)? else {
+            // The answer has ended: any further token is one too many.
+            return Ok(match out.next_token(0)? {
+                None => Verdict::Accepted,
+                Some(_) => Verdict::WrongAnswer,
+            });
+        };
+        match out.next_token(longest_match(&expected, &mode))? {
+            Some(Piece::Whole(token)) if tokens_match(&expected, &token, &mode) => {}
+            _ => return Ok(Verdict::WrongAnswer),
         }
     }
 }
@@ -389,77 +427,101 @@ fn trim_end(mut line: Vec<u8>) -> Vec<u8> {
 ///   internal blank lines.
 struct LineStream<R: Read> {
     units: UnitStream<R>,
+    /// The line read so far, less the whitespace in `cut`.
     current: Vec<u8>,
-    /// Count of trimmed-empty lines seen but not yet confirmed internal.
+    /// Whether `current` holds anything but whitespace.
+    has_content: bool,
+    /// Whether whitespace that did not fit was left out of `current`: any
+    /// content after it makes the line too long.
+    cut: bool,
+    /// A unit read before the blank lines ahead of it were handed out.
+    held: Option<Unit>,
+    /// Count of blank lines seen but not yet confirmed internal.
     pending_empty: usize,
     /// Count of confirmed-internal empty lines still to be emitted, one at a time.
     /// Held as a COUNTER (not materialized entries) so a contestant cannot
     /// OOM the checker by emitting a huge run of blank lines before a non-empty
     /// one.
     flush_empty: usize,
-    /// Lines ready to be handed out.
-    queued: std::collections::VecDeque<Vec<u8>>,
 }
+
+/// The most whitespace kept from the start of a line whose place among the
+/// lines, and so its longest useful length, is not known until it has content.
+const MAX_INDENT_BYTES: usize = 1024 * 1024;
 
 impl<R: Read> LineStream<R> {
     fn new(reader: R) -> Self {
         Self {
             units: UnitStream::new(reader),
             current: Vec::new(),
+            has_content: false,
+            cut: false,
+            held: None,
             pending_empty: 0,
             flush_empty: 0,
-            queued: std::collections::VecDeque::new(),
         }
     }
 
-    fn next_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+    /// The next line, [`Piece::TooLong`] when it is longer than `limit` bytes
+    /// without its trailing whitespace. A stream is not read on after a line
+    /// that is.
+    fn next_line(&mut self, limit: usize) -> std::io::Result<Option<Piece>> {
         loop {
-            // Emit confirmed-internal blank lines one at a time from the counter,
-            // BEFORE the buffered non-empty line, without ever materializing all
-            // of them (a run of N blanks costs O(1) memory, not O(N) lines).
+            // Emit confirmed-internal blank lines one at a time from the
+            // counter, BEFORE the line that confirmed them (a run of N blanks
+            // costs O(1) memory, not O(N) lines). `limit` is the longest
+            // useful length of the line handed out now, so the one after the
+            // blanks is read only when it is asked for.
             if self.flush_empty > 0 {
                 self.flush_empty -= 1;
-                return Ok(Some(Vec::new()));
+                return Ok(Some(Piece::Whole(Vec::new())));
             }
-            if let Some(line) = self.queued.pop_front() {
-                return Ok(Some(line));
-            }
-            match self.next_raw_line()? {
-                Some(line) => {
-                    let line = trim_end(line);
-                    if line.is_empty() {
-                        self.pending_empty += 1;
-                        continue;
+            let unit = match self.held.take() {
+                Some(unit) => Some(unit),
+                None => self.units.next_unit()?,
+            };
+            match unit {
+                None | Some(Unit::Char('\n')) => {
+                    if self.has_content {
+                        self.has_content = false;
+                        self.cut = false;
+                        return Ok(Some(Piece::Whole(trim_end(std::mem::take(
+                            &mut self.current,
+                        )))));
                     }
-                    // A non-empty line confirms the buffered blanks were internal:
-                    // schedule them as a COUNT to be emitted before this line.
-                    self.flush_empty = self.pending_empty;
-                    self.pending_empty = 0;
-                    self.queued.push_back(line);
+                    if unit.is_none() {
+                        // Trailing empty lines are dropped.
+                        return Ok(None);
+                    }
+                    self.current.clear();
+                    self.cut = false;
+                    self.pending_empty += 1;
                 }
-                None => {
-                    // Drop any trailing empty lines by discarding pending_empty.
-                    self.pending_empty = 0;
-                    return Ok(None);
+                Some(space) if space.is_whitespace() => {
+                    let room = if self.has_content {
+                        limit
+                    } else {
+                        limit.max(MAX_INDENT_BYTES)
+                    };
+                    if self.cut || self.current.len() >= room {
+                        self.cut = true;
+                    } else {
+                        space.push_to(&mut self.current);
+                    }
+                }
+                Some(content) if self.pending_empty > 0 => {
+                    // Content confirms the blank lines before it were internal.
+                    self.flush_empty = std::mem::take(&mut self.pending_empty);
+                    self.held = Some(content);
+                }
+                Some(content) => {
+                    content.push_to(&mut self.current);
+                    self.has_content = true;
+                    if self.cut || self.current.len() > limit {
+                        return Ok(Some(Piece::TooLong));
+                    }
                 }
             }
-        }
-    }
-
-    fn next_raw_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
-        while let Some(unit) = self.units.next_unit()? {
-            if unit == Unit::Char('\n') {
-                if self.current.last() == Some(&b'\r') {
-                    self.current.pop();
-                }
-                return Ok(Some(std::mem::take(&mut self.current)));
-            }
-            unit.push_to(&mut self.current);
-        }
-        if self.current.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(std::mem::take(&mut self.current)))
         }
     }
 }
@@ -473,14 +535,18 @@ pub fn compare_lines<O: Read, A: Read>(output: &mut O, answer: A) -> std::io::Re
     let mut ans = LineStream::new(answer);
 
     loop {
-        match (out.next_line()?, ans.next_line()?) {
-            (Some(o), Some(a)) => {
-                if o != a {
-                    return Ok(Verdict::WrongAnswer);
-                }
-            }
-            (None, None) => return Ok(Verdict::Accepted),
-            (Some(_), None) | (None, Some(_)) => return Ok(Verdict::WrongAnswer),
+        let expected = ans.next_line(usize::MAX)?;
+        // Once the answer has ended, any further line is one too many.
+        let limit = match &expected {
+            Some(Piece::Whole(line)) => line.len(),
+            _ => 0,
+        };
+        let line = out.next_line(limit)?;
+        if line != expected {
+            return Ok(Verdict::WrongAnswer);
+        }
+        if line.is_none() {
+            return Ok(Verdict::Accepted);
         }
     }
 }
@@ -1298,6 +1364,13 @@ mod tests {
         lines
     }
 
+    fn whole(piece: std::io::Result<Option<Piece>>) -> Option<Vec<u8>> {
+        match piece.unwrap()? {
+            Piece::Whole(bytes) => Some(bytes),
+            Piece::TooLong => panic!("nothing is too long without a limit"),
+        }
+    }
+
     /// The streaming readers, on every short stream and however its bytes
     /// arrive, split it as reading it whole does.
     #[test]
@@ -1309,10 +1382,12 @@ mod tests {
                     step,
                 };
                 let mut tokens = TokenStream::new(reader());
-                let tokens: Vec<_> = std::iter::from_fn(|| tokens.next_token().unwrap()).collect();
+                let tokens: Vec<_> =
+                    std::iter::from_fn(|| whole(tokens.next_token(usize::MAX))).collect();
                 assert_eq!(tokens, expected_tokens(&bytes), "{bytes:?} by {step}");
                 let mut lines = LineStream::new(reader());
-                let lines: Vec<_> = std::iter::from_fn(|| lines.next_line().unwrap()).collect();
+                let lines: Vec<_> =
+                    std::iter::from_fn(|| whole(lines.next_line(usize::MAX))).collect();
                 assert_eq!(lines, expected_lines(&bytes), "{bytes:?} by {step}");
             }
         }
@@ -1360,5 +1435,133 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every stream of up to five pieces against itself and against itself
+    /// less its last piece, so each limit a stream is read under meets lines
+    /// and tokens of just that length, blank lines and indents among them.
+    #[test]
+    fn a_limit_never_changes_the_verdict_of_a_close_pair() {
+        for bytes in streams(5) {
+            let shorter = &bytes[..bytes.len().saturating_sub(1)];
+            for (output, answer) in [
+                (&bytes[..], &bytes[..]),
+                (&bytes, shorter),
+                (shorter, &bytes),
+            ] {
+                let verdict = |same| match same {
+                    true => Verdict::Accepted,
+                    false => Verdict::WrongAnswer,
+                };
+                let same_tokens = verdict(expected_tokens(output) == expected_tokens(answer));
+                for mode in [TokenMode::Exact, TokenMode::CaseInsensitive] {
+                    assert_eq!(
+                        compare_tokens(&mut { output }, answer, mode).unwrap(),
+                        same_tokens,
+                        "{mode:?}: {output:?}, {answer:?}"
+                    );
+                }
+                assert_eq!(
+                    compare_lines(&mut { output }, answer).unwrap(),
+                    verdict(expected_lines(output) == expected_lines(answer)),
+                    "lines: {output:?}, {answer:?}"
+                );
+            }
+        }
+    }
+
+    /// `start`, then `byte` without end. Reading past `allowed` bytes panics:
+    /// the comparison should have decided.
+    struct Endless {
+        start: &'static [u8],
+        byte: u8,
+        allowed: usize,
+    }
+
+    impl Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.start.is_empty() {
+                return self.start.read(buf);
+            }
+            self.allowed = self
+                .allowed
+                .checked_sub(buf.len())
+                .expect("the comparison reads on after it could decide");
+            buf.fill(self.byte);
+            Ok(buf.len())
+        }
+    }
+
+    #[test]
+    fn an_endless_token_or_line_is_wrong_once_it_can_no_longer_match() {
+        const CHUNKS: usize = 2 * 64 * 1024;
+        let endless = |start, byte, allowed| Endless {
+            start,
+            byte,
+            allowed,
+        };
+        let float = TokenMode::Float {
+            abs_tol: ABS,
+            rel_tol: REL,
+        };
+        for (start, byte, answer, mode, allowed) in [
+            (&b""[..], b'a', &b"aaaa"[..], TokenMode::Exact, CHUNKS),
+            (b"1 2 ", b'3', b"1 2", TokenMode::Exact, CHUNKS),
+            (b"", b'A', b"aaaa", TokenMode::CaseInsensitive, CHUNKS),
+            (b"yes", b'a', b"yes", float, CHUNKS),
+            // Every prefix of it is the right number.
+            (b"1.", b'0', b"1", float, MAX_NUMBER_BYTES + CHUNKS),
+        ] {
+            assert_eq!(
+                compare_tokens(&mut endless(start, byte, allowed), answer, mode).unwrap(),
+                Verdict::WrongAnswer,
+                "{mode:?} {answer:?}"
+            );
+        }
+        for (start, answer) in [
+            (&b""[..], &b"aaaa"[..]),
+            (b"\n\n", b"\n\naaaa"),
+            (b"x\n", b"x"),
+        ] {
+            assert_eq!(
+                compare_lines(&mut endless(start, b'a', CHUNKS), answer).unwrap(),
+                Verdict::WrongAnswer,
+                "lines {answer:?}"
+            );
+        }
+    }
+
+    /// Whitespace at a line's end is ignored however long it runs, and never
+    /// kept.
+    #[test]
+    fn long_whitespace_at_the_end_of_a_line_is_ignored_and_not_kept() {
+        const SPACES: u64 = 8 * MAX_INDENT_BYTES as u64;
+        let spaces = || std::io::repeat(b' ').take(SPACES);
+        let padded = b"42".chain(spaces()).chain(&b"\n"[..]).chain(spaces());
+        let mut lines = LineStream::new(padded);
+        assert_eq!(whole(lines.next_line(2)), Some(b"42".to_vec()));
+        assert_eq!(whole(lines.next_line(2)), None);
+        assert!(lines.current.capacity() <= 2 * MAX_INDENT_BYTES);
+
+        // The same whitespace inside the line is content.
+        let mut inner = b"42".chain(spaces()).chain(&b"7"[..]);
+        assert_eq!(
+            compare_lines(&mut inner, b"42".as_slice()).unwrap(),
+            Verdict::WrongAnswer
+        );
+    }
+
+    /// The bound `tokens-case-insensitive` reads by holds for every character.
+    #[test]
+    fn no_lower_case_is_shorter_than_the_bound_allows() {
+        for c in char::MIN..=char::MAX {
+            let lower: usize = c.to_lowercase().map(char::len_utf8).sum();
+            assert!(c.len_utf8() <= lower * MAX_LOWERCASE_SHRINK, "{c:?}");
+        }
+        let kelvin = "\u{212A}".repeat(9);
+        assert_eq!(
+            tokens_ci(kelvin.as_bytes(), b"kkkkkkkkk"),
+            Verdict::Accepted
+        );
     }
 }

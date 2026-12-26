@@ -6,7 +6,7 @@
 
 use super::super::models::*;
 use super::super::sandbox::{ExecutionResult, RunOptions, SandboxManager, Stop};
-use super::paths::safe_join;
+use super::paths::{lexical_path, make_way};
 use broccoli_types::types::{StartFailureFinding, StartFailureSigns, StartProbe};
 use std::io::Write;
 use std::path::Path;
@@ -69,7 +69,7 @@ async fn run_probe(
         return Err("the probe has no command".to_string());
     }
     for file in &probe.files {
-        write_new(working_dir, &file.filename, &file.content)?;
+        write_new(working_dir, &file.filename, &file.content).await?;
     }
     let options = RunOptions {
         stdin: None,
@@ -93,18 +93,15 @@ async fn run_probe(
 /// Write `content` to `name` in `working_dir` as a new file: whatever the
 /// failed compile left at that path is removed first, and the file is
 /// created without following a link there.
-fn write_new(working_dir: &Path, name: &str, content: &str) -> Result<(), String> {
-    let path = safe_join(working_dir, name).map_err(|e| format!("probe file {name:?}: {e}"))?;
-    if path.parent() != Some(working_dir) {
+async fn write_new(working_dir: &Path, name: &str, content: &str) -> Result<(), String> {
+    if lexical_path(name).components().count() != 1 {
         return Err(format!(
             "probe file {name:?} is not a plain name in the working directory"
         ));
     }
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("probe file {name:?} could not be replaced: {e}")),
-    }
+    let path = make_way(working_dir, name)
+        .await
+        .map_err(|e| format!("probe file {name:?} could not be placed: {e}"))?;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -119,8 +116,8 @@ mod tests {
 
     /// A probe file replaces whatever the failed compile left at its path,
     /// a link included, and never writes through the link.
-    #[test]
-    fn a_probe_file_replaces_what_the_compile_left_without_following_a_link() {
+    #[tokio::test]
+    async fn a_probe_file_replaces_what_the_compile_left_without_following_a_link() {
         let outside = tempfile::tempdir().unwrap();
         let target = outside.path().join("host.txt");
         std::fs::write(&target, "host").unwrap();
@@ -128,8 +125,10 @@ mod tests {
         std::os::unix::fs::symlink(&target, box_dir.path().join("probe.c")).unwrap();
         std::fs::write(box_dir.path().join("probe.h"), "left over").unwrap();
 
-        write_new(box_dir.path(), "probe.c", "int main(){}").unwrap();
-        write_new(box_dir.path(), "probe.h", "").unwrap();
+        write_new(box_dir.path(), "probe.c", "int main(){}")
+            .await
+            .unwrap();
+        write_new(box_dir.path(), "probe.h", "").await.unwrap();
 
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "host");
         let written = box_dir.path().join("probe.c");
@@ -142,11 +141,14 @@ mod tests {
     }
 
     /// A probe file is a plain name in the working directory.
-    #[test]
-    fn a_probe_file_outside_the_working_directory_is_refused() {
+    #[tokio::test]
+    async fn a_probe_file_outside_the_working_directory_is_refused() {
         let box_dir = tempfile::tempdir().unwrap();
         for name in ["../escape.c", "/etc/passwd", "sub/probe.c", ""] {
-            assert!(write_new(box_dir.path(), name, "x").is_err(), "{name:?}");
+            assert!(
+                write_new(box_dir.path(), name, "x").await.is_err(),
+                "{name:?}"
+            );
         }
     }
 }

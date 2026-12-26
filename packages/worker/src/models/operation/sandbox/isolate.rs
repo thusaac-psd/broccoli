@@ -214,9 +214,9 @@ async fn join_pipe_capture(
 /// program planted.
 ///
 /// - `Ok(text)` - the program's output: the file's text, or empty when the
-///   program deleted the file or left something other than a regular file in
-///   the box in its place (both are the program's own doing, scored as its
-///   output, never retried).
+///   program deleted the file or left something other than a readable regular
+///   file in the box in its place (both are the program's own doing, scored as
+///   its output, never retried).
 /// - `Err(())` - the box itself could not be inspected (torn down under us, an
 ///   I/O fault): the caller surfaces it as an internal sandbox error
 ///   (-> retryable SystemError), NOT as empty output.
@@ -259,6 +259,46 @@ fn parse_box_id(id: Option<&str>) -> Result<String, SandboxError> {
         .map_err(|_| SandboxError::Initialization(format!("invalid isolate box id: {raw}")))
 }
 
+/// The rules that give a box a `/dev` of its own, passed before the step's.
+///
+/// isolate binds `/dev` recursively by default, so the filesystems mounted
+/// below it would come along writable and shared by every box: a file one
+/// program leaves in `/dev/shm` would be read by the programs judged after it.
+/// `/dev` is bound without them, which also leaves out `/dev/mqueue` and
+/// `/dev/pts`, and `/dev/shm` is a directory in the box's own state that
+/// `--init` empties. isolate mounts it on the host's `/dev/shm` directory, so
+/// a host without one (`host_has_shm` false) gives its boxes none.
+fn device_directory_rules(host_has_shm: bool) -> Vec<DirectoryRule> {
+    let mut rules = vec![DirectoryRule {
+        inside_path: PathBuf::from("dev"),
+        outside_path: Some(PathBuf::from("/dev")),
+        options: DirectoryOptions {
+            allow_devices: true,
+            no_recursive: true,
+            ..Default::default()
+        },
+    }];
+    if host_has_shm {
+        rules.push(DirectoryRule {
+            inside_path: PathBuf::from("dev/shm"),
+            outside_path: None,
+            options: DirectoryOptions {
+                is_tmp: true,
+                ..Default::default()
+            },
+        });
+    }
+    rules
+}
+
+/// Whether the host has a real `/dev/shm` directory. A symlink there points
+/// at a path the box does not have.
+fn host_has_shm() -> bool {
+    std::fs::symlink_metadata("/dev/shm").is_ok_and(|meta| meta.is_dir())
+}
+
+/// Add `rule` as isolate's `--dir=<inside>[=<outside>][:<option>...]`, every
+/// option after a colon of its own.
 fn add_directory_rule_args(command: &mut Command, rule: &DirectoryRule) {
     let inside = rule.inside_path.to_string_lossy();
     let mut option_parts = Vec::new();
@@ -282,11 +322,10 @@ fn add_directory_rule_args(command: &mut Command, rule: &DirectoryRule) {
         option_parts.push("norec");
     }
 
-    let options = if option_parts.is_empty() {
-        String::new()
-    } else {
-        format!(":{}", option_parts.join(","))
-    };
+    let options: String = option_parts
+        .iter()
+        .map(|option| format!(":{option}"))
+        .collect();
 
     let rule_value = match &rule.outside_path {
         Some(outside) => format!("{}={}{}", inside, outside.to_string_lossy(), options),
@@ -1132,7 +1171,10 @@ impl IsolateSandboxManager {
                 add_env_rule_args(&mut command, rule);
             }
         }
-        for rule in &run_options.directory_rules {
+        for rule in device_directory_rules(host_has_shm())
+            .iter()
+            .chain(&run_options.directory_rules)
+        {
             add_directory_rule_args(&mut command, rule);
         }
 
@@ -1396,6 +1438,64 @@ impl IsolateSandboxManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn directory_args(rules: &[DirectoryRule]) -> Vec<String> {
+        let mut command = Command::new("isolate");
+        for rule in rules {
+            add_directory_rule_args(&mut command, rule);
+        }
+        command
+            .as_std()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_box_gets_devices_without_the_hosts_mounts_below_them() {
+        assert_eq!(
+            directory_args(&device_directory_rules(true)),
+            ["--dir=dev=/dev:dev:norec", "--dir=dev/shm:tmp"]
+        );
+    }
+
+    #[test]
+    fn a_host_without_shm_gives_its_boxes_none() {
+        assert_eq!(
+            directory_args(&device_directory_rules(false)),
+            ["--dir=dev=/dev:dev:norec"]
+        );
+    }
+
+    #[test]
+    fn every_directory_option_follows_a_colon_of_its_own() {
+        let rule = |outside: Option<&str>, options| DirectoryRule {
+            inside_path: PathBuf::from("/data"),
+            outside_path: outside.map(PathBuf::from),
+            options,
+        };
+        let rules = [
+            rule(
+                Some("/srv/data"),
+                DirectoryOptions {
+                    read_write: true,
+                    no_exec: true,
+                    no_recursive: true,
+                    ..Default::default()
+                },
+            ),
+            rule(Some("/srv/data"), DirectoryOptions::default()),
+            rule(None, DirectoryOptions::default()),
+        ];
+        assert_eq!(
+            directory_args(&rules),
+            [
+                "--dir=/data=/srv/data:rw:noexec:norec",
+                "--dir=/data=/srv/data",
+                "--dir=/data=",
+            ]
+        );
+    }
 
     #[test]
     fn recurring_exec_eagain_on_one_box_warns_once_per_window() {

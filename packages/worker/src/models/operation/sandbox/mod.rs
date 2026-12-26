@@ -1,6 +1,7 @@
 mod capture;
 pub mod error;
 pub mod isolate;
+pub(super) mod leftover;
 pub mod mock;
 
 use async_trait::async_trait;
@@ -67,7 +68,8 @@ pub fn stopped_before_it_ran() -> ExecutionResult {
 
 /// The host directories a box sees besides `/box` and its directory rules:
 /// isolate's built-in rules (`bin`, `dev`, `lib`, `lib64`, `proc`, `tmp`,
-/// `usr`) and the `/etc` the isolate backend mounts for every step. A program
+/// `usr`) and the `/etc` the isolate backend mounts for every step. The box's
+/// `/dev` holds the host's devices and a `/dev/shm` of its own. A program
 /// the sandbox runs lives under one of these, `/box` or a directory rule.
 pub const BOX_SYSTEM_DIRS: &[&str] = &[
     "/bin", "/dev", "/etc", "/lib", "/lib64", "/proc", "/tmp", "/usr",
