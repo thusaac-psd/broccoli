@@ -25,6 +25,7 @@ use broccoli_cli_core::backoff;
 use broccoli_cli_core::client::{Client, ClientError, ClientResult};
 use broccoli_cli_core::clock::ServerClock;
 
+use super::clarifications::Status as ClarStatus;
 use super::contest::{Countdown, OwnTimes, local_time};
 use broccoli_cli_core::fmt;
 use broccoli_cli_core::ids::{ContestId, ProblemId};
@@ -121,6 +122,8 @@ struct ClarificationRow {
     author: String,
     content: String,
     kind: ClarificationKind,
+    /// The problem it is about; `None` for the contest in general.
+    problem_id: Option<ProblemId>,
     created_at: DateTime<Utc>,
     replies: Vec<ClarReply>,
     resolved: bool,
@@ -129,8 +132,8 @@ struct ClarificationRow {
 }
 
 impl ClarificationRow {
-    fn answered(&self) -> bool {
-        !self.replies.is_empty()
+    fn status(&self) -> Option<ClarStatus> {
+        ClarStatus::of(&self.kind, self.resolved, self.replies.len())
     }
 }
 
@@ -256,6 +259,14 @@ impl AppData {
         self.sel_clar = self
             .sel_clar
             .min(self.clarifications.len().saturating_sub(1));
+    }
+
+    /// The label of the problem a clarification is about, once both are known.
+    fn problem_label(&self, c: &ClarificationRow) -> Option<&str> {
+        self.problems
+            .iter()
+            .find(|p| Some(p.problem_id) == c.problem_id)
+            .map(|p| p.label.as_str())
     }
 
     /// New clarification, or a reply added since the user last viewed it.
@@ -851,7 +862,7 @@ fn overlay_lines(app: &AppData) -> Vec<Line<'static>> {
         }) => build_problem_lines(title, subtitle, body),
         Some(Overlay::Clarification { id, .. }) => {
             match app.clarifications.iter().find(|c| &c.id == id) {
-                Some(row) => build_clarification_lines(row),
+                Some(row) => build_clarification_lines(row, app.problem_label(row)),
                 None => vec![colored(
                     "(clarification no longer available)",
                     THEME.muted,
@@ -990,27 +1001,29 @@ fn build_problem_lines(_title: &str, subtitle: &str, body: &str) -> Vec<Line<'st
     lines
 }
 
-fn build_clarification_lines(row: &ClarificationRow) -> Vec<Line<'static>> {
+fn build_clarification_lines(row: &ClarificationRow, problem: Option<&str>) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
 
-    let (status_text, status_color) = if row.resolved {
-        ("● resolved".to_string(), THEME.success)
-    } else if row.answered() {
-        ("○ answered".to_string(), THEME.primary)
-    } else {
-        ("○ open".to_string(), THEME.warning)
-    };
-    lines.push(Line::from(vec![
+    let mut first = vec![
         Span::styled(format!("{:<9}", "Type"), Style::default().fg(THEME.muted)),
         Span::styled(row.kind.human().to_string(), Style::default().fg(THEME.fg)),
-        Span::raw("   "),
-        Span::styled(
-            status_text,
-            Style::default()
-                .fg(status_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
+    ];
+    if let Some(status) = row.status() {
+        let (mark, color) = match status {
+            ClarStatus::Resolved => ("●", THEME.success),
+            ClarStatus::Answered => ("○", THEME.primary),
+            ClarStatus::Open => ("○", THEME.warning),
+        };
+        first.push(Span::raw("   "));
+        first.push(Span::styled(
+            format!("{mark} {}", status.human()),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ));
+    }
+    lines.push(Line::from(first));
+    if let Some(problem) = problem {
+        lines.push(field("Problem", problem.to_string()));
+    }
     lines.push(field("From", row.author.clone()));
     lines.push(field("Asked", local_time(&row.created_at)));
     if row.resolved
@@ -1374,7 +1387,8 @@ fn clarification_row(c: &ClarificationResponse) -> ClarificationRow {
         id: c.id.to_string(),
         author: super::clarifications::author_label(&c.author_name).to_string(),
         content: c.content.clone(),
-        kind: c.clarification_type.parse().unwrap(), // Infallible
+        kind: super::clarifications::kind_of(c),
+        problem_id: c.problem_id.map(ProblemId::from_server),
         created_at: c.created_at,
         replies: c
             .replies
@@ -1650,13 +1664,16 @@ fn render_clarifications(f: &mut Frame, app: &AppData, area: Rect) {
         .clarifications
         .iter()
         .map(|c| {
-            let (mark, color) = if c.resolved {
-                ("✓", THEME.success)
-            } else if c.answered() {
-                ("↩", THEME.primary)
-            } else {
-                ("•", THEME.warning)
+            let (mark, color) = match c.status() {
+                Some(ClarStatus::Resolved) => ("✓", THEME.success),
+                Some(ClarStatus::Answered) => ("↩", THEME.primary),
+                Some(ClarStatus::Open) => ("•", THEME.warning),
+                None => ("★", THEME.primary),
             };
+            let about = app
+                .problem_label(c)
+                .map(|label| format!("[{label}] "))
+                .unwrap_or_default();
             let preview: String = c
                 .content
                 .lines()
@@ -1665,7 +1682,7 @@ fn render_clarifications(f: &mut Frame, app: &AppData, area: Rect) {
                 .chars()
                 .take(60)
                 .collect();
-            let badge = if c.answered() && !c.resolved {
+            let badge = if c.status() == Some(ClarStatus::Answered) {
                 format!(
                     " [{} repl{}]",
                     c.replies.len(),
@@ -1675,7 +1692,7 @@ fn render_clarifications(f: &mut Frame, app: &AppData, area: Rect) {
                 String::new()
             };
             let mut spans = vec![Span::styled(
-                format!(" {}  {}: {}{}", mark, c.author, preview, badge),
+                format!(" {}  {}{}: {}{}", mark, about, c.author, preview, badge),
                 Style::default().fg(color),
             )];
             if app.is_clar_unread(c) {
@@ -1939,6 +1956,7 @@ mod tests {
                 author: "alice".into(),
                 content: "Can we use the math library?".into(),
                 kind: ClarificationKind::Question,
+                problem_id: Some(ProblemId::from_server(2)),
                 created_at: ts("2026-06-25T10:00:00Z"),
                 replies: vec![ClarReply {
                     author: "judge".into(),
@@ -2119,7 +2137,10 @@ mod tests {
     #[test]
     fn test_clarification_detail_shows_full_thread() {
         let app = sample_app();
-        let joined = lines_text(&build_clarification_lines(&app.clarifications[0]));
+        let joined = lines_text(&build_clarification_lines(
+            &app.clarifications[0],
+            Some("B"),
+        ));
         assert!(joined.contains("Question"));
         assert!(joined.contains("math library"));
         assert!(joined.contains("Replies (1)"));
@@ -2138,7 +2159,7 @@ mod tests {
             &["Yes.", "Updated: N <= 2e9."],
         ));
         assert_eq!(row.replies.len(), 2, "both replies retained");
-        assert!(row.answered());
+        assert_eq!(row.status(), Some(ClarStatus::Answered));
         assert!(!row.resolved);
     }
 
