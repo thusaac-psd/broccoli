@@ -132,7 +132,7 @@ test('unsaved plugin settings are asked about before another tab, or closing, dr
   await flags.fill('-O2');
 
   await sheet.getByRole('tab', { name: 'checkers' }).click();
-  await prompt.getByRole('button', { name: 'Keep editing' }).click();
+  await prompt.getByRole('button', { name: 'Cancel' }).click();
   await expect(flags).toHaveValue('-O2');
 
   await page.keyboard.press('Escape');
