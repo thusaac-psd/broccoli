@@ -7,6 +7,19 @@ import { submissionViewKeys } from '@broccoli/web-sdk/submission';
  * views, so a token spent in any tab reads every one of them again.
  */
 export const ioiKeys = {
+  /** Keyed by the contest's `phase` too: its end opens every result. */
+  taskConfig: (
+    contestId: number | null | undefined,
+    problemId: number | null | undefined,
+    phase: string | undefined,
+  ) =>
+    submissionViewKeys.plugin(
+      'ioi',
+      'task-config',
+      contestId,
+      problemId,
+      phase,
+    ),
   tokenStatus: (contestId: number | null | undefined) =>
     submissionViewKeys.plugin('ioi', 'token-status', contestId),
   subtaskScores: (

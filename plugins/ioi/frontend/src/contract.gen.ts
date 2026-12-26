@@ -177,6 +177,11 @@ export type SubtaskScoringMethod = "group_min" | "all_or_nothing" | "sum" | "gro
  */
 export type TaskInfo = {
   scoring_mode: ScoringMode;
+  /**
+   * The level this viewer reads results at now: the contest's own while
+   * it runs, everything for staff and once it has ended. A token they
+   * spent on one submission shows more of that one.
+   */
   feedback_level: FeedbackLevel;
   /**
    * The problem's maximum, public at every level, as on the scoreboard.

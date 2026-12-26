@@ -44,6 +44,9 @@ pub struct ContestInfo {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct TaskInfo {
     scoring_mode: ScoringMode,
+    /// The level this viewer reads results at now: the contest's own while
+    /// it runs, everything for staff and once it has ended. A token they
+    /// spent on one submission shows more of that one.
     feedback_level: FeedbackLevel,
     /// The problem's maximum, public at every level, as on the scoreboard.
     max_score: f64,
@@ -295,7 +298,8 @@ pub fn handle_task_config(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<Answer<TaskInfo>, ApiError> {
-    let contest_id = req.contest()?.id;
+    let info = req.contest()?;
+    let contest_id = info.id;
     let problem_id = req.problem_id()?;
 
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
@@ -304,12 +308,13 @@ pub fn handle_task_config(
         load_effective_subtasks(host, problem_id, &task_config)?;
 
     let staff = req.is_staff();
-    let expose_full_task_feedback = staff
-        || (tokens_enabled(&contest_config) && req.user_id().is_some())
-        || contest_config.feedback_level == FeedbackLevel::Full;
+    let shown = contest_config
+        .feedback_level
+        .for_scores(staff, info.phase.stage());
+    let expose_full_task_feedback = (tokens_enabled(&contest_config) && req.user_id().is_some())
+        || shown.level() == FeedbackLevel::Full;
 
-    let shows_subtasks =
-        expose_full_task_feedback || contest_config.feedback_level == FeedbackLevel::SubtaskScores;
+    let shows_subtasks = expose_full_task_feedback || shown.shows(&ScoreDetail::Parts);
     let subtasks = shows_subtasks.then(|| {
         effective_subtasks
             .iter()
@@ -333,7 +338,7 @@ pub fn handle_task_config(
 
     Ok(Answer(TaskInfo {
         scoring_mode: contest_config.scoring_mode,
-        feedback_level: contest_config.feedback_level,
+        feedback_level: shown.level(),
         max_score: problem_max_score(&effective_subtasks, &test_cases_list),
         subtasks,
         label_map,
@@ -1098,11 +1103,6 @@ mod subtask_scores_access_tests {
         }
     }
 
-    // The owner, mid-contest, with no token spent: the ONLY inputs varying
-    // across these two calls are the feedback levels being distinguished.
-    #[test]
-    fn subtask_scores_are_visible_at_subtask_scores_level_but_not_total_only() {
-        let subtask_scores = subtask_scores_access_decision(
     /// The default contest at feedback `level`: its board is the staff's
     /// alone while it runs.
     fn at(level: FeedbackLevel) -> ContestConfig {
@@ -1164,6 +1164,11 @@ mod subtask_scores_access_tests {
         }
     }
 
+    // The owner, mid-contest, with no token spent: the ONLY inputs varying
+    // across these two calls are the feedback levels being distinguished.
+    #[test]
+    fn subtask_scores_are_visible_at_subtask_scores_level_but_not_total_only() {
+        let subtask_scores = subtask_scores_access_decision(
             ContestStage::During,
             Some(2),
             2,
@@ -1344,6 +1349,51 @@ mod subtask_scores_access_tests {
                 message: "Sign in to see subtask scores",
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod task_config_tests {
+    use super::*;
+
+    /// The task config a contestant reads at `phase` of a contest that
+    /// shows only totals while it runs.
+    fn read_at(phase: &str) -> serde_json::Value {
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "10",
+            "contest",
+            serde_json::json!({ "feedback_level": "total_only" }),
+        );
+        host.submission.add_test_case(7, 100.0);
+        let req: PluginHttpRequest = serde_json::from_value(serde_json::json!({
+            "method": "GET",
+            "auth": { "user_id": 2, "username": "alice", "permissions": [] },
+            "contest": {
+                "id": 10, "contest_type": "ioi", "is_public": true,
+                "phase": phase, "participant": true,
+            },
+            "problem_id": 3,
+        }))
+        .expect("a request");
+        let answer = handle_task_config(&host, &req).unwrap_or_else(|_| panic!("the config"));
+        serde_json::to_value(answer.0).expect("the answer")
+    }
+
+    /// The result page shows what this route says the viewer reads, so the
+    /// end of the contest opens the level and the subtasks with it.
+    #[test]
+    fn the_shown_level_opens_once_the_contest_has_ended() {
+        let running = read_at("running");
+        assert_eq!(running["feedback_level"], "total_only");
+        assert!(running.get("subtasks").is_none(), "{running}");
+        assert!(running.get("label_map").is_none(), "{running}");
+
+        let ended = read_at("ended");
+        assert_eq!(ended["feedback_level"], "full");
+        assert_eq!(ended["subtasks"][0]["test_cases"][0], "7", "{ended}");
+        assert_eq!(ended["label_map"]["7"], 7, "{ended}");
     }
 }
 

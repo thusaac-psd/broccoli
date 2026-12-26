@@ -55,6 +55,7 @@
 'ioi.submission.showAll' = 'Show all {count} tests'
 'ioi.submission.missingTestCase' = "{label} names no test case"
 'ioi.submission.partialCase' = "Partial credit"
+'ioi.submission.subtaskScoresError' = 'Could not load the subtask scores.'
 'ioi.subtask.allTests' = 'All tests'
 'ioi.submission.tokened' = 'Tokened'
 'ioi.submission.status.Pending' = 'Pending'
