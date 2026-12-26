@@ -146,6 +146,10 @@ const STATEMENTS: &[&str] = &[
     // On-demand feeds (`warm`): machines send a feed at full rate only while
     // it is recorded or may be shown soon. Off unless staff turn it on.
     "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS on_demand BOOLEAN NOT NULL DEFAULT false",
+    // Whether machines keep capturing once the contest is over
+    // (`capture::over_sql`), as for its closing ceremony. Off unless staff
+    // turn it on.
+    "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS after_end BOOLEAN NOT NULL DEFAULT false",
     // What each console hovers and selects on its feed wall, by viewer.
     r#"
     CREATE TABLE IF NOT EXISTS studio_warm_intent (

@@ -55,6 +55,7 @@ test('a machine that has not beaten lately is silent, whatever else holds', () =
     machineState(machine({ seen_secs_ago: null }), {
       paused: false,
       started: false,
+      over: false,
     }),
     'silent',
   );
@@ -62,6 +63,7 @@ test('a machine that has not beaten lately is silent, whatever else holds', () =
     machineState(machine({ seen_secs_ago: 30 }), {
       paused: false,
       started: false,
+      over: false,
     }),
     'silent',
   );
@@ -69,11 +71,16 @@ test('a machine that has not beaten lately is silent, whatever else holds', () =
     machineState(machine({ seen_secs_ago: 45, user_id: null }), {
       paused: true,
       started: false,
+      over: false,
     }),
     'silent',
   );
   assert.equal(
-    machineState(machine({ report: null }), { paused: false, started: false }),
+    machineState(machine({ report: null }), {
+      paused: false,
+      started: false,
+      over: false,
+    }),
     'silent',
   );
 });
@@ -83,28 +90,34 @@ test('a heard machine without a team is unassigned before stopped or paused', ()
     machineState(machine({ user_id: null, stopped: true }), {
       paused: true,
       started: false,
+      over: false,
     }),
     'unassigned',
   );
   assert.equal(
-    machineState(machine({ stopped: true }), { paused: true, started: false }),
+    machineState(machine({ stopped: true }), {
+      paused: true,
+      started: false,
+      over: false,
+    }),
     'stopped',
   );
   assert.equal(
-    machineState(machine(), { paused: true, started: false }),
+    machineState(machine(), { paused: true, started: false, over: false }),
     'paused',
   );
 });
 
 test('an assigned machine reads its feeds', () => {
   assert.equal(
-    machineState(machine(), { paused: false, started: false }),
+    machineState(machine(), { paused: false, started: false, over: false }),
     'capturing',
   );
   assert.equal(
     machineState(machine({ report: report(false, true) }), {
       paused: false,
       started: false,
+      over: false,
     }),
     'screenOnly',
   );
@@ -112,6 +125,7 @@ test('an assigned machine reads its feeds', () => {
     machineState(machine({ report: report(true, false) }), {
       paused: false,
       started: false,
+      over: false,
     }),
     'camOnly',
   );
@@ -119,6 +133,7 @@ test('an assigned machine reads its feeds', () => {
     machineState(machine({ report: report(false, false) }), {
       paused: false,
       started: false,
+      over: false,
     }),
     'failing',
   );
@@ -127,17 +142,18 @@ test('an assigned machine reads its feeds', () => {
 test('a machine enrolled again is held once the contest starts', () => {
   const again = machine({ reenrolled: true });
   assert.equal(
-    machineState(again, { paused: false, started: false }),
+    machineState(again, { paused: false, started: false, over: false }),
     'capturing',
   );
   assert.equal(
-    machineState(again, { paused: false, started: true }),
+    machineState(again, { paused: false, started: true, over: false }),
     'unconfirmed',
   );
   assert.equal(
     machineState(machine({ reenrolled: true, stopped: true }), {
       paused: false,
       started: true,
+      over: false,
     }),
     'stopped',
   );
@@ -163,7 +179,7 @@ test('trouble comes first, then by hostname', () => {
       machine({ id: 6, hostname: 'e-stopped', stopped: true }),
       machine({ id: 7, hostname: 'f-screen', report: report(false, true) }),
     ],
-    { paused: false, started: false },
+    { paused: false, started: false, over: false },
   );
   assert.deepEqual(
     sorted.map(({ machine }) => machine.hostname),
@@ -184,7 +200,7 @@ test('a code expiry rounds up to the minute', () => {
 });
 
 test('a machine whose feed sends under its rate is behind and needs someone', () => {
-  const switches = { paused: false, started: false };
+  const switches = { paused: false, started: false, over: false };
   const rated = (camFps: number, screenFps: number) =>
     machine({
       report: {
@@ -235,9 +251,11 @@ test('a team the seat plan has elsewhere needs someone, though both feeds run', 
   assert.equal(offPlan(swapped), true);
   assert.equal(machineNeedsAttention(swapped, 'capturing'), true);
   assert.deepEqual(
-    troubleFirst([machine(), swapped], { paused: false, started: true }).map(
-      ({ machine: { hostname } }) => hostname,
-    ),
+    troubleFirst([machine(), swapped], {
+      paused: false,
+      started: true,
+      over: false,
+    }).map(({ machine: { hostname } }) => hostname),
     ['lab-a-02', 'lab-a-01'],
   );
 });
@@ -264,8 +282,21 @@ test('teams and machines are listed as people read their seats and names', () =>
   assert.deepEqual(
     troubleFirst(
       ['pc10', 'pc2'].map((hostname, id) => machine({ id, hostname })),
-      { paused: false, started: true },
+      { paused: false, started: true, over: false },
     ).map(({ machine: { hostname } }) => hostname),
     ['pc2', 'pc10'],
   );
+});
+
+test('once the contest is over no machine needs anyone', () => {
+  const over = { paused: false, started: true, over: true };
+  for (const left of [
+    machine(),
+    machine({ seen_secs_ago: 900 }),
+    machine({ user_id: null, plan_team: 'Team 8' }),
+    machine({ reenrolled: true }),
+  ]) {
+    assert.equal(machineState(left, over), 'over');
+    assert.equal(machineNeedsAttention(left, 'over'), false);
+  }
 });

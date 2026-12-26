@@ -933,3 +933,108 @@ async fn on_demand_feeds_need_the_small_copies_and_a_confirm_once_the_contest_ru
     let feeds = app.get_with_token(&studio(contest, "feeds"), &admin).await;
     assert_eq!(feeds.body["small_copies"], false);
 }
+
+/// A machine nobody removed the agent from films nobody: capture ends by
+/// itself some time after the contest, comes back with an extension, goes
+/// on when staff ask, and ends with a deleted contest.
+#[tokio::test]
+async fn capture_ends_with_the_contest_unless_staff_keep_it_on() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("over_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let token = app.create_authenticated_user("over_alpha", "pass1234").await;
+    app.register_for_contest(contest, &token).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest}/participants/seats"),
+            &json!({ "seats": [{ "username": "over_alpha", "machine": "lab-01" }] }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": "http://10.0.0.5:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    let code = res.body["code"].as_str().unwrap().to_string();
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-01" }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let secret = res.body["secret"].as_str().unwrap().to_string();
+    let idle = || {
+        let (app, secret) = (&app, secret.clone());
+        async move {
+            let res = app
+                .post_without_token(&beat_route(&secret), &report())
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            assert_eq!(
+                res.body["publish_token"].is_null(),
+                !res.body["idle"].is_null(),
+                "{}",
+                res.text
+            );
+            res.body["idle"].clone()
+        }
+    };
+    let sql = |statement: String| {
+        let app = &app;
+        async move { app.db.execute_unprepared(&statement).await.unwrap() }
+    };
+    let ended = |ago: &str| {
+        sql(format!(
+            "UPDATE contest SET start_time = now() - interval '6 hours', \
+               end_time = now() - interval '{ago}' WHERE id = {contest}"
+        ))
+    };
+    let over = || {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            app.get_with_token(&studio(contest, "capture"), &admin)
+                .await
+                .body["over"]
+                .clone()
+        }
+    };
+
+    ended("29 minutes").await;
+    assert_eq!(idle().await, Value::Null);
+    assert_eq!(over().await, false);
+    ended("31 minutes").await;
+    assert_eq!(idle().await, "over");
+    assert_eq!(over().await, true);
+
+    // An extension brings it back, and so do staff for the ceremony.
+    ended("-1 hour").await;
+    assert_eq!(idle().await, Value::Null);
+    ended("31 minutes").await;
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "after_end": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["over"], false);
+    assert_eq!(idle().await, Value::Null);
+
+    // A deleted contest films nobody, whatever staff asked before.
+    sql(format!(
+        "UPDATE contest SET deleted_at = now() WHERE id = {contest}"
+    ))
+    .await;
+    assert_eq!(idle().await, "over");
+}

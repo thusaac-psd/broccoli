@@ -565,6 +565,8 @@ export function capture({
     code,
     code_expires_in_secs: code ? 86_000 : null,
     paused,
+    after_end: false,
+    over: false,
     thumbs: true,
     activity: false,
     on_demand: false,

@@ -23,6 +23,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
+import { LIMITS } from '../contract.gen.ts';
 import type {
   Capture,
   CaptureMachine,
@@ -90,7 +91,7 @@ export function TeamMachines({ contestId }: { contestId: number }) {
             <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <EnrolCode contestId={contestId} capture={capture} />
               <div className="flex min-w-0 flex-col gap-3">
-                <PauseAll contestId={contestId} paused={capture.paused} />
+                <PauseAll contestId={contestId} capture={capture} />
                 <WallCopies
                   contestId={contestId}
                   thumbs={capture.thumbs}
@@ -334,23 +335,36 @@ function EnrolCode({
   );
 }
 
+/**
+ * The switch that stops every machine, and whether they go on once the
+ * contest is over, as for its closing ceremony: they stop by themselves
+ * otherwise.
+ */
 function PauseAll({
   contestId,
-  paused,
+  capture,
 }: {
   contestId: number;
-  paused: boolean;
+  capture: Capture;
 }) {
+  const { paused, over, after_end: afterEnd } = capture;
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const studio = useStudioApi(contestId);
   const setCapture = useSetCapture(contestId);
   const id = useId();
+  const afterId = useId();
+  const onError = (error: unknown) =>
+    toast.error(errorMessage(error, t('studio.setup.machines.failed')));
   const pause = useMutation({
     mutationFn: studio.setCapturePaused,
     onSuccess: setCapture,
-    onError: (error) =>
-      toast.error(errorMessage(error, t('studio.setup.machines.failed'))),
+    onError,
+  });
+  const after = useMutation({
+    mutationFn: studio.setCaptureAfterEnd,
+    onSuccess: setCapture,
+    onError,
   });
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3">
@@ -377,6 +391,35 @@ function PauseAll({
         {paused
           ? t('studio.setup.machines.paused')
           : t('studio.setup.machines.running')}
+      </p>
+      <div className="flex items-center gap-2">
+        <Switch
+          id={afterId}
+          checked={afterEnd}
+          disabled={after.isPending}
+          onCheckedChange={(on) => after.mutate(on)}
+          data-testid="capture-after-end"
+        />
+        <Label htmlFor={afterId} className="text-sm">
+          {t('studio.setup.machines.afterEnd')}
+        </Label>
+      </div>
+      <p
+        className={
+          over
+            ? 'text-xs text-amber-700 dark:text-amber-400'
+            : 'text-xs text-muted-foreground'
+        }
+        role="status"
+        data-testid="capture-after-end-state"
+      >
+        {over
+          ? t('studio.setup.machines.over')
+          : afterEnd
+            ? t('studio.setup.machines.afterEndOn')
+            : t('studio.setup.machines.afterEndOff', {
+                minutes: LIMITS.CAPTURE_AFTER_END_MINUTES,
+              })}
       </p>
     </div>
   );
@@ -698,6 +741,7 @@ function Unknown({ title, names }: { title: string; names: string[] }) {
 }
 
 const STATE_CLASS: Record<MachineState, string> = {
+  over: 'text-muted-foreground',
   silent: 'font-semibold text-red-700 dark:text-red-400',
   failing: 'font-semibold text-red-700 dark:text-red-400',
   unassigned: 'text-amber-700 dark:text-amber-400',

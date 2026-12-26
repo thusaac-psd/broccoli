@@ -7,8 +7,8 @@
 //! says what it found and runs, and the answer tells it what to capture and
 //! where to publish. Its secret is also its capture token: the relay lets it
 //! publish the assigned team's two paths and nothing else, and only while
-//! the machine is assigned, not stopped and capture is not paused for the
-//! contest.
+//! the machine is assigned, not stopped, capture is not paused for the
+//! contest and the contest is not over.
 
 use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -293,6 +293,9 @@ impl AgentReport {
 pub enum Idle {
     /// No team is assigned to the machine yet.
     Unassigned,
+    /// The contest is over, or deleted, and staff do not keep capture on
+    /// after it: a machine nobody removed the agent from films nobody.
+    Over,
     /// Staff stopped this machine.
     Stopped,
     /// The machine enrolled again under a name already taken, and the
@@ -368,6 +371,7 @@ struct AgentRow {
     display_name: Option<String>,
     stopped: bool,
     unconfirmed: bool,
+    over: bool,
     paused: Option<bool>,
     thumbs: Option<bool>,
     activity: Option<bool>,
@@ -388,6 +392,30 @@ pub(crate) fn held_sql() -> String {
         "(a.reenrolled_at IS NOT NULL AND EXISTS (SELECT 1 FROM contest hc \
            WHERE hc.id = a.contest_id AND {} >= 0))",
         broccoli_server_sdk::contest::elapsed_ms_sql("hc", "now()")
+    )
+}
+
+/// Whether the contest row aliased `contest` closed for its last contestant
+/// longer ago than the recording window's margin ([`recording::Window`]),
+/// so an extension or a pause moves it and capture resumes by itself.
+fn closed_sql(contest: &str) -> String {
+    format!(
+        "({} > {} + {})",
+        broccoli_server_sdk::contest::instant_ms_sql("now()"),
+        broccoli_server_sdk::contest::closes_ms_sql(contest, "now()"),
+        recording::MARGIN_SECS * 1000
+    )
+}
+
+/// Whether capture is over for the agent `a`, with its contest's switches
+/// `c` (`studio_capture`, which may be NULL): the contest is deleted, or
+/// over with no word from staff to keep capturing.
+pub(crate) fn over_sql() -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM contest oc \
+           WHERE oc.id = a.contest_id AND oc.deleted_at IS NULL \
+             AND (COALESCE(c.after_end, false) OR NOT {}))",
+        closed_sql("oc")
     )
 }
 
@@ -444,7 +472,9 @@ fn orders(row: AgentRow, feeds: &[StoredFeed]) -> AgentOrders {
         }),
         _ => None,
     };
-    let idle = if team.is_none() {
+    let idle = if row.over {
+        Some(Idle::Over)
+    } else if team.is_none() {
         Some(Idle::Unassigned)
     } else if row.stopped {
         Some(Idle::Stopped)
@@ -625,7 +655,7 @@ pub fn beat(
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, c.activity, c.on_demand, f.relay_url, \
+                    a.stopped, {} AS unconfirmed, {} AS over, c.paused, c.thumbs, c.activity, c.on_demand, f.relay_url, \
                     f.relay_feeds, s.program, s.preview, \
                     CASE WHEN r.changed_by <> '' THEN r.mode END AS recording_mode, \
                     (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms \
@@ -638,6 +668,7 @@ pub fn beat(
              LEFT JOIN studio_recording r ON r.contest_id = a.contest_id \
              WHERE a.secret_hash = {}",
             held_sql(),
+            over_sql(),
             hash_of(1)
         ),
         &[Value::from(secret)],
@@ -705,9 +736,10 @@ pub fn may_publish(
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $2 AND a.user_id = $3 \
                AND {} IN (a.publish_hash, a.publish_hash_before) \
-               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {} AND NOT {}",
             hash_of(1),
-            held_sql()
+            held_sql(),
+            over_sql()
         ),
         &[
             Value::from(token),
@@ -725,15 +757,16 @@ struct Publisher {
 
 /// The teams of contest `contest_id` a machine may currently publish for:
 /// each assigned to a machine that is not stopped or held unconfirmed,
-/// while capture is not paused.
+/// while capture is neither paused nor over.
 pub fn publishing(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
     let rows: Vec<Publisher> = host.db.query_with_args(
         &format!(
             "SELECT a.user_id FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
-               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
-            held_sql()
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {} AND NOT {}",
+            held_sql(),
+            over_sql()
         ),
         &[Value::from(contest_id)],
     )?;
@@ -793,6 +826,18 @@ pub fn set_paused(host: &Host, contest_id: i32, paused: bool, by: &str) -> Resul
          ON CONFLICT (contest_id) DO UPDATE \
            SET paused = EXCLUDED.paused, changed_at = now(), changed_by = EXCLUDED.changed_by",
         &[Value::from(contest_id), Value::from(paused), Value::from(by)],
+    )?;
+    Ok(())
+}
+
+/// Keeps capture on after contest `contest_id` is over, or lets it end.
+pub fn set_after_end(host: &Host, contest_id: i32, on: bool, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, after_end, changed_at, changed_by) \
+         VALUES ($1, NULL, NULL, false, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET after_end = EXCLUDED.after_end, changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(on), Value::from(by)],
     )?;
     Ok(())
 }
@@ -1071,6 +1116,11 @@ pub struct CaptureView {
     pub code: Option<String>,
     pub code_expires_in_secs: Option<f64>,
     pub paused: bool,
+    /// Machines keep capturing after the contest is over.
+    pub after_end: bool,
+    /// The contest is over and machines do not keep capturing, so every
+    /// machine sends nothing.
+    pub over: bool,
     /// Machines send the small copies the feed wall plays.
     pub thumbs: bool,
     /// Machines measure screen activity on the screen's small copy.
@@ -1095,14 +1145,16 @@ struct CaptureRow {
     code: Option<String>,
     expires_in_secs: Option<f64>,
     paused: bool,
+    after_end: bool,
     thumbs: bool,
     activity: bool,
     on_demand: bool,
 }
 
 #[derive(Debug, Deserialize)]
-struct Started {
+struct Progress {
     started: bool,
+    closed: bool,
 }
 
 /// Contest `contest_id`'s capture: its code, its switch and every machine.
@@ -1111,7 +1163,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         "SELECT CASE WHEN code_expires_at > now() THEN code END AS code, \
                 CASE WHEN code_expires_at > now() \
                   THEN extract(epoch FROM code_expires_at - now())::float8 END AS expires_in_secs, \
-                paused, thumbs, activity, on_demand \
+                paused, after_end, thumbs, activity, on_demand \
          FROM studio_capture WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
@@ -1142,32 +1194,36 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
          ORDER BY u.username",
         &[Value::from(contest_id)],
     )?;
-    let started: Option<Started> = host.db.query_one_with_args(
+    let progress: Option<Progress> = host.db.query_one_with_args(
         &format!(
-            "SELECT {} >= 0 AS started FROM contest c WHERE c.id = $1",
-            broccoli_server_sdk::contest::elapsed_ms_sql("c", "now()")
+            "SELECT {} >= 0 AS started, {} AS closed FROM contest c WHERE c.id = $1",
+            broccoli_server_sdk::contest::elapsed_ms_sql("c", "now()"),
+            closed_sql("c")
         ),
         &[Value::from(contest_id)],
     )?;
-    let (code, code_expires_in_secs, paused, thumbs, activity, on_demand) = match row {
+    let (code, code_expires_in_secs, paused, after_end, thumbs, activity, on_demand) = match row {
         Some(row) => (
             row.code,
             row.expires_in_secs,
             row.paused,
+            row.after_end,
             row.thumbs,
             row.activity,
             row.on_demand,
         ),
-        None => (None, None, false, true, false, false),
+        None => (None, None, false, false, true, false, false),
     };
     Ok(CaptureView {
         code,
         code_expires_in_secs,
         paused,
+        after_end,
+        over: !after_end && progress.as_ref().is_some_and(|p| p.closed),
         thumbs,
         activity,
         on_demand,
-        started: started.is_some_and(|s| s.started),
+        started: progress.is_some_and(|p| p.started),
         guessing: guessing(host)?,
         agents,
         teams,
@@ -1280,6 +1336,7 @@ mod tests {
             display_name: user.map(|_| "Team".into()),
             stopped,
             unconfirmed: false,
+            over: false,
             paused,
             thumbs: None,
             activity: None,
@@ -1356,6 +1413,14 @@ mod tests {
 
         for (row, idle) in [
             (row(None, false, None, relay), Idle::Unassigned),
+            // Over first: nothing else about the machine matters by then.
+            (
+                AgentRow {
+                    over: true,
+                    ..row(None, true, Some(true), None)
+                },
+                Idle::Over,
+            ),
             (row(Some(3), true, None, relay), Idle::Stopped),
             (
                 AgentRow {

@@ -227,6 +227,10 @@ mod tests {
             .limit("RELAY_URL_MAX", feeds::RELAY_URL_MAX)
             .limit("RELAY_QUIET_SECS", relay::RELAY_QUIET_SECS as usize)
             .limit("MACHINE_SILENT_SECS", capture::SILENT_SECS as usize)
+            .limit(
+                "CAPTURE_AFTER_END_MINUTES",
+                (recording::MARGIN_SECS / 60) as usize,
+            )
             .limit("RETENTION_MAX_DAYS", recording::RETENTION_MAX_DAYS as usize)
             .limit(
                 "REPLAY_KEEP_MINUTES",

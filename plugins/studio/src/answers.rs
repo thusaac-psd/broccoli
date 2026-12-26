@@ -309,6 +309,9 @@ pub enum Looking {
 pub struct CaptureSwitch {
     #[cfg_attr(test, ts(optional))]
     pub paused: Option<bool>,
+    /// Keep capturing after the contest is over.
+    #[cfg_attr(test, ts(optional))]
+    pub after_end: Option<bool>,
     #[cfg_attr(test, ts(optional))]
     pub thumbs: Option<bool>,
     #[cfg_attr(test, ts(optional))]

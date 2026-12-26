@@ -196,6 +196,9 @@ export function useStudioApi(contestId: number) {
         routes.send('POST', `${CONTEST}/capture/code/revoke`, { path }),
       /** Stops or resumes capture on every machine. */
       setCapturePaused: (paused: boolean) => switchCapture({ paused }),
+      /** Keeps machines capturing after the contest is over, or lets them
+          stop. */
+      setCaptureAfterEnd: (on: boolean) => switchCapture({ after_end: on }),
       setCaptureThumbs: (thumbs: boolean) => switchCapture({ thumbs }),
       /** Machines send a feed at full rate only while it may be shown, or
           always. Once the contest runs it is refused (409

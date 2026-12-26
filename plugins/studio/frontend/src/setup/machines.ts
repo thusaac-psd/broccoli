@@ -13,6 +13,7 @@ export const SILENT_AFTER_SECS = LIMITS.MACHINE_SILENT_SECS;
 
 /**
  * How a capture machine stands, most urgent first:
+ * - `over`: the contest is over, so every machine has stopped by itself;
  * - `silent`: no beat for {@link SILENT_AFTER_SECS}, or none yet;
  * - `unassigned`: it captures nothing until it has a team;
  * - `stopped`: staff stopped it alone; `paused`: capture is off everywhere;
@@ -30,6 +31,8 @@ export interface Switches {
   paused: boolean;
   /** The contest has started, so a re-enrolled machine is held. */
   started: boolean;
+  /** The contest is over and capture does not go on after it. */
+  over: boolean;
 }
 
 /**
@@ -56,6 +59,7 @@ export function cpuLoad(cpuBusy: number | null): 'busy' | 'idle' | null {
 }
 
 export type MachineState =
+  | 'over'
   | 'silent'
   | 'unassigned'
   | 'stopped'
@@ -69,8 +73,9 @@ export type MachineState =
 
 export function machineState(
   machine: CaptureMachine,
-  { paused, started }: Switches,
+  { paused, started, over }: Switches,
 ): MachineState {
+  if (over) return 'over';
   const seen = machine.seen_secs_ago;
   if (seen === null || seen >= SILENT_AFTER_SECS || !machine.report)
     return 'silent';
@@ -111,6 +116,7 @@ const RANK: Record<MachineState, number> = {
   stopped: 6,
   paused: 7,
   capturing: 8,
+  over: 9,
 };
 
 /**
@@ -129,15 +135,17 @@ export function machineNeedsAttention(
   machine: CaptureMachine,
   state: MachineState,
 ): boolean {
+  if (state === 'over') return false;
   return needsAttention(state) || machine.reenrolled || offPlan(machine);
 }
 
-/** The machines as preflight counts them; none while none enrolled. */
+/** The machines as preflight counts them; none while none enrolled or once
+    the contest is over. */
 export function machineCounts(
   capture: Capture,
 ): PreflightInput['machines'] | undefined {
   const { agents, on_demand: onDemand } = capture;
-  if (agents.length === 0) return undefined;
+  if (agents.length === 0 || capture.over) return undefined;
   const count = (counts: (machine: CaptureMachine) => boolean) =>
     agents.filter(counts).length;
   const fullRate = onDemand ? agents.filter((a) => a.report?.fallback) : [];

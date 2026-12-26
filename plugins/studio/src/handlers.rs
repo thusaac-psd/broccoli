@@ -946,6 +946,9 @@ pub fn handle_capture_switch(
     if let Some(paused) = switch.paused {
         capture::set_paused(host, contest_id, paused, by(req))?;
     }
+    if let Some(on) = switch.after_end {
+        capture::set_after_end(host, contest_id, on, by(req))?;
+    }
     // On-demand goes off before the small copies do, and on after they
     // are on, so the machines never see it on without them.
     if on_demand == Some(false) {

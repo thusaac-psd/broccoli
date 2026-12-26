@@ -14,6 +14,7 @@ export const LIMITS = {
   RELAY_URL_MAX: 300,
   RELAY_QUIET_SECS: 10,
   MACHINE_SILENT_SECS: 30,
+  CAPTURE_AFTER_END_MINUTES: 30,
   RETENTION_MAX_DAYS: 365,
   REPLAY_KEEP_MINUTES: 10,
   REPLAY_BEFORE_MS: 3000,
@@ -242,6 +243,10 @@ export type Block = {
  */
 export type CaptureSwitch = {
   paused?: boolean;
+  /**
+   * Keep capturing after the contest is over.
+   */
+  after_end?: boolean;
   thumbs?: boolean;
   activity?: boolean;
   on_demand?: boolean;
@@ -262,6 +267,15 @@ export type CaptureView = {
   code: string | null;
   code_expires_in_secs: number | null;
   paused: boolean;
+  /**
+   * Machines keep capturing after the contest is over.
+   */
+  after_end: boolean;
+  /**
+   * The contest is over and machines do not keep capturing, so every
+   * machine sends nothing.
+   */
+  over: boolean;
   /**
    * Machines send the small copies the feed wall plays.
    */
