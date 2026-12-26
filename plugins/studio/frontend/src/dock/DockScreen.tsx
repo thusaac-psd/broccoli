@@ -85,7 +85,8 @@ export function DockScreen() {
   const passwordName = 'broccoli.studio.dock.obs-password';
   const [password, setPassword] = useState(() => stored(passwordName) ?? '');
   const [typed, setTyped] = useState('');
-  const obs = useObs(key ? password : null);
+  const [attempt, setAttempt] = useState(0);
+  const obs = useObs(key ? password : null, attempt);
   const reloads = useReloads(contestId, key, obs.socket, source);
 
   const followName = `broccoli.studio.dock.${contestId}.follow`;
@@ -261,8 +262,12 @@ export function DockScreen() {
             className="flex flex-col gap-1.5"
             onSubmit={(event) => {
               event.preventDefault();
-              setPassword(typed);
-              store(passwordName, typed);
+              // Left empty, it tries again with the password it has.
+              if (typed) {
+                setPassword(typed);
+                store(passwordName, typed);
+              }
+              setAttempt((n) => n + 1);
             }}
           >
             <Label htmlFor={passwordId} className="text-xs">

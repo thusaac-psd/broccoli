@@ -37,6 +37,7 @@ interface Stream {
 
 /** OBS, as the dock sees it through obs-websocket. */
 class FakeObs {
+  password = PASSWORD;
   program = 'Program';
   scenes = ['Program', 'Studio', 'Check card'];
   canvas = { baseWidth: 1920, baseHeight: 1080 };
@@ -75,7 +76,7 @@ class FakeObs {
       d: Record<string, unknown>;
     };
     if (op === 1) {
-      if (d.authentication !== b64(b64(`${PASSWORD}salt`) + 'challenge')) {
+      if (d.authentication !== b64(b64(`${this.password}salt`) + 'challenge')) {
         void ws.close({ code: 4009, reason: 'Authentication failed.' });
         return;
       }
@@ -254,6 +255,34 @@ test.describe('OBS dock', () => {
     // The password is kept: a reload signs in by itself.
     await page.reload();
     await expect(page.getByText('Connected to OBS')).toBeVisible();
+  });
+
+  test('the same password, or an empty field, tries OBS again and keeps the password', async ({
+    page,
+  }) => {
+    const { obs } = await open(page);
+    obs.password = 'another';
+    const field = page.getByLabel('WebSocket server password');
+    const connect = page.getByRole('button', { name: 'Connect' });
+    const kept = () =>
+      page.evaluate(() =>
+        localStorage.getItem('broccoli.studio.dock.obs-password'),
+      );
+    await field.fill(PASSWORD);
+    await connect.click();
+    await expect(page.getByText('OBS refused the password')).toBeVisible();
+    // OBS is set to the password typed: the same one now goes through.
+    obs.password = PASSWORD;
+    await connect.click();
+    await expect(page.getByText('Connected to OBS')).toBeVisible();
+
+    obs.password = 'another';
+    await page.reload();
+    await expect(page.getByText('OBS refused the password')).toBeVisible();
+    obs.password = PASSWORD;
+    await connect.click();
+    await expect(page.getByText('Connected to OBS')).toBeVisible();
+    expect(await kept()).toBe(PASSWORD);
   });
 
   test('a danmaku that comes off leaves a cut made in OBS alone', async ({
