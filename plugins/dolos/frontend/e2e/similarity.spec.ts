@@ -843,3 +843,17 @@ test('code squeezed onto one line and hidden behind macros reads formatted', asy
     await page.evaluate(() => localStorage.getItem('broccoli.sourceView')),
   ).toBe('original');
 });
+
+// The staff's overview of a contest counts the findings nobody has reviewed
+// and leads to each list.
+test('a contest overview leads to the findings to review', async ({ page }) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto('/contests/1');
+  const main = page.getByRole('main');
+  await expect(
+    main.getByRole('link', { name: '2 similar pairs to review' }),
+  ).toHaveAttribute('href', PATH);
+  await expect(
+    main.getByRole('link', { name: '2 AI matches to review' }),
+  ).toHaveAttribute('href', `${PATH}?tab=matches`);
+});

@@ -4,6 +4,10 @@
 # Entry points
 'dolos.action' = 'Similarity check'
 
+# Contest overview, for staff
+'dolos.attention.pairs' = '{count, plural, one {# similar pair} other {# similar pairs}} to review'
+'dolos.attention.matches' = '{count, plural, one {# AI match} other {# AI matches}} to review'
+
 # Page
 'dolos.page.title' = 'Similarity check'
 'dolos.page.flagsOnly' = 'Flags only. Verdicts are never changed.'

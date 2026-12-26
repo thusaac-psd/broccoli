@@ -7,13 +7,11 @@ export const LIMITS = {
   MAX_NOTE_LEN: 2000,
 } as const;
 
-export type AddReferencesRequest =
-  | {
-      references: Array<NewReference>;
-    }
-  | {
-      zip: string;
-    };
+export type AddReferencesRequest = {
+  references: Array<NewReference>;
+} | {
+  zip: string;
+};
 
 export type Added = {
   added: number;
@@ -101,7 +99,7 @@ export type ExportCreated = {
   threshold: number;
 };
 
-export type ExportKind = 'pairs' | 'matches';
+export type ExportKind = "pairs" | "matches";
 
 export type ExportRow = ExportedPair | ExportedMatch;
 
@@ -202,12 +200,7 @@ export type ExportedPair = {
 /**
  * A reason a submission is on the AI signals list.
  */
-export type FlagKind =
-  | 'marker'
-  | 'comment'
-  | 'stripped'
-  | 'habits'
-  | 'structure';
+export type FlagKind = "marker" | "comment" | "stripped" | "habits" | "structure";
 
 /**
  * A contestant's highest-scoring flagged submission on a problem.
@@ -673,7 +666,7 @@ export type ReferenceSource = {
 /**
  * A reviewer's decision on a pair.
  */
-export type Review = 'unreviewed' | 'confirmed' | 'dismissed';
+export type Review = "unreviewed" | "confirmed" | "dismissed";
 
 export type ReviewRequest = {
   pair_ids: Array<number>;
@@ -691,7 +684,7 @@ export type RunRequest = {
 /**
  * Where a check or a comparison with the references is.
  */
-export type RunStatus = 'queued' | 'running' | 'done' | 'failed';
+export type RunStatus = "queued" | "running" | "done" | "failed";
 
 export type SharedUser = {
   user_id: number;
@@ -736,7 +729,7 @@ export type SubmissionLinks = {
   flags: Array<Flags>;
 };
 
-export type Trigger = 'manual' | 'auto';
+export type Trigger = "manual" | "auto";
 
 export type Updated = {
   updated: number;

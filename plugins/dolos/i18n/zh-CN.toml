@@ -4,6 +4,10 @@
 # Entry points
 'dolos.action' = '代码查重'
 
+# Contest overview, for staff
+'dolos.attention.pairs' = '{count} 对相似代码待复核'
+'dolos.attention.matches' = '{count} 份 AI 匹配待复核'
+
 # Page
 'dolos.page.title' = '代码查重'
 'dolos.page.flagsOnly' = '仅作标记，不会改动评测结果。'
