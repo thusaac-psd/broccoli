@@ -128,7 +128,7 @@ export function PrintQueuePage() {
     search,
   ]);
   const [confirm, confirmDialog] = useConfirmDialog();
-  const batchSubmit = useAsyncSubmit();
+  const batchSubmit = useAsyncSubmit({ silent: true });
   const [approving, setApproving] = useState(false);
   const [batchConfirm, setBatchConfirm] = useState<{
     type: 'reprint' | 'cancel' | 'pin';

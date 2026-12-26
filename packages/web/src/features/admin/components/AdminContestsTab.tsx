@@ -13,6 +13,7 @@ import {
   registryChoiceLabel,
   registryChoices,
   type ServerTableParams,
+  SubmitEnded,
   useAsyncDialog,
   useAsyncSubmit,
   useDebouncedValue,
@@ -350,7 +351,6 @@ function ContestForm({
   const { t } = useTranslation();
   const format = useFormat();
   const label = useIdentifierLabel();
-  const errorMessage = useErrorMessage();
   const announceChange = useAnnounceChange();
   const apiClient = useApiClient();
   const sendIdempotent = useIdempotentRequest();
@@ -414,16 +414,8 @@ function ContestForm({
         : announceChange('contest-list');
     // Unsettled: the form stays open, so if the contest is not in the list
     // it can be sent again as it is.
-    if (toastUnsettled(result.error, t, { refetch })) throw result.error;
-    if (result.error && !isAlreadyDone(result.error)) {
-      toast.error(
-        errorMessage(
-          result.error,
-          isEdit ? t('admin.editError') : t('admin.createError'),
-        ),
-      );
-      throw result.error;
-    }
+    if (toastUnsettled(result.error, t, { refetch })) throw new SubmitEnded();
+    if (result.error && !isAlreadyDone(result.error)) throw result.error;
     toast.success(
       isEdit ? t('toast.contest.updated') : t('toast.contest.created'),
     );
@@ -442,7 +434,10 @@ function ContestForm({
       toast.error(t(problem));
       return;
     }
-    void dialog.submit(save);
+    void dialog.submit(
+      save,
+      isEdit ? t('admin.editError') : t('admin.createError'),
+    );
   }
 
   return (

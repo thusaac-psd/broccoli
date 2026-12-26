@@ -3,11 +3,11 @@ import {
   type ApiSchemas,
   serverNow,
   useApiClient,
-  useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import {
   isAlreadyDone,
+  SubmitEnded,
   useAsyncSubmit,
   useIdempotentRequest,
 } from '@broccoli/web-sdk/hooks';
@@ -99,7 +99,6 @@ function CopyForm({
 } & Pick<ReturnType<typeof useAsyncSubmit>, 'submitting' | 'submit'>) {
   const { t } = useTranslation();
   const format = useFormat();
-  const errorMessage = useErrorMessage();
   const announceChange = useAnnounceChange();
   const apiClient = useApiClient();
   const sendIdempotent = useIdempotentRequest();
@@ -126,11 +125,8 @@ function CopyForm({
         }),
     );
     const refetch = () => announceChange('contest-list');
-    if (toastUnsettled(error, t, { refetch })) throw error;
-    if (error && !isAlreadyDone(error)) {
-      toast.error(errorMessage(error, t('admin.copyContest.failed')));
-      throw error;
-    }
+    if (toastUnsettled(error, t, { refetch })) throw new SubmitEnded();
+    if (error && !isAlreadyDone(error)) throw error;
     refetch();
     if (data && data.secrets_unset.length + data.settings_left_out.length > 0) {
       onCopied(data);
@@ -146,7 +142,12 @@ function CopyForm({
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (start) void submit(() => copy(start.toISOString()));
+        if (start) {
+          void submit(
+            () => copy(start.toISOString()),
+            t('admin.copyContest.failed'),
+          );
+        }
       }}
     >
       <fieldset disabled={submitting} className="space-y-4">

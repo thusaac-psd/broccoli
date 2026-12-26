@@ -55,7 +55,7 @@ export function ContestantThread({
   onBack: () => void;
 }) {
   const { t } = useTranslation();
-  const send = useAsyncSubmit();
+  const send = useAsyncSubmit({ silent: true });
   const [unfolded, setUnfolded] = useState(false);
   const isAnnouncement = c.clarification_type === 'announcement';
   const isMessage = c.clarification_type === 'direct_message';
