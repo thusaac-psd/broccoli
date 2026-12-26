@@ -733,7 +733,7 @@
 'auth.device.codeNotFound' = "Code not found or expired."
 'auth.device.codeAlreadyUsed' = "This code has already been authorized."
 'auth.device.error' = "An error occurred. Please try again."
-'auth.loginToAsk' = "Please sign in to ask a question."
+'auth.loginToAsk' = "Sign in to read announcements and ask questions."
 'auth.loginToViewSubmissions' = "Please sign in to view submissions."
 
 # Sidebar (additional)
