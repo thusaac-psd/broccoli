@@ -1363,7 +1363,7 @@ test.describe('team machines', () => {
     );
     await page.getByRole('button', { name: 'Confirm all 3' }).click();
     await page
-      .getByRole('alertdialog', { name: 'Are these 3 machines yours?' })
+      .getByRole('dialog', { name: 'Are these 3 machines yours?' })
       .getByRole('button', { name: 'They are ours' })
       .click();
     await expect(again).toHaveCount(1);
@@ -1930,6 +1930,7 @@ test.describe('recording', () => {
     expect(writes).toEqual([]);
     await page.getByRole('radio', { name: 'Full' }).click();
     await page.getByLabel('Keep for').fill('7');
+    await page.getByLabel('Keep for').press('Tab');
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(dialog).toContainText('more than 7 days ago');
     await dialog.getByRole('button', { name: 'Save and delete' }).click();
