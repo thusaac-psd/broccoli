@@ -1490,6 +1490,58 @@ test.describe('program overlay', () => {
     await expect(screen.locator('.stats')).toHaveText('Problem results hidden');
   });
 
+  test('the latest results on a slate run newest first, each said as the ticker says it, beside the time left', async ({
+    page,
+  }) => {
+    const slate = {
+      background: { source: 'theme' },
+      blocks: [
+        {
+          id: 'runs',
+          kind: 'live',
+          x: 96,
+          y: 96,
+          w: 900,
+          h: 280,
+          props: { feed: 'ticker' },
+        },
+        {
+          id: 'left',
+          kind: 'live',
+          x: 96,
+          y: 500,
+          w: 900,
+          h: 96,
+          props: { feed: 'bar' },
+        },
+      ],
+    } as unknown as Slate;
+    await open(page, [
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+      ['GET', at(`${FEED}/board`), () => board(true)],
+      studio(
+        'GET /slates/{slate_id}',
+        () => ({ id: 7, name: 'live', version: 2, slate }),
+        { slate_id: 7 },
+      ),
+    ]);
+    // The newest run is still being judged: it has no result yet.
+    const judged = runs(false).runs.filter((run) => run.status === 'judged');
+    const lines = page.locator('.bc-slate-live li');
+    await expect(lines).toHaveCount(4);
+    await expect(lines.locator('.name')).toHaveText(
+      judged.slice(0, 4).map((run) => run.display_name!),
+    );
+    await expect(lines.locator('b')).toHaveText([
+      'First solve',
+      'Time limit',
+      'Accepted',
+      'Runtime error',
+    ]);
+    // A frozen board moves no clock: the block counts the contest's time.
+    await expect(page.locator('.bc-slate-bar .lbl')).toHaveText('Left');
+  });
+
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
     page,
   }) => {

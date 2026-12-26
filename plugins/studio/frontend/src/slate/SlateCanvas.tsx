@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 
+import { runLook, runText, scoreText } from '../cells.ts';
 import {
   type ClockView,
   contestClock,
@@ -16,10 +17,16 @@ import {
   lengthParts,
 } from '../clock.ts';
 import type { DeliveryReader } from '../feed/deliveries.ts';
-import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
+import type {
+  BoardFeed,
+  BoardRow,
+  RunFeed,
+  ScreenContest,
+} from '../feed/types.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
+import { clockLabelKey } from '../scenes/Bar.tsx';
 import { Qr } from '../setup/Qr.tsx';
-import { figuresOf, placeOf, podium } from '../standing.ts';
+import { figuresOf, hidesTotals, placeOf, podium } from '../standing.ts';
 import { ChartBlock } from './Chart.tsx';
 import {
   countParts,
@@ -519,8 +526,9 @@ function Sponsors({
   );
 }
 
-/** The text a clock block shows. */
-/** The time a counting clock shows, or null for the time of day. */
+/** The time a counting clock shows, or null for the time of day: the time
+    run counts whole seconds gone, so with the time left it makes the
+    contest's length. */
 function clockMs(
   mode: ClockMode,
   clock: ClockView,
@@ -528,7 +536,7 @@ function clockMs(
 ): number | null {
   switch (mode) {
     case 'contest':
-      return clock.leftMs;
+      return Math.floor(clock.elapsedMs / 1000) * 1000;
     case 'to_start':
       return clock.state === 'before' ? clock.leftMs : 0;
     case 'to_end':
@@ -629,7 +637,14 @@ function FitText({
 const LIVE_ROW = 64;
 const LIVE_GAP = 8;
 
-/** The board's top teams, the latest results, or the clock, in a block. */
+/** A top team's score, else its solved count, once it has a result. */
+function topFigure(row: BoardRow): string {
+  const { score, solved } = figuresOf(row);
+  return score !== undefined ? scoreText(score) : String(solved ?? '');
+}
+
+/** The board's top teams, the latest results, or the contest's clock, in a
+    block. */
 function LiveBlock({
   feed,
   block,
@@ -648,52 +663,62 @@ function LiveBlock({
     case 'top': {
       const board = data.board;
       if (!board) return null;
+      if (hidesTotals(board)) {
+        return (
+          <p className="bc-slate-live-note">
+            {t('studio.screen.board.scoresHidden')}
+          </p>
+        );
+      }
       return (
         <ol className="bc-slate-live">
           {board.rows.slice(0, rows).map((row) => (
             <li key={row.user_id} data-top={podium(row)}>
               <span className="rank">{placeOf(row) ?? ''}</span>
               <span className="name">{row.display_name}</span>
-              <b>{figuresOf(row).score ?? figuresOf(row).solved ?? ''}</b>
+              <b>{topFigure(row)}</b>
             </li>
           ))}
         </ol>
       );
     }
     case 'ticker': {
-      const runs = data.runs?.runs.filter((run) => run.status === 'judged');
-      if (!runs) return null;
+      const feed = data.runs;
+      if (!feed) return null;
+      // The feed lists the latest first.
+      const latest = feed.runs
+        .filter((run) => run.status === 'judged')
+        .slice(0, rows);
+      if (latest.length === 0 && data.board?.problem_results_hidden) {
+        return (
+          <p className="bc-slate-live-note">
+            {t('studio.screen.board.resultsHidden')}
+          </p>
+        );
+      }
       return (
         <ol className="bc-slate-live">
-          {runs
-            .slice(-rows)
-            .reverse()
-            .map((run) => (
+          {latest.map((run) => {
+            const look = runLook(run, feed.held_back);
+            return (
               <li key={run.id}>
                 <span className="rank">{run.label}</span>
                 <span className="name">{run.display_name}</span>
-                <b className={run.accepted ? 'ok' : 'no'}>
-                  {run.accepted ? '+' : '-'}
+                <b className={look.kind === 'first' ? 'ok' : look.kind}>
+                  {runText(t, look)}
                 </b>
               </li>
-            ))}
+            );
+          })}
         </ol>
       );
     }
     case 'bar': {
-      const clock = contestClock(
-        data.contest,
-        data.now,
-        data.board?.holds_from_seconds,
-      );
+      const clock = contestClock(data.contest, data.now);
       return (
         <div className="bc-slate-bar">
-          <span className="lbl">
-            {data.board?.held_back
-              ? t('studio.screen.bar.held')
-              : t('studio.screen.bar.left')}
-          </span>
-          <b>{formatClock(clock.leftMs)}</b>
+          <span className="lbl">{t(clockLabelKey(clock))}</span>
+          {clock.state === 'ended' ? null : <b>{formatClock(clock.leftMs)}</b>}
         </div>
       );
     }

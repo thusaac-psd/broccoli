@@ -1682,6 +1682,11 @@
   border-radius: 4px;
   background: var(--bc-slate-row);
 }
+.bc-screen .bc-slate-live-note {
+  margin: 0;
+  font-size: var(--bc-size-m);
+  color: var(--bc-paper-2);
+}
 .bc-screen .bc-slate-live .rank {
   width: 1.6em;
   font-weight: var(--bc-weight-strong);
