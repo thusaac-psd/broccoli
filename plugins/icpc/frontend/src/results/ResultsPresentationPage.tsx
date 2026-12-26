@@ -5,6 +5,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { formatDateTime, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
@@ -15,9 +16,10 @@ import {
   PaginatedList,
   Skeleton,
   Switch,
+  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   type ReactNode,
   useCallback,
@@ -34,6 +36,7 @@ import {
   beatAbove,
   boardFingerprint,
   buildBeats,
+  carriedBeat,
   finalStandings,
   finalTally,
   medalFor,
@@ -43,7 +46,6 @@ import {
   type ResolverResponse,
   restingBeat,
   spotOf,
-  type WireSpot,
 } from './board';
 import { PRESENTATION_ROUTE, scoreboardPath } from './links';
 import { appliedOn, spotOfWire, wireSpot } from './on-air';
@@ -52,10 +54,17 @@ import { PresenterConsole } from './PresenterConsole';
 import {
   loadProgress,
   type PresentationSettings,
+  type Progress,
   saveProgress,
+  spotIn,
 } from './progress';
 import { AUDIENCE_PARAM, AUDIENCE_VALUE } from './show';
 import { MEDAL_STYLE, medalDisc, type Seek, Stage } from './Stage';
+import {
+  RESOLVER_PACE_MS,
+  resolverLive,
+  useBoardChanged,
+} from './useBoardChanged';
 import { presenterId, useOnAir } from './useOnAir';
 
 /**
@@ -153,7 +162,6 @@ function Presentation({
 }) {
   const { t } = useTranslation();
   const api = useIcpcApi();
-  const queryClient = useQueryClient();
   const [presenting, setPresenting] = useState<{
     beat: number;
     options: PresentationSettings;
@@ -162,12 +170,15 @@ function Presentation({
   } | null>(null);
   // The setup reads saved progress afresh after each presentation.
   const [round, setRound] = useState(0);
-  const resolver = useQuery({
+  // The setup follows the results, so a ceremony starts from the board as it
+  // stands. A running presentation keeps the one it opened with.
+  const resolver = useLiveQuery<ResolverResponse>({
     queryKey: ['icpc-resolver', contestId],
     queryFn: () => api.getResolver(contestId),
-    // Never change the board under a running presentation.
     enabled: presenting === null,
     staleTime: Infinity,
+    pace: (data) => (data ? RESOLVER_PACE_MS : false),
+    live: resolverLive(contestId, ['icpc.board', 'icpc.ceremony']),
     retry: (count, error) =>
       !(error instanceof RequestError && error.status === 409) && count < 2,
   });
@@ -194,7 +205,13 @@ function Presentation({
   let meta: ReactNode = null;
   if (resolver.isPending) {
     body = <Skeleton className="h-96 w-full" />;
-  } else if (resolver.isError) {
+  } else if (
+    resolver.isError &&
+    (!resolver.data ||
+      (resolver.error instanceof RequestError && resolver.error.status === 409))
+  ) {
+    // A board already read stays up through a failed refresh; a refusal says
+    // there is no ceremony to set up any more.
     const code =
       resolver.error instanceof RequestError ? resolver.error.code : '';
     body =
@@ -239,7 +256,7 @@ function Presentation({
         contestId={contestId}
         data={data}
         refreshing={resolver.isFetching}
-        onRefresh={() => void resolver.refetch()}
+        onRefresh={resolver.refetch}
         onPresent={(beat, options, mode, live) =>
           setPresenting({ beat, options, mode, live })
         }
@@ -257,7 +274,7 @@ function Presentation({
       }}
       title={t('icpc.results.title')}
       subtitle={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="font-medium text-foreground">{title}</span>
           {meta}
         </div>
@@ -277,14 +294,12 @@ function Presentation({
         <PresentationStage
           contestId={contestId}
           title={title}
-          data={resolver.data}
+          loaded={resolver.data}
           startBeat={presenting.beat}
           options={presenting.options}
           mode={presenting.mode}
           live={presenting.live}
-          onAdopt={(pinned) =>
-            queryClient.setQueryData(['icpc-resolver', contestId], pinned)
-          }
+          revealed={revealed}
           onExit={() => {
             setPresenting(null);
             setRound((r) => r + 1);
@@ -306,6 +321,15 @@ function defaultOptions(teams: number): PresentationSettings {
     honourFirstSolves: false,
     startAt: Math.min(teams, Math.max(25, 3 * each + 10)),
   };
+}
+
+/** Where a show opens: just before the first place revealed live. */
+function openingBeat(
+  data: ResolverResponse,
+  beats: ReturnType<typeof buildBeats>,
+  startAt: number,
+): number {
+  return beatAbove(beats, data.steps, startAt) - 1;
 }
 
 /** The audience window's name, so opening it again reuses the window. */
@@ -352,7 +376,7 @@ function Setup({
   contestId: number;
   data: ResolverResponse;
   refreshing: boolean;
-  onRefresh: () => void;
+  onRefresh: () => Promise<unknown>;
   onPresent: (
     beat: number,
     options: PresentationSettings,
@@ -361,64 +385,99 @@ function Setup({
   ) => void;
 }) {
   const { t } = useTranslation();
+  const api = useIcpcApi();
   const teams = data.teams.length;
   const fingerprint = useMemo(() => boardFingerprint(data), [data]);
-  const [saved, setSaved] = useState(() =>
-    loadProgress(contestId, fingerprint),
-  );
-  const [options, setOptions] = useState(
-    () => saved?.options ?? defaultOptions(teams),
+  const [me] = useState(() => presenterId(contestId));
+  const [progress, setProgress] = useState(() => loadProgress(contestId));
+  const [chosen, setChosen] = useState(
+    () => progress?.options ?? defaultOptions(teams),
   );
   const [blocked, setBlocked] = useState(false);
-  // Off the stream unless the presenter puts it there.
-  const [live, setLive] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const { ceremony } = data;
+  const mine = ceremony?.presenter === me;
+  // Off the stream unless the presenter puts it there, or already drives it.
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  const live = wanted ?? mine;
+  // A ceremony on the stream has its medals pinned.
+  const options: PresentationSettings = {
+    ...chosen,
+    medals: ceremony?.medals ?? chosen.medals,
+    startAt: Math.min(teams, chosen.startAt),
+  };
   const tally = useMemo(() => finalTally(data), [data]);
   const standings = useMemo(() => finalStandings(data), [data]);
 
-  const update = (patch: Partial<PresentationSettings>) => {
-    const nextOptions = { ...options, ...patch };
-    setOptions(nextOptions);
-    saveProgress(contestId, {
-      fingerprint,
-      spot: saved?.spot ?? { at: 'start' },
-      options: nextOptions,
-    });
+  const save = (next: Progress) => {
+    setProgress(next);
+    setChosen(next.options);
+    saveProgress(contestId, next);
   };
+  const update = (patch: Partial<PresentationSettings>) =>
+    save({
+      fingerprint,
+      spot: spotIn(progress, fingerprint),
+      options: { ...options, ...patch },
+    });
   const setMedal = (kind: keyof Medals, raw: string) => {
     const value = Math.max(0, Math.min(teams, Math.floor(Number(raw) || 0)));
     update({ medals: { ...options.medals, [kind]: value } });
   };
 
-  const begin = (mode: Mode, from: 'start' | 'saved') => {
+  // This window goes on where the stream is while it drives it, and where
+  // it was left otherwise.
+  const driven = live && mine ? ceremony : null;
+  const at = driven ? spotOfWire(driven.spot) : spotIn(progress, fingerprint);
+  const resumable = at.at !== 'start';
+  const begin = (mode: Mode) => {
     if (mode === 'console' && !openAudienceScreen(contestId)) {
       setBlocked(true);
       return;
     }
     setBlocked(false);
     const beats = buildBeats(data.steps, tally, options);
-    const ceremony = data.ceremony;
-    if (ceremony && ceremony.presenter === presenterId(contestId)) {
-      // This window drives the stream: it reopens where the stream is.
-      onPresent(
-        restingBeat(beats, spotOfWire(ceremony.spot)),
-        options,
-        mode,
-        true,
-      );
-    } else if (from === 'saved' && saved) {
-      onPresent(restingBeat(beats, saved.spot), options, mode, live);
-    } else {
-      // Start just before the cursor reaches the first place shown live.
-      onPresent(
-        beatAbove(beats, data.steps, options.startAt) - 1,
-        options,
-        mode,
-        live,
-      );
-    }
+    onPresent(
+      resumable
+        ? restingBeat(beats, at)
+        : openingBeat(data, beats, options.startAt),
+      options,
+      mode,
+      live,
+    );
     if (mode === 'single') enterFullscreen();
   };
-  const resumable = saved !== null && saved.spot.at !== 'start';
+  const startOver = () => {
+    const rewind = () => save({ fingerprint, spot: { at: 'start' }, options });
+    if (!driven) {
+      rewind();
+      return;
+    }
+    confirm({
+      title: t('icpc.results.restart.title'),
+      description: t('icpc.results.restart.detail'),
+      confirmLabel: t('icpc.results.present.restart'),
+      failureMessage: t('icpc.results.restart.failed'),
+      onConfirm: async () => {
+        const seq = driven.seq + 1;
+        const result = await api.writeCeremony(contestId, {
+          action: 'start',
+          presenter: me,
+          seq,
+          spot: { at: 'start' },
+          medals: options.medals,
+          restart: true,
+        });
+        if (!result.settled) throw new Error(result.outcome);
+        await onRefresh();
+        // A later write of this presenter's stands in place of this one.
+        if (result.data?.ceremony?.seq !== seq) {
+          throw new Error(t('icpc.results.restart.failed'));
+        }
+        rewind();
+      },
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -436,7 +495,7 @@ function Setup({
           <Button
             size="sm"
             variant="outline"
-            onClick={onRefresh}
+            onClick={() => void onRefresh()}
             disabled={refreshing}
           >
             {t('icpc.results.check.again')}
@@ -447,9 +506,14 @@ function Setup({
         <OnStream
           contestId={contestId}
           changed={data.ceremony.board_changed}
-          onStopped={onRefresh}
+          onStopped={() => {
+            // The next start keeps the medals the stream had.
+            update({ medals: options.medals });
+            void onRefresh();
+          }}
         />
       )}
+      {confirmDialog}
 
       <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <aside className="space-y-6 lg:order-2 lg:sticky lg:top-6 lg:self-start">
@@ -476,12 +540,18 @@ function Setup({
                     min={0}
                     max={teams}
                     value={options.medals[kind]}
+                    disabled={ceremony !== null}
                     onChange={(v) => setMedal(kind, String(v ?? 0))}
                     className="h-8"
                   />
                 </Label>
               ))}
             </div>
+            {ceremony && (
+              <p className="text-xs text-muted-foreground">
+                {t('icpc.results.options.medalsPinned')}
+              </p>
+            )}
           </fieldset>
 
           <div className="space-y-1.5">
@@ -523,7 +593,7 @@ function Setup({
               <Switch
                 aria-labelledby="icpc-on-stream"
                 checked={live}
-                onCheckedChange={setLive}
+                onCheckedChange={setWanted}
               />
             </Label>
             <p className="text-xs text-muted-foreground">
@@ -534,7 +604,7 @@ function Setup({
           <div className="space-y-2 border-t pt-6">
             <Button
               className="w-full"
-              onClick={() => begin('console', resumable ? 'saved' : 'start')}
+              onClick={() => begin('console')}
               disabled={teams === 0}
             >
               {resumable
@@ -552,23 +622,16 @@ function Setup({
             <Button
               className="w-full"
               variant="outline"
-              onClick={() => begin('single', resumable ? 'saved' : 'start')}
+              onClick={() => begin('single')}
               disabled={teams === 0}
             >
               {t('icpc.results.present.here')}
             </Button>
-            {resumable && (
+            {(resumable || driven?.board_changed) && (
               <button
                 type="button"
                 className="w-full pt-1 text-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                onClick={() => {
-                  saveProgress(contestId, {
-                    fingerprint,
-                    spot: { at: 'start' },
-                    options,
-                  });
-                  setSaved(null);
-                }}
+                onClick={startOver}
               >
                 {t('icpc.results.present.restart')}
               </button>
@@ -632,7 +695,7 @@ function StandingsPreview({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           {t('icpc.results.preview.title')}
-          <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+          <span className="text-xs font-normal text-muted-foreground">
             {t('icpc.results.preview.private')}
           </span>
         </h2>
@@ -781,35 +844,46 @@ function enterFullscreen() {
   void document.documentElement.requestFullscreen?.().catch(() => {});
 }
 
+/** A board with the beats and the opening `options` give it. */
+function showOf(data: ResolverResponse, options: PresentationSettings) {
+  const beats = buildBeats(data.steps, finalTally(data), options);
+  return { data, beats, opening: openingBeat(data, beats, options.startAt) };
+}
+
 function PresentationStage({
   contestId,
   title,
-  data,
+  loaded,
+  revealed,
   startBeat,
-  options,
+  options: chosen,
   mode,
   live,
-  onAdopt,
   onExit,
   onPublish,
 }: {
   contestId: number;
   title: string;
-  data: ResolverResponse;
+  /** The board as the presentation opened. It stays under it whatever the
+      results do, until the stream says otherwise. */
+  loaded: ResolverResponse;
+  /** Whether contestants already see the final board. */
+  revealed: boolean;
   startBeat: number;
   options: PresentationSettings;
   mode: Mode;
   /** Whether presses go to the stream from the first. */
   live: boolean;
-  /** Shows `data` in place of the board loaded: the one the stream pinned. */
-  onAdopt: (data: ResolverResponse) => void;
   onExit: () => void;
   onPublish: () => void;
 }) {
-  const beats = useMemo(
-    () => buildBeats(data.steps, finalTally(data), options),
-    [data, options],
-  );
+  const { t } = useTranslation();
+  const [{ data, options }, setSetup] = useState({
+    data: loaded,
+    options: chosen,
+  });
+  const current = useMemo(() => showOf(data, options), [data, options]);
+  const { beats, opening } = current;
   const fingerprint = useMemo(() => boardFingerprint(data), [data]);
   const [beat, setBeat] = useState(startBeat);
   const onBeat = useCallback(
@@ -829,32 +903,50 @@ function PresentationStage({
   const seekTo = useCallback((to: number) => {
     setSeek((was) => ({ beat: to, id: (was?.id ?? 0) + 1 }));
   }, []);
-  const onMeet = useCallback(
-    (at: WireSpot, pinned: ResolverResponse) => {
-      // The stream's board, which a rejudge since this window loaded may
-      // have left different from the one shown here.
-      onAdopt(pinned);
-      const theirs = buildBeats(pinned.steps, finalTally(pinned), options);
-      const to = restingBeat(theirs, spotOfWire(at));
-      seekTo(to);
-      return wireSpot(theirs, to);
-    },
-    [onAdopt, options, seekTo],
-  );
+  /** Moves the show to beat `to` of the board `next`, all in one render. */
+  const adopt = (
+    next: ReturnType<typeof showOf>,
+    settings: PresentationSettings,
+    to: number,
+  ) => {
+    setSetup({ data: next.data, options: settings });
+    setBeat(to);
+    seekTo(to);
+    return wireSpot(next.beats, to);
+  };
   const onAir = useOnAir({
     contestId,
     data,
     medals: options.medals,
     spot,
     live,
-    onMeet,
+    // The stream's board and medals, which may differ from the ones shown
+    // here.
+    onMeet: (at, pinned) => {
+      const settings = {
+        ...options,
+        medals: pinned.ceremony?.medals ?? options.medals,
+      };
+      const theirs = showOf(pinned, settings);
+      return adopt(theirs, settings, restingBeat(theirs.beats, spotOfWire(at)));
+    },
+    onFresh: (fresh) => {
+      const now = showOf(fresh, options);
+      return adopt(now, options, carriedBeat(current, beat, now));
+    },
   });
-  // Where a ceremony opens: going on air past it shows every step between
-  // at once, so the presenter confirms it first.
-  const opening = useMemo(
-    () => beatAbove(beats, data.steps, options.startAt) - 1,
-    [beats, data.steps, options.startAt],
+  const changed = useBoardChanged(contestId, data);
+  const notice = changed && (
+    <p
+      role="status"
+      className="rounded-md bg-amber-950 px-4 py-2 text-sm text-amber-100 ring-1 ring-amber-400/40"
+    >
+      <span className="font-medium">{t('icpc.results.changed.title')}</span>{' '}
+      {t('icpc.results.changed.detail')}
+    </p>
   );
+  // Going on air past the opening shows every step between at once, so the
+  // presenter confirms it first.
   const total = data.steps.length;
   const shown = appliedOn(spot, total);
   const ahead = shown > appliedOn(wireSpot(beats, opening), total);
@@ -906,9 +998,10 @@ function PresentationStage({
       medals={options.medals}
       title={title}
       initialBeat={startBeat}
-      revealed={data.revealed}
+      revealed={revealed}
       onBeat={onBeat}
       seek={seek}
+      notice={notice}
       onAir={
         <>
           <OnAirStatus controls={controls} steps={total} />
@@ -927,9 +1020,10 @@ function PresentationStage({
         medals={options.medals}
         title={title}
         initialBeat={startBeat}
-        revealed={data.revealed}
+        revealed={revealed}
         onBeat={onBeat}
         seek={seek}
+        notice={notice}
         onExit={exit}
         onPublish={onPublish}
       />
@@ -1047,11 +1141,7 @@ function NotClosed({ schedule }: { schedule: Schedule }) {
 }
 
 function Chip({ children }: { children: ReactNode }) {
-  return (
-    <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs">
-      {children}
-    </span>
-  );
+  return <span>{children}</span>;
 }
 
 function Empty({

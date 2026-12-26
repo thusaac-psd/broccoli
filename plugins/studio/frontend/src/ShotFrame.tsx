@@ -17,6 +17,7 @@ import type {
   TeamRuns,
 } from './feed/use-screen-feed.ts';
 import { feedUrl, shotFeeds } from './feed/whep.ts';
+import { useHeldTime } from './held.ts';
 import { ReplayClip } from './replay/ReplayClip.tsx';
 import { ReplayStory } from './replay/ReplayStory.tsx';
 import { Bar } from './scenes/Bar.tsx';
@@ -57,7 +58,8 @@ interface Props {
   pictures: Pictures;
   /** Server time, epoch milliseconds. */
   now: number;
-  /** The frame is held: what moves on by itself (the ticker) stays. */
+  /** The frame is held: what moves on by itself (the ticker, a rotating
+      split, a page of tiles) stays; clocks and live video go on. */
   held?: boolean;
   /** The run the director keeps on the ticker. */
   pinnedRun?: number | null;
@@ -129,6 +131,7 @@ export function ShotFrame({
   aired = null,
   working,
 }: Props) {
+  const turn = useHeldTime(held, now);
   // Held screens hold the mark too: it says what a screen shows.
   const marked = screens ? working : undefined;
   const relay = feeds?.relay_url ?? null;
@@ -231,7 +234,7 @@ export function ShotFrame({
     }
     case 'split': {
       const teams = shot.rotate
-        ? rotation(board, shot.rotate, now)
+        ? rotation(board, shot.rotate, turn)
         : (shot.teams ?? []);
       const plays = shotFeeds('split', shot.view, screens);
       scene = (
@@ -305,7 +308,7 @@ export function ShotFrame({
           id={shot.slate ?? null}
           version={shot.version ?? null}
           source={slates}
-          data={{ contest, board, runs, now, audible }}
+          data={{ contest, board, runs, now, turn, audible }}
           fallback={<HoldFrame text={null} clock={clock} />}
         />
       );

@@ -399,6 +399,11 @@
   opacity: 0;
   animation: bc-flash var(--bc-flash) var(--bc-ease-io) both;
 }
+@media (prefers-reduced-motion: reduce) {
+  .bc-screen .cell .flash {
+    animation: none;
+  }
+}
 
 /* Run ticker */
 .bc-screen .ticker {
@@ -1059,6 +1064,11 @@
   top: var(--bc-safe-y);
   width: 1280px;
 }
+.bc-screen .withheld {
+  padding: var(--bc-3) var(--bc-2);
+  font-size: var(--bc-size-m);
+  color: var(--bc-paper-2);
+}
 .bc-screen .stats .head,
 .bc-screen .stats .row {
   display: grid;
@@ -1352,6 +1362,15 @@
 }
 .bc-screen .fs.award {
   animation: bc-award var(--bc-ceremony) var(--bc-ease) both;
+}
+/* The team is named in full: a long name wraps, to three lines at most. */
+.bc-screen .fs.award .head {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  text-wrap: balance;
+  white-space: normal;
 }
 .bc-screen .fs.award .letter {
   font-size: var(--bc-size-display);
@@ -1671,6 +1690,11 @@
   padding: 0 var(--bc-3);
   border-radius: 4px;
   background: var(--bc-slate-row);
+}
+.bc-screen .bc-slate-live-note {
+  margin: 0;
+  font-size: var(--bc-size-m);
+  color: var(--bc-paper-2);
 }
 .bc-screen .bc-slate-live .rank {
   width: 1.6em;
@@ -2116,8 +2140,8 @@
   font-feature-settings: var(--bc-figures);
 }
 
-/* A tile scoreboard: flat tiles on the slate's ground, the medal ranks in
-   solid boxes, and a strip of one flat cell per problem. */
+/* A tile scoreboard: flat tiles on the slate's ground, the top three
+   ranks in solid boxes, and a strip of one flat cell per problem. */
 .bc-screen .bc-tiles {
   display: flex;
   flex-direction: column;
@@ -2200,16 +2224,8 @@
   color: var(--bc-paper-2);
   font-feature-settings: var(--bc-figures);
 }
-.bc-screen .bc-tiles .tile[data-medal='1'] .rank {
-  background: var(--bc-gold);
-  color: #120b26;
-}
-.bc-screen .bc-tiles .tile[data-medal='2'] .rank {
-  background: var(--bc-silver);
-  color: #120b26;
-}
-.bc-screen .bc-tiles .tile[data-medal='3'] .rank {
-  background: var(--bc-bronze);
+.bc-screen .bc-tiles .tile[data-top] .rank {
+  background: var(--bc-slate-accent);
   color: #120b26;
 }
 .bc-screen .bc-tiles .name {

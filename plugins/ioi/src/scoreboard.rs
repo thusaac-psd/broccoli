@@ -208,6 +208,10 @@ struct MaxSubmissionScoreboardRow {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ScoreboardCell {
+    /// Whether a run counts toward the cell (`counted_runs_sql`): some
+    /// scoring modes score every contestant on every problem, so a cell of
+    /// 0 alone does not say the problem was tried.
+    pub(crate) tried: bool,
     pub(crate) score: f64,
     pub(crate) score_time_seconds: i64,
     /// The maximum the cell's score was judged against, when the cell holds
@@ -333,6 +337,7 @@ fn load_max_submission_scoreboard_cells(
             (
                 (r.user_id, r.problem_id),
                 ScoreboardCell {
+                    tried: true,
                     score: r.score,
                     score_time_seconds: r
                         .score_created_ms
@@ -483,6 +488,8 @@ fn load_best_tokened_or_last_scoreboard_cells(
             cells.insert(
                 key,
                 ScoreboardCell {
+                    // A tokened run counts, so a tried cell has a last run.
+                    tried: last_by_cell.contains_key(&key),
                     score,
                     score_time_seconds: holder.filter(|_| score > 0.0).map_or(0, |row| {
                         elapsed_seconds(&clock, row.user_id, row.created_ms)
@@ -571,6 +578,7 @@ fn load_sum_best_subtask_scoreboard_cells(
                 submissions.iter().map(|(_, tc_scores)| tc_scores),
             );
 
+            let tried = !submissions.is_empty();
             let mut best_by_subtask: Vec<(f64, Option<i64>)> = Vec::new();
             for (elapsed_seconds, tc_scores) in submissions {
                 let subtask_scores = score_all_subtasks(subtask_defs, test_cases, &tc_scores);
@@ -605,6 +613,7 @@ fn load_sum_best_subtask_scoreboard_cells(
             cells.insert(
                 (user_id, problem_id),
                 ScoreboardCell {
+                    tried,
                     score,
                     score_time_seconds,
                     // Scored now, against the problem's current subtasks.

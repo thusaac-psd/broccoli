@@ -2,9 +2,10 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Swap, useKept } from '@broccoli/web-sdk/motion';
 import { useMemo, useRef } from 'react';
 
-import { runLook } from '../cells.ts';
+import { runLook, runText, scoreText } from '../cells.ts';
 import { onScreen, type QueueEntry } from '../feed/queue.ts';
 import type { BoardFeed, BoardRow, FeedRun, RunFeed } from '../feed/types.ts';
+import { placeOf } from '../standing.ts';
 
 /**
  * The runs on the ticker (`feed/queue.ts`), moved on once a second. A held
@@ -91,7 +92,7 @@ export function Ticker({
             }}
           >
             <div className="rank">
-              <Swap value={row?.rank} />
+              <Swap value={row && placeOf(row)} />
             </div>
             <div className={`cell ${look.kind}`}>{run.label}</div>
             <div className="who">
@@ -100,19 +101,13 @@ export function Ticker({
                 <span
                   className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
                 >
-                  <Swap
-                    value={
-                      look.score !== undefined
-                        ? t('studio.screen.run.scored', { score: look.score })
-                        : t(`studio.screen.run.${look.says}`)
-                    }
-                  />
+                  <Swap value={runText(t, look)} />
                 </span>
                 {row?.score !== undefined ? (
                   <span className="count">
                     <Swap
                       value={t('studio.screen.ticker.points', {
-                        count: row.score,
+                        count: scoreText(row.score),
                       })}
                     />
                   </span>

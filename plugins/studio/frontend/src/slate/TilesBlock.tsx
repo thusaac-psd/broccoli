@@ -44,7 +44,7 @@ export function TilesBlock({
   const { cols, rows } = tileGrid(w, h);
   const perPage = cols * rows;
   const { page, pages } = pageAt(
-    data.now,
+    data.turn ?? data.now,
     board.rows.length,
     perPage,
     props.seconds ?? TILE_SECONDS.start,
@@ -111,13 +111,13 @@ export function TilesBlock({
               </div>
               {tiles.map((row) => {
                 const figure = tileFigure(board, row);
-                const medal = podium(row);
+                const top = podium(row);
                 return (
                   <div
                     key={row.user_id}
                     className="tile"
                     data-team={row.user_id}
-                    data-medal={medal}
+                    data-top={top}
                     style={{ height: TILE.h }}
                   >
                     <span className="rank">{placeOf(row) ?? ''}</span>
@@ -163,6 +163,9 @@ export function TilesBlock({
             : null}
         </span>
         <span className="legend">
+          {board.problem_results_hidden ? (
+            <span>{t('studio.screen.board.resultsHidden')}</span>
+          ) : null}
           {legendOf(board).map((look) => (
             <span key={look}>
               <i data-cell={look} />

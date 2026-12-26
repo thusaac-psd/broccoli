@@ -2,9 +2,9 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Faces, Swap } from '@broccoli/web-sdk/motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { scoreText } from '../cells.ts';
 import { feedName } from '../feed/deliveries.ts';
-import { hasResult, podium } from '../standing.ts';
-import { scored } from './charts.ts';
+import { hasResult, hidesTotals, isScored, podium } from '../standing.ts';
 import {
   bestCols,
   cellBox,
@@ -256,10 +256,10 @@ export function FloorBlock({
   if (!laid || laid.rooms.length === 0) return null;
 
   const size = Math.max(12, Math.min(28, Math.round(cellH * 0.4)));
-  const showsScore = board ? scored(board) : false;
-  // A seat too narrow for its figure shows the name alone, and the legend
-  // says no more than the seats do.
-  const figures = cell >= FIGURE_MIN;
+  const showsScore = board ? isScored(board) : false;
+  // A seat too narrow for its figure, or on a board that hides it, shows the
+  // name alone, and the legend says no more than the seats do.
+  const figures = cell >= FIGURE_MIN && !(board && hidesTotals(board));
   // The podium's key only once a seat stands on it.
   const podiumShown = laid.rooms.some((room) =>
     room.cells.some((seat) => seat.team && podium(seat.team) !== undefined),
@@ -300,7 +300,7 @@ export function FloorBlock({
                 !seat.team || !hasResult(seat.team)
                   ? undefined
                   : showsScore
-                    ? seat.team.score
+                    ? scoreText(seat.team.score ?? 0)
                     : seat.team.solved;
               const figureShown = figure !== undefined && figures;
               // The ems the name has once the rank and figure are set.

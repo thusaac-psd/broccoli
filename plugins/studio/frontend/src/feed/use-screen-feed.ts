@@ -30,6 +30,12 @@ import type {
   Show,
 } from './types.ts';
 
+/** The server's word that a key is revoked, unknown or miscopied: it looked
+    the key up and refused it for good. It answers so for nothing else: a
+    server that is down, restarting or cannot reach its database answers
+    another error or none. */
+const KEY_REFUSED = 'BROADCAST_KEY_INVALID';
+
 /** The header a broadcast key rides. */
 const KEY_HEADER = 'X-Broadcast-Key';
 
@@ -42,13 +48,18 @@ export const POLL_MS = {
   crib: 15_000,
   suggestions: 2_000,
   ceremony: 2_000,
-  feeds: 15_000,
+  // As often as the board: what it says of the contest's results decides
+  // whether screens may play, and an answer gone stale takes them off.
+  feeds: 2_000,
   kit: 15_000,
   floor: 60_000,
   activity: 10_000,
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
+/** How often a ceremony the contest's plugin answered it does not serve is
+    asked for again: the plugin may be updated, or restarting, mid-show. */
+const ABSENT_POLL_MS = 60_000;
 /**
  * Reads whose change a key never hears of (the topic goes to staff alone):
  * they keep their pace while the stream is up.
@@ -100,6 +111,10 @@ export interface ScreenFeed {
   /** The teams at work on their screens, read only by a page that marks
       them (`withActivity`). */
   activity: Source<ActivityFeed>;
+  /** The server refused the key for good: the page has stopped reading with
+      it, and an overlay goes blank. A read that fails any other way keeps
+      the last data instead. */
+  keyRefused: boolean;
   live: LiveState;
   /** Why the feed reads on its own pace while not live. */
   liveReason: LiveReason | undefined;
@@ -156,17 +171,41 @@ type Name =
 
 class ReadFailed {
   readonly status: number;
-  constructor(status: number) {
+  /** The error's code, where the answer carried one. */
+  readonly code: string | null;
+  constructor(status: number, code: string | null = null) {
     this.status = status;
+    this.code = code;
   }
 }
+
+/** The failure `response` answers, with its code. */
+async function failureOf(response: Response): Promise<ReadFailed> {
+  const body: unknown = await response.json().catch(() => null);
+  const code = (body as { code?: unknown } | null)?.code;
+  return new ReadFailed(
+    response.status,
+    typeof code === 'string' ? code : null,
+  );
+}
+
+/** What a board says of what it keeps from the public: a change in it asks
+    the server again whether the contest's results are public. */
+const holdOf = (board: BoardFeed): string =>
+  JSON.stringify([
+    board.held_back,
+    board.holds_from_seconds ?? null,
+    board.full,
+    board.problem_results_hidden ?? false,
+  ]);
 
 /**
  * Everything a screen of contest `contestId` reads with broadcast key
  * `key`: the contest, the show, and the contest plugin's board and run
  * feeds. Each read is refetched when the live stream says it changed, at
  * most one in flight and one queued (`Coalescer`), and polled while the
- * stream is down. A failed read keeps the last good answer. With
+ * stream is down. A failed read keeps the last good answer; a key the
+ * server refuses for good ends every read with it (`keyRefused`). With
  * `withPictures`, it also loads every team picture the board names (a page
  * that draws no scene leaves it off); with `withCrib`, it reads the MC's
  * crib too.
@@ -220,6 +259,7 @@ export function useScreenFeed(
       | 'feedToken'
       | 'slates'
       | 'studio'
+      | 'keyRefused'
     >
   >(() => ({
     contest: empty(),
@@ -236,6 +276,8 @@ export function useScreenFeed(
     live: 'polling',
     liveReason: 'connecting',
   }));
+  /** The key the server refused, so a renewed one reads again. */
+  const [refusedKey, setRefusedKey] = useState<string | null>(null);
   const contestType = feed.contest.data?.contest_type ?? null;
   const latest = useRef(feed);
   latest.current = feed;
@@ -460,20 +502,35 @@ export function useScreenFeed(
         [name]: { ...current[name], ...change(current[name] as Source<never>) },
       }));
 
+    /** Whether `name` is read with the key, not as signed-in staff. */
+    const keyed = (name: Name) => !(name === 'show' && staffShow);
+    let refused = false;
+    /** The server refused the key: nothing asks with it again. */
+    const refuse = () => {
+      refused = true;
+      stops.splice(0).forEach((stop) => stop());
+      setRefusedKey(key);
+      setFeed((current) => ({ ...current, live: 'polling' }));
+      for (const name of (Object.keys(urls) as Name[]).filter(keyed)) {
+        update(name, () => ({ failed: 401 }));
+      }
+    };
+    let held: string | null = null;
+
     const readers = {} as Record<Name, Coalescer>;
     for (const name of Object.keys(urls) as Name[]) {
       const url = urls[name];
       readers[name] = new Coalescer(async () => {
-        if (!url) return;
+        if (!url || (refused && keyed(name))) return;
         const startedAt = performance.now();
         try {
-          const response = await (name === 'show' && staffShow
-            ? apiFetch(url, {
+          const response = await (keyed(name)
+            ? keyedRead(url)
+            : apiFetch(url, {
                 cache: 'no-store',
                 signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-              })
-            : keyedRead(url));
-          if (!response.ok) throw new ReadFailed(response.status);
+              }));
+          if (!response.ok) throw await failureOf(response);
           const data: unknown = await response.json();
           update(name, (source) => ({
             data,
@@ -484,7 +541,21 @@ export function useScreenFeed(
                 ? source.dirtySince
                 : null,
           }));
+          if (name === 'board') {
+            const was = held;
+            held = holdOf(data as BoardFeed);
+            if (was !== null && was !== held) heard('feeds');
+          }
         } catch (error) {
+          if (
+            keyed(name) &&
+            error instanceof ReadFailed &&
+            error.status === 401 &&
+            error.code === KEY_REFUSED
+          ) {
+            refuse();
+            return;
+          }
           update(name, () => ({
             failed: error instanceof ReadFailed ? error.status : 0,
           }));
@@ -536,14 +607,20 @@ export function useScreenFeed(
             ),
           ]
         : []),
-      connection.subscribe(channel, 'contest', () => heard('contest')),
-      connection.onState(() =>
+      connection.subscribe(channel, 'contest', () => {
+        heard('contest');
+        // A new end, or a pause, moves when results are public.
+        heard('feeds');
+      }),
+      connection.onState(() => {
         setFeed((current) => ({
           ...current,
           live: connection.getState(),
           liveReason: connection.getStatus(channel).reason,
-        })),
-      ),
+        }));
+        // A revoked key ends its stream: a read says at once whether it was.
+        if (connection.getState() !== 'live') readers.show.request();
+      }),
     ];
 
     // The poll: every read now, then on its own pace.
@@ -551,16 +628,19 @@ export function useScreenFeed(
     for (const name of Object.keys(urls) as Name[]) {
       readers[name].request();
       void (async () => {
-        while (!controller.signal.aborted) {
+        while (!controller.signal.aborted && !(refused && keyed(name))) {
           const live = connection.getState() === 'live';
-          await sleep(
-            live && !UNHEARD.has(name) ? LIVE_POLL_MS : POLL_MS[name],
-            controller.signal,
-          );
-          // A plugin that serves no ceremony is not asked again.
           const absent =
             name === 'ceremony' && latest.current.ceremony.failed === 404;
-          if (!controller.signal.aborted && !absent) readers[name].request();
+          await sleep(
+            absent
+              ? ABSENT_POLL_MS
+              : live && !UNHEARD.has(name)
+                ? LIVE_POLL_MS
+                : POLL_MS[name],
+            controller.signal,
+          );
+          if (!controller.signal.aborted) readers[name].request();
         }
       })();
     }
@@ -574,6 +654,7 @@ export function useScreenFeed(
     base,
     contestId,
     contestType,
+    key,
     keyedFetch,
     keyedRead,
     staffShow,
@@ -618,9 +699,11 @@ export function useScreenFeed(
       ),
     [keyedFetch, base, contestId],
   );
+  const keyRefused = key !== null && refusedKey === key;
   return useMemo(
     () => ({
       ...feed,
+      keyRefused,
       pictures,
       picturesFailing,
       teamRuns,
@@ -628,7 +711,16 @@ export function useScreenFeed(
       slates,
       studio,
     }),
-    [feed, pictures, picturesFailing, teamRuns, feedToken, slates, studio],
+    [
+      feed,
+      keyRefused,
+      pictures,
+      picturesFailing,
+      teamRuns,
+      feedToken,
+      slates,
+      studio,
+    ],
   );
 }
 
@@ -673,9 +765,10 @@ export type ScreenSurface = 'stream' | 'hall';
  * surface that can draw a team's screen asks. At server time `nowMs` and
  * `performance.now()` `perfNow`.
  *
- * On the stream: only while the page's live board read, never a board a
- * held show keeps, says results are not held (`screensAllowed`), so a board
- * that is missing, stale or failed to load counts as held. Staff letting
+ * On the stream: only while the server says the contest's results are public
+ * and the page's live board read, never a board a held show keeps, holds
+ * nothing from the public either (`screensAllowed`), so an answer that is
+ * missing, stale or failed to load counts as held. Staff letting
  * screens on air while results are hidden (`screens_while_held`) allows
  * them throughout.
  *
@@ -698,12 +791,14 @@ export function screensOnAir(
   if (whileHeld) return true;
   const board = feed.board.data;
   if (!board || !contest || feed.board.okAt === null) return false;
-  const current =
-    notUpdatingFor([feed.board], feed.live === 'live', perfNow, perfNow) ===
-    null;
+  const current = [feed.board, feed.feeds].every(
+    (read) =>
+      notUpdatingFor([read], feed.live === 'live', perfNow, perfNow) === null,
+  );
   const clock = contestClock(contest, nowMs, board.holds_from_seconds);
   return screensAllowed(
-    board.held_back,
+    feed.feeds.data?.results ?? null,
+    board.held_back || !board.full || board.problem_results_hidden === true,
     { agoMs: perfNow - feed.board.okAt, current },
     clock.elapsedMs,
     board.holds_from_seconds,

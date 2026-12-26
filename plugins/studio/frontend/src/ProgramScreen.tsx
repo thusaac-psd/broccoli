@@ -63,7 +63,7 @@ export function ProgramScreen() {
   // An overlay that cannot reach the team feeds relay says so: it is this
   // machine that plays them, so the setup page and Operations hear it here.
   const relayReached = useRelayReach(
-    checking ? null : (feed.feeds.data?.relay_url ?? null),
+    checking || feed.keyRefused ? null : (feed.feeds.data?.relay_url ?? null),
   );
   const noRelay = relayReached === false;
   // Team pictures that keep failing leave plates and cards without them:
@@ -80,9 +80,11 @@ export function ProgramScreen() {
     ],
     [noRelay, picturesFailing],
   );
+  // A refused key's overlay is over: it draws nothing and asks for nothing.
+  const liveKey = feed.keyRefused ? null : key;
   useHeartbeat({
     contestId,
-    key,
+    key: liveKey,
     kind: checking ? 'check' : 'overlay',
     source,
     showing,
@@ -90,13 +92,13 @@ export function ProgramScreen() {
     dataAgeMs: () => dataAgeMs(feed, performance.now()),
     degraded: noRelay,
   });
-  useIssueReports({ contestId, key, source, feed, standing });
+  useIssueReports({ contestId, key: liveKey, source, feed, standing });
 
   // The feeds likely to go on air next play early, hidden. A team's screen
   // does only while screens may go on air, as one on air does.
   const screens = screensOnAir(feed, now, performance.now(), 'stream');
   const early = useEarlyFeeds(
-    checking
+    checking || feed.keyRefused
       ? []
       : earlyUrls(
           feed.feeds.data?.relay_url ?? null,
@@ -114,6 +116,7 @@ export function ProgramScreen() {
       </div>
     );
   }
+  if (feed.keyRefused) return <div className="bc-screen" />;
   // The replay on air, by when it went on air: what this overlay reports
   // the end of.
   const replayAt =

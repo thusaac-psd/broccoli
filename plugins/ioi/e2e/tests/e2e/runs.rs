@@ -811,8 +811,8 @@ fn board_rows(body: &Value) -> Vec<BoardRowSeen> {
 
 /// The board an overlay reads on air is the scoreboard the same viewer
 /// reads, in the contest-neutral shape: every row with its rank, total and a
-/// partial cell where the board shows every score; untried cells where it
-/// shows only totals; and no rows at all while it is shown to organizers
+/// partial cell where the board shows every score; hidden problem results
+/// where it shows only totals; and no rows at all while it is shown to organizers
 /// only. An IOI board never holds results back for a reveal.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
@@ -888,6 +888,11 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     assert_eq!(res.body["held_back"], false, "{}", res.text);
     assert!(res.body.get("holds_from_seconds").is_none(), "{}", res.text);
     assert_eq!(res.body["full"], true, "{}", res.text);
+    assert!(
+        res.body.get("problem_results_hidden").is_none(),
+        "{}",
+        res.text
+    );
     assert_eq!(res.body["problems"][0]["label"], "A", "{}", res.text);
     assert_eq!(res.body["problems"][0]["max_score"], 100.0, "{}", res.text);
     assert_eq!(
@@ -923,6 +928,7 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     let key = broadcast_key(&app, totals, &admin).await;
     let res = read_on_air(&app, &key, &format!("{IOI}/{totals}/board")).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["problem_results_hidden"], true, "{}", res.text);
     for (who, _, _, cells) in board_rows(&res.body) {
         assert_eq!(
             cells,
@@ -944,4 +950,51 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["full"], false, "{}", res.text);
     assert_eq!(res.body["rows"], json!([]), "{}", res.text);
+}
+
+/// On air a problem reads as tried only once a run of the contestant's
+/// counts on it, whatever the scoring mode: under the sum of best subtasks
+/// and best tokened or last every contestant has a score on every problem,
+/// and one of 0 with no run behind it is untried.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_nobody_ran_is_untried_on_air_in_every_scoring_mode() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("tried_admin", "password", "admin")
+        .await;
+    for (mode, prefix) in [
+        ("max_submission", "tried_max"),
+        ("sum_best_subtask", "tried_sum"),
+        ("best_tokened_or_last", "tried_tok"),
+    ] {
+        let (contest, problem, _) = contest_of_mode(
+            &app,
+            &admin,
+            prefix,
+            json!({
+                "scoring_mode": mode,
+                "scoreboard_visibility": "all_contest_viewers",
+                "feedback_level": "full",
+            }),
+        )
+        .await;
+        judged_with_ratios(
+            &app,
+            &format!("{prefix}_ana"),
+            problem,
+            contest,
+            0.0,
+            &[("a", 0.0), ("b", 0.0)],
+        )
+        .await;
+        let key = broadcast_key(&app, contest, &admin).await;
+        let res = read_on_air(&app, &key, &format!("{IOI}/{contest}/board")).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let cells: std::collections::BTreeMap<String, String> = board_rows(&res.body)
+            .into_iter()
+            .map(|(who, _, _, cells)| (who, cells[0].0.clone()))
+            .collect();
+        assert_eq!(cells[&format!("{prefix}_ana")], "rejected", "{mode}");
+        assert_eq!(cells[&format!("{prefix}_ben")], "untried", "{mode}");
+    }
 }

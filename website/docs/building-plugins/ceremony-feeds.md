@@ -54,7 +54,7 @@ presenter reveals it on stage. The shape is
 | `rows`     | array           | Every team taking part, in the order the board stands at now. Each is a board feed row, plus `award`.      |
 | `rank`     | integer, optional | The team's final place. Left out until its place is final.                                               |
 | `position` | integer, optional | Where the team stands on the board as revealed so far, 1-based, teams level by your contest's rules sharing it, as your live board ranks them. Before the start, its place on the board. Left out for a team with no place. |
-| `award`    | object, optional | The award the final place earns, once it is announced: `id`, `tier` (1 is the highest) and `label_key`, the plugin's translation key for its name. |
+| `award`    | object, optional | The award the final place earns, once it is announced: `id`, `tier` (1 is the highest) and `label_key`, the plugin's translation key for its name. An `awarded` moment needs one for its team. |
 | `focus`    | object, optional | The team the last press was about: `user_id`, `moment` and, for a cell, `problem` (its index in `problems`). |
 
 A focus's `moment` is one of:
@@ -88,4 +88,6 @@ The ICPC plugin serves the ceremony its results presentation runs. The
 presenter's page starts it, which pins the board and steps it reveals, and
 moves it with each press. With `public_standings` off a broadcast key reads no
 rows. Its awards are `gold`, `silver` and `bronze`, as many of each as the
-presenter set.
+presenter set, for teams that solved a problem. While it announces a team with
+no medal the award is `first_solve`, or `champion` where there are no gold
+medals.

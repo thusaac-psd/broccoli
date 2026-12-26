@@ -49,6 +49,7 @@ sidebar_position: 4
 | `held_back`          | bool       | 榜单当前对该查看者隐藏了部分结果，比如封榜时。                                     |
 | `holds_from_seconds` | 整数，可选 | 榜单开始隐藏结果的比赛时间（秒），在隐藏进行中或即将开始时提供。叠加层据此倒计时。 |
 | `full`               | bool       | `rows` 包含所有队伍。为 false 时至多只包含查看者自己的一行。                       |
+| `problem_results_hidden` | bool，可选 | 榜单不向该查看者公开各题结果：无论队伍是否提交过，每个格子都是 `untried`，直播画面会注明结果未公开，而不是照格子统计。为 false 时省略。 |
 | `problems`           | 数组       | 按榜单顺序排列的题目：`id`、`label`，比赛开始后带 `name`（题目标题），计分赛制还带 `max_score`（格子的满分）。 |
 | `rows`               | 数组       | 按榜单顺序排列的所有队伍：先按排名，再排未排名的队伍。                             |
 | `penalty`            | 对象，可选 | 按时间和罚时排名的赛制中，一次错误提交的代价：`minutes_per_try`（每次的罚时分钟数）和 `compile_error_counts`（编译错误是否算一次错误提交）。自行根据提交排名的读取方需要它才能得出与榜单一致的顺序。 |
@@ -114,6 +115,6 @@ IOI 插件提供 `GET /api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/board`
 `rejected`，均带 `score`，每道题带
 `max_score`。只有一次提交且仍在评测中的队伍显示
 `untried`，这次提交由提交数据源提供。IOI 榜单不会为揭榜保留结果，因此
-`held_back` 始终为 `false`。反馈级别只显示总分时，所有格子都是
+`held_back` 始终为 `false`。反馈级别不显示各题得分时，`problem_results_hidden` 为 `true`，所有格子都是
 `untried`；`scoreboard_visibility` 为 `admins_only` 时，比赛结束前直播密钥读到
 `full: false`，没有任何行。

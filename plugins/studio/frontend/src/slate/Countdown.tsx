@@ -54,8 +54,8 @@ export function Units({
 }
 
 /**
- * The digits inside a ring that empties, clockwise from the top, as the
- * time runs out.
+ * The digits inside a ring drawn for `share` of its round, clockwise from the
+ * top: it empties as a countdown runs out, and fills as time run adds up.
  */
 export function Ring({
   text,

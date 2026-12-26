@@ -136,7 +136,7 @@ test('a scored board spreads its teams over the scores a team can reach', () => 
   assert.equal(spread.top, 200);
   assert.deepEqual(spread.teams, [3, 0, 0, 0, 0, 0, 0, 1, 0, 1]);
   // A board that solves problems, or keeps its rows to itself, has none.
-  assert.equal(scoreSpread(board([scoredRow(1, 3)])), null);
+  assert.equal(scoreSpread(board([scoredRow(1)])), null);
   assert.equal(
     scoreSpread(board([scoredRow(1, 50)], { problems, full: false })),
     null,
@@ -240,4 +240,40 @@ test('end labels move apart just enough, keeping their order', () => {
     spreadLabels([50, 400, 400, 400], 30, 400),
     [50, 340, 370, 400],
   );
+});
+
+test('a disqualified team counts in no chart', () => {
+  const solved: BoardCell = { status: 'solved', solved_minute: 5 };
+  const rows = [
+    row(1, [solved, untried]),
+    { ...row(2, [solved, solved]), disqualified: true },
+  ];
+  assert.equal(problemBars(board(rows))![0]!.tried, 1);
+  assert.equal(solveLine(board(rows))!.total, 1);
+  assert.deepEqual(
+    leaderLines(board(rows), 4)!.map((line) => line.id),
+    [1],
+  );
+  const problems = [{ id: 1, label: 'A', max_score: 100 }];
+  const spread = scoreSpread(
+    board(
+      rows.map((each) => ({ ...each, score: 50 })),
+      { problems },
+    ),
+  )!;
+  assert.equal(
+    spread.teams.reduce((sum, teams) => sum + teams, 0),
+    1,
+  );
+});
+
+test('a contest that hides its results draws no chart of zeros', () => {
+  const problems = [{ id: 1, label: 'A', max_score: 100 }];
+  const hidden = board([row(1, [untried]), row(2, [untried])], {
+    problems,
+    problem_results_hidden: true,
+  });
+  assert.equal(problemBars(hidden), null);
+  assert.equal(scoreSpread(hidden), null);
+  assert.equal(leaderLines(hidden, 4), null);
 });

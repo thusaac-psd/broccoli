@@ -1,31 +1,38 @@
 // Whether a team's screen may go on air. A screen shows the team's own
-// verdicts as they come, so it is a frozen result once the board holds
-// results back. The board's word alone is not enough: a board read before
-// the freeze still says "not held" after it, so the contest clock decides
-// too, and anything short of a current board read after the freeze began
-// plays webcams only.
+// verdicts as they come, so it stays off air while the contest keeps any
+// result from the public. The server says whether it does, by the contest
+// type's own rule, which covers what no board says of itself: a contest that
+// hides each problem's score until the end holds nothing "back" on its
+// board. Between two answers of the server, the board and the contest clock
+// close the edge of a freeze: a board read before it still says "not held"
+// after it. Anything short of current answers plays webcams only.
 
-/** How the page's last board read stands, at the moment of drawing. */
+import type { FeedSettings } from './types.ts';
+
+/** How the page's last reads stand, at the moment of drawing. */
 export interface BoardRead {
   /** Milliseconds since the board was last read. */
   agoMs: number;
-  /** The read is current: no change heard since that it has not answered. */
+  /** The board and the server's `results` are current: no change heard since
+      that they have not answered. */
   current: boolean;
 }
 
 /**
- * True only while a current board read says results are not held, and
- * that read came after the freeze began or the freeze is still ahead.
+ * True only while the server says the contest's `results` are public, a
+ * current board read says results are not held, and that read came after the
+ * freeze began or the freeze is still ahead.
  * `elapsedMs` is contest time now; `holdsFromSeconds` is when the board
  * starts holding results back, where it ever does.
  */
 export function screensAllowed(
+  results: FeedSettings['results'] | null,
   heldBack: boolean | null,
   read: BoardRead | null,
   elapsedMs: number,
   holdsFromSeconds: number | null | undefined,
 ): boolean {
-  if (heldBack !== false || !read?.current) return false;
+  if (results !== 'open' || heldBack !== false || !read?.current) return false;
   if (holdsFromSeconds === null || holdsFromSeconds === undefined) return true;
   const holdsFromMs = holdsFromSeconds * 1000;
   // Contest time at the read, no later than it was: a pause since only
