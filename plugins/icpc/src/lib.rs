@@ -907,8 +907,8 @@ use extism_pdk::{FnResult, plugin_fn};
 use serde::Deserialize;
 
 use crate::answers::{
-    CeremonyStatus, ContestInfo, OnAir, ResolverView, Revealed, StandingsEntry, StandingsView,
-    TeamAttempts,
+    CeremonyStatus, ContestInfo, NamedProblem, OnAir, ResolverView, Revealed, StandingsEntry,
+    StandingsView, TeamAttempts,
 };
 use crate::ceremony::PinnedTeam;
 use crate::config::ContestConfig;
@@ -1608,6 +1608,19 @@ fn board_columns(
             max_score: None,
         })
         .collect()
+}
+
+/// A contest's problems as its own scoreboard links them, when `named`.
+fn named_problems(problems: &[contest::ContestProblem], named: bool) -> Option<Vec<NamedProblem>> {
+    named.then(|| {
+        problems
+            .iter()
+            .map(|p| NamedProblem {
+                id: p.problem_id,
+                title: p.title.clone(),
+            })
+            .collect()
+    })
 }
 
 /// A board one viewer reads, in the contest-neutral shape.
@@ -2472,11 +2485,13 @@ pub fn handle_standings(
                 phase: hidden.phase,
                 live: hidden.live,
                 frozen: false,
+                frozen_since_ms: None,
                 revealed: false,
                 can_reveal: false,
                 contestants_frozen_since_ms: None,
                 penalty_minutes: hidden.penalty_minutes,
                 problem_labels: hidden.problem_labels,
+                problems: named_problems(&hidden.problems, named(req)?),
                 full_board: false,
                 problem_stats: None,
                 tries_shown: false,
@@ -2489,11 +2504,13 @@ pub fn handle_standings(
         phase: standings.phase,
         live: standings.live,
         frozen: standings.frozen,
+        frozen_since_ms: standings.frozen_since_ms,
         revealed: standings.revealed,
         can_reveal: standings.can_reveal,
         contestants_frozen_since_ms: standings.contestants_frozen_since_ms,
         penalty_minutes: standings.penalty_minutes,
         problem_labels: standings.problem_labels,
+        problems: named_problems(&standings.problems, named(req)?),
         full_board: standings.full_board,
         problem_stats: standings.problem_stats,
         tries_shown: standings.tries_shown,
@@ -2523,6 +2540,7 @@ struct Board {
     phase: ContestStage,
     live: bool,
     frozen: bool,
+    frozen_since_ms: Option<i64>,
     revealed: bool,
     can_reveal: bool,
     contestants_frozen_since_ms: Option<i64>,
@@ -2706,15 +2724,15 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
             .then_with(|| a.username.cmp(&b.username))
     });
 
+    let freeze_start_ms = time.wall_ms(freeze_window_start_ms(freeze_minutes, freeze_duration));
     Ok(Standings::Board(Board {
         phase,
         live: (frozen && !revealed) || contest::results_may_change(host, contest_id, info.phase)?,
         frozen,
+        frozen_since_ms: frozen.then_some(freeze_start_ms),
         revealed,
         can_reveal: fview.can_reveal,
-        contestants_frozen_since_ms: fview
-            .live_over_freeze
-            .then(|| time.wall_ms(freeze_window_start_ms(freeze_minutes, freeze_duration))),
+        contestants_frozen_since_ms: fview.live_over_freeze.then_some(freeze_start_ms),
         holds_from_ms: (freeze_minutes > 0 && !revealed)
             .then(|| freeze_window_start_ms(freeze_minutes, freeze_duration)),
         penalty_minutes: config.penalty_minutes,

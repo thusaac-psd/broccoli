@@ -14,3 +14,4 @@ mod common {
 mod clock;
 mod config;
 mod identifier_text;
+mod spectator;

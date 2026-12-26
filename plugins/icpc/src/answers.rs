@@ -37,6 +37,9 @@ pub struct StandingsView {
     pub live: bool,
     /// Whether this viewer's board is frozen.
     pub frozen: bool,
+    /// When this viewer's board froze, in epoch milliseconds; null unless it
+    /// is frozen. On the contest's clock: a pause before the freeze moves it.
+    pub frozen_since_ms: Option<i64>,
     /// Whether an organizer has revealed the final board.
     pub revealed: bool,
     /// For organizers, while the board is frozen and not yet revealed, so
@@ -48,6 +51,9 @@ pub struct StandingsView {
     pub contestants_frozen_since_ms: Option<i64>,
     pub penalty_minutes: i32,
     pub problem_labels: Vec<String>,
+    /// The problems behind `problem_labels`, in the same order, for a viewer
+    /// who may open them; null for any other (`board_feed::names_problems`).
+    pub problems: Option<Vec<NamedProblem>>,
     /// Whether `rows` holds every team, rather than only the viewer's own row
     /// (or nothing, for a viewer with none).
     pub full_board: bool,
@@ -59,6 +65,14 @@ pub struct StandingsView {
     pub tries_shown: bool,
     /// In board order.
     pub rows: Vec<StandingsEntry>,
+}
+
+/// A problem a board's viewer may open.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct NamedProblem {
+    pub id: i32,
+    pub title: String,
 }
 
 /// One team's row of the board, as `/standings` serves it.

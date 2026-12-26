@@ -725,3 +725,62 @@ async fn revoking_view_all_mid_contest_does_not_narrow_an_already_issued_token()
          only what an ordinary registered-but-not-in-bracket viewer sees"
     );
 }
+
+// =====================================================================
+// Public results: the bracket for anyone, signed in or not.
+// =====================================================================
+
+/// A guest reads the bracket only while the contest publishes its results,
+/// and is then shown who plays whom and how it stands, never a problem, a
+/// submission, a player's own feedback or what staff alone are told. The
+/// other routes stay closed to them.
+#[tokio::test]
+async fn a_guest_reads_a_bracket_that_publishes_its_results_and_no_problem_of_it() {
+    let fx = setup_fixture().await;
+    order_match_0(&fx).await;
+    start_match_0(&fx).await;
+    let bracket = bracket_route(fx.contest_id, "/bracket");
+    let first_match = bracket_route(fx.contest_id, "/matches/0");
+    for path in [&bracket, &first_match] {
+        let res = fx.app.get_without_token(path).await;
+        assert_eq!(res.status, 404, "{path}: {}", res.text);
+    }
+
+    let res = fx
+        .app
+        .patch_with_token(
+            &format!("/api/v1/contests/{}", fx.contest_id),
+            &json!({ "public_results": true }),
+            &fx.staff_token,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let res = fx.app.get_without_token(&bracket).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["player_count"], 16);
+    assert_eq!(res.body["seeds"][0]["user_id"], fx.players[0].id);
+    let from_bracket = res.body["matches"][0].clone();
+    let res = fx.app.get_without_token(&first_match).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    for view in [&from_bracket, &res.body] {
+        assert_eq!(view["state"], "in_progress", "{view}");
+        assert_eq!(view["player_a"], fx.players[0].id, "{view}");
+        assert_eq!(view["viewer_problem_ids"], json!([]), "{view}");
+        for field in ["group_a", "group_b", "order_a", "order_b"] {
+            assert_eq!(view[field], json!([null, null, null]), "{field}: {view}");
+        }
+        assert!(view["tiebreak_problem"].is_null(), "{view}");
+        assert!(view["games"][0]["problem_a"].is_null(), "{view}");
+        assert!(view["games"][0]["problem_b"].is_null(), "{view}");
+        assert!(view["awaiting_submission_id"].is_null(), "{view}");
+        assert!(view["adjudication_reason"].is_null(), "{view}");
+        assert!(view.get("own_feedback").is_none(), "{view}");
+    }
+
+    let res = fx
+        .app
+        .get_without_token(&bracket_route(fx.contest_id, "/setup"))
+        .await;
+    assert_eq!(res.status, 401, "{}", res.text);
+}

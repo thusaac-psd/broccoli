@@ -6,7 +6,7 @@ use broccoli_server_sdk::sealed::Sealed;
 use serde::Deserialize;
 
 use crate::case_ratios::{CaseRatios, JOIN_JUDGED_RATIOS, JUDGED_MAX_SCORE};
-use crate::config::{ContestConfig, ScoringMode, SubtaskDef};
+use crate::config::{ContestConfig, ScoringMode, ShownLevel, SubtaskDef};
 use crate::config::{ScoreboardTiebreaker, ScoreboardVisibility};
 use crate::scoring::score_best_tokened_or_last;
 use crate::subtasks::score_all_subtasks;
@@ -59,6 +59,24 @@ impl BoardView {
     pub(crate) fn shows_problem_scores(self) -> bool {
         use broccoli_server_sdk::sealed::ResultsGate;
         self.level.shows(&crate::config::ScoreDetail::Parts)
+    }
+}
+
+/// The level a contestant reads another contestant's results at in `phase`,
+/// in every view of them: the board's own ([`BoardView::for_viewer`]), and
+/// nothing where that board withholds the row or each problem's score, since
+/// one submission's score tells its problem's.
+pub(crate) fn peer_level(config: &ContestConfig, phase: ContestStage) -> ShownLevel {
+    let view = BoardView::for_viewer(
+        phase,
+        false,
+        config.scoreboard_visibility,
+        config.feedback_level,
+    );
+    if view.full && view.shows_problem_scores() {
+        view.level
+    } else {
+        ShownLevel::NOTHING
     }
 }
 
@@ -208,10 +226,6 @@ struct MaxSubmissionScoreboardRow {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ScoreboardCell {
-    /// Whether a run counts toward the cell (`counted_runs_sql`): some
-    /// scoring modes score every contestant on every problem, so a cell of
-    /// 0 alone does not say the problem was tried.
-    pub(crate) tried: bool,
     pub(crate) score: f64,
     pub(crate) score_time_seconds: i64,
     /// The maximum the cell's score was judged against, when the cell holds
@@ -337,7 +351,6 @@ fn load_max_submission_scoreboard_cells(
             (
                 (r.user_id, r.problem_id),
                 ScoreboardCell {
-                    tried: true,
                     score: r.score,
                     score_time_seconds: r
                         .score_created_ms
@@ -470,6 +483,10 @@ fn load_best_tokened_or_last_scoreboard_cells(
     for &user_id in user_ids.iter().filter(|id| !undecided.contains(id)) {
         for &problem_id in problem_ids {
             let key = (user_id, problem_id);
+            // A tokened run stands, so the last standing one exists too.
+            if !last_by_cell.contains_key(&key) {
+                continue;
+            }
             let tokened_best = tokened_by_cell
                 .get(&key)
                 .and_then(|rows| rows.iter().map(|row| row.score).reduce(f64::max))
@@ -488,8 +505,6 @@ fn load_best_tokened_or_last_scoreboard_cells(
             cells.insert(
                 key,
                 ScoreboardCell {
-                    // A tokened run counts, so a tried cell has a last run.
-                    tried: last_by_cell.contains_key(&key),
                     score,
                     score_time_seconds: holder.filter(|_| score > 0.0).map_or(0, |row| {
                         elapsed_seconds(&clock, row.user_id, row.created_ms)
@@ -564,10 +579,9 @@ fn load_sum_best_subtask_scoreboard_cells(
             let Some((test_cases, subtask_defs)) = problem_subtasks.get(&problem_id) else {
                 continue;
             };
-            let submissions = submissions_by_cell
-                .get(&(user_id, problem_id))
-                .cloned()
-                .unwrap_or_default();
+            let Some(submissions) = submissions_by_cell.remove(&(user_id, problem_id)) else {
+                continue;
+            };
             // Single source of truth for the score with score.rs's task-score
             // recompute (`sum_best_subtask_score`); the loop below only ADDS
             // score-time tracking (WHEN each subtask's best was reached), which
@@ -578,7 +592,6 @@ fn load_sum_best_subtask_scoreboard_cells(
                 submissions.iter().map(|(_, tc_scores)| tc_scores),
             );
 
-            let tried = !submissions.is_empty();
             let mut best_by_subtask: Vec<(f64, Option<i64>)> = Vec::new();
             for (elapsed_seconds, tc_scores) in submissions {
                 let subtask_scores = score_all_subtasks(subtask_defs, test_cases, &tc_scores);
@@ -613,7 +626,6 @@ fn load_sum_best_subtask_scoreboard_cells(
             cells.insert(
                 (user_id, problem_id),
                 ScoreboardCell {
-                    tried,
                     score,
                     score_time_seconds,
                     // Scored now, against the problem's current subtasks.
@@ -644,7 +656,8 @@ impl From<HashMap<(i32, i32), ScoreboardCell>> for ScoreboardCells {
     }
 }
 
-/// Every cell of the board, sealed: the level a viewer reads the board at
+/// Every cell of the board a run counted toward (a problem the contestant has
+/// no standing result on has no cell), sealed: the level a viewer reads the board at
 /// (`BoardView::level`) opens them.
 pub(crate) fn load_scoreboard_cells(
     host: &Host,
@@ -685,6 +698,49 @@ mod tests {
         assert_eq!(board_cell(false, 0.0, 100.0).score, None);
         // A problem worth nothing is never solved by scoring nothing.
         assert_eq!(board_cell(true, 0.0, 0.0).status, CellStatus::Rejected);
+    }
+
+    /// A cell stands for a run the board counted, whatever the scoring mode:
+    /// a problem nobody opened has none, so the board on air draws it untried,
+    /// never as tried and failed.
+    #[test]
+    fn a_problem_without_a_counted_run_has_no_cell_in_any_scoring_mode() {
+        for mode in [
+            ScoringMode::MaxSubmission,
+            ScoringMode::SumBestSubtask,
+            ScoringMode::BestTokenedOrLast,
+        ] {
+            let host = Host::mock();
+            host.submission.add_test_case(7, 100.0);
+            // Contestant 1 scored 0 on problem 10 and opened nothing else.
+            host.db.queue_query_result(serde_json::json!([{
+                "user_id": 1, "problem_id": 10, "score": 0.0,
+                "created_ms": 60_000, "score_created_ms": null,
+                "max_score": 100.0, "ratios": { "7": 0.0 },
+            }]));
+            host.db.queue_query_result(serde_json::json!([{
+                "start_ms": 0, "end_ms": 3_600_000, "now_ms": 120_000,
+                "pauses": [], "latest_lag_ms": 0, "latest_overtime_ms": 0,
+                "held_since_ms": null,
+            }]));
+            host.db.queue_query_result(serde_json::json!([]));
+            let config = ContestConfig {
+                scoring_mode: mode,
+                ..ContestConfig::schema_defaults()
+            };
+            let cells = load_scoreboard_cells(&host, &config, 5, &[1, 2], &[10, 11]).unwrap();
+            let cells = cells
+                .open(
+                    &config.feedback_level.for_scores(true, ContestStage::During),
+                    &crate::config::ScoreDetail::Total,
+                )
+                .unwrap();
+            assert_eq!(
+                cells.cells.keys().collect::<Vec<_>>(),
+                vec![&(1, 10)],
+                "{mode:?}"
+            );
+        }
     }
 
     #[test]

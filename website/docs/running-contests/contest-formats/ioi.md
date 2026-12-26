@@ -158,6 +158,12 @@ submission's subtask scores and in a problem's last submission status. A
 token a contestant spent on a submission shows them that submission's scores
 in both places at any level.
 
+Another contestant's submission shows its result only as far as the board
+does: while the contest runs, only when `scoreboard_visibility` is
+`all_contest_viewers` and the level is `full` or `subtask_scores`. At
+`total_only` it reads as withheld, since its score would tell the problem
+score the board leaves out.
+
 ## Tokens
 
 A token unlocks full feedback on one submission regardless of
@@ -199,6 +205,11 @@ contestant sees the full board no matter this setting, and staff (holders of
 | ----------------------- | ----------------------------------------------------------------- |
 | `admins_only`           | only staff see the full board while the contest runs, everyone else sees only their own row, without a rank |
 | `all_contest_viewers`   | every contest viewer sees the full board while the contest runs |
+
+A problem a contestant has no judged submission on is a blank cell, while one
+they tried without scoring shows 0. After the contest ends the board says it
+is still judging until every submission has its result, and only then calls
+the standings final.
 
 Each problem carries a score time, the elapsed time from contest start
 associated with reaching the contestant's score on that problem.

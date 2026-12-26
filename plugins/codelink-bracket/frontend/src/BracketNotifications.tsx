@@ -1,18 +1,23 @@
+import { serverNow } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { isStaff } from '@broccoli/web-sdk/permissions';
 import { Button, toast } from '@broccoli/web-sdk/ui';
 import { Bell } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useMatch, useNavigate } from 'react-router';
 
+import { useBracket } from './hooks/useBracket';
 import { useGameNotifications } from './hooks/useGameNotifications';
 import { useMyMatch } from './hooks/useMyMatch';
 import {
   claimDesktopNotification,
   gameNotificationText,
+  notificationPath,
   readStorage,
   writeStorage,
 } from './lib/notifications';
+import { MyMatchStrip } from './MyMatchStrip';
 
 type Permission = NotificationPermission | 'unsupported';
 
@@ -24,17 +29,42 @@ function notificationPermission(): Permission {
     : 'unsupported';
 }
 
-/** Mounted once in the contest layout; results belong to players, not spectators. */
+/**
+ * Mounted once in the contest layout, for players, not spectators: from before
+ * their first match exists, so that its ranking opening is told too.
+ */
 export function BracketNotifications({ contestId }: { contestId?: number }) {
   const { user } = useAuth();
   const mine = useMyMatch(contestId);
-  if (!contestId || !user || !mine) return null;
+  const { data: bracket } = useBracket(contestId, { enabled: !!user });
+  const problem = useMatch('/contests/:contestId/problems/:problemId');
+  if (!contestId || !user || !bracket) return null;
+  if (!mine && !bracket.seeds.some((seed) => seed.user_id === user.id))
+    return null;
+  // The problem page can only say that the problem is not available, so the
+  // player's way back to their match stands above it.
+  const locked =
+    problem !== null &&
+    !bracket.problems_open &&
+    !isStaff(user.permissions) &&
+    !mine?.match.viewer_problem_ids.includes(Number(problem.params.problemId));
   return (
-    <NotificationCenter
-      key={`${contestId}:${user.id}`}
-      contestId={contestId}
-      viewerId={user.id}
-    />
+    <>
+      <NotificationCenter
+        key={`${contestId}:${user.id}`}
+        contestId={contestId}
+        viewerId={user.id}
+      />
+      {locked && mine && (
+        <div className="mx-auto max-w-7xl px-4 py-2">
+          <MyMatchStrip
+            contestId={contestId}
+            match={mine.match}
+            side={mine.side}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -45,7 +75,7 @@ function NotificationCenter({
   contestId: number;
   viewerId: number;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const navigate = useNavigate();
   const preferenceKey = `codelink:desktop:${viewerId}`;
   const [permission, setPermission] = useState<Permission>(
@@ -73,7 +103,12 @@ function NotificationCenter({
     };
   }, [preferenceKey]);
 
-  const showDesktop = (title: string, body: string, tag: string) => {
+  const showDesktop = (
+    title: string,
+    body: string,
+    tag: string,
+    path = `/contests/${contestId}`,
+  ) => {
     try {
       const notification = new Notification(title, {
         body,
@@ -82,7 +117,7 @@ function NotificationCenter({
       });
       notification.onclick = () => {
         window.focus();
-        navigate(`/contests/${contestId}`);
+        navigate(path);
         notification.close();
       };
       notification.onerror = () => setError(true);
@@ -97,24 +132,33 @@ function NotificationCenter({
     viewerId,
     async (message, signal) => {
       const key = `codelink:${viewerId}:${contestId}:${message.key}`;
-      const { title, body } = gameNotificationText(message, t);
-      shown.current.add(key);
+      const { title, body, action } = gameNotificationText(message, t, locale);
+      const path = notificationPath(contestId, message);
+      // What a match has open to do is one notice, replaced by the next one
+      // and gone with the result: an older one leads nowhere.
+      const task = `codelink:task:${contestId}:${message.matchId}`;
+      const toastId = message.kind === 'ended' ? key : task;
+      if (message.kind === 'ended') toast.dismiss(task);
+      shown.current.add(toastId);
       toast.info(title, {
-        id: key,
+        id: toastId,
         description: body,
-        duration: Infinity,
+        duration:
+          message.kind === 'ranking' && message.deadlineMs !== null
+            ? Math.max(0, message.deadlineMs - serverNow())
+            : Infinity,
         closeButton: true,
         style: { borderColor: 'var(--color-primary)', borderWidth: 2 },
         action: {
-          label: t('codelink-bracket.notifications.view'),
-          onClick: () => navigate(`/contests/${contestId}`),
+          label: action,
+          onClick: () => navigate(path),
         },
       });
       if (!enabled || notificationPermission() !== 'granted') return;
       if (document.visibilityState === 'visible' && document.hasFocus()) return;
       try {
         if ((await claimDesktopNotification(key)) && !signal.aborted)
-          showDesktop(title, body, key);
+          showDesktop(title, body, key, path);
       } catch {
         setError(true);
       }

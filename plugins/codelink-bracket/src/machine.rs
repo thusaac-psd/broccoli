@@ -125,9 +125,9 @@ pub struct Wakeup {
 /// Post-commit work, applied in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
-    /// Release settled feedback; in a closed match, also retire admissions
-    /// still being judged. Also cancels the effective-time wakeups of
-    /// settled games.
+    /// Release settled feedback, and retire admissions still being judged in
+    /// a decided game or a closed match. Also cancels the effective-time
+    /// wakeups of settled games.
     PublishFeedback,
     /// Write the winner (and, before a final with a bronze match, the
     /// loser) into the next stage's slots and try to open that stage.

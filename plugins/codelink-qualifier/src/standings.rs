@@ -38,6 +38,9 @@ pub struct Submission {
     pub accepted: bool,
     /// Whether its result may still change, so the standings may too.
     pub pending: bool,
+    /// Whether it stands as a system error: it counts for nothing until
+    /// staff rejudge it, which may still change the standings.
+    pub system_error: bool,
 }
 
 /// A contest submission as `api::submissions_sql` reads it: the submission row,
@@ -75,6 +78,8 @@ impl SubmissionRow {
                 accepted: self.status == SubmissionLifecycle::Judged
                     && self.verdict == Some(Verdict::Accepted),
                 pending: self.status.result_may_change(),
+                system_error: self.status == SubmissionLifecycle::SystemError
+                    || self.verdict == Some(Verdict::SystemError),
             })
     }
 }
@@ -104,7 +109,10 @@ pub enum QualificationVerdict {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProblemCell {
     pub status: CreditStatus,
-    pub submission_id: i32,
+    /// For staff only, who may open it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub submission_id: Option<i32>,
     pub time_seconds: i64,
     pub slot: Option<usize>,
 }
@@ -145,7 +153,10 @@ pub struct SlotAward {
     pub user_id: i32,
     pub username: String,
     pub display_name: String,
-    pub submission_id: i32,
+    /// For staff only, who may open it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub submission_id: Option<i32>,
     pub time_seconds: i64,
 }
 
@@ -194,11 +205,27 @@ pub struct Standings {
     /// Counts confirmed direct qualifiers only, excluding end-of-contest reserves.
     pub qualified_count: usize,
     pub pending_submissions: usize,
+    /// Submissions standing as system errors to problems their contestant had
+    /// not solved by then: a rejudge of one may change the slots, so the
+    /// standings are not settled while there are any.
+    pub system_errors: usize,
     pub problems: Vec<ProblemSlots>,
     pub rows: Vec<Standing>,
 }
 
 impl Standings {
+    /// Drops what only staff may know: which submission earned each cell and
+    /// slot.
+    pub fn hide_submissions(&mut self) {
+        let cells = self.rows.iter_mut().flat_map(|r| r.problems.values_mut());
+        for cell in cells {
+            cell.submission_id = None;
+        }
+        for award in self.problems.iter_mut().flat_map(|p| &mut p.awards) {
+            award.submission_id = None;
+        }
+    }
+
     /// Orders the rows by `ranking` and ranks them: competition ranks when
     /// rows tie. [`calculate`] leaves them ranked by points.
     pub fn rank_by(&mut self, ranking: Ranking) {
@@ -428,6 +455,7 @@ pub fn calculate(
     submissions.sort_by_key(|s| (s.submitted_at_us, s.submission_id));
     let mut confirmation = Confirmation::new(rows.len(), &problems);
     let mut pending_submissions = 0;
+    let mut system_errors = 0;
     for submission in submissions {
         let (Some(&user_index), Some(&problem_index)) = (
             user_indices.get(&submission.user_id),
@@ -440,6 +468,15 @@ pub fn calculate(
         let disqualified = rows[user_index].disqualified;
         if submission.pending && !disqualified {
             pending_submissions += 1;
+        }
+        if submission.system_error
+            && !submission.pending
+            && !disqualified
+            && !rows[user_index]
+                .problems
+                .contains_key(&submission.problem_id)
+        {
+            system_errors += 1;
         }
         if !submission.accepted && !submission.pending {
             continue;
@@ -476,7 +513,7 @@ pub fn calculate(
                 user_id: row.user_id,
                 username: row.username.clone(),
                 display_name: row.display_name.clone(),
-                submission_id: submission.submission_id,
+                submission_id: Some(submission.submission_id),
                 time_seconds,
             });
             problem.remaining -= 1;
@@ -495,7 +532,7 @@ pub fn calculate(
             submission.problem_id,
             ProblemCell {
                 status,
-                submission_id: submission.submission_id,
+                submission_id: Some(submission.submission_id),
                 time_seconds,
                 slot,
             },
@@ -517,6 +554,7 @@ pub fn calculate(
             .filter(|r| r.qualification_verdict == Some(QualificationVerdict::Qualified))
             .count(),
         pending_submissions,
+        system_errors,
         problems,
         rows,
     };

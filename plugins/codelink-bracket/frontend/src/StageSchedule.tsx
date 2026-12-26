@@ -8,9 +8,11 @@ import type { StageView } from './types';
 export function StageSchedule({
   stages,
   thirdPlace,
+  defaultOpen = false,
 }: {
   stages: StageView[];
   thirdPlace: boolean;
+  defaultOpen?: boolean;
 }) {
   const { t } = useTranslation();
   const date = (at: number | null) =>
@@ -20,7 +22,10 @@ export function StageSchedule({
       <Timestamp value={at} />
     );
   return (
-    <details className="group rounded-lg border border-border">
+    <details
+      open={defaultOpen}
+      className="group rounded-lg border border-border"
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium hover:bg-muted/50">
         <span>{t('codelink-bracket.schedule.title')}</span>
         <span className="ml-auto text-xs font-normal text-muted-foreground">
@@ -28,7 +33,7 @@ export function StageSchedule({
         </span>
         <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
       </summary>
-      <div className="overflow-x-auto border-t border-border">
+      <div className="overflow-x-auto border-t border-border" tabIndex={0}>
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-xs text-muted-foreground">
             <tr>

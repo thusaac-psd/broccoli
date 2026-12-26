@@ -127,6 +127,7 @@ export function BracketScoreboard({
           players={data.player_count}
           thirdPlace={data.third_place_enabled}
           matches={matches}
+          seeds={data.seeds}
           viewerId={presenting ? null : viewerId}
           onOpen={setOpenMatch}
         />

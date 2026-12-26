@@ -8,6 +8,7 @@ const HEADERS = {
   disqualified: 'DQ',
   username: 'Username',
   displayName: 'Display name',
+  organization: 'School',
   members: 'Members',
   solved: 'Solved',
   penalty: 'Penalty',
@@ -26,6 +27,7 @@ test('the export table holds the real values, one problem column pair each', () 
           username: 'alice',
           display_name: 'Alice',
           members: ['Ann', 'Bo'],
+          organization: 'Tsinghua University',
           solved: 1,
           penalty: 23,
           problems: { A: { attempts: 2, solved: true, time: 3 } },
@@ -57,6 +59,7 @@ test('the export table holds the real values, one problem column pair each', () 
     'Rank',
     'Username',
     'Display name',
+    'School',
     'Members',
     'Solved',
     'Penalty',
@@ -66,9 +69,21 @@ test('the export table holds the real values, one problem column pair each', () 
     'B time',
   ]);
   assert.deepEqual(table.rows, [
-    [1, 'alice', 'Alice', 'Ann; Bo', 1, 23, 2, 3, 0, null],
-    [null, 'bob', 'Bob', null, 0, 0, 0, null, 1, null],
-    ['DQ', 'carol', 'Carol', null, 1, 5, 0, 5, 0, null],
+    [
+      1,
+      'alice',
+      'Alice',
+      'Tsinghua University',
+      'Ann; Bo',
+      1,
+      23,
+      2,
+      3,
+      0,
+      null,
+    ],
+    [null, 'bob', 'Bob', null, null, 0, 0, 0, null, 1, null],
+    ['DQ', 'carol', 'Carol', null, null, 1, 5, 0, 5, 0, null],
   ]);
 });
 

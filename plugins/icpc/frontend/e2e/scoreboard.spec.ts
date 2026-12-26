@@ -29,8 +29,8 @@ scoreboardChecks({
   // Real values in their own columns: username and display name apart,
   // numbers as numbers, each problem's attempts and solve time.
   exported: [
-    'Rank,Username,Display name,Members,Solved,Penalty,A attempts,A time (min),B attempts,B time (min),C attempts,C time (min)',
-    '1,alice,Alice,,1,23,2,3,3,,1,',
+    'Rank,Username,Display name,School,Members,Solved,Penalty,A attempts,A time (min),B attempts,B time (min),C attempts,C time (min)',
+    '1,alice,Alice,,,1,23,2,3,3,,1,',
   ],
 });
 
@@ -161,9 +161,11 @@ test('the contest card whose info cannot load says so, with a retry', async ({
   );
 });
 
-// The board's rows with Alice's members and the tries flag, as the server
-// sends them to an organizer or to the external ranklist.
-async function boardWithTeams(page: Page, triesShown: boolean) {
+type Row = StandingsView['rows'][number];
+type Board = StandingsView & { rows: Row[]; pinned: Row | null };
+
+/** Serves the mocked board as `change` leaves it. */
+async function boardAs(page: Page, change: (board: Board) => void) {
   await page.route(`${ICPC}/standings?**`, async (route) => {
     const body = (await STANDINGS[2](
       new URL(route.request().url()),
@@ -171,25 +173,159 @@ async function boardWithTeams(page: Page, triesShown: boolean) {
       [],
       {},
       askedBy(route.request()),
-    )) as { rows: Record<string, unknown>[] } & Record<string, unknown>;
-    body.rows[0].members = ['Ann Lee', 'Bo Chen'];
-    body.tries_shown = triesShown;
+    )) as Board;
+    change(body);
     await route.fulfill({ json: body });
   });
 }
 
-test("a team's name opens its members, rank, solved and penalty", async ({
+// The board's rows with Alice's members and the tries flag, as the server
+// sends them to an organizer or to the external ranklist.
+const boardWithTeams = (page: Page, triesShown: boolean) =>
+  boardAs(page, (board) => {
+    board.rows[0].members = ['Ann Lee', 'Bo Chen'];
+    board.rows[0].organization = 'Tsinghua University';
+    board.tries_shown = triesShown;
+  });
+
+const rankCell = (page: Page, name: string) =>
+  page.getByRole('row', { name }).getByRole('cell').first().locator('span');
+
+test('the first ranks stand out only once their teams have solved', async ({
   page,
 }) => {
   await openScoreboardContest(page, 'icpc');
+  let solved = 0;
+  await boardAs(page, (board) => {
+    board.rows[0].solved = solved;
+  });
+  await page.goto('/contests/1/rankings');
+  await expect(rankCell(page, 'Alice')).toHaveText('1');
+  await expect(rankCell(page, 'Alice')).not.toHaveClass(/rounded-full/);
+  solved = 1;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(rankCell(page, 'Alice')).toHaveClass(/rounded-full/);
+});
+
+test('a first solve is named, and the letters link the problems', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await page.goto('/contests/1/rankings');
+  await expect(
+    page.getByRole('cell', { name: '+2 3 First solve' }),
+  ).toBeVisible();
+  const letter = page.getByRole('link', { name: 'A', exact: true });
+  await expect(letter).toHaveAttribute('title', 'Warm Up');
+  await expect(letter).toHaveAttribute('href', '/contests/1/problems/1');
+});
+
+test('a visitor who may not open the problems reads their letters', async ({
+  page,
+}) => {
+  await mockApi(page, 'guest', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto('/public/contests/1/ranking');
+  await expect(
+    page.getByRole('columnheader', { name: 'A', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'A', exact: true })).toHaveCount(
+    0,
+  );
+});
+
+test('a board frozen past the end says so, and keeps its refresh switch', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  let phase: StandingsView['phase'] = 'during';
+  let pinned = true;
+  await boardAs(page, (board) => {
+    board.phase = phase;
+    board.frozen = true;
+    board.frozen_since_ms = Date.parse('2026-06-01T13:00:00Z');
+    board.pinned = pinned ? board.rows[0] : null;
+  });
+  await page.goto('/contests/1/rankings');
+  await expect(
+    page.getByText(/^Board frozen since .*Submissions/),
+  ).toBeVisible();
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+  await page.getByRole('switch', { name: 'Auto-refresh' }).click();
+  phase = 'after';
+  await refresh.click();
+  await expect(page.getByText('Finished · Frozen')).toBeVisible();
+  await expect(page.getByText(/^The contest is over.*Your own/)).toBeVisible();
+  await expect(
+    page.getByRole('switch', { name: 'Auto-refresh' }),
+  ).toBeVisible();
+  // Someone not on the board has no results to look up.
+  pinned = false;
+  await refresh.click();
+  await expect(page.getByText(/show as pending/)).toBeVisible();
+  await expect(page.getByText(/Your own results/)).toHaveCount(0);
+});
+
+test('a board of the viewer alone says so', async ({ page }) => {
+  await openScoreboardContest(page, 'icpc');
+  await boardAs(page, (board) => {
+    board.full_board = false;
+    board.problem_stats = null;
+    board.rows[0].rank = null;
+  });
+  await page.goto('/contests/1/rankings');
+  await expect(
+    page.getByText('Only your own row is shown until the contest ends.'),
+  ).toBeVisible();
+});
+
+test('a long board keeps its letters, ranks and teams in view', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await boardAs(page, (board) => {
+    const [alice] = board.rows;
+    const labels = [...'ABCDEFGHIJKLM'];
+    board.problem_labels = labels;
+    board.problems = null;
+    board.rows = Array.from({ length: 50 }, (_, i) => ({
+      ...alice,
+      rank: i + 1,
+      user_id: 100 + i,
+      username: `team${i + 1}`,
+      display_name: `Team ${i + 1}`,
+    }));
+  });
+  await page.goto('/contests/1/rankings');
+  const board = page.getByRole('region', { name: 'Scoreboard' });
+  await expect(board).toBeVisible();
+  await board.evaluate((el) => {
+    el.scrollIntoView();
+    el.scrollTo(el.scrollWidth, el.scrollHeight);
+  });
+  await expect(
+    page.getByRole('columnheader', { name: 'M', exact: true }),
+  ).toBeInViewport({ ratio: 0.9 });
+  const last = page.getByRole('row', { name: 'Team 50' }).getByRole('cell');
+  await expect(last.nth(0)).toBeInViewport({ ratio: 0.9 });
+  await expect(last.nth(1)).toBeInViewport({ ratio: 0.9 });
+});
+
+test("a team's name opens its school, members, rank, solved and penalty", async ({
+  page,
+}, info) => {
+  await openScoreboardContest(page, 'icpc');
   await boardWithTeams(page, false);
   await page.goto('/contests/1/rankings');
+  // Beside the name where there is room; a phone has it in the dialog.
+  const school = page.getByRole('table').getByText('Tsinghua University');
+  await expect(school).toBeVisible({ visible: info.project.name !== 'phone' });
   await page
     .getByRole('table')
     .getByRole('button', { name: 'Alice', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: 'Alice' })).toBeVisible();
+  await expect(dialog.getByText(/Tsinghua University/)).toBeVisible();
   await expect(dialog.getByText('Ann Lee')).toBeVisible();
   await expect(dialog.getByText('Bo Chen')).toBeVisible();
   await expect(dialog.getByText('23', { exact: true })).toBeVisible();
@@ -260,12 +396,14 @@ test('thirteen problems fit a 1280px window, in rows of one height', async ({
               phase: 'during',
               live: true,
               frozen: false,
+              frozen_since_ms: null,
               revealed: false,
               can_reveal: false,
               contestants_frozen_since_ms: null,
               tries_shown: false,
               penalty_minutes: 20,
               problem_labels: labels,
+              problems: null,
               full_board: true,
               problem_stats: every(() => ({ solved: 185, attempted: 201 })),
               rows: ['Alice', 'A Team With A Rather Long Name Of Its Own'].map(

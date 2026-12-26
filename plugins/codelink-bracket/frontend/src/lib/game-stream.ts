@@ -31,12 +31,12 @@ export interface GameStream {
   connected: (on: boolean) => void;
   /** Every snapshot the stream sends, for the caches. */
   snapshot: (snapshot: BracketResponse) => void;
-  /** A game of the viewer's decided since the games it has seen. */
+  /** Something new in the viewer's matches since what they have seen. */
   notify: (
     notification: GameNotification,
     signal: AbortSignal,
   ) => void | Promise<void>;
-  /** The games the viewer has seen, kept across reconnects and reloads. */
+  /** What the viewer has been told of, kept across reconnects and reloads. */
   seen: { read: () => string[] | null; write: (seen: string[]) => void };
   viewerId: number;
   signal: AbortSignal;
@@ -44,8 +44,8 @@ export interface GameStream {
 
 /**
  * Follows the viewer's bracket stream until `signal` aborts or the server
- * says the viewer may not read it. Each snapshot is compared with the games
- * the viewer has seen, so a game decided while the stream was down is
+ * says the viewer may not read it. Each snapshot is compared with what
+ * the viewer has been told of, so a game decided while the stream was down is
  * notified once, from the first snapshot after it reconnects. A stream that
  * lived `RECONNECT_MS` (the server closes healthy ones to reauthorize) is
  * opened again at once; one that failed or ended sooner waits the backoff.

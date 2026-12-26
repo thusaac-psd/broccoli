@@ -6,7 +6,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { unsettledMessageKey, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useLiveQuery } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { announceSubmissionVisibilityChange } from '@broccoli/web-sdk/submission';
 import {
   Button,
@@ -81,7 +81,15 @@ export function TokenPanel({
       }
     },
     pace: 60_000,
-    live: { pollOnly: 'tokens regenerate with time, which no event tells' },
+    // A token can be spent on a submission as soon as it is judged, which its
+    // author hears; tokens regenerate with time, which no event tells, so the
+    // poll keeps its pace.
+    live: {
+      channel: contestChannel(cId),
+      topics: 'submission',
+      spreadMs: 0,
+      livePace: null,
+    },
   });
   const tokenStatus = tokenQuery.data;
   const infoState = useQueryState(infoQuery);

@@ -270,7 +270,7 @@ async fn a_contest_that_has_not_started_does_not_reveal_which_problems_it_holds(
 }
 
 #[tokio::test]
-async fn an_ended_bracket_no_longer_hides_its_problem_outside_every_contest() {
+async fn an_ended_bracket_no_longer_hides_its_problem_in_it_or_outside_every_contest() {
     let fx = setup_fixture().await;
     let ended: chrono::DateTime<chrono::Utc> = "2020-01-02T00:00:00Z".parse().unwrap();
     let mut bracket: contest::ActiveModel = contest::Entity::find_by_id(fx.bracket_id)
@@ -286,6 +286,16 @@ async fn an_ended_bracket_no_longer_hides_its_problem_outside_every_contest() {
     let (pid, token) = (fx.problem_id, &fx.contestant.token);
     let res = fx.app.get_with_token(&routes::problem(pid), token).await;
     assert_eq!(res.status, 200, "standalone statement: {}", res.text);
+
+    // Through the bracket itself it reads the same, played by the reader or
+    // not, with its samples.
+    for path in [
+        routes::contest_problem(fx.bracket_id, pid),
+        routes::contest_problem_samples(fx.bracket_id, pid),
+    ] {
+        let res = fx.app.get_with_token(&path, token).await;
+        assert_eq!(res.status, 200, "{path}: {}", res.text);
+    }
 
     // The problem is hidden, so it is still submitted only through a contest
     // that holds it: the host refuses a standalone submission either way.

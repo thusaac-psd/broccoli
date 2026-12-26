@@ -75,7 +75,8 @@ export function useGameClock(match: MatchView): {
     match.state === 'tiebreak' ||
     match.state === 'awaiting_judge';
   if (!live) return null;
-  const status = deriveCountdownStatus(xiaojuTimingFromMatch(match), now);
+  const timing = xiaojuTimingFromMatch(match);
+  const status = deriveCountdownStatus(timing, now);
   if (
     status.kind === 'counting' ||
     status.kind === 'base' ||
@@ -93,7 +94,9 @@ export function useGameClock(match: MatchView): {
           ? 'codelink-bracket.countdown.baseLabel'
           : status.kind === 'extra'
             ? 'codelink-bracket.countdown.extraLabel'
-            : 'codelink-bracket.my.timeLeft',
+            : timing?.cutByContestEnd
+              ? 'codelink-bracket.countdown.contestEndLabel'
+              : 'codelink-bracket.my.timeLeft',
       ),
       extraText:
         status.kind === 'base'

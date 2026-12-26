@@ -70,9 +70,9 @@ from 1 to 1000. The expected problem count takes 0 to 1000 and only drives the
 setup notice. It does not enforce the problem count or the mix of point values.
 The refresh interval takes 0 to 3600.
 
-Every direct qualifier is promised a place, so saving the settings is refused
-when the contest's problems let more contestants qualify directly than there
-are advancement places. At most (the sum of every problem's points × the slots
+Every direct qualifier is promised a place, so the settings are listed as a
+configuration issue when the contest's problems let more contestants qualify
+directly than there are advancement places. They are saved all the same. At most (the sum of every problem's points × the slots
 per problem) ÷ the point threshold, rounded down, can qualify directly: 16 for
 the event's 20 problems, four of them worth 2, with 2 slots and 3 points to
 qualify.
@@ -127,8 +127,9 @@ problem with no test cases, never produces an AC.
 ## During the contest
 
 The **Rankings** page shows total points, the number of credited problems,
-and each problem's point value. Rows are ordered by total points and then
-the last scoring submission. Once the round and judging finish, the page
+and each problem's point value. Rows are ranked by total points and then
+the last scoring submission. A dashed line marks the provisional cut:
+contestants above it would advance if the round ended now. Once the round and judging finish, the page
 shows direct qualifiers, reserve qualifiers and contestants who did not
 advance, together with the final advancement count and any unfilled places.
 
@@ -148,6 +149,10 @@ round ends while queued judging finishes. **Auto refresh** pauses it and
 **Refresh** updates it right away. With an interval of 0 the page shows
 **Manual refresh only**.
 
+Turn on **Public results** in the contest's settings to let anyone read the
+standings without signing in. Guests see the same board, without links to the
+problems.
+
 ## When judging is slow or fails
 
 A contestant shows **Awaiting judging** while their own submission is still
@@ -161,6 +166,10 @@ already qualified.
 **Direct qualifier** appears as soon as the result is certain, even while other
 judging is still running. The slots and times shown next to it can still move
 until that judging finishes.
+
+A submission that ends in a system error takes no slot, but a rejudge of it
+could. While such a submission could still change the slots, the board shows a
+notice with their number. Rejudge them before you read the final selection.
 
 Rejudges and rule changes recalculate the board once applied. A rejudge that
 has not been applied yet does not change the official result.

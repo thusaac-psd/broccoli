@@ -10,7 +10,7 @@ use server::entity::{contest, contest_pause, submission, submission_judgement};
 
 use crate::common::E2eTestApp;
 
-async fn seed_accepted(
+pub(crate) async fn seed_accepted(
     app: &E2eTestApp,
     user_id: i32,
     problem_id: i32,
@@ -56,7 +56,7 @@ async fn seed_accepted(
     row.id
 }
 
-async fn user_id(app: &E2eTestApp, username: &str) -> i32 {
+pub(crate) async fn user_id(app: &E2eTestApp, username: &str) -> i32 {
     use sea_orm::{ColumnTrait, QueryFilter};
     server::entity::user::Entity::find()
         .filter(server::entity::user::Column::Username.eq(username))
