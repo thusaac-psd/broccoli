@@ -35,7 +35,7 @@ const VIEW = {
 
 /** Problem 1's plugin settings: two plugins, each with one namespace. */
 async function mockSettings(page: Page) {
-  const plugins = ['compiler', 'checkers'];
+  const plugins = ['compiler', 'limits'];
   await page.route('**/api/v1/problems/1/config', (route) =>
     route.fulfill({
       json: plugins.map((plugin_id) => ({
@@ -131,7 +131,7 @@ test('unsaved plugin settings are asked about before another tab, or closing, dr
   const prompt = page.getByRole('dialog', { name: 'Leave without saving?' });
   await flags.fill('-O2');
 
-  await sheet.getByRole('tab', { name: 'checkers' }).click();
+  await sheet.getByRole('tab', { name: 'limits' }).click();
   await prompt.getByRole('button', { name: 'Cancel' }).click();
   await expect(flags).toHaveValue('-O2');
 
