@@ -261,6 +261,12 @@ export function useStudioApi(contestId: number) {
       /** Has the relay delete every recording of the contest. */
       deleteRecordings: () =>
         routes.send('POST', `${CONTEST}/recording/delete`, { path }),
+      /** Takes a relay no longer in use off the list of those holding
+          recordings, once they are deleted there by hand. */
+      forgetRecordingRelay: (instance: string) =>
+        routes.send('POST', `${CONTEST}/recording/relays/{instance}/forget`, {
+          path: { ...path, instance },
+        }),
       /** Writes a problem's desk note; both fields empty clear it. */
       saveNote: (problemId: number, note: DeskNote) =>
         routes.send('PUT', `${CONTEST}/problems/{problem_id}/note`, {

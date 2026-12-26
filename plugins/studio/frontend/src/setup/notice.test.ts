@@ -9,9 +9,12 @@ test('contestants are told what is recorded, or that feeds go live only', () => 
     'studio.notice.both',
   );
   assert.equal(
-    noticeKey({ capture: false, mode: 'screens' }),
+    noticeKey({ capture: true, mode: 'screens' }),
     'studio.notice.screens',
   );
+  // No machine captures, so nothing is shown or recorded, whatever is set.
+  for (const mode of ['both', 'replays', 'webcams', 'screens'] as const)
+    assert.equal(noticeKey({ capture: false, mode }), null);
   assert.equal(
     noticeKey({ capture: true, mode: 'webcams' }),
     'studio.notice.webcams',
@@ -51,6 +54,6 @@ test('the line adds the screen activity sentence only while machines count it', 
   );
   assert.equal(
     noticeText(t, { ...notice, capture: false, activity: true }),
-    'studio.notice.both:14:10',
+    '',
   );
 });

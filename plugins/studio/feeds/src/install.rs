@@ -493,6 +493,16 @@ pub fn install(
     Ok(restarted)
 }
 
+/// Where contest `contest`'s installed relay keeps its recordings, and the
+/// bytes they take; none when it holds none. An uninstall leaves them.
+pub fn recordings_left(contest: i32) -> Option<(PathBuf, u64)> {
+    let dir = Path::new(STATE_DIR)
+        .join(format!("c{contest}"))
+        .join(crate::recording::RECORDINGS);
+    let bytes = crate::recording::size_of(&dir);
+    (bytes > 0).then_some((dir, bytes))
+}
+
 /// Stops contest `contest`'s relay and removes its service and key.
 pub fn uninstall(contest: i32) -> anyhow::Result<()> {
     let name = service(contest);

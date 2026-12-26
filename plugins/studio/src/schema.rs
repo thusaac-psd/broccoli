@@ -214,6 +214,23 @@ const STATEMENTS: &[&str] = &[
         changed_by       TEXT        NOT NULL
     )
     "#,
+    // The mode the newest footage was recorded in: how long it is kept once
+    // recording is off (`recording::keep_of`).
+    "ALTER TABLE studio_recording ADD COLUMN IF NOT EXISTS recorded_mode TEXT",
+    // Every relay that ran for the contest, by its instance id, with what
+    // its disk last held and the delete it has yet to carry out: footage on
+    // a relay that was moved or removed is still footage of people.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_recording_relay (
+        contest_id     INTEGER     NOT NULL,
+        instance       TEXT        NOT NULL,
+        name           TEXT        NOT NULL,
+        recorded_bytes BIGINT      NOT NULL,
+        reported_at    TIMESTAMPTZ NOT NULL,
+        delete_id      TEXT,
+        PRIMARY KEY (contest_id, instance)
+    )
+    "#,
     // Who opened which team's recordings, and when: each playback token
     // issued, for staff to see, since the footage is of people.
     r#"

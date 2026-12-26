@@ -101,6 +101,7 @@ mod entry {
     http_entry!(api_recording => handlers::handle_recording);
     http_entry!(api_save_recording(body) => handlers::handle_save_recording);
     http_entry!(api_delete_recordings => handlers::handle_delete_recordings);
+    http_entry!(api_forget_recording_relay => handlers::handle_forget_recording_relay);
     http_entry!(api_recording_notice => handlers::handle_recording_notice);
     http_entry!(api_activity => handlers::handle_activity);
     http_entry!(api_playback => handlers::handle_playback);
@@ -185,6 +186,10 @@ mod tests {
             .route("api_recording", handlers::handle_recording)
             .route_with_body("api_save_recording", handlers::handle_save_recording)
             .route("api_delete_recordings", handlers::handle_delete_recordings)
+            .route(
+                "api_forget_recording_relay",
+                handlers::handle_forget_recording_relay,
+            )
             .route("api_recording_notice", handlers::handle_recording_notice)
             .route("api_activity", handlers::handle_activity)
             .route("api_playback", handlers::handle_playback)

@@ -486,6 +486,14 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_delete_recordings"
 
+# A relay no longer in use whose recordings staff deleted by hand.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/recording/relays/{instance}/forget"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_forget_recording_relay"
+
 # A playback token for one team's recordings, logged with who asked.
 [[server.routes]]
 method = "POST"

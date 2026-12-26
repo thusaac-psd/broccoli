@@ -34,6 +34,32 @@ export function recordingState(view: Recording): RecordingState {
 /** How long replays keep webcams, in minutes. */
 export const { REPLAY_KEEP_MINUTES } = LIMITS;
 
+/** How long the relay keeps a recorded file under `mode`, in minutes. */
+export function keepMinutes(
+  view: Recording,
+  mode: RecordingMode,
+  days: number,
+): number {
+  // Turning recording off keeps the rule the footage was made under.
+  if (mode === 'off') return view.keep_minutes;
+  return mode === 'replays' ? REPLAY_KEEP_MINUTES : days * 24 * 60;
+}
+
+/**
+ * Whether saving `mode` and `days` deletes footage the relay keeps now: it
+ * keeps files for less time, and holds some, or has not said.
+ */
+export function deletesFootage(
+  view: Recording,
+  mode: RecordingMode,
+  days: number,
+): boolean {
+  return (
+    keepMinutes(view, mode, days) < view.keep_minutes &&
+    (view.disk === null ? view.due_ms !== null : view.disk.recorded_bytes > 0)
+  );
+}
+
 /** What `mode` takes over the window; replays, at any one time. */
 export function estimateOf(view: Recording, mode: RecordingMode): number {
   return mode === 'off' ? 0 : view.estimates[mode];

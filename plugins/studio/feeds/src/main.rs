@@ -674,6 +674,15 @@ fn install(target: Target) -> anyhow::Result<()> {
 fn relay_uninstall(contest: i32) -> anyhow::Result<()> {
     use broccoli_feeds::install;
     install::uninstall(contest)?;
+    println!("The relay for contest {contest} is stopped and removed.");
+    if let Some((dir, bytes)) = install::recordings_left(contest) {
+        println!(
+            "Its recordings stay on this machine, and nothing deletes them now: {dir} ({gigabytes:.1} GB).\n\
+             To delete them: sudo rm -r {dir}",
+            dir = dir.display(),
+            gigabytes = bytes as f64 / 1e9,
+        );
+    }
     if install::director_key_file(contest).is_file() {
         println!(
             "The relay ran the director, which stops with it. To keep suggestions coming, \

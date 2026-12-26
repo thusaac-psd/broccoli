@@ -1830,6 +1830,54 @@ test.describe('recording', () => {
     await expect(page.getByTestId('recording-free')).toHaveText('60.0 GB (1%)');
   });
 
+  test('asks before a setting deletes what is recorded', async ({ page }) => {
+    const { writes } = await recordingTab(
+      page,
+      recording({
+        mode: 'both',
+        disk: { free_bytes: 2e12, total_bytes: 4e12, recorded_bytes: 4.2e11 },
+      }),
+    );
+    await page.getByRole('radio', { name: /Replays only/ }).click();
+    await page.getByRole('button', { name: 'Save' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('more than 10 minutes ago');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(writes).toEqual([]);
+    await page.getByRole('radio', { name: 'Full' }).click();
+    await page.getByLabel('Keep for').fill('7');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toContainText('more than 7 days ago');
+    await dialog.getByRole('button', { name: 'Save and delete' }).click();
+    await expect
+      .poll(() => writes)
+      .toEqual([
+        { method: 'PUT', path: '', body: { mode: 'both', retention_days: 7 } },
+      ]);
+  });
+
+  test('names the relays no longer in use that still hold recordings', async ({
+    page,
+  }) => {
+    await recordingTab(
+      page,
+      recording({
+        left_on: [
+          {
+            instance: 'a'.repeat(32),
+            name: 'relay-old',
+            recorded_bytes: 1.2e11,
+            reported_ms: NOW - 3_600_000,
+          },
+        ],
+      }),
+    );
+    const left = page.getByTestId('recording-left-on');
+    await expect(left).toContainText('relay-old');
+    await expect(left).toContainText('120 GB');
+    await expect(left).toContainText('/var/lib/broccoli-feeds/c1/recordings');
+  });
+
   test('deletes every recording only once the word is typed', async ({
     page,
   }) => {

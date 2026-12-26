@@ -723,7 +723,7 @@ pub fn handle_relay_config(
         .into());
     };
     Ok(Answer(RelayConfig {
-        mediamtx: relay::mediamtx_config(info.id, recording::retention_days(host, info.id)?),
+        mediamtx: relay::mediamtx_config(info.id, recording::keep(host, info.id)?),
         auth_path: relay::auth_path(&secret),
         report_path: relay::report_path(&secret),
         warm_path: relay::warm_path(&secret),
@@ -781,6 +781,7 @@ pub fn handle_relay_report(
         answer.record = Some(recording::on_report(
             host,
             contest_id,
+            &report.name(),
             report.disk.as_ref(),
             report.deleted.as_deref(),
         )?);
@@ -1149,6 +1150,18 @@ pub fn handle_delete_recordings(
 ) -> Result<Answer<RecordingView>, ApiError> {
     let contest_id = contest_id(req)?;
     recording::request_delete(host, contest_id, by(req))?;
+    Ok(Answer(recording::read(host, contest_id)?))
+}
+
+/// Takes a relay no longer in use off the list of those still holding
+/// recordings, once staff deleted them there by hand.
+pub fn handle_forget_recording_relay(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<RecordingView>, ApiError> {
+    let contest_id = contest_id(req)?;
+    let instance: String = req.param("instance")?;
+    recording::forget_relay(host, contest_id, &instance)?;
     Ok(Answer(recording::read(host, contest_id)?))
 }
 

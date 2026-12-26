@@ -885,6 +885,7 @@ async fn report_feeds(
             "now_ms": now_ms,
             "feeds": feeds,
             "addresses": own_addresses(),
+            "hostname": crate::capture::hostname(),
             "disk": disk,
             "deleted": deleted,
             "clips": clips,

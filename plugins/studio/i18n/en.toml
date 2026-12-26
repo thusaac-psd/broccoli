@@ -1147,7 +1147,7 @@
 'studio.console.presets.hint' = 'Save the people you will show, then pick them with a click.'
 'studio.console.presets.saveFailed' = 'Could not save the presets.'
 'studio.setup.recording.title' = 'Recording'
-'studio.setup.recording.hint' = "The relay records each team's feeds to its own disk while the contest runs, from half an hour before the start to half an hour after the end. Recording is off until you turn it on here."
+'studio.setup.recording.hint' = "The relay records each team's feeds to its own disk while the contest runs, from half an hour before the start to half an hour after the end."
 'studio.setup.recording.now' = 'Now'
 'studio.setup.recording.state.off' = 'Off'
 'studio.setup.recording.state.deleting' = 'Deleting'
@@ -1189,6 +1189,10 @@
 'studio.setup.recording.turnOnFree' = 'The relay has {free} free.'
 'studio.setup.recording.tight' = 'That is more than four fifths of the free disk. Recording stops when 2% is left.'
 'studio.setup.recording.turnOn' = 'Turn on'
+'studio.setup.recording.shortenTitle' = 'Delete older recordings?'
+'studio.setup.recording.shortenReplays' = 'The relay deletes everything it recorded more than {minutes} minutes ago, within a few minutes. This cannot be undone.'
+'studio.setup.recording.shortenDays' = 'The relay deletes everything it recorded more than {days, plural, one {# day} other {# days}} ago, within a few minutes. This cannot be undone.'
+'studio.setup.recording.shortenConfirm' = 'Save and delete'
 'studio.setup.recording.notice' = 'Notice for contestants'
 'studio.setup.recording.copy' = 'Copy'
 'studio.setup.recording.noticeHint' = 'Put it in the contest rules. Registered contestants also see it at the top of the contest pages; staff do not.'
@@ -1196,6 +1200,8 @@
 'studio.setup.recording.deleting' = 'The relay deletes every recording at its next report.'
 'studio.setup.recording.remains' = '{size} of recordings on the relay.'
 'studio.setup.recording.deletedBy' = 'Last deleted by {user} at'
+'studio.setup.recording.leftOn' = 'These relays no longer run for this contest but still hold recordings. Start one again to delete them, or delete {path} on it.'
+'studio.setup.recording.leftOnDone' = 'I deleted them there'
 'studio.setup.recording.delete' = 'Delete recordings'
 'studio.setup.recording.deleteHint' = "Every recording of this contest is deleted from the relay's disk. This cannot be undone. Recording carries on afterwards if it is on."
 'studio.setup.recording.deleteWord' = 'DELETE'
