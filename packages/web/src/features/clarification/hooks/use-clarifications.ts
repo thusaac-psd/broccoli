@@ -216,19 +216,25 @@ export function useSetReplyPublic(contestId: number) {
 }
 
 /**
- * Claims a question for the signed-in judge, or releases it. Quiet: a claim
- * is a signal to the other judges, not news for the one making it.
+ * Claims a question for the signed-in judge, or releases it. Another judge's
+ * live claim stands unless `takeOver` asks for it. Quiet: a claim is a
+ * signal to the other judges, not news for the one making it.
  */
 export function useClaimClarification(contestId: number) {
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
   return useMutation({
-    mutationFn: (payload: { clarificationId: number; claimed: boolean }) =>
+    mutationFn: (payload: {
+      clarificationId: number;
+      claimed: boolean;
+      takeOver: boolean;
+    }) =>
       claimClarification(
         apiClient,
         contestId,
         payload.clarificationId,
         payload.claimed,
+        payload.takeOver,
       ),
     onSettled: () => {
       void announceChange('clarifications', { contest: contestId });

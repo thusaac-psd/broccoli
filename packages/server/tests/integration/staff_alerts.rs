@@ -134,6 +134,127 @@ async fn a_question_alerts_judges_until_answered_and_again_on_a_follow_up() {
 }
 
 #[tokio::test]
+async fn a_contestants_answer_to_a_message_alerts_judges() {
+    let app = TestApp::spawn().await;
+    let judge = app
+        .create_user_with_role("alerts_judge4", "pass1234", "judge")
+        .await;
+    let admin = app
+        .create_user_with_role("alerts_admin4", "pass1234", "admin")
+        .await;
+    let team = app
+        .create_user_with_role("alerts_team4", "pass1234", "contestant")
+        .await;
+    let cid = app.create_contest(&admin, "Messages", true, false).await;
+    app.register_for_contest(cid, &team).await;
+    let team_id = app.get_with_token(routes::ME, &team).await.id();
+    let sent = app
+        .post_with_token(
+            &routes::contest_clarifications(cid),
+            &json!({
+                "content": "Is your machine OK?",
+                "clarification_type": "direct_message",
+                "recipient_id": team_id
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(sent.status, 201, "{}", sent.text);
+    let res = app.get_with_token(ALERTS, &judge).await;
+    assert!(waiting(&res.body).is_none(), "nobody waits: {}", res.text);
+
+    let reply = async |token: &str, content: &str| {
+        let res = app
+            .post_with_token(
+                &routes::contest_clarification_reply(cid, sent.id()),
+                &json!({"content": content, "is_public": false}),
+                token,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    };
+    reply(&team, "It keeps freezing.").await;
+    let res = app.get_with_token(ALERTS, &judge).await;
+    assert_eq!(waiting(&res.body).expect("the team waits")["count"], 1);
+    let arrived = waiting_questions::arrived(&app.db, app.state.clock.now(), None)
+        .await
+        .unwrap();
+    assert_eq!(arrived.len(), 1, "{arrived:?}");
+    assert_eq!(arrived[0].text, "It keeps freezing.");
+    assert_eq!(arrived[0].username, "alerts_team4");
+
+    reply(&judge, "Someone is on the way.").await;
+    let res = app.get_with_token(ALERTS, &judge).await;
+    assert!(waiting(&res.body).is_none(), "answered: {}", res.text);
+}
+
+#[tokio::test]
+async fn an_assigned_judge_is_alerted_only_of_the_questions_they_answer() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("alerts_admin5", "pass1234", "admin")
+        .await;
+    let scoped = app
+        .create_user_with_role("alerts_scoped5", "pass1234", "judge")
+        .await;
+    let head = app
+        .create_user_with_role("alerts_head5", "pass1234", "judge")
+        .await;
+    let asker = app
+        .create_user_with_role("alerts_asker5", "pass1234", "contestant")
+        .await;
+    let cid = app.create_contest(&admin, "Scoped", true, false).await;
+    let mine = app.create_problem(&admin, "Mine").await;
+    let theirs = app.create_problem(&admin, "Theirs").await;
+    for (problem, label) in [(mine, "A"), (theirs, "B")] {
+        let added = app
+            .post_with_token(
+                &routes::contest_problems(cid),
+                &json!({"problem_id": problem, "label": label}),
+                &admin,
+            )
+            .await;
+        assert_eq!(added.status, 201, "{}", added.text);
+    }
+    app.register_for_contest(cid, &asker).await;
+    let scoped_id = app.get_with_token(routes::ME, &scoped).await.id();
+    let assigned = app
+        .put_with_token(
+            &routes::contest_problem_judges(cid, mine),
+            &json!({"user_ids": [scoped_id]}),
+            &admin,
+        )
+        .await;
+    assert_eq!(assigned.status, 200, "{}", assigned.text);
+
+    let ask = async |problem: Option<i32>| {
+        let asked = app
+            .post_with_token(
+                &routes::contest_clarifications(cid),
+                &json!({
+                    "content": "?",
+                    "clarification_type": "question",
+                    "problem_id": problem
+                }),
+                &asker,
+            )
+            .await;
+        assert_eq!(asked.status, 201, "{}", asked.text);
+    };
+    let count = async |token: &str| {
+        let res = app.get_with_token(ALERTS, token).await;
+        waiting(&res.body).map(|a| a["count"].as_u64().unwrap())
+    };
+    ask(Some(theirs)).await;
+    assert_eq!(count(&scoped).await, None);
+    assert_eq!(count(&head).await, Some(1));
+    ask(Some(mine)).await;
+    ask(None).await;
+    assert_eq!(count(&scoped).await, Some(2));
+    assert_eq!(count(&head).await, Some(3));
+}
+
+#[tokio::test]
 async fn the_reports_that_arrived_are_the_open_ones_sent_since() {
     let app = TestApp::spawn().await;
     app.create_user_with_role("reports_a", "pass1234", "contestant")

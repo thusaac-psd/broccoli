@@ -14,7 +14,6 @@ import {
   Lock,
   Mail,
   Megaphone,
-  RotateCcw,
   Send,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -46,7 +45,7 @@ export function ContestantThread({
   draft: string;
   onDraftChange: (draft: string) => void;
   onReply: (content: string) => Promise<unknown>;
-  onResolve: (resolved: boolean) => void;
+  onResolve: () => void;
   /** Back to the list, on a phone where the list and thread take turns. */
   onBack: () => void;
 }) {
@@ -147,63 +146,56 @@ export function ContestantThread({
 
       {canWrite && (
         <div className="shrink-0 space-y-2 border-t bg-muted/10 px-4 py-3">
-          {c.resolved ? (
+          {/* Writing again opens a resolved thread, and tells the judges why. */}
+          {c.resolved && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />
               {t('clarification.resolvedBy', {
                 name: c.resolved_by_name ?? '',
               })}
+            </div>
+          )}
+          <MessageField
+            value={draft}
+            onChange={onDraftChange}
+            placeholder={
+              c.resolved
+                ? t('clarification.contestant.writeAgain')
+                : t('clarification.replyPlaceholder')
+            }
+            disabled={send.submitting}
+            className="min-h-[72px] text-sm"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+          />
+          <div className="flex items-center gap-2">
+            {!isMessage && !c.resolved && c.replies.length > 0 && (
               <Button
                 variant="ghost"
                 size="sm"
-                className="ml-auto h-7 gap-1 text-xs"
-                onClick={() => onResolve(false)}
+                className="h-8 gap-1 text-xs"
+                onClick={onResolve}
               >
-                <RotateCcw className="h-3 w-3" />
-                {t('clarification.reopen')}
+                <Check className="h-3 w-3" />
+                {t('clarification.markResolved')}
               </Button>
-            </div>
-          ) : (
-            <>
-              <MessageField
-                value={draft}
-                onChange={onDraftChange}
-                placeholder={t('clarification.replyPlaceholder')}
-                disabled={send.submitting}
-                className="min-h-[72px] text-sm"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    void submit();
-                  }
-                }}
-              />
-              <div className="flex items-center gap-2">
-                {!isMessage && c.replies.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 gap-1 text-xs"
-                    onClick={() => onResolve(true)}
-                  >
-                    <Check className="h-3 w-3" />
-                    {t('clarification.markResolved')}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  className="ml-auto gap-1"
-                  onClick={() => void submit()}
-                  disabled={!canSend}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {send.submitting
-                    ? t('clarification.sending')
-                    : t('clarification.send')}
-                </Button>
-              </div>
-            </>
-          )}
+            )}
+            <Button
+              size="sm"
+              className="ml-auto gap-1"
+              onClick={() => void submit()}
+              disabled={!canSend}
+            >
+              <Send className="h-3.5 w-3.5" />
+              {send.submitting
+                ? t('clarification.sending')
+                : t('clarification.send')}
+            </Button>
+          </div>
         </div>
       )}
     </div>
