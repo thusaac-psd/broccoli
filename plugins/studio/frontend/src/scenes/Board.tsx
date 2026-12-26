@@ -22,6 +22,8 @@ import {
   BOARD_ROWS,
   boardCell,
   boardColumns,
+  cellDecimals,
+  scoreText,
 } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import {
@@ -41,6 +43,12 @@ export const ROW_PX = 64;
     cells share. */
 const SHARED_PX = 1280 - 88 - 88;
 const CELL_PX = 48;
+/** A scored cell's room, where the problems leave it: a score to two
+    decimals. */
+const SCORE_CELL_PX = 72;
+/** The type of a full-width cell's sign (`--bc-size-s`); a narrower cell's
+    steps down with it, so three figures still fit. */
+const SIGN_PX = 28;
 const TEAM_MIN_PX = 240;
 /** Rows kept in the page past each edge of the window, so a row that
     slides in is already there. */
@@ -188,7 +196,7 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
   const cellPx = Math.max(
     24,
     Math.min(
-      CELL_PX,
+      scored ? SCORE_CELL_PX : CELL_PX,
       Math.floor((SHARED_PX - 56 - TEAM_MIN_PX) / Math.max(1, count)),
     ),
   );
@@ -668,6 +676,8 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
               lifted={riding?.has(row.user_id) ?? false}
               landing={settling(row.user_id)}
               armed={armed?.userId === row.user_id ? armed.problem : null}
+              decimals={cellDecimals(cellPx)}
+              signPx={Math.floor(SIGN_PX * Math.min(1, cellPx / CELL_PX))}
               lit={[...lit]
                 .filter((id) => teamOfCell(id) === row.user_id)
                 .join(' ')}
@@ -696,6 +706,10 @@ interface LineProps {
   landing: boolean;
   /** The index of this row's cell about to open, if any. */
   armed: number | null;
+  /** How many decimals a score has room for in a cell. */
+  decimals: number;
+  /** The size a cell's sign sets at. */
+  signPx: number;
   /** The ids of this row's cells that light, space-separated. */
   lit: string;
   /** A cell's light has ended. */
@@ -717,6 +731,8 @@ const Line = memo(function Line({
   lifted,
   landing,
   armed,
+  decimals,
+  signPx,
   lit,
   dark,
   bind,
@@ -750,7 +766,9 @@ const Line = memo(function Line({
       {scored ? (
         <div className="num">
           <Swap
-            value={figures.score}
+            value={
+              figures.score === undefined ? undefined : scoreText(figures.score)
+            }
           />
         </div>
       ) : (
@@ -764,7 +782,7 @@ const Line = memo(function Line({
         </>
       )}
       {row.cells.map((cell, j) => {
-        const look = boardCell(cell);
+        const look = boardCell(cell, decimals);
         const key = cellId(id, problems[j]?.id);
         return look ? (
           <div
@@ -772,7 +790,7 @@ const Line = memo(function Line({
             className={['cell', look.kind, armed === j ? 'armed' : ''].join(
               ' ',
             )}
-            style={{ '--bc-cell': j } as CSSProperties}
+            style={{ '--bc-cell': j, fontSize: signPx } as CSSProperties}
           >
             <Swap value={look.sign} />
             {lit.split(' ').includes(key) ? (
