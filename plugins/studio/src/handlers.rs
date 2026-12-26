@@ -7,12 +7,12 @@ use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
 
 use crate::answers::{
-    ActivityFeed, AutoPauseRequest, CaptureSwitch, ClearedScreens, CreateSlate, DanmakuPick,
-    DanmakuSwitch, DanmakuToken, Done, Enrolment, FeedSettings, FeedToken, ForgottenScreen, Hello,
-    HelloRequest, Hold, HoldRequest, Log, LogExport, Looking, LookingRequest, PairScreen,
-    PinRequest, PlaybackGrant, PostedSuggestions, PreviewRequest, RelayConfig, ReplayEndRequest,
-    ReplayEnded, ReplayGrant, SaveKit, SaveSlate, SaveVenue, ScreenId, ScreensWhileHeld,
-    SeatsAnswer, ShowView, SlateList, UpdateScreen, Venue, Versioned,
+    ActivityFeed, AutoPauseRequest, CaptureSwitch, ClearedScreens, ConfirmedMachines, CreateSlate,
+    DanmakuPick, DanmakuSwitch, DanmakuToken, Done, Enrolment, FeedSettings, FeedToken,
+    ForgottenScreen, Hello, HelloRequest, Hold, HoldRequest, Log, LogExport, Looking,
+    LookingRequest, PairScreen, PinRequest, PlaybackGrant, PostedSuggestions, PreviewRequest,
+    RelayConfig, ReplayEndRequest, ReplayEnded, ReplayGrant, SaveKit, SaveSlate, SaveVenue,
+    ScreenId, ScreensWhileHeld, SeatsAnswer, ShowView, SlateList, UpdateScreen, Venue, Versioned,
 };
 use crate::auto;
 use crate::capture::{self, AgentReport, AssignRefused, Assignment, CaptureView, EnrolRefused};
@@ -156,6 +156,21 @@ fn staff_show(host: &Host, contest_id: i32, stored: Stored) -> Result<ShowView, 
 /// No replay can be played: the refusal.
 fn no_replay(message: &str) -> ApiError {
     PluginHttpResponse::refuse(409, Refusal::NoReplay, message).into()
+}
+
+/// Refuses `shot`, a replay, unless `offer` offers it: as expired once its
+/// time is over or a newer story replaced it.
+fn offered(shot: &show::Shot, offer: Result<show::Offer, show::Unoffered>) -> Result<(), ApiError> {
+    match offer {
+        Ok(offer) if show::replays(shot, &offer) => Ok(()),
+        Ok(_) | Err(show::Unoffered::Expired) => {
+            Err(
+                PluginHttpResponse::refuse(409, Refusal::ReplayExpired, "That replay has expired")
+                    .into(),
+            )
+        }
+        Err(_) => Err(no_replay("That replay can no longer be played")),
+    }
 }
 
 /// The show, for a broadcast key or the contest's staff only. Preview and
@@ -424,10 +439,7 @@ pub fn handle_preview(
     if body.shot.scene == show::REPLAY {
         let contest_id = contest_id(req)?;
         let (stored, _) = store::read(host, contest_id)?;
-        replay_offer(host, contest_id, &stored)?
-            .ok()
-            .filter(|offer| show::replays(&body.shot, offer))
-            .ok_or_else(|| no_replay("That replay is not offered now"))?;
+        offered(&body.shot, replay_offer(host, contest_id, &stored)?)?;
         // Readied as the server writes it, with nothing else in it.
         body.shot = stored.show.aired.map_or(body.shot, |aired| aired.replay());
     }
@@ -446,10 +458,7 @@ pub fn handle_take(
     let (stored, _) = store::read(host, contest_id)?;
     let preview = &stored.show.preview;
     if preview.scene == show::REPLAY {
-        replay_offer(host, contest_id, &stored)?
-            .ok()
-            .filter(|offer| show::replays(preview, offer))
-            .ok_or_else(|| no_replay("That replay can no longer be played"))?;
+        offered(preview, replay_offer(host, contest_id, &stored)?)?;
         return moved(host, req, body.version, Move::Take);
     }
     let served = suggestions::read(host, contest_id, |_, _| true)?;
@@ -522,7 +531,8 @@ pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<Answer<Log>, A
         .and_then(|l| l.parse::<i64>().ok())
         .unwrap_or(100)
         .clamp(1, LOG_MAX);
-    let entries = store::log(host, contest_id(req)?, limit)?;
+    let previews = req.query.get("previews").is_none_or(|p| p != "false");
+    let entries = store::log(host, contest_id(req)?, limit, previews)?;
     Ok(Answer(Log { entries }))
 }
 
@@ -723,7 +733,7 @@ pub fn handle_relay_config(
         .into());
     };
     Ok(Answer(RelayConfig {
-        mediamtx: relay::mediamtx_config(info.id, recording::retention_days(host, info.id)?),
+        mediamtx: relay::mediamtx_config(info.id, recording::keep(host, info.id)?),
         auth_path: relay::auth_path(&secret),
         report_path: relay::report_path(&secret),
         warm_path: relay::warm_path(&secret),
@@ -781,6 +791,7 @@ pub fn handle_relay_report(
         answer.record = Some(recording::on_report(
             host,
             contest_id,
+            &report.name(),
             report.disk.as_ref(),
             report.deleted.as_deref(),
         )?);
@@ -946,6 +957,9 @@ pub fn handle_capture_switch(
     if let Some(paused) = switch.paused {
         capture::set_paused(host, contest_id, paused, by(req))?;
     }
+    if let Some(on) = switch.after_end {
+        capture::set_after_end(host, contest_id, on, by(req))?;
+    }
     // On-demand goes off before the small copies do, and on after they
     // are on, so the machines never see it on without them.
     if on_demand == Some(false) {
@@ -1031,6 +1045,25 @@ pub fn handle_capture_confirm(
     Ok(Answer(capture::read(host, contest_id)?))
 }
 
+/// Staff confirm every re-enrolled machine their page lists.
+pub fn handle_capture_confirm_all(
+    host: &Host,
+    req: &PluginHttpRequest,
+    confirmed: ConfirmedMachines,
+) -> Result<Answer<CaptureView>, ApiError> {
+    let contest_id = contest_id(req)?;
+    if confirmed.agents.len() as i64 > capture::AGENTS_MAX {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::TooManyMachines,
+            format!("A contest enrols at most {} machines", capture::AGENTS_MAX),
+        )
+        .into());
+    }
+    capture::confirm_all(host, contest_id, &confirmed.agents)?;
+    Ok(Answer(capture::read(host, contest_id)?))
+}
+
 /// Assigns every enrolled machine the team the contest's seat plan seats
 /// at it (each team's `machine`).
 pub fn handle_capture_seats(
@@ -1052,7 +1085,12 @@ pub fn handle_capture_enrol(
     _req: &PluginHttpRequest,
     enrolment: Enrolment,
 ) -> Result<Answer<capture::Enrolled>, ApiError> {
-    match capture::enrol(host, enrolment.code.trim(), enrolment.hostname.trim())? {
+    match capture::enrol(
+        host,
+        enrolment.code.trim(),
+        enrolment.hostname.trim(),
+        &enrolment.secret,
+    )? {
         Ok(enrolled) => Ok(Answer(enrolled)),
         Err(EnrolRefused::Code) => Err(PluginHttpResponse::refuse(
             403,
@@ -1146,6 +1184,18 @@ pub fn handle_delete_recordings(
 ) -> Result<Answer<RecordingView>, ApiError> {
     let contest_id = contest_id(req)?;
     recording::request_delete(host, contest_id, by(req))?;
+    Ok(Answer(recording::read(host, contest_id)?))
+}
+
+/// Takes a relay no longer in use off the list of those still holding
+/// recordings, once staff deleted them there by hand.
+pub fn handle_forget_recording_relay(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<RecordingView>, ApiError> {
+    let contest_id = contest_id(req)?;
+    let instance: String = req.param("instance")?;
+    recording::forget_relay(host, contest_id, &instance)?;
     Ok(Answer(recording::read(host, contest_id)?))
 }
 

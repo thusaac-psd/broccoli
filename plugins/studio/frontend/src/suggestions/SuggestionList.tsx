@@ -152,6 +152,8 @@ export function useSuggestionDetail(
   );
 }
 
+const ROW = 'flex w-full items-center gap-2 px-3 py-2 text-left text-sm';
+
 /**
  * The director's suggestions, best first; a pick hands one to `onPick`.
  * When none are running, or they stopped updating, it says so in one line
@@ -168,6 +170,7 @@ export function SuggestionList({
   shotName,
   pickLabel,
   detail,
+  opens,
 }: {
   state: SuggestionsState | null;
   board: BoardFeed | null;
@@ -181,6 +184,8 @@ export function SuggestionList({
   pickLabel?: (line: string) => string;
   /** A second line of facts under each suggestion. */
   detail?: (suggestion: Suggestion) => string;
+  /** Whether a pick of it does anything; the rest only read. */
+  opens?: (suggestion: Suggestion) => boolean;
 }) {
   const { t } = useTranslation();
   const text = useReasonText(board);
@@ -242,52 +247,61 @@ export function SuggestionList({
         // A story that would interrupt reads a little stronger; the order
         // says the rest.
         const high = suggestion.stakes === 'high';
+        const row = (
+          <>
+            {desk ? null : (
+              <kbd className="shrink-0 rounded border px-1 font-mono text-xs text-muted-foreground">
+                {index + 1}
+              </kbd>
+            )}
+            {detail ? (
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className={cn('line-clamp-2', high && 'font-medium')}>
+                  {line}
+                </span>
+                <span className="line-clamp-2 text-xs text-muted-foreground">
+                  {detail(suggestion)}
+                </span>
+              </span>
+            ) : (
+              <span
+                className={cn(
+                  'line-clamp-2 min-w-0 flex-1',
+                  high && 'font-medium',
+                )}
+              >
+                {line}
+              </span>
+            )}
+            {shotName ? (
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {shotName(suggestion)}
+              </span>
+            ) : null}
+          </>
+        );
         return (
           <li
             key={suggestion.id}
             data-stakes={suggestion.stakes}
             data-reason={suggestion.reason.key}
           >
-            <button
-              type="button"
-              aria-label={
-                pickLabel
-                  ? pickLabel(line)
-                  : t('studio.suggestions.toPreview', { what: line })
-              }
-              onClick={() => onPick(suggestion)}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent/60"
-            >
-              {desk ? null : (
-                <kbd className="shrink-0 rounded border px-1 font-mono text-xs text-muted-foreground">
-                  {index + 1}
-                </kbd>
-              )}
-              {detail ? (
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className={cn('line-clamp-2', high && 'font-medium')}>
-                    {line}
-                  </span>
-                  <span className="line-clamp-2 text-xs text-muted-foreground">
-                    {detail(suggestion)}
-                  </span>
-                </span>
-              ) : (
-                <span
-                  className={cn(
-                    'line-clamp-2 min-w-0 flex-1',
-                    high && 'font-medium',
-                  )}
-                >
-                  {line}
-                </span>
-              )}
-              {shotName ? (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {shotName(suggestion)}
-                </span>
-              ) : null}
-            </button>
+            {opens && !opens(suggestion) ? (
+              <div className={ROW}>{row}</div>
+            ) : (
+              <button
+                type="button"
+                aria-label={
+                  pickLabel
+                    ? pickLabel(line)
+                    : t('studio.suggestions.toPreview', { what: line })
+                }
+                onClick={() => onPick(suggestion)}
+                className={cn(ROW, 'hover:bg-accent/60')}
+              >
+                {row}
+              </button>
+            )}
           </li>
         );
       })}

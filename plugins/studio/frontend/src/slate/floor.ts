@@ -5,7 +5,9 @@
 import type { Place } from '../contract.gen.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 
-const collator = new Intl.Collator(undefined, {
+/** Orders rooms, seats and hostnames as people read them: Hall 2 before
+    Hall 10. */
+export const collator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: 'base',
 });

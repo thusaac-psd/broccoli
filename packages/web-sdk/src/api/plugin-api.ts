@@ -25,9 +25,15 @@ export interface PluginApi {
    * where the operation stands: settled (with the reply, or no data when an
    * earlier send already succeeded), or not settled, which the caller must
    * handle by refetching and telling the user to check before sending again.
-   * Rejects with a `RequestError` when the request failed.
+   * Rejects with a `RequestError` when the request failed, and with an
+   * `AbortError` once `signal` aborts it: the request may have taken effect,
+   * and sending the same one again reuses its key.
    */
-  post<T>(path: string, body?: PluginRequestBody): Promise<IdempotentResult<T>>;
+  post<T>(
+    path: string,
+    body?: PluginRequestBody,
+    signal?: AbortSignal,
+  ): Promise<IdempotentResult<T>>;
   /**
    * Sends `body` to `path` once, with no idempotency key, and reads the
    * reply: for a request that does no harm when it runs twice, as a PUT or a
@@ -143,13 +149,14 @@ export function createPluginApi({
     fetch: send,
     get,
     send: (method, path, body) => request(path, { method, ...encode(body) }),
-    post: (path, body) => {
+    post: (path, body, signal) => {
       const encoded = encode(body);
       return sendSettled({ pluginId, path, body }, (key) =>
         request(path, {
           method: 'POST',
           headers: { 'Idempotency-Key': key, ...encoded.headers },
           body: encoded.body,
+          signal,
         }),
       );
     },

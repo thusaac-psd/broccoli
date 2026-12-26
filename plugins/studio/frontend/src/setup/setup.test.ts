@@ -157,7 +157,10 @@ test('the scene collection lays out every scene over one locked, full-frame over
   assert.equal(new Set(uuids).size, uuids.length);
   // No stream settings ride along.
   assert.doesNotMatch(JSON.stringify(collection), /rtmp|stream_key|"key"/i);
-  assert.equal(collectionFileName(7), 'broccoli-contest-7-broadcast.json');
+  assert.equal(
+    collectionFileName(7, 'main'),
+    'broccoli-contest-7-obs-main.json',
+  );
 });
 
 test('the desk picture sits clear of the ticker column and the bottom bar', () => {
@@ -276,8 +279,11 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     relay: noFeeds,
   });
   const byId = Object.fromEntries(hidden.map((c) => [c.id, c]));
-  assert.equal(byId.boardTeams!.state, 'fail');
-  assert.equal(byId.boardTeams!.reason, 'private');
+  assert.deepEqual(byId.boardTeams, {
+    id: 'boardTeams',
+    state: 'warn',
+    reason: 'private',
+  });
   assert.equal(byId.healthy!.state, 'fail');
   assert.deepEqual(byId.release, {
     id: 'release',
@@ -285,6 +291,24 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     values: { count: 1 },
   });
   assert.equal(overall(hidden), 'fail');
+});
+
+test('standings the contest hides leave a broadcast ready, its run feed hidden with them', () => {
+  const checks = preflight({
+    overlayKeys: 1,
+    sources: [{ standing: 'live', release: 'studio@1' }],
+    release: 'studio@1',
+    started: true,
+    board: { data: { teams: 0, full: false } },
+    runs: { failed: 403 },
+    show: { data: show('board') },
+    relay: noFeeds,
+  });
+  assert.deepEqual(
+    checks.find((c) => c.id === 'runFeed'),
+    { id: 'runFeed', state: 'warn', reason: 'private' },
+  );
+  assert.equal(overall(checks), 'warn');
 });
 
 test('a read that fails is a failure with its status, never "checking" forever', () => {
@@ -452,9 +476,11 @@ test('a contest that holds its results while it runs says how, and a freeze does
   assert.equal(at('until_reveal', { ended: true }), undefined);
 });
 
-test('the machines line names Wayland desktops before other trouble', () => {
+test('the machines line names Wayland desktops, machines to confirm, then wrong teams, before other trouble', () => {
   const lines = (machines?: {
     attention: number;
+    confirm?: number;
+    offPlan?: number;
     wayland: number;
     noTee: number;
     copyLost: number;
@@ -469,7 +495,12 @@ test('the machines line names Wayland desktops before other trouble', () => {
       runs: { data: {} },
       show: { data: show('board') },
       relay: noFeeds,
-      machines: machines && { fullRate: 0, ...machines },
+      machines: machines && {
+        fullRate: 0,
+        confirm: 0,
+        offPlan: 0,
+        ...machines,
+      },
     }).find((c) => c.id === 'machines');
   assert.equal(lines(), undefined);
   assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 0, copyLost: 0 }), {
@@ -482,6 +513,33 @@ test('the machines line names Wayland desktops before other trouble', () => {
     reason: 'attention',
     values: { count: 3 },
   });
+  // A feed under another team's name is named before a machine to visit.
+  assert.deepEqual(
+    lines({ attention: 3, offPlan: 2, wayland: 0, noTee: 1, copyLost: 0 }),
+    {
+      id: 'machines',
+      state: 'warn',
+      reason: 'offPlan',
+      values: { count: 2 },
+    },
+  );
+  // Machines that would send nothing from the start come before that.
+  assert.deepEqual(
+    lines({
+      attention: 3,
+      confirm: 1,
+      offPlan: 2,
+      wayland: 0,
+      noTee: 1,
+      copyLost: 0,
+    }),
+    {
+      id: 'machines',
+      state: 'warn',
+      reason: 'confirm',
+      values: { count: 1 },
+    },
+  );
   assert.deepEqual(lines({ attention: 3, wayland: 2, noTee: 1, copyLost: 0 }), {
     id: 'machines',
     state: 'warn',

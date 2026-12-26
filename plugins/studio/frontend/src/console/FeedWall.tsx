@@ -24,6 +24,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { scoreText } from '../cells.ts';
+import { seatLabel } from '../feed/team-search.ts';
 import type { BoardFeed, BoardRow, Capture, RelayTeam } from '../feed/types.ts';
 import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import {
@@ -31,7 +33,6 @@ import {
   nextCap,
   playOrder,
   schools,
-  seatLabel,
   type TileWhy,
   tileWhy,
   WALL_FILTERS,
@@ -346,6 +347,8 @@ export const FeedWall = memo(function FeedWall({
             className="h-7 pr-7 text-sm"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              // Enter and Esc end an input method's composing, not the search.
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'Enter' && shown[0]) {
                 onTeam(shown[0]);
                 setQuery('');
@@ -402,7 +405,9 @@ export const FeedWall = memo(function FeedWall({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            {/* The focus leaves the picker with the pick: kept on it, the
+                next key would type ahead in the list, not direct. */}
+            <SelectContent onCloseAutoFocus={(event) => event.preventDefault()}>
               <SelectItem value={ANY_SCHOOL}>
                 {t('studio.console.wall.anySchool')}
               </SelectItem>
@@ -583,7 +588,7 @@ const Tile = memo(function Tile({
   const school = row.short_name?.trim() || row.organization?.trim();
   const photo = pictures(row.photo_hash) ?? pictures(row.logo_hash);
   const count =
-    row.score !== undefined ? String(row.score) : String(row.solved ?? 0);
+    row.score !== undefined ? scoreText(row.score) : String(row.solved ?? 0);
   return (
     <li
       className={cn(

@@ -90,6 +90,32 @@ impl Mode {
     }
 }
 
+/// How long the relay keeps a recorded file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    Minutes(i32),
+    Days(i32),
+}
+
+impl Keep {
+    pub fn minutes(self) -> i64 {
+        match self {
+            Self::Minutes(minutes) => i64::from(minutes),
+            Self::Days(days) => i64::from(days) * 24 * 60,
+        }
+    }
+}
+
+/// How long footage is kept under `mode`: replays for their minutes, the
+/// rest for the retention's days. Turning recording off keeps the rule the
+/// footage was made under (`recorded`), since contestants were told it.
+pub fn keep_of(mode: Mode, recorded: Option<Mode>, retention_days: i32) -> Keep {
+    match (mode, recorded) {
+        (Mode::Replays, _) | (Mode::Off, Some(Mode::Replays)) => Keep::Minutes(REPLAY_KEEP_MINUTES),
+        _ => Keep::Days(retention_days),
+    }
+}
+
 /// How long recordings are kept by default, in days.
 pub const RETENTION_DEFAULT_DAYS: i32 = 30;
 
@@ -196,6 +222,7 @@ struct Row {
     chosen: bool,
     retention_days: i32,
     delete_id: Option<String>,
+    recorded_mode: Option<String>,
     disk: Option<Value>,
     last_recorded_ms: Option<f64>,
     deleted_ms: Option<f64>,
@@ -207,7 +234,7 @@ struct Row {
 fn row(host: &Host, contest_id: i32) -> Result<Row, SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
         &format!(
-            "SELECT mode, changed_by <> '' AS chosen, retention_days, delete_id, disk, \
+            "SELECT mode, changed_by <> '' AS chosen, retention_days, delete_id, recorded_mode, disk, \
                     {} AS last_recorded_ms, {} AS deleted_ms, deleted_by \
              FROM studio_recording WHERE contest_id = $1",
             instant_ms_sql("last_recorded_at"),
@@ -220,6 +247,7 @@ fn row(host: &Host, contest_id: i32) -> Result<Row, SdkError> {
         chosen: false,
         retention_days: RETENTION_DEFAULT_DAYS,
         delete_id: None,
+        recorded_mode: None,
         disk: None,
         last_recorded_ms: None,
         deleted_ms: None,
@@ -297,9 +325,15 @@ fn window(host: &Host, contest_id: i32) -> Result<Window, SdkError> {
     Ok(Window::of(&clock(host, contest_id)?))
 }
 
-/// How many days contest `contest_id` keeps its recordings.
-pub fn retention_days(host: &Host, contest_id: i32) -> Result<i32, SdkError> {
-    Ok(row(host, contest_id)?.retention_days)
+fn keep_in(row: &Row, mode: Mode) -> Result<Keep, SdkError> {
+    let recorded = row.recorded_mode.as_deref().map(Mode::parse).transpose()?;
+    Ok(keep_of(mode, recorded, row.retention_days))
+}
+
+/// How long contest `contest_id`'s relay keeps a recorded file now.
+pub fn keep(host: &Host, contest_id: i32) -> Result<Keep, SdkError> {
+    let row = row(host, contest_id)?;
+    keep_in(&row, mode_of(host, contest_id, &row)?)
 }
 
 /// Saves contest `contest_id`'s setting. None when the retention is out of
@@ -330,8 +364,9 @@ pub fn save(
     Ok(Some(()))
 }
 
-/// Asks the relay to delete every recording of contest `contest_id`; it
-/// does on its next report.
+/// Asks every relay that ran for contest `contest_id` to delete its
+/// recordings; each does on its next report, so one that no longer runs is
+/// listed ([`left_on`]) until it does or staff say it is done by hand.
 pub fn request_delete(host: &Host, contest_id: i32, by: &str) -> Result<(), SdkError> {
     host.db.execute_with_args(
         &format!(
@@ -348,19 +383,129 @@ pub fn request_delete(host: &Host, contest_id: i32, by: &str) -> Result<(), SdkE
             Value::from(by),
         ],
     )?;
+    host.db.execute_with_args(
+        "UPDATE studio_recording_relay r SET delete_id = s.delete_id \
+         FROM studio_recording s \
+         WHERE s.contest_id = $1 AND r.contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
     announce(host, contest_id);
     Ok(())
 }
 
-/// Takes in the relay's disk and what it deleted, and answers what it
-/// records now.
+/// The relay contest `contest_id` hears now, as an SQL expression over the
+/// contest bound at `$1`; '' for one that names no instance.
+const CURRENT_RELAY_SQL: &str =
+    "COALESCE((SELECT relay_instance FROM studio_feed WHERE contest_id = $1), '')";
+
+/// A relay that no longer runs for its contest and still held recordings
+/// when it last reported.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LeftRelay {
+    pub instance: String,
+    /// The machine's name, or its address.
+    pub name: String,
+    pub recorded_bytes: i64,
+    /// When it last reported, in epoch milliseconds.
+    pub reported_ms: f64,
+}
+
+/// The relays other than the current one that still hold contest
+/// `contest_id`'s recordings, as each last reported.
+pub fn left_on(host: &Host, contest_id: i32) -> Result<Vec<LeftRelay>, SdkError> {
+    host.db.query_with_args(
+        &format!(
+            "SELECT instance, name, recorded_bytes, {}::float8 AS reported_ms \
+             FROM studio_recording_relay \
+             WHERE contest_id = $1 AND recorded_bytes > 0 AND instance <> {CURRENT_RELAY_SQL} \
+             ORDER BY reported_at DESC, instance",
+            instant_ms_sql("reported_at")
+        ),
+        &[Value::from(contest_id)],
+    )
+}
+
+/// Takes relay `instance` off [`left_on`]'s list: staff deleted what it
+/// held by hand. The current relay reports for itself and stays.
+pub fn forget_relay(host: &Host, contest_id: i32, instance: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        &format!(
+            "DELETE FROM studio_recording_relay \
+             WHERE contest_id = $1 AND instance = $2 AND instance <> {CURRENT_RELAY_SQL}"
+        ),
+        &[Value::from(contest_id), Value::from(instance)],
+    )?;
+    announce(host, contest_id);
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct PendingDelete {
+    delete_id: Option<String>,
+}
+
+/// Notes what the relay contest `contest_id` hears now holds, under `name`,
+/// and answers a delete it has yet to carry out.
+fn note_relay(
+    host: &Host,
+    contest_id: i32,
+    name: &str,
+    disk: &DiskReport,
+) -> Result<Option<String>, SdkError> {
+    host.db.execute_with_args(
+        &format!(
+            "INSERT INTO studio_recording_relay \
+               (contest_id, instance, name, recorded_bytes, reported_at) \
+             VALUES ($1, {CURRENT_RELAY_SQL}, $2, $3, now()) \
+             ON CONFLICT (contest_id, instance) DO UPDATE \
+               SET name = EXCLUDED.name, recorded_bytes = EXCLUDED.recorded_bytes, \
+                   reported_at = EXCLUDED.reported_at"
+        ),
+        &[
+            Value::from(contest_id),
+            Value::from(name),
+            Value::from(i64::try_from(disk.recorded_bytes).unwrap_or(i64::MAX)),
+        ],
+    )?;
+    let row: Option<PendingDelete> = host.db.query_one_with_args(
+        &format!(
+            "SELECT delete_id FROM studio_recording_relay \
+             WHERE contest_id = $1 AND instance = {CURRENT_RELAY_SQL}"
+        ),
+        &[Value::from(contest_id)],
+    )?;
+    Ok(row.and_then(|row| row.delete_id))
+}
+
+/// Takes in the disk of the relay `name` and what it deleted, and answers
+/// what it records now.
 pub fn on_report(
     host: &Host,
     contest_id: i32,
+    name: &str,
     disk: Option<&DiskReport>,
     deleted: Option<&str>,
 ) -> Result<RecordAnswer, SdkError> {
+    if let Some(deleted) = deleted.filter(|id| !id.is_empty()) {
+        host.db.execute_with_args(
+            "UPDATE studio_recording \
+             SET delete_id = NULL, deleted_at = now(), deleted_by = delete_by, \
+                 last_recorded_at = NULL, recorded_mode = NULL \
+             WHERE contest_id = $1 AND delete_id = $2",
+            &[Value::from(contest_id), Value::from(deleted)],
+        )?;
+        host.db.execute_with_args(
+            &format!(
+                "UPDATE studio_recording_relay SET delete_id = NULL \
+                 WHERE contest_id = $1 AND delete_id = $2 AND instance = {CURRENT_RELAY_SQL}"
+            ),
+            &[Value::from(contest_id), Value::from(deleted)],
+        )?;
+    }
+    let mut own_delete = None;
     if let Some(disk) = disk {
+        own_delete = note_relay(host, contest_id, name, disk)?;
         let disk = serde_json::to_value(disk)
             .map_err(|e| SdkError::Other(format!("the relay's disk: {e}")))?;
         host.db.execute_with_args(
@@ -374,41 +519,38 @@ pub fn on_report(
             ],
         )?;
     }
-    if let Some(deleted) = deleted.filter(|id| !id.is_empty()) {
-        host.db.execute_with_args(
-            "UPDATE studio_recording \
-             SET delete_id = NULL, deleted_at = now(), deleted_by = delete_by, \
-                 last_recorded_at = NULL \
-             WHERE contest_id = $1 AND delete_id = $2",
-            &[Value::from(contest_id), Value::from(deleted)],
-        )?;
-    }
     let row = row(host, contest_id)?;
+    // A relay that was away when staff asked still has its own to do.
+    let delete = row.delete_id.clone().or(own_delete);
     let mode = mode_of(host, contest_id, &row)?;
     let window = window(host, contest_id)?;
     let in_window = window.contains_now();
     // A delete pending stops recording until the relay says it is done.
-    let (webcams, screens) = if row.delete_id.is_some() {
+    let (webcams, screens) = if delete.is_some() {
         (false, false)
     } else {
         record_now(mode, in_window, disk_of(&row)?.as_ref())
     };
     if webcams || screens {
         host.db.execute_with_args(
-            "UPDATE studio_recording SET last_recorded_at = now() WHERE contest_id = $1",
-            &[Value::from(contest_id)],
+            "UPDATE studio_recording SET last_recorded_at = now(), recorded_mode = $2 \
+             WHERE contest_id = $1",
+            &[Value::from(contest_id), Value::from(mode.as_str())],
         )?;
     }
+    let keep = keep_in(&row, mode)?;
     Ok(RecordAnswer {
         webcams,
         screens,
-        delete_after_days: if mode == Mode::Replays {
-            1
-        } else {
-            row.retention_days
+        delete_after_days: match keep {
+            Keep::Minutes(_) => 1,
+            Keep::Days(days) => days,
         },
-        delete_after_minutes: (mode == Mode::Replays).then_some(REPLAY_KEEP_MINUTES),
-        delete: row.delete_id,
+        delete_after_minutes: match keep {
+            Keep::Minutes(minutes) => Some(minutes),
+            Keep::Days(_) => None,
+        },
+        delete,
         stop_in_secs: window.left_secs(),
     })
 }
@@ -440,6 +582,9 @@ pub struct RecordingView {
     /// Staff chose the mode; until then it is the default.
     pub chosen: bool,
     pub retention_days: i32,
+    /// How long the relay keeps a recorded file now, in minutes: a setting
+    /// that keeps less deletes older footage at once.
+    pub keep_minutes: i64,
     /// The window, in epoch milliseconds.
     pub window_start_ms: i64,
     pub window_end_ms: i64,
@@ -466,6 +611,9 @@ pub struct RecordingView {
     /// Files are past due and the relay, which deletes them, is silent.
     pub overdue: bool,
     pub delete_pending: bool,
+    /// Relays no longer in use that still held recordings when they last
+    /// reported.
+    pub left_on: Vec<LeftRelay>,
     pub deleted_ms: Option<f64>,
     pub deleted_by: Option<String>,
     /// The database clock's now, in epoch milliseconds, for the page.
@@ -584,12 +732,10 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
         &[Value::from(contest_id)],
     )?;
     let relay_heard_secs_ago = heard.and_then(|h| h.secs);
-    let keep_ms = if mode == Mode::Replays {
-        f64::from(REPLAY_KEEP_MINUTES) * 60_000.0
-    } else {
-        f64::from(row.retention_days) * 86_400_000.0
-    };
-    let due_ms = row.last_recorded_ms.map(|at| at + keep_ms);
+    let keep_minutes = keep_in(&row, mode)?.minutes();
+    let due_ms = row
+        .last_recorded_ms
+        .map(|at| at + keep_minutes as f64 * 60_000.0);
     let now_ms = window.now_ms as f64;
     let overdue = due_ms.is_some_and(|due| due < now_ms)
         && relay_heard_secs_ago.is_none_or(|secs| secs > RELAY_SILENT_SECS);
@@ -597,6 +743,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
         mode,
         chosen: row.chosen,
         retention_days: row.retention_days,
+        keep_minutes,
         window_start_ms: window.start_ms,
         window_end_ms: window.end_ms,
         in_window,
@@ -620,6 +767,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
         due_ms,
         overdue,
         delete_pending: row.delete_id.is_some(),
+        left_on: left_on(host, contest_id)?,
         deleted_ms: row.deleted_ms,
         deleted_by: row.deleted_by,
         now_ms,
@@ -677,6 +825,22 @@ mod tests {
         assert_eq!(record_now(Mode::Replays, true, None), (true, false));
         assert_eq!(record_now(Mode::Replays, false, None), (false, false));
         assert_eq!(record_now(Mode::Both, false, None), (false, false));
+    }
+
+    #[test]
+    fn turning_replays_off_keeps_the_minutes_contestants_were_told() {
+        let replays = Keep::Minutes(REPLAY_KEEP_MINUTES);
+        assert_eq!(keep_of(Mode::Replays, None, 30), replays);
+        assert_eq!(keep_of(Mode::Replays, Some(Mode::Both), 30), replays);
+        assert_eq!(keep_of(Mode::Off, Some(Mode::Replays), 30), replays);
+        // Footage kept for days stays for its days once recording is off.
+        assert_eq!(keep_of(Mode::Off, Some(Mode::Both), 30), Keep::Days(30));
+        assert_eq!(keep_of(Mode::Off, None, 30), Keep::Days(30));
+        assert_eq!(
+            keep_of(Mode::Webcams, Some(Mode::Replays), 7),
+            Keep::Days(7)
+        );
+        assert_eq!(Keep::Days(7).minutes(), 7 * 24 * 60);
     }
 
     #[test]

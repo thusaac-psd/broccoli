@@ -21,6 +21,15 @@ export function countedRows(board: BoardFeed): BoardRow[] {
 }
 
 /**
+ * The board says nothing of who solved what: its contest keeps the standings
+ * from the public (`full` is off), or each problem's results. A count from it
+ * would be a zero nobody earned, so nothing draws one.
+ */
+export function hidesResults(board: BoardFeed): boolean {
+  return !board.full || board.problem_results_hidden === true;
+}
+
+/**
  * A scored board that gives no team's total: its contest hides them, so its
  * rows stand in no order of merit and none of them has "0".
  */

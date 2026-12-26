@@ -67,10 +67,10 @@ export const OVERLAY_SOURCES = [
 export const DOCK_SOURCES = ['dock@obs-main', 'dock@obs-backup'] as const;
 
 /**
- * The check card's own source name: never an overlay's, so a live check card
- * never hides a dead program overlay in the studio's list.
+ * The check cards of the same OBS machines: never an overlay's name, so a
+ * live check card never hides a dead program overlay in the studio's list.
  */
-export const CHECK_SOURCE = 'check@obs-main';
+export const CHECK_SOURCES = ['check@obs-main', 'check@obs-backup'] as const;
 
 /** The commands that set up the danmaku agent on the streaming machine:
     its secrets first, asked for on the terminal, then the service. */

@@ -3,6 +3,7 @@
 // cutting. Kept apart from React so it unit-tests: which teams a filter
 // shows, which tiles play, and what a tile that does not play says.
 import { BOARD_ROWS } from '../cells.ts';
+import { type Seats, teamMatch } from './team-search.ts';
 import type { BoardRow, RelayFeed, RelayTeam } from './types.ts';
 
 /** Which teams the wall shows. */
@@ -42,10 +43,10 @@ export interface WallOptions {
   suggested: readonly number[];
   /** Only this school, where one is picked. */
   school: string | null;
-  /** What the director typed: part of a name, a school or a seat. */
+  /** What the director typed (`teamMatch`). */
   query: string;
   /** Each team's room and seat, from the relay's table. */
-  seats: ReadonlyMap<number, { room: string | null; seat: string | null }>;
+  seats: Seats;
 }
 
 /** The school a row belongs to, as the wall groups it. */
@@ -68,14 +69,6 @@ export function hasPending(row: BoardRow): boolean {
   return row.cells.some(
     (cell) => cell.status !== 'solved' && (cell.pending ?? 0) > 0,
   );
-}
-
-/** Where a team sits, as the director reads it off a desk: "A-12". */
-export function seatLabel(
-  where: { room: string | null; seat: string | null } | undefined,
-): string | null {
-  if (!where?.seat) return null;
-  return where.room ? `${where.room} ${where.seat}` : where.seat;
 }
 
 /** The teams the wall shows, in the order it shows them. */
@@ -115,20 +108,11 @@ export function wallTeams(
   if (options.school) {
     shown = shown.filter((row) => schoolOf(row) === options.school);
   }
-  const query = options.query.trim().toLocaleLowerCase();
-  if (query) {
-    shown = shown.filter((row) =>
-      [
-        row.display_name,
-        row.username,
-        row.organization,
-        row.short_name,
-        seatLabel(options.seats.get(row.user_id)),
-        options.seats.get(row.user_id)?.seat,
-      ].some((text) => text?.toLocaleLowerCase().includes(query)),
-    );
-  }
-  return shown;
+  const { query, seats } = options;
+  if (!query.trim()) return shown;
+  return shown.filter(
+    (row) => teamMatch(row, query, seats.get(row.user_id)) > 0,
+  );
 }
 
 /**

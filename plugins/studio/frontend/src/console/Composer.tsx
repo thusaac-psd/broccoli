@@ -14,7 +14,14 @@ import type { SlateData } from '../slate/SlateCanvas.tsx';
 import type { SlateSource } from '../slate/SlateScene.tsx';
 import { SlateThumb } from '../slate/SlateThumb.tsx';
 import { aroundTeams, readTeams, SPLIT_MAX, topTeams } from '../split.ts';
-import type { Presets, PresetsEdit } from './api.ts';
+import type { LowerThirdPreset, Presets, PresetsEdit } from './api.ts';
+
+/** Saves `edit` to the desk's presets. For one that forgets a preset,
+    `forgot` names it and brings it back. */
+export type SavePresets = (
+  edit: PresetsEdit,
+  forgot?: { what: string; back: PresetsEdit },
+) => void;
 
 /** The scenes in the order the console offers them; the digit keys follow it. */
 export const CONSOLE_SCENES: readonly Scene[] = [
@@ -55,7 +62,7 @@ interface Props {
   board: BoardFeed | null;
   /** The desk's presets, once read, and how to save a change to it. */
   presets: Presets | null;
-  onSavePresets: (edit: PresetsEdit) => void;
+  onSavePresets: SavePresets;
   /** Team feeds play: a relay is set. */
   hasFeeds?: boolean;
   /** Opens the slate cards, which live beside the composer. */
@@ -821,7 +828,7 @@ function NoticeField({
   set: Set;
   board: BoardFeed | null;
   presets: Presets | null;
-  onSave: (edit: PresetsEdit) => void;
+  onSave: SavePresets;
 }) {
   const { t } = useTranslation();
   const problem = typeof params.problem === 'string' ? params.problem : null;
@@ -874,17 +881,26 @@ function NoticeField({
           {text}
         </Button>
       ))}
-      {presets?.notices.map((text) => (
+      {presets?.notices.map((text, at) => (
         <Chip
           key={text}
           label={text}
           removeLabel={t('studio.console.presets.remove', { what: text })}
           onPick={() => set({ notice: text })}
           onRemove={() =>
-            onSave((now) => ({
-              ...now,
-              notices: now.notices.filter((n) => n !== text),
-            }))
+            onSave(
+              (now) => ({
+                ...now,
+                notices: now.notices.filter((n) => n !== text),
+              }),
+              {
+                what: text,
+                back: (now) => ({
+                  ...now,
+                  notices: withBack(now.notices, text, at, (n) => n === text),
+                }),
+              },
+            )
           }
         />
       ))}
@@ -908,6 +924,18 @@ function NoticeField({
       </div>
     </div>
   );
+}
+
+/** `list` with `item` back where it was, unless someone saved it again. */
+function withBack<T>(
+  list: T[],
+  item: T,
+  at: number,
+  same: (each: T) => boolean,
+): T[] {
+  return list.some(same)
+    ? list
+    : [...list.slice(0, at), item, ...list.slice(at)];
 }
 
 /** A saved preset: a click uses it, its cross forgets it. */
@@ -955,7 +983,7 @@ function LowerThirdPresets({
   params: Record<string, unknown>;
   set: Set;
   presets: Presets | null;
-  onSave: (edit: PresetsEdit) => void;
+  onSave: SavePresets;
 }) {
   const { t } = useTranslation();
   if (!presets) return null;
@@ -966,8 +994,10 @@ function LowerThirdPresets({
   );
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {presets.lower_thirds.map((third) => {
+      {presets.lower_thirds.map((third, at) => {
         const label = third.role ? `${third.name} · ${third.role}` : third.name;
+        const same = (each: LowerThirdPreset) =>
+          each.name === third.name && each.role === third.role;
         return (
           <Chip
             key={label}
@@ -975,13 +1005,19 @@ function LowerThirdPresets({
             removeLabel={t('studio.console.presets.remove', { what: label })}
             onPick={() => set({ name: third.name, role: third.role })}
             onRemove={() =>
-              onSave((now) => ({
-                ...now,
-                lower_thirds: now.lower_thirds.filter(
-                  (each) =>
-                    each.name !== third.name || each.role !== third.role,
-                ),
-              }))
+              onSave(
+                (now) => ({
+                  ...now,
+                  lower_thirds: now.lower_thirds.filter((each) => !same(each)),
+                }),
+                {
+                  what: label,
+                  back: (now) => ({
+                    ...now,
+                    lower_thirds: withBack(now.lower_thirds, third, at, same),
+                  }),
+                },
+              )
             }
           />
         );

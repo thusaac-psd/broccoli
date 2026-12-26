@@ -320,3 +320,52 @@ async fn waiting_screens_are_capped_and_only_staff_reach_the_screens_page() {
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
 }
+
+/// Reports `source` with a display key; the status.
+async fn heartbeat(s: &Setup, key: &str, source: &str) -> u16 {
+    s.app
+        .client
+        .post(format!(
+            "{}/api/v1/contests/{}/broadcast/heartbeat",
+            s.app.base_url, s.contest
+        ))
+        .header("X-Broadcast-Key", key)
+        .json(
+            &json!({ "source": source, "kind": "venue", "showing": "board",
+                       "show_version": 1, "data_age_ms": 400, "release": "1.2.3" }),
+        )
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// The host takes a source's name in a small set of characters, so a screen
+/// reports under its id: the name staff gave it can hold spaces or Chinese.
+/// `venueSource` in the frontend's `venue/api.ts` makes the same name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_screen_reports_under_its_id() {
+    let s = setup().await;
+    let (_, waiting) = hello(&s, None).await;
+    let res = pair(&s, waiting["code"].as_str().unwrap(), "左侧 projector").await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let id = res.body["id"].as_i64().unwrap();
+    let (_, paired) = hello(&s, waiting["token"].as_str()).await;
+    assert_eq!(paired["id"], id);
+    let key = paired["key"].as_str().unwrap();
+
+    assert_eq!(heartbeat(&s, key, "左侧 projector").await, 400);
+    let source = format!("venue@{id}");
+    assert_eq!(heartbeat(&s, key, &source).await, 204);
+    let res = s
+        .app
+        .get_with_token(
+            &format!("/api/v1/contests/{}/broadcast/sources", s.contest),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["sources"][0]["source"], source.as_str());
+    assert_eq!(res.body["sources"][0]["health"], "live");
+}

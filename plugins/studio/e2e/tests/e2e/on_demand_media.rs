@@ -150,7 +150,7 @@ async fn a_feed_goes_full_only_while_it_may_be_shown_and_everything_goes_full_wi
         .await;
     let code = res.body["code"].as_str().unwrap().to_string();
     let user = res.body["teams"][0]["user_id"].as_i64().unwrap();
-    let enrolment = capture::enrol(&app.base_url, &code, "lab-01")
+    let enrolment = capture::enrol(&app.base_url, &code, "lab-01", None)
         .await
         .unwrap();
     let res = app

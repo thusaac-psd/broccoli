@@ -1,7 +1,7 @@
 ---
 title: Serving ICPC tools
 sidebar_label: ICPC tools
-sidebar_position: 4
+sidebar_position: 5
 ---
 
 # Serving ICPC tools
@@ -13,7 +13,8 @@ overlays read. Any contest type that serves those feeds works, and every rank,
 count and time comes from the contest's own board.
 
 The bridge is part of `broccoli-feeds`, the program that runs the media relay.
-Run it on a machine on the contest network, such as the streaming machine.
+Run it on a machine on the contest network, such as the streaming machine. Run
+the commands on this page from the release bundle's `tools/studio` folder.
 
 ## Two views
 
@@ -38,7 +39,7 @@ closed contest network: by default it listens on this machine only
 2. On the machine, install the bridge as a service:
 
    ```bash
-   sudo broccoli-feeds clics install --server http://10.0.0.2:3000 --contest 4 --bind 10.0.0.5:8090
+   sudo ./broccoli-feeds clics install --server http://10.0.0.2:3000 --contest 4 --bind 10.0.0.5:8090
    ```
 
    Paste the key when asked. The service starts at boot and starts again when
@@ -47,8 +48,8 @@ closed contest network: by default it listens on this machine only
 3. Point the ICPC tools at `http://10.0.0.5:8090/api` with the account they
    need.
 
-`broccoli-feeds clics accounts --contest 4` prints the accounts again.
-`broccoli-feeds clics rotate --contest 4` gives both new passwords, which the
+`sudo ./broccoli-feeds clics accounts --contest 4` prints the accounts again.
+`sudo ./broccoli-feeds clics rotate --contest 4` gives both new passwords, which the
 bridge takes when it next starts.
 
 ## Sign in for the full view
@@ -57,7 +58,7 @@ The full view reads as a staff member of the contest. Sign one in on the
 bridge's machine:
 
 ```bash
-sudo broccoli-feeds clics login --server http://10.0.0.2:3000 --contest 4
+sudo ./broccoli-feeds clics login --server http://10.0.0.2:3000 --contest 4
 ```
 
 Open the address it shows, sign in, and enter the code. The bridge keeps the
@@ -81,7 +82,7 @@ working, when:
   frozen;
 - the sign-in has ended. Sign in again.
 
-`broccoli-feeds clics logout --server http://10.0.0.2:3000 --contest 4` signs
+`sudo ./broccoli-feeds clics logout --server http://10.0.0.2:3000 --contest 4` signs
 the bridge out, and the full view stops at its next read. The bridge's log
 says when the full view is first read, then at most once a minute how many
 reads it served.

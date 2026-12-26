@@ -27,6 +27,11 @@ export const ROUTES: MockRoute[] = [
     version: 0,
     kit: { sponsors: [], tone: 'dark' },
   })),
+  studio('GET /venue', () => ({
+    version: 0,
+    plan: { groups: [{ id: 'hall', name: '', item: { kind: 'program' } }] },
+    screens: [],
+  })),
   studio('GET /floor', () => ({ places: [] })),
   studio('GET /capture', () => ({
     code: null,
@@ -37,6 +42,8 @@ export const ROUTES: MockRoute[] = [
     on_demand: false,
     started: false,
     guessing: false,
+    after_end: false,
+    over: false,
     agents: [],
     teams: [],
   })),

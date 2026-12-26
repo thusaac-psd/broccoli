@@ -240,6 +240,30 @@ async fn one_command_installs_the_agent_and_its_uninstall_leaves_nothing() {
         "{}",
         res.text
     );
+    // Run again, with the code or with none, it puts the program back and
+    // the machine keeps the enrolment it has.
+    let state = |root: &Path| {
+        std::fs::read(
+            root.join("var/lib/broccoli-capture")
+                .join(broccoli_feeds::capture::STATE_FILE),
+        )
+        .unwrap()
+    };
+    let enrolment = state(&root);
+    for code in [code.as_str(), ""] {
+        std::fs::write(&installed, "old").unwrap();
+        let out = run_script(&script, &server, &root, code, None);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            std::fs::read(&installed).unwrap(),
+            std::fs::read(&binary).unwrap()
+        );
+        assert_eq!(state(&root), enrolment);
+    }
     // The code is never written: only the machine's own secret is kept.
     for file in files(&root) {
         let bytes = std::fs::read(&file).unwrap();

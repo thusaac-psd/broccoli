@@ -6,20 +6,25 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { useId, useMemo, useState } from 'react';
 import { useLocation } from 'react-router';
 
-import { boardCell, runLook } from '../cells.ts';
+import { boardCell, runLook, scoreText } from '../cells.ts';
 import { stageLine } from '../ceremony.ts';
 import { type ClockView, contestClock, formatClock } from '../clock.ts';
-import { findTeams } from '../console/model.ts';
+import { findTeams, runsOf } from '../console/model.ts';
+import { shotDetail } from '../console/shot-detail.ts';
 import { notUpdatingFor } from '../feed/stale.ts';
+import type { Seats } from '../feed/team-search.ts';
 import type { BoardFeed, BoardRow, RunFeed, Shot } from '../feed/types.ts';
 import {
   dataAgeMs,
   type Pictures,
+  type TeamRuns,
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
+import { useTeamRuns } from '../feed/use-team-runs.ts';
 import { useHeartbeat } from '../heartbeat.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { placeOf } from '../standing.ts';
 import {
   SuggestionList,
   useReasonText,
@@ -27,6 +32,7 @@ import {
 } from '../suggestions/SuggestionList.tsx';
 import { suggestionsState } from '../suggestions/suggestions.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
+import { useWakeLock } from '../wake-lock.ts';
 import {
   type ProblemCrib,
   problemCribs,
@@ -67,6 +73,7 @@ export function McScreen() {
     withSuggestions: true,
   });
   const now = useServerNow(1000);
+  useWakeLock();
   // When the page opened, for reads never answered: the page renders every
   // second with the clock, so the age below stays current.
   const [openedAt] = useState(() => performance.now());
@@ -127,6 +134,11 @@ export function McScreen() {
     performance.now(),
   );
   const suggestionDetail = useSuggestionDetail(board);
+  const places = feed.slates.floor;
+  const seats = useMemo<Seats>(
+    () => new Map(places?.map((place) => [place.user_id, place])),
+    [places],
+  );
 
   const open = (subject: Subject) => {
     setChosen(subject);
@@ -148,9 +160,20 @@ export function McScreen() {
       className="dark flex h-screen flex-col bg-background text-foreground"
       data-testid="mc"
     >
-      <header className="flex flex-wrap items-stretch gap-px border-b bg-border">
-        <OnAirCell label={t('studio.mc.onAir')} shot={program} tone="air" />
-        <OnAirCell label={t('studio.mc.next')} shot={preview} tone="next" />
+      <header className="flex items-stretch gap-px border-b bg-border max-sm:flex-col">
+        <ShotCell
+          label={t('studio.mc.onAir')}
+          shot={program}
+          board={board}
+          tone="air"
+        />
+        <ShotCell
+          label={t('studio.mc.next')}
+          shot={preview}
+          board={board}
+          tone="next"
+          onOpen={next ? () => open(next) : undefined}
+        />
         <ClockCell clock={clock} heldBack={board?.held_back ?? false} />
       </header>
       {replaying ? (
@@ -225,14 +248,18 @@ export function McScreen() {
                   if (subject) open(subject);
                 }}
                 detail={suggestionDetail}
+                opens={(suggestion) => subjectOfSuggestion(suggestion) !== null}
               />
             </div>
           ) : tab === 'teams' ? (
             <TeamList
               rows={board?.rows ?? []}
+              standingsHidden={board?.full === false}
               says={says}
+              seats={seats}
               shown={shown}
               onAir={onAir}
+              next={next}
               onOpen={(userId) => open({ kind: 'team', userId })}
             />
           ) : (
@@ -240,6 +267,7 @@ export function McScreen() {
               problems={problems}
               shown={shown}
               onAir={onAir}
+              next={next}
               onOpen={(label) => open({ kind: 'problem', label })}
             />
           )}
@@ -268,6 +296,7 @@ export function McScreen() {
               board={board}
               row={rowOf(board, shown.userId)}
               runs={feed.runs.data}
+              teamRuns={feed.teamRuns}
               pronunciation={says.get(shown.userId)}
               pictures={feed.pictures}
             />
@@ -295,7 +324,7 @@ function Tag({
   return (
     <span
       className={cn(
-        'rounded-sm px-1.5 py-0.5 text-xs font-semibold',
+        'shrink-0 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs font-semibold',
         tone === 'air' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white',
       )}
     >
@@ -304,25 +333,54 @@ function Tag({
   );
 }
 
-function OnAirCell({
+/** The mark of a team or problem on air or up next, in a list. */
+function SubjectTag({
+  subject,
+  onAir,
+  next,
+}: {
+  subject: Subject;
+  onAir: Subject;
+  next: Subject;
+}) {
+  const { t } = useTranslation();
+  if (sameSubject(subject, onAir)) {
+    return <Tag tone="air">{t('studio.mc.onAir')}</Tag>;
+  }
+  if (sameSubject(subject, next)) {
+    return <Tag tone="next">{t('studio.mc.next')}</Tag>;
+  }
+  return null;
+}
+
+/** What is on air or next: its scene, and the team or problem it shows.
+    Pressed, it opens that in the crib. */
+function ShotCell({
   label,
   shot,
+  board,
   tone,
+  onOpen,
 }: {
   label: string;
   shot: Shot | undefined;
+  board: BoardFeed | null;
   tone: 'air' | 'next';
+  onOpen?: () => void;
 }) {
   const { t } = useTranslation();
   const scene = shot?.scene;
   const known = scene && /^[a-z-]+$/.test(scene);
-  const detail = shot
-    ? (shot.params.problem ??
-      (typeof shot.params.name === 'string' ? shot.params.name : null))
-    : null;
+  const detail = shot ? shotDetail(shot, board) : null;
+  const Cell = onOpen ? 'button' : 'div';
   return (
-    <div
-      className="flex min-w-0 flex-1 items-center gap-2 bg-background px-4 py-2"
+    <Cell
+      type={onOpen ? 'button' : undefined}
+      onClick={onOpen}
+      className={cn(
+        'flex min-w-0 flex-1 items-center gap-2 bg-background px-4 py-2 text-left',
+        onOpen && 'hover:bg-accent',
+      )}
       data-cell={tone}
     >
       <Tag tone={tone}>{label}</Tag>
@@ -330,9 +388,9 @@ function OnAirCell({
         {known
           ? t(`studio.console.scenes.${scene}`, { defaultValue: scene })
           : '–'}
-        {typeof detail === 'string' && detail ? ` · ${detail}` : ''}
+        {detail ? ` · ${detail}` : ''}
       </span>
-    </div>
+    </Cell>
   );
 }
 
@@ -372,20 +430,29 @@ function ClockCell({
 function TeamList({
   rows,
   says,
+  seats,
   shown,
   onAir,
+  next,
   onOpen,
+  standingsHidden,
 }: {
   rows: BoardRow[];
   says: Map<number, string>;
+  seats: Seats;
   shown: Subject;
   onAir: Subject;
+  next: Subject;
   onOpen: (userId: number) => void;
+  /** The contest keeps its standings from the public, so none is listed. */
+  standingsHidden: boolean;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const id = useId();
-  const listed = query.trim() ? findTeams(rows, query, rows.length) : rows;
+  const listed = query.trim()
+    ? findTeams(rows, query, rows.length, seats)
+    : rows;
   return (
     <>
       <div className="border-b p-2">
@@ -397,6 +464,11 @@ function TeamList({
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
+      {standingsHidden && rows.length === 0 ? (
+        <p className="p-3 text-sm text-muted-foreground">
+          {t('studio.mc.standingsHidden')}
+        </p>
+      ) : null}
       <ul
         className="min-h-0 flex-1 divide-y overflow-y-auto"
         aria-label={t('studio.mc.teams')}
@@ -415,7 +487,7 @@ function TeamList({
                 )}
               >
                 <span className="w-8 shrink-0 text-right tabular-nums text-muted-foreground">
-                  {row.rank ?? '–'}
+                  {placeOf(row) ?? '–'}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">
@@ -427,9 +499,7 @@ function TeamList({
                       .join(' · ')}
                   </span>
                 </span>
-                {sameSubject(subject, onAir) ? (
-                  <Tag tone="air">{t('studio.mc.onAir')}</Tag>
-                ) : null}
+                <SubjectTag subject={subject} onAir={onAir} next={next} />
               </button>
             </li>
           );
@@ -443,11 +513,13 @@ function ProblemList({
   problems,
   shown,
   onAir,
+  next,
   onOpen,
 }: {
   problems: ProblemCrib[];
   shown: Subject;
   onAir: Subject;
+  next: Subject;
   onOpen: (label: string) => void;
 }) {
   const { t } = useTranslation();
@@ -482,15 +554,15 @@ function ProblemList({
                   </span>
                 ) : null}
               </span>
-              <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
-                {t('studio.mc.solvedOf', {
-                  solved: problem.solved,
-                  tried: problem.tried,
-                })}
-              </span>
-              {sameSubject(subject, onAir) ? (
-                <Tag tone="air">{t('studio.mc.onAir')}</Tag>
+              {problem.counted ? (
+                <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                  {t('studio.mc.solvedOf', {
+                    solved: problem.solved,
+                    tried: problem.tried,
+                  })}
+                </span>
               ) : null}
+              <SubjectTag subject={subject} onAir={onAir} next={next} />
             </button>
           </li>
         );
@@ -503,24 +575,28 @@ function TeamCrib({
   board,
   row,
   runs,
+  teamRuns,
   pronunciation,
   pictures,
 }: {
   board: BoardFeed | null;
   row: BoardRow | undefined;
+  /** The contest's latest runs, which stand in until the team's own are
+      read. */
   runs: RunFeed | null;
+  teamRuns: TeamRuns;
   pronunciation: string | undefined;
   pictures: Pictures;
 }) {
   const { t } = useTranslation();
+  const own = useTeamRuns(teamRuns, row?.user_id ?? 0, !row);
   if (!board || !row) {
     return <p className="text-muted-foreground">{t('studio.mc.noTeam')}</p>;
   }
   const logo = pictures(row.logo_hash);
   const photo = pictures(row.photo_hash);
-  const recent = (runs?.runs ?? [])
-    .filter((run) => run.user_id === row.user_id)
-    .slice(0, TEAM_RUNS);
+  const history = own ?? runs;
+  const recent = runsOf(history, row.user_id).slice(0, TEAM_RUNS);
   return (
     <article className="flex flex-col gap-4" data-testid="mc-team">
       <div className="flex gap-4">
@@ -549,9 +625,15 @@ function TeamCrib({
         <p className="text-xl">{row.members.join(' · ')}</p>
       ) : null}
       <dl className="flex flex-wrap gap-px overflow-hidden rounded-md border bg-border">
-        <Stat label={t('studio.screen.board.rank')} value={row.rank ?? '–'} />
+        <Stat
+          label={t('studio.screen.board.rank')}
+          value={placeOf(row) ?? '–'}
+        />
         {row.score !== undefined ? (
-          <Stat label={t('studio.screen.board.score')} value={row.score} />
+          <Stat
+            label={t('studio.screen.board.score')}
+            value={scoreText(row.score)}
+          />
         ) : (
           <>
             <Stat
@@ -607,7 +689,7 @@ function TeamCrib({
           </h3>
           <ul className="divide-y rounded-md border">
             {recent.map((run) => {
-              const look = runLook(run, runs?.held_back ?? false);
+              const look = runLook(run, history?.held_back ?? false);
               return (
                 <li key={run.id} className="flex items-center gap-3 px-3 py-2">
                   <span className="w-6 font-semibold">{run.label}</span>
@@ -663,20 +745,25 @@ function ProblemCribView({
       {problem.note ? (
         <p className="whitespace-pre-wrap text-lg">{problem.note}</p>
       ) : null}
-      <dl className="flex flex-wrap gap-px overflow-hidden rounded-md border bg-border">
-        <Stat label={t('studio.screen.stats.solved')} value={problem.solved} />
-        <Stat label={t('studio.screen.stats.tried')} value={problem.tried} />
-        <Stat
-          label={t('studio.screen.stats.first')}
-          value={
-            problem.first
-              ? problem.first.minute !== undefined
-                ? `${problem.first.row.display_name} · ${t('studio.screen.team.minute', { minute: problem.first.minute })}`
-                : problem.first.row.display_name
-              : '–'
-          }
-        />
-      </dl>
+      {problem.counted ? (
+        <dl className="flex flex-wrap gap-px overflow-hidden rounded-md border bg-border">
+          <Stat
+            label={t('studio.screen.stats.solved')}
+            value={problem.solved}
+          />
+          <Stat label={t('studio.screen.stats.tried')} value={problem.tried} />
+          <Stat
+            label={t('studio.screen.stats.first')}
+            value={
+              problem.first
+                ? problem.first.minute !== undefined
+                  ? `${problem.first.row.display_name} · ${t('studio.screen.team.minute', { minute: problem.first.minute })}`
+                  : problem.first.row.display_name
+                : '–'
+            }
+          />
+        </dl>
+      ) : null}
     </article>
   );
 }

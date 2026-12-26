@@ -266,7 +266,7 @@ test.describe('broadcast setup', () => {
     const download = page.waitForEvent('download');
     await page.getByTestId('download-obs').click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe('broccoli-contest-1-broadcast.json');
+    expect(file.suggestedFilename()).toBe('broccoli-contest-1-obs-main.json');
     const collection = JSON.parse(
       await readFile((await file.path())!, 'utf8'),
     ) as {
@@ -292,6 +292,104 @@ test.describe('broadcast setup', () => {
       await main.inputValue(),
       expect.stringMatching(/&check$/),
     ]);
+  });
+
+  test('lays out the backup OBS under its own names, on a page over plain http', async ({
+    page,
+  }) => {
+    // A page over plain http has neither.
+    await page.addInitScript(() => {
+      Object.defineProperty(crypto, 'randomUUID', { value: undefined });
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => ({ key: OBS_KEY, broadcast_key: broadcastKey(3, 'OBS') }),
+        ],
+      ],
+    });
+    await page.getByRole('button', { name: 'New key for OBS' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Copy Key', exact: true }).click();
+    await page.evaluate(() => {
+      const field = document.createElement('textarea');
+      document.querySelector('[role="dialog"]')!.append(field);
+      field.setAttribute('aria-label', 'Pasted');
+    });
+    const pasted = dialog.getByRole('textbox', { name: 'Pasted' });
+    await pasted.press('ControlOrMeta+v');
+    await expect(pasted).toHaveValue(OBS_KEY);
+
+    await dialog.getByTestId('obs-machine').click();
+    await page.getByRole('option', { name: 'Backup OBS' }).click();
+    const download = page.waitForEvent('download');
+    await page.getByTestId('download-obs').click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('broccoli-contest-1-obs-backup.json');
+    const collection = JSON.parse(
+      await readFile((await file.path())!, 'utf8'),
+    ) as { sources: { uuid: string; settings: { url?: string } }[] };
+    expect(new Set(collection.sources.map((s) => s.uuid)).size).toBe(
+      collection.sources.length,
+    );
+    expect(collection.sources.flatMap((s) => s.settings.url ?? [])).toEqual([
+      expect.stringMatching(/&source=program%40obs-backup$/),
+      expect.stringMatching(/&source=check%40obs-backup&check$/),
+    ]);
+  });
+
+  test('says what stops when a key is revoked, by what the key is for', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [
+        broadcastKey(2, 'OBS main'),
+        broadcastKey(6, 'Media relay', false, 'relay'),
+      ],
+    });
+    await keysTab(page).click();
+    for (const [id, says] of [
+      [2, 'goes blank at once'],
+      [6, 'A running relay keeps its feeds until it next restarts'],
+    ] as const) {
+      await page
+        .locator(`[data-key-id="${id}"]`)
+        .getByRole('button', { name: 'Revoke' })
+        .click();
+      await expect(page.getByRole('dialog')).toContainText(says);
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Cancel' })
+        .click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+  });
+
+  test('leads to the studio’s other pages, with the sidebar lit on each', async ({
+    page,
+  }, info) => {
+    await open(page);
+    const nav = page.getByRole('navigation', { name: 'Studio', exact: true });
+    await expect(nav.getByRole('link')).toHaveText([
+      'Director console',
+      'Broadcast setup',
+      'Slates',
+      'Venue screens',
+    ]);
+    await expect(
+      nav.getByRole('link', { name: 'Broadcast setup' }),
+    ).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('link', { name: 'Venue screens' }).click();
+    await expect(page).toHaveURL(/\/studio\/screens$/);
+    await expect(nav).toBeVisible();
+    if (info.project.name !== 'desktop') return;
+    await expect(
+      page.getByRole('link', { name: 'Studio', exact: true }),
+    ).toHaveAttribute('data-active', 'true');
   });
 
   test('saves a desk note for one problem and keeps the others', async ({
@@ -950,10 +1048,10 @@ test.describe('broadcast setup', () => {
     });
     await expect(check(page, 'boardTeams')).toHaveAttribute(
       'data-state',
-      'fail',
+      'warn',
     );
     await expect(check(page, 'boardTeams')).toContainText(
-      'does not show its board publicly',
+      'hides its standings from the public',
     );
   });
 
@@ -1076,11 +1174,16 @@ test.describe('team machines', () => {
             const body = request.postDataJSON() as Record<string, unknown>;
             writes.push({ method: request.method(), path, body });
             if (path.endsWith('/confirm')) {
-              const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
+              const ids =
+                path === '/confirm'
+                  ? (body as { agents: number[] }).agents
+                  : [Number(/\/agents\/(\d+)/.exec(path)?.[1])];
               current = {
                 ...current,
                 agents: current.agents.map((agent) =>
-                  agent.id === id ? { ...agent, reenrolled: false } : agent,
+                  ids.includes(agent.id)
+                    ? { ...agent, reenrolled: false, identity_changed: false }
+                    : agent,
                 ),
               };
               return route.fulfill({ json: current });
@@ -1250,7 +1353,7 @@ test.describe('team machines', () => {
         locale === 'en' ? 'Held, confirm it' : '待确认',
       );
       await expect(rows.nth(8)).toContainText(
-        locale === 'en' ? 'Enrolled again' : '重新登记过',
+        locale === 'en' ? 'Enrolled again' : '重新注册过',
       );
       // 200 rows get the page's whole width, not a column beside the QR.
       const pageWidth = (await page.getByTestId('studio-setup').boundingBox())!
@@ -1334,6 +1437,85 @@ test.describe('team machines', () => {
     await again.getByRole('button', { name: 'It is ours' }).click();
     await expect(again).toHaveCount(0);
     expect(writes.map((w) => w.path)).toEqual(['/agents/10/confirm']);
+  });
+
+  test('confirms every machine that enrolled again at once, but not one another machine uses', async ({
+    page,
+  }) => {
+    const state = { ...capture(), started: false };
+    state.agents = state.agents.slice(8, 14).map((agent, i) => ({
+      ...agent,
+      reenrolled: i < 4,
+      identity_changed: i === 3,
+      report: agent.report && {
+        ...agent.report,
+        hostname: i === 3 ? 'lab-a-55' : agent.hostname,
+      },
+    }));
+    const writes = await machines(page, state);
+    const again = page.locator('[data-testid="machine"][data-reenrolled]');
+    await expect(again).toHaveCount(4);
+    // Before the start the preflight says what the start would do.
+    await expect(check(page, 'machines')).toContainText(
+      '4 machines enrolled again. Once the contest starts, they send nothing until you confirm them',
+    );
+    await page.getByRole('button', { name: 'Confirm all 3' }).click();
+    await page
+      .getByRole('dialog', { name: 'Are these 3 machines yours?' })
+      .getByRole('button', { name: 'They are ours' })
+      .click();
+    await expect(again).toHaveCount(1);
+    await expect(again).toContainText(
+      'Now used by another machine, or renamed: lab-a-55',
+    );
+    await expect(
+      page.getByRole('button', { name: /^Confirm all/ }),
+    ).toHaveCount(0);
+    expect(writes).toEqual([
+      { method: 'POST', path: '/confirm', body: { agents: [9, 10, 11] } },
+    ]);
+  });
+
+  test('names a machine whose team the seat plan has elsewhere', async ({
+    page,
+  }) => {
+    const state = { ...capture(), started: false };
+    state.agents = state.agents.slice(14, 18).map((agent, i) => ({
+      ...agent,
+      plan_team: i === 1 ? 'Team Seventeen' : null,
+      plan_machine: i === 1 ? 'lab-a-99' : null,
+    }));
+    await machines(page, state);
+    const off = page.locator('[data-testid="machine"][data-off-plan]');
+    await expect(off).toHaveCount(1);
+    await expect(page.getByTestId('machine').first()).toHaveAttribute(
+      'data-off-plan',
+      'true',
+    );
+    await expect(off).toContainText('Seat plan has Team Seventeen here');
+    await expect(off).toContainText('Seat plan has its team at lab-a-99');
+    await expect(check(page, 'machines')).toContainText(
+      'press Assign from seat plan',
+    );
+  });
+
+  test('says capture ended with the contest, and keeps it on when asked', async ({
+    page,
+  }) => {
+    const writes = await machines(page, { ...capture(), over: true });
+    const first = page.getByTestId('machine').first();
+    await expect(first).toHaveAttribute('data-state', 'over');
+    // Nothing is left to do, so the preflight has no line for them.
+    await expect(check(page, 'machines')).toHaveCount(0);
+    const keep = page.getByRole('switch', {
+      name: 'Keep capturing after the contest',
+    });
+    await expect(keep).not.toBeChecked();
+    await keep.click();
+    await expect(keep).toBeChecked();
+    expect(writes).toEqual([
+      { method: 'PUT', path: '', body: { after_end: true } },
+    ]);
   });
 
   test('says machines wait while no relay is set', async ({ page }) => {
@@ -1828,6 +2010,55 @@ test.describe('recording', () => {
     await expect(page.getByTestId('recording-overdue')).toBeVisible();
     await expect(page.getByTestId('recording-on-disk')).toHaveText('3.9 TB');
     await expect(page.getByTestId('recording-free')).toHaveText('60.0 GB (1%)');
+  });
+
+  test('asks before a setting deletes what is recorded', async ({ page }) => {
+    const { writes } = await recordingTab(
+      page,
+      recording({
+        mode: 'both',
+        disk: { free_bytes: 2e12, total_bytes: 4e12, recorded_bytes: 4.2e11 },
+      }),
+    );
+    await page.getByRole('radio', { name: /Replays only/ }).click();
+    await page.getByRole('button', { name: 'Save' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('more than 10 minutes ago');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(writes).toEqual([]);
+    await page.getByRole('radio', { name: 'Full' }).click();
+    await page.getByLabel('Keep for').fill('7');
+    await page.getByLabel('Keep for').press('Tab');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toContainText('more than 7 days ago');
+    await dialog.getByRole('button', { name: 'Save and delete' }).click();
+    await expect
+      .poll(() => writes)
+      .toEqual([
+        { method: 'PUT', path: '', body: { mode: 'both', retention_days: 7 } },
+      ]);
+  });
+
+  test('names the relays no longer in use that still hold recordings', async ({
+    page,
+  }) => {
+    await recordingTab(
+      page,
+      recording({
+        left_on: [
+          {
+            instance: 'a'.repeat(32),
+            name: 'relay-old',
+            recorded_bytes: 1.2e11,
+            reported_ms: NOW - 3_600_000,
+          },
+        ],
+      }),
+    );
+    const left = page.getByTestId('recording-left-on');
+    await expect(left).toContainText('relay-old');
+    await expect(left).toContainText('120 GB');
+    await expect(left).toContainText('/var/lib/broccoli-feeds/c1/recordings');
   });
 
   test('deletes every recording only once the word is typed', async ({

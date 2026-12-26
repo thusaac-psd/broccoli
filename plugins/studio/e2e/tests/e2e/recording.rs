@@ -411,3 +411,176 @@ async fn a_playback_token_plays_one_teams_recordings_and_is_logged() {
     assert_eq!(log[1]["username"], "pb_team");
     assert!(log[1]["at_ms"].as_f64().is_some());
 }
+
+/// Reports as the relay behind `route`, named `host`.
+async fn report_as(
+    app: &E2eTestApp,
+    route: &str,
+    host: &str,
+    recorded: u64,
+    deleted: Value,
+) -> Value {
+    let res = app
+        .post_without_token(
+            route,
+            &json!({ "now_ms": 0, "feeds": [], "addresses": [], "hostname": host,
+                     "disk": disk(500_000, recorded), "deleted": deleted }),
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    res.body["record"].clone()
+}
+
+/// A delete is done only on the relays that said so: one that was replaced
+/// while it held footage stays listed until it runs again and deletes it,
+/// or staff say they did it by hand.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_names_the_relays_that_still_hold_recordings() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("left_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": "relay", "scope": "relay" }),
+            &admin,
+        )
+        .await;
+    let key = res.body["key"].as_str().unwrap().to_string();
+    let start = |instance: &'static str| {
+        let (app, key) = (&app, key.clone());
+        async move {
+            let route = format!("relay/config?instance={instance}&take_over=1");
+            let res = with_key(app, &studio(contest, &route), &key).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body["report_path"].as_str().unwrap().to_string()
+        }
+    };
+    let recording = || {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .get_with_token(&studio(contest, "recording"), &admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    let left = |view: &Value| -> Vec<Value> {
+        view["left_on"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|relay| json!([relay["name"], relay["recorded_bytes"]]))
+            .collect()
+    };
+    const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const NEW: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let old = start(OLD).await;
+    report_as(&app, &old, "relay-old", 400_000, Value::Null).await;
+    assert_eq!(left(&recording().await), Vec::<Value>::new());
+
+    // The relay moves; the old machine keeps its footage.
+    let new = start(NEW).await;
+    report_as(&app, &new, "relay-new", 100_000, Value::Null).await;
+    let res = app
+        .post_with_token(&studio(contest, "recording/delete"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let id = report_as(&app, &new, "relay-new", 100_000, Value::Null).await["delete"].clone();
+    assert!(id.is_string());
+    let record = report_as(&app, &new, "relay-new", 0, id.clone()).await;
+    assert_eq!(record["delete"], Value::Null);
+    let view = recording().await;
+    assert_eq!(view["delete_pending"], false);
+    assert_eq!(left(&view), [json!(["relay-old", 400_000])]);
+
+    // Started again, the old one is told to delete; then nothing is left.
+    let old = start(OLD).await;
+    let record = report_as(&app, &old, "relay-old", 400_000, Value::Null).await;
+    assert_eq!(record["delete"], id);
+    let record = report_as(&app, &old, "relay-old", 0, id).await;
+    assert_eq!(record["delete"], Value::Null);
+    let new = start(NEW).await;
+    report_as(&app, &new, "relay-new", 5_000, Value::Null).await;
+    assert_eq!(left(&recording().await), Vec::<Value>::new());
+
+    // Deleted by hand, staff take it off the list; never the current one.
+    start(OLD).await;
+    assert_eq!(left(&recording().await), [json!(["relay-new", 5_000])]);
+    for (instance, stays) in [(OLD, 1), (NEW, 0)] {
+        let res = app
+            .post_with_token(
+                &studio(contest, &format!("recording/relays/{instance}/forget")),
+                &json!({}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(left(&res.body).len(), stays, "{}", res.text);
+    }
+}
+
+/// Contestants were told replays keep ten minutes: turning recording off
+/// keeps that, and a relay starts with the rule in its config.
+#[tokio::test(flavor = "multi_thread")]
+async fn replays_turned_off_are_still_deleted_after_their_minutes() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("keep_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": "relay", "scope": "relay" }),
+            &admin,
+        )
+        .await;
+    let key = res.body["key"].as_str().unwrap().to_string();
+    let set = |mode: &'static str| {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .put_with_token(
+                    &studio(contest, "recording"),
+                    &json!({ "mode": mode, "retention_days": 30 }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body["keep_minutes"].as_i64().unwrap()
+        }
+    };
+    let config = || async {
+        let route = studio(
+            contest,
+            "relay/config?instance=cccccccccccccccccccccccccccccccc",
+        );
+        with_key(&app, &route, &key).await.body
+    };
+    assert_eq!(set("replays").await, 10);
+    let body = config().await;
+    let mediamtx = body["mediamtx"].as_str().unwrap();
+    assert!(
+        mediamtx.contains("  recordDeleteAfter: 10m\n"),
+        "{mediamtx}"
+    );
+    let route = body["report_path"].as_str().unwrap();
+    let record = report(&app, route, disk(500_000, 1_000), Value::Null).await;
+    assert_eq!(record["webcams"], true);
+    assert_eq!(set("off").await, 10);
+    let record = report(&app, route, disk(500_000, 1_000), Value::Null).await;
+    assert_eq!(record["webcams"], false);
+    assert_eq!(record["delete_after_minutes"], 10);
+    // Kept for days, then off: the days stand.
+    assert_eq!(set("both").await, 30 * 24 * 60);
+    report(&app, route, disk(500_000, 1_000), Value::Null).await;
+    assert_eq!(set("off").await, 30 * 24 * 60);
+}

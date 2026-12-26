@@ -1,7 +1,7 @@
 ---
 title: Broadcast day checklist
 sidebar_label: Day checklist
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 # Broadcast day checklist
@@ -23,6 +23,12 @@ not use, such as team feeds or danmaku.
       Ubuntu and Debian). While capture is on, the agent shows a notice on the
       desktop that the screen and webcam are being sent, which stays until the
       contestant closes it.
+- [ ] Copy the image to the machines first, then run the install command on
+      each one. An image copied after it enrolled gives every machine the same
+      enrolment: the page marks it **Now used by another machine, or renamed**,
+      and from the start of the contest it sends nothing until you confirm it.
+      Enrol the copies one by one instead. A machine you renamed shows the same
+      mark, and **It is ours** clears it.
 
 ### Team machines
 
@@ -41,8 +47,15 @@ not use, such as team feeds or danmaku.
 
 3. Give each team its machine's hostname in the contest's seat plan, then
    choose **Assign from seat plan**, so each machine captures its own team.
-   A machine that enrols after that gets its team as it enrols.
-4. Once every machine shows up in the list, choose **Revoke** on the code. A
+   A machine that enrols after that gets its team as it enrols. If you change
+   the seat plan later, a machine whose team it now puts elsewhere says so on
+   its row and in the preflight, and keeps its team until you choose **Assign
+   from seat plan** again.
+4. Running the command again on an enrolled machine only updates the agent:
+   press Enter when it asks for a code. A machine you reinstalled from scratch enrols again under its name, and sends
+   nothing from the start of the contest until you confirm it, on its row or
+   with **Confirm all**.
+5. Once every machine shows up in the list, choose **Revoke** on the code. A
    code left working during the contest lets anyone holding it enrol a machine.
 
 ### Screen activity
@@ -122,23 +135,30 @@ every feed at full rate.
    together: a server older than its relay refuses the relay's suggestions.
    Running the install again restarts the relay: every feed blinks and shows
    its team's photo for a few seconds. Do it before the show or in a break.
+   A machine runs one relay: if a practice contest's relay is still installed
+   there, the install stops and prints the command that removes it.
 2. Under **Team feeds**, set the **Media relay address**, or choose the address
    the relay reports.
 3. Under **Recording**, choose what the relay keeps, from half an hour before
    the start to half an hour after the end. **Replays only**, the default once
    a relay is set, keeps the last 10 minutes of webcams for replays on air.
    **Full** keeps webcams, screens or both for the days you choose. **Off**
-   keeps nothing.
+   keeps nothing. A change that shortens what is kept asks first, since the
+   relay deletes the rest at once.
 
 ### Broadcast machine
 
-- [ ] Make a key for OBS and import the scene collection. See
-      [Make a key for OBS](./setup.md#make-a-key-for-obs).
-- [ ] Look at the **Check card** scene on each OBS machine.
+- [ ] Make a key for OBS and import the scene collection on the main OBS and
+      the backup. See [Make a key for OBS](./setup.md#make-a-key-for-obs).
+- [ ] Add the dock to each OBS. See
+      [Add the OBS dock](./setup.md#add-the-obs-dock).
+- [ ] Look at the **Check** scene on each OBS machine.
 - [ ] On each OBS machine, **Settings → Video → Common FPS Values** is **60**.
       See [Make a key for OBS](./setup.md#make-a-key-for-obs).
 - [ ] Make the MC tablet's key and scan it on the tablet. See
       [Make a key for the MC tablet](./setup.md#make-a-key-for-the-mc-tablet).
+- [ ] Make the slates and set the logos and colours. See
+      [Slates and venue screens](./slates-and-screens.md).
 - [ ] Write desk notes for each problem.
 - [ ] If the stream goes to Bilibili with danmaku, set up the agent and its
       token. See [Bilibili danmaku](./danmaku.md).
@@ -149,7 +169,9 @@ every feed at full rate.
 
 Open the screen address from **Venue screens** on each projector or TV, full
 screen. Each screen shows a code. Enter it under **Pair a screen**, give the
-screen a name and a group, and check that the name appears on that screen.
+screen a name and a group, and check that the name appears on that screen. See
+[Slates and venue screens](./slates-and-screens.md) for groups and what each
+screen shows.
 
 A floor map on a venue screen shows the seats but no balloons. Balloons serves
 its deliveries only to overlay, desk and director keys and to the contest's
@@ -212,7 +234,9 @@ Run it with the teams at their machines, before the contest starts.
    no screens until the contest has ended.
 6. For the awards, put the **Ceremony** scene on air and present the results the
    way the contest's format offers, such as **Present results** for an ICPC
-   contest. The stream shows each result as it is revealed on stage.
+   contest. The stream shows each result as it is revealed on stage. If the
+   ceremony shows team feeds, turn on **Keep capturing after the contest** under
+   **Team machines**: otherwise machines stop 30 minutes after the end.
 
 ## When something fails
 
@@ -232,12 +256,24 @@ Run it with the teams at their machines, before the contest starts.
 | A venue screen shows **Lost its key**               | Forget it under **Venue screens** and pair it again.                                                                                                                                                                        |
 | The danmaku tab says the agent is silent            | Check the danmaku service on the streaming machine. The broadcast runs on without danmaku.                                                                                                                                  |
 | Bilibili refuses the 身份码                         | Ask the streamer for the current 身份码, then run `danmaku init` and `danmaku install` again. The agent reads it only when it starts, and the install restarts it.                                                                                                                                                       |
-| A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays go blank within seconds.                                                                                                                                      |
+| A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays go blank, so open them again with the new key.                                                                                                                                      |
 
 ## After the contest
+
+- Team machines stop capturing 30 minutes after the contest ends, and start
+  again by themselves if you extend it. If you turned on **Keep capturing after
+  the contest**, turn it off after the ceremony.
+- Remove the agent from every contestant machine:
+
+  ```bash
+  sudo /usr/local/lib/broccoli-capture/broccoli-feeds capture uninstall
+  ```
 
 - Revoke the broadcast keys you no longer need.
 - Turn danmaku off, which deletes the danmaku kept.
 - Full recordings are deleted on the date shown under **Recording**. Replays
   keep only their last 10 minutes on the relay, and what team machines keep in
   memory goes when capture stops.
+- Removing the relay leaves its recordings on the relay machine's disk, and
+  prints where they are and how to delete them. If the contest ran on more than
+  one relay, **Recording** names those that still hold recordings.

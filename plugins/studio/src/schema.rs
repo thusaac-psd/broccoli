@@ -146,6 +146,10 @@ const STATEMENTS: &[&str] = &[
     // On-demand feeds (`warm`): machines send a feed at full rate only while
     // it is recorded or may be shown soon. Off unless staff turn it on.
     "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS on_demand BOOLEAN NOT NULL DEFAULT false",
+    // Whether machines keep capturing once the contest is over
+    // (`capture::over_sql`), as for its closing ceremony. Off unless staff
+    // turn it on.
+    "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS after_end BOOLEAN NOT NULL DEFAULT false",
     // What each console hovers and selects on its feed wall, by viewer.
     r#"
     CREATE TABLE IF NOT EXISTS studio_warm_intent (
@@ -210,6 +214,23 @@ const STATEMENTS: &[&str] = &[
         changed_by       TEXT        NOT NULL
     )
     "#,
+    // The mode the newest footage was recorded in: how long it is kept once
+    // recording is off (`recording::keep_of`).
+    "ALTER TABLE studio_recording ADD COLUMN IF NOT EXISTS recorded_mode TEXT",
+    // Every relay that ran for the contest, by its instance id, with what
+    // its disk last held and the delete it has yet to carry out: footage on
+    // a relay that was moved or removed is still footage of people.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_recording_relay (
+        contest_id     INTEGER     NOT NULL,
+        instance       TEXT        NOT NULL,
+        name           TEXT        NOT NULL,
+        recorded_bytes BIGINT      NOT NULL,
+        reported_at    TIMESTAMPTZ NOT NULL,
+        delete_id      TEXT,
+        PRIMARY KEY (contest_id, instance)
+    )
+    "#,
     // Who opened which team's recordings, and when: each playback token
     // issued, for staff to see, since the footage is of people.
     r#"
@@ -260,6 +281,12 @@ const STATEMENTS: &[&str] = &[
     "#,
     // The publish token before the last beat's (`capture::may_publish`).
     "ALTER TABLE studio_capture_agent ADD COLUMN IF NOT EXISTS publish_hash_before TEXT",
+    // The machine the enrolment was first heard from, by the hostname and
+    // the hardware id it reports, and whether another has used it since
+    // (`capture::beat`).
+    "ALTER TABLE studio_capture_agent ADD COLUMN IF NOT EXISTS identity TEXT",
+    "ALTER TABLE studio_capture_agent \
+       ADD COLUMN IF NOT EXISTS identity_changed BOOLEAN NOT NULL DEFAULT false",
     // Slates (`slate::Slate`): full frames laid out by staff. `version`
     // grows by one with every save, and a save names the version it read.
     r#"

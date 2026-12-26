@@ -9,6 +9,7 @@ import {
   SelectValue,
   Switch,
 } from '@broccoli/web-sdk/ui';
+import { randomUuid } from '@broccoli/web-sdk/utils';
 import { Download } from 'lucide-react';
 import { useId, useState } from 'react';
 
@@ -29,6 +30,10 @@ function thisSystem(): ObsSystem {
   return 'linux';
 }
 
+/** The OBS machines a desk runs: the one on air and its spare. */
+const MACHINES = ['main', 'backup'] as const;
+type ObsMachine = (typeof MACHINES)[number];
+
 const CAMERA_COUNTS = Array.from({ length: MAX_CAMERAS + 1 }, (_, n) => n);
 
 /**
@@ -38,39 +43,40 @@ const CAMERA_COUNTS = Array.from({ length: MAX_CAMERAS + 1 }, (_, n) => n);
 export function ObsExport({
   contestId,
   label,
-  programUrl,
-  checkUrl,
+  addresses,
 }: {
   contestId: number;
   label: string;
-  programUrl: string;
-  checkUrl: string;
+  /** What each OBS machine opens: every source reports under its machine's
+      own name, so one going silent is never hidden by the other. */
+  addresses: Record<ObsMachine, { programUrl: string; checkUrl: string }>;
 }) {
   const { t } = useTranslation();
+  const machineId = useId();
   const systemId = useId();
   const camerasId = useId();
   const micId = useId();
+  const [machine, setMachine] = useState<ObsMachine>('main');
   const [system, setSystem] = useState<ObsSystem>(thisSystem);
   const [cameras, setCameras] = useState(1);
   const [mic, setMic] = useState(true);
 
   const download = () => {
     const collection = sceneCollection({
-      name: t('studio.setup.obs.collection', { label }),
+      name: t(`studio.setup.obs.collection.${machine}`, { label }),
       system,
       cameras,
       mic,
       cutName: t('studio.setup.obs.cutName'),
-      programUrl,
-      checkUrl,
-      uuid: () => crypto.randomUUID(),
+      ...addresses[machine],
+      uuid: () => randomUuid(),
     });
     const blob = new Blob([JSON.stringify(collection, null, 2)], {
       type: 'application/json',
     });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = collectionFileName(contestId);
+    link.download = collectionFileName(contestId, machine);
     link.click();
     // Revoked once the browser has long started the download, never before.
     window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
@@ -85,6 +91,28 @@ export function ObsExport({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-end gap-4">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={machineId}>{t('studio.setup.obs.machine')}</Label>
+          <Select
+            value={machine}
+            onValueChange={(next) => setMachine(next as ObsMachine)}
+          >
+            <SelectTrigger
+              id={machineId}
+              className="w-36"
+              data-testid="obs-machine"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MACHINES.map((each) => (
+                <SelectItem key={each} value={each}>
+                  {t(`studio.setup.obs.machines.${each}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor={systemId}>{t('studio.setup.obs.system')}</Label>
           <Select

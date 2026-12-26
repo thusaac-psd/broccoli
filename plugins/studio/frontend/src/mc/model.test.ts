@@ -72,7 +72,11 @@ test('a problem joins the board’s counts with the desk’s notes by id', () =>
   assert.equal(a?.title, undefined);
   assert.equal(b?.title, 'Bridges');
   assert.equal(b?.idea, 'Euler path');
+  assert.equal(a?.counted, true);
   assert.deepEqual(problemCribs(null, null), []);
+  // Standings the contest hides count nothing, not zero.
+  const [hidden] = problemCribs({ ...board, full: false, rows: [] }, null);
+  assert.equal(hidden?.counted, false);
 });
 
 test('on the ceremony, the MC follows the team the presenter is on', () => {

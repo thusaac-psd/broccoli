@@ -14,6 +14,7 @@ export const LIMITS = {
   RELAY_URL_MAX: 300,
   RELAY_QUIET_SECS: 10,
   MACHINE_SILENT_SECS: 30,
+  CAPTURE_AFTER_END_MINUTES: 30,
   RETENTION_MAX_DAYS: 365,
   REPLAY_KEEP_MINUTES: 10,
   REPLAY_BEFORE_MS: 3000,
@@ -22,6 +23,7 @@ export const LIMITS = {
   REPLAY_SLACK_MS: 15000,
   SUGGESTIONS_SERVED: 5,
   SUGGESTIONS_STALE_MS: 6000,
+  MANUAL_QUIET_MS: 20000,
   SCREEN_NAME_MAX: 40,
   SCREENS_WAITING_MAX: 30,
 } as const;
@@ -50,7 +52,8 @@ export type AgentReport = {
    */
   wayland: boolean;
   /**
-   * Whether each encoder runs now.
+   * Whether each feed goes out now: its encoder runs and has sent a
+   * frame.
    */
   cam_running: boolean;
   screen_running: boolean;
@@ -111,6 +114,10 @@ export type AgentReport = {
    * reaches without a break; none while it keeps none.
    */
   replay_secs: number | null;
+  /**
+   * The name the machine goes by now, whatever name it enrolled under.
+   */
+  hostname: string;
 };
 
 /**
@@ -135,6 +142,23 @@ export type AgentView = {
    * yet confirmed it is the machine at that seat.
    */
   reenrolled: boolean;
+  /**
+   * It counts as enrolled again because its beats now come from another
+   * machine, or from one renamed: a lab image copied after it enrolled
+   * makes many machines share one enrolment.
+   */
+  identity_changed: boolean;
+  /**
+   * The team the seat plan seats at this machine, when it is not the
+   * machine's own: the feed carries another team's name. Staff may have
+   * assigned by hand, so nothing follows the plan until they apply it.
+   */
+  plan_team: string | null;
+  /**
+   * The machine the seat plan puts this machine's team at, when it is
+   * another one.
+   */
+  plan_machine: string | null;
 };
 
 /**
@@ -232,6 +256,10 @@ export type Block = {
  */
 export type CaptureSwitch = {
   paused?: boolean;
+  /**
+   * Keep capturing after the contest is over.
+   */
+  after_end?: boolean;
   thumbs?: boolean;
   activity?: boolean;
   on_demand?: boolean;
@@ -252,6 +280,15 @@ export type CaptureView = {
   code: string | null;
   code_expires_in_secs: number | null;
   paused: boolean;
+  /**
+   * Machines keep capturing after the contest is over.
+   */
+  after_end: boolean;
+  /**
+   * The contest is over and machines do not keep capturing, so every
+   * machine sends nothing.
+   */
+  over: boolean;
   /**
    * Machines send the small copies the feed wall plays.
    */
@@ -280,7 +317,7 @@ export type CaptureView = {
    */
   agents: Array<AgentView>;
   /**
-   * Every team, by room, seat and username.
+   * Every team; the page orders them by room and seat as people read them.
    */
   teams: Array<TeamChoice>;
 };
@@ -290,6 +327,13 @@ export type ClearedScreens = {
    * How many waiting screens were forgotten.
    */
   cleared: number;
+};
+
+/**
+ * The re-enrolled machines staff confirm at once, by id.
+ */
+export type ConfirmedMachines = {
+  agents: number[];
 };
 
 export type CreateSlate = {
@@ -648,6 +692,23 @@ export type Kit = {
 };
 
 /**
+ * A relay that no longer runs for its contest and still held recordings
+ * when it last reported.
+ */
+export type LeftRelay = {
+  instance: string;
+  /**
+   * The machine's name, or its address.
+   */
+  name: string;
+  recorded_bytes: number;
+  /**
+   * When it last reported, in epoch milliseconds.
+   */
+  reported_ms: number;
+};
+
+/**
  * The newest moves on the show, newest first.
  */
 export type Log = {
@@ -964,6 +1025,11 @@ export type RecordingView = {
   chosen: boolean;
   retention_days: number;
   /**
+   * How long the relay keeps a recorded file now, in minutes: a setting
+   * that keeps less deletes older footage at once.
+   */
+  keep_minutes: number;
+  /**
    * The window, in epoch milliseconds.
    */
   window_start_ms: number;
@@ -1009,6 +1075,11 @@ export type RecordingView = {
    */
   overdue: boolean;
   delete_pending: boolean;
+  /**
+   * Relays no longer in use that still held recordings when they last
+   * reported.
+   */
+  left_on: Array<LeftRelay>;
   deleted_ms: number | null;
   deleted_by: string | null;
   /**
@@ -1727,6 +1798,10 @@ export interface Routes {
   'POST /api/plugins/studio/contests/{contest_id}/capture/agents/{agent_id}/confirm': {
     answer: CaptureView;
   };
+  'POST /api/plugins/studio/contests/{contest_id}/capture/confirm': {
+    answer: CaptureView;
+    body: ConfirmedMachines;
+  };
   'POST /api/plugins/studio/contests/{contest_id}/capture/seats': {
     answer: SeatsAnswer;
   };
@@ -1738,6 +1813,9 @@ export interface Routes {
     body: RecordingSetting;
   };
   'POST /api/plugins/studio/contests/{contest_id}/recording/delete': {
+    answer: RecordingView;
+  };
+  'POST /api/plugins/studio/contests/{contest_id}/recording/relays/{instance}/forget': {
     answer: RecordingView;
   };
   'POST /api/plugins/studio/contests/{contest_id}/recording/playback/{user_id}': {

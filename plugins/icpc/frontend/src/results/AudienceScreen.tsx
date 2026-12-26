@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { cn } from '@broccoli/web-sdk/utils';
+import { cn, randomUuid } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -35,7 +35,7 @@ export function AudienceScreen({ contestId }: { contestId: number }) {
   const idle = useIdle(1500);
   const channel = useRef<BroadcastChannel | null>(null);
   // This screen, and the presenter it follows: the newest one to open.
-  const [self] = useState(() => crypto.randomUUID());
+  const [self] = useState(() => randomUuid());
   const presenter = useRef<{ id: string; started: number } | null>(null);
 
   useEffect(() => {

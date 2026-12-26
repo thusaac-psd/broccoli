@@ -125,7 +125,8 @@ export default defineConfig([
   },
 
   // Client clocks. A contestant PC's clock can be hours off the server's, so
-  // anything compared with a server timestamp reads the server clock.
+  // anything compared with a server timestamp reads the server clock. The same
+  // code runs over plain HTTP on a lab network, which has no crypto.randomUUID.
   {
     files: [
       'packages/web/src/**/*.{ts,tsx}',
@@ -141,6 +142,12 @@ export default defineConfig([
           property: 'now',
           message:
             "Date.now() reads this machine's clock, which can be far off the server's. Compare server timestamps with serverNow(), useServerNow() or useServerTimeReached() from @broccoli/web-sdk/api, and measure elapsed time with performance.now().",
+        },
+        {
+          object: 'crypto',
+          property: 'randomUUID',
+          message:
+            'crypto.randomUUID() is missing on a page served over plain HTTP, as on a lab network. Use randomUuid() from @broccoli/web-sdk/utils.',
         },
       ],
     },

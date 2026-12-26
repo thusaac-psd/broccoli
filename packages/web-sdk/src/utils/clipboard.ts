@@ -30,7 +30,9 @@ function copyWithSelection(text: string): boolean {
     document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-  document.body.appendChild(area);
+  // An open dialog takes focus back from anything outside it, and the copy
+  // needs the selection: the textarea goes inside the dialog.
+  (focused?.closest('[role="dialog"]') ?? document.body).appendChild(area);
   area.select();
   let copied = false;
   try {

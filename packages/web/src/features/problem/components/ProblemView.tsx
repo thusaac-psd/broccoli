@@ -43,7 +43,7 @@ import {
   RefreshFailedNotice,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
-import { saveBlob } from '@broccoli/web-sdk/utils';
+import { copyText, saveBlob } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -62,7 +62,6 @@ import { useProblemLanguages } from '@/features/problem/hooks/use-supported-lang
 import { submitInFlight } from '@/features/submission/hooks/submission-entries';
 import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
-import { copyText } from '@/lib/clipboard';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
 import { useSampleContents } from '../hooks/use-sample-contents';

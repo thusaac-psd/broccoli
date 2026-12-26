@@ -17,6 +17,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
@@ -50,7 +52,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Link, useLocation } from 'react-router';
+import { useBlocker, useLocation } from 'react-router';
 
 import { useBroadcastApi } from '../../console/api.ts';
 import { useConsoleKey } from '../../console/console-key.ts';
@@ -59,6 +61,10 @@ import { KeyFailed } from '../../console/StudioConsole.tsx';
 import { LIMITS } from '../../contract.gen.ts';
 import type { Show } from '../../feed/types.ts';
 import { useScreenFeed } from '../../feed/use-screen-feed.ts';
+import { StaffOnly } from '../../StaffOnly.tsx';
+import { StudioLinks } from '../../StudioLinks.tsx';
+import { useVenue } from '../../venue/api.ts';
+import { screensShowing } from '../../venue/usage.ts';
 import { floorRooms } from '../floor.ts';
 import {
   type Block,
@@ -94,7 +100,11 @@ export function SlateEditor() {
       <EmptyState className="p-8">{t('studio.console.noContest')}</EmptyState>
     );
   }
-  return <KeyGate key={contestId} contestId={contestId} />;
+  return (
+    <StaffOnly>
+      <KeyGate key={contestId} contestId={contestId} />
+    </StaffOnly>
+  );
 }
 
 function KeyGate({ contestId }: { contestId: number }) {
@@ -131,6 +141,10 @@ interface Open {
   name: string;
   history: history.History<Slate>;
 }
+
+/** How often the editor reads which venue screens show the slate: a change on
+    the Screens page is heard at once. */
+const VENUE_POLL_MS = 30_000;
 
 /** The align buttons, in toolbar order. */
 const ALIGN_TOOLS = [
@@ -196,6 +210,8 @@ function Workbench({
     if (assets) feed.slates.want(assets.map((a) => a.hash));
   }, [assets, feed.slates]);
 
+  const { data: venue } = useVenue(contestId, { pace: VENUE_POLL_MS });
+
   const [open, setOpen] = useState<Open | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [conflict, setConflict] = useState(false);
@@ -209,6 +225,9 @@ function Workbench({
         JSON.stringify(open.history.present) !==
           JSON.stringify(open.base.slate)),
   );
+
+  /** The paired venue screens the open slate is on: a save changes them. */
+  const onScreens = open && venue ? screensShowing(venue, open.base.id) : 0;
 
   useEffect(() => {
     if (slate) feed.slates.want(slatePictures(slate));
@@ -366,7 +385,19 @@ function Workbench({
     if (!open) return;
     confirm({
       title: t('studio.slates.editor.deleteTitle', { name: open.base.name }),
-      description: t('studio.slates.editor.deleteBody'),
+      description: (
+        <>
+          {t('studio.slates.editor.deleteBody')}
+          {onScreens > 0 ? (
+            <span
+              className="mt-2 block font-medium text-foreground"
+              data-testid="slate-delete-screens"
+            >
+              {t('studio.slates.editor.deleteOnScreens', { count: onScreens })}
+            </span>
+          ) : null}
+        </>
+      ),
       confirmLabel: t('studio.slates.editor.delete'),
       destructive: true,
       onConfirm: async () => {
@@ -525,13 +556,19 @@ function Workbench({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Leaving the page with unsaved changes asks first.
+  // Leaving the page with unsaved changes asks first, by a link or by
+  // closing it.
+  const unsaved = dirty || kitDirty;
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      unsaved && currentLocation.pathname !== nextLocation.pathname,
+  );
   useEffect(() => {
-    if (!dirty && !kitDirty) return;
+    if (!unsaved) return;
     const onLeave = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onLeave);
     return () => window.removeEventListener('beforeunload', onLeave);
-  }, [dirty, kitDirty]);
+  }, [unsaved]);
 
   const viewport = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<'fit' | 1>('fit');
@@ -640,6 +677,9 @@ function Workbench({
 
   return (
     <div className="flex h-svh min-h-[36rem] flex-col">
+      <div className="border-b px-3 py-1.5">
+        <StudioLinks contestId={contestId} />
+      </div>
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <h1 className="text-sm font-semibold">{t('studio.slates.title')}</h1>
         <div
@@ -685,7 +725,27 @@ function Workbench({
                   {t('studio.slates.editor.slateMenu')}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
+              <DropdownMenuContent
+                align="start"
+                className="max-h-[70svh] overflow-y-auto"
+              >
+                {/* Below lg the rail of slates has no room: they are here. */}
+                <DropdownMenuRadioGroup
+                  className="lg:hidden"
+                  value={open ? String(open.base.id) : ''}
+                  onValueChange={(id) => {
+                    if (Number(id) !== open?.base.id) {
+                      leaving(() => load(Number(id)));
+                    }
+                  }}
+                >
+                  {(slates ?? []).map((s) => (
+                    <DropdownMenuRadioItem key={s.id} value={String(s.id)}>
+                      <span className="max-w-64 truncate">{s.name}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                </DropdownMenuRadioGroup>
                 <DropdownMenuItem
                   onSelect={() =>
                     leaving(
@@ -760,6 +820,14 @@ function Workbench({
           </>
         ) : null}
         <div className="ml-auto flex items-center gap-2">
+          {view === 'slates' && onScreens > 0 ? (
+            <span
+              className="text-xs text-muted-foreground"
+              data-testid="slate-on-screens"
+            >
+              {t('studio.slates.editor.onScreens', { count: onScreens })}
+            </span>
+          ) : null}
           {view === 'slates' && dirty ? (
             <span
               className="text-xs text-amber-700 dark:text-amber-400"
@@ -779,26 +847,26 @@ function Workbench({
               {t('studio.slates.editor.save')}
             </Button>
           ) : null}
-          <Button asChild variant="ghost" size="sm">
-            <Link to={`/contests/${contestId}/studio`}>
-              {t('studio.slates.editor.toConsole')}
-            </Link>
-          </Button>
         </div>
       </div>
 
-      {view === 'kit' ? (
-        <KitPanel
-          api={api}
-          assets={assets}
-          artwork={feed.slates.artwork}
-          want={feed.slates.want}
-          onUpload={upload}
-          preview={slate && data ? { slate, data } : null}
-          onDirty={setKitDirty}
-          slateUp={slateUp(feed.show.data)}
-        />
-      ) : view === 'pictures' ? (
+      {/* A kit with unsaved changes stays, unseen, under the other views: it
+          holds them. */}
+      {view === 'kit' || kitDirty ? (
+        <div className={view === 'kit' ? 'contents' : 'hidden'}>
+          <KitPanel
+            api={api}
+            assets={assets}
+            artwork={feed.slates.artwork}
+            want={feed.slates.want}
+            onUpload={upload}
+            preview={slate && data ? { slate, data } : null}
+            onDirty={setKitDirty}
+            slateUp={slateUp(feed.show.data)}
+          />
+        </div>
+      ) : null}
+      {view === 'kit' ? null : view === 'pictures' ? (
         <PicturesPanel
           assets={assets}
           artwork={feed.slates.artwork}
@@ -841,7 +909,7 @@ function Workbench({
       ) : (
         <div className="grid min-h-0 flex-1 lg:grid-cols-[10rem_minmax(0,1fr)_18rem]">
           <nav
-            className="flex min-h-0 flex-col gap-2 overflow-y-auto border-r p-2 max-lg:hidden"
+            className="flex min-h-0 flex-col gap-2 overflow-y-auto border-r p-2 max-lg:hidden!"
             aria-label={t('studio.slates.editor.pick')}
             data-testid="slate-rail"
           >
@@ -1109,6 +1177,45 @@ function Workbench({
         </DialogContent>
       </Dialog>
       {confirmDialog}
+      <Dialog
+        open={blocker.state === 'blocked'}
+        onOpenChange={(next) => {
+          if (!next && blocker.state === 'blocked') blocker.reset();
+        }}
+      >
+        <DialogContent
+          className="max-w-md"
+          fullScreenOnPhone={false}
+          data-testid="slate-leave"
+        >
+          <DialogHeader>
+            <DialogTitle>{t('studio.slates.editor.discardTitle')}</DialogTitle>
+            <DialogDescription>
+              {t(
+                dirty
+                  ? 'studio.slates.editor.discardBody'
+                  : 'studio.slates.kit.discardBody',
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => blocker.reset?.()}
+            >
+              {t('studio.slates.editor.stay')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => blocker.proceed?.()}
+            >
+              {t('studio.slates.editor.discard')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
