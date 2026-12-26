@@ -99,6 +99,23 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     };
     report_cam(true, 60.0).await;
 
+    // A verdict time ahead of the server's clock refuses the post: it would
+    // place a clip. One an hour old, news still after a long pause, goes with
+    // its story kept.
+    for (odd, status) in [(now_ms() - 3_600_000, 200), (now_ms() + 60_000, 400)] {
+        let list = post(json!([first_solve(t1, odd)]));
+        let res = send(
+            &app,
+            "POST",
+            &studio(contest, "suggestions"),
+            &director,
+            &list,
+        )
+        .await;
+        assert_eq!(res.status, status, "{}", res.text);
+        assert_eq!(show().await.body["replay_unoffered"], "no-story");
+    }
+
     // The standings on air, Auto on, and past the quiet after the take.
     let res = app
         .post_with_token(
@@ -122,21 +139,6 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
 
     // No story has gone on air: the console says so.
     assert_eq!(show().await.body["replay_unoffered"], "no-story");
-
-    // A verdict time ahead of the server's clock, or older than any story,
-    // refuses the post: it would place a clip.
-    for odd in [now_ms() + 60_000, now_ms() - 3_600_000] {
-        let list = post(json!([first_solve(t1, odd)]));
-        let res = send(
-            &app,
-            "POST",
-            &studio(contest, "suggestions"),
-            &director,
-            &list,
-        )
-        .await;
-        assert_eq!(res.status, 400, "{}", res.text);
-    }
 
     // Auto cuts to the first solve, whose verdict came 2 s ago.
     let verdict = now_ms() - 2_000;
