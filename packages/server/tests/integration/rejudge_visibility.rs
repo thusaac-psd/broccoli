@@ -525,6 +525,58 @@ async fn admin_fan_out_response_is_denied_like_a_read_would_be() {
     assert_eq!(created.problem_id, problem_id);
 }
 
+/// A fan-out is accepted by the rule of every other submission: work whose
+/// judging plugin is disabled is refused, and nothing is created.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_no_enabled_plugin_can_judge_is_refused() {
+    use sea_orm::{ConnectionTrait, PaginatorTrait};
+
+    let redis = common::test_util::redis_image()
+        .start()
+        .await
+        .expect("failed to start Redis container");
+    let port = redis.get_host_port_ipv4(6379).await.unwrap();
+    let redis_url = format!("redis://127.0.0.1:{port}");
+    seed_live_worker_heartbeat(&redis_url, "fanout-worker").await;
+    let app = TestApp::spawn_with_options(SpawnOptions {
+        redis_url: Some(redis_url),
+        ..Default::default()
+    })
+    .await;
+    let admin = app
+        .create_user_with_role("fanout_admin", "pass1234", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "Evaluated").await;
+    app.db
+        .execute_unprepared(&format!(
+            "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+             ('evaluator-off', FALSE, 1, NOW(), \
+              '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"evaluated-x\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}'); \
+             UPDATE problem SET problem_type = 'evaluated-x' WHERE id = {problem_id}"
+        ))
+        .await
+        .unwrap();
+    server::plugin_lifecycle::reconcile(&app.state)
+        .await
+        .unwrap();
+
+    let res = app
+        .post_with_token(
+            routes::ADMIN_FAN_OUT_SUBMISSION,
+            &serde_json::json!({
+                "problem_id": problem_id,
+                "language": "cpp",
+                "files": [{ "filename": "main.cpp", "content": "int main() {}" }],
+                "target_worker_ids": ["fanout-worker"],
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 503, "{}", res.text);
+    assert_eq!(res.body["code"], "PLUGIN_DISABLED");
+    assert_eq!(submission::Entity::find().count(&app.db).await.unwrap(), 0);
+}
+
 /// A fan-out to a contest is judged under the contest's type, like every
 /// other submission of the contest: naming another type is refused.
 #[tokio::test]
