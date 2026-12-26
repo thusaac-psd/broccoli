@@ -10,9 +10,10 @@ use broccoli_server_sdk::types::{
 };
 use chrono::{DateTime, Utc};
 use common::db::DatabaseConnection;
+use common::{SubmissionStatus, Verdict};
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QuerySelect, Set, Statement,
-    TransactionTrait,
+    ActiveModelTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, ExprTrait, QuerySelect, Set,
+    Statement, TransactionTrait,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -41,8 +42,26 @@ pub fn public_status_sql(can_view_all: bool, row: &str) -> String {
 /// The submission verdict a viewer sees, as a SQL expression over
 /// `submission`, for verdict filters: `NULL` while its feedback is withheld
 /// from the viewer, so no verdict filter matches it.
-pub fn public_verdict(can_view_all: bool) -> sea_orm::sea_query::Expr {
+fn public_verdict(can_view_all: bool) -> sea_orm::sea_query::Expr {
     sea_orm::sea_query::Expr::cust(public_column_sql(can_view_all, "submission", "verdict"))
+}
+
+/// Whether a submission shows `verdict` to a viewer, for verdict filters. A
+/// submission that did not compile shows that as its result and stores it only
+/// as its status, so its verdict filter matches the status.
+pub fn shows_verdict(can_view_all: bool, verdict: &Verdict) -> sea_orm::sea_query::Expr {
+    let shown = if is_compilation_error(verdict) {
+        public_status(can_view_all)
+    } else {
+        public_verdict(can_view_all)
+    };
+    shown.eq(verdict.as_str())
+}
+
+/// Whether a verdict filter names the result of a submission that did not
+/// compile, which is a status (see [`shows_verdict`]).
+pub fn is_compilation_error(verdict: &Verdict) -> bool {
+    verdict.as_str() == SubmissionStatus::CompilationError.to_string()
 }
 
 /// `column` of the `submission` row aliased `row`, or `NULL` while its

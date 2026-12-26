@@ -585,6 +585,41 @@ mod submission_listing {
         assert_eq!(data[0]["language"], "cpp");
     }
 
+    /// A submission that did not compile keeps that as its status, with no
+    /// verdict, yet a list shows it as the verdict: its filter finds it.
+    #[tokio::test]
+    async fn a_verdict_filter_finds_the_submissions_that_did_not_compile() {
+        use sea_orm::ConnectionTrait;
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Test Problem").await;
+        let mut ids = Vec::new();
+        for outcome in [
+            "status = 'CompilationError', verdict = NULL",
+            "status = 'Judged', verdict = 'WrongAnswer'",
+        ] {
+            let id = app
+                .create_submission(problem_id, &admin_token, "cpp", "int main() {}")
+                .await;
+            app.db
+                .execute_unprepared(&format!("UPDATE submission SET {outcome} WHERE id = {id}"))
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+
+        for (verdict, expected) in [("CompilationError", ids[0]), ("WrongAnswer", ids[1])] {
+            let url = format!("{}?verdict={verdict}", routes::SUBMISSIONS);
+            let res = app.get_with_token(&url, &admin_token).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            let data = res.body["data"].as_array().expect("data should be array");
+            assert_eq!(data.len(), 1, "{verdict}: {}", res.text);
+            assert_eq!(data[0]["id"], expected);
+        }
+    }
+
     #[tokio::test]
     async fn rejects_unsupported_language() {
         let app = TestApp::spawn().await;

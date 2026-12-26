@@ -44,7 +44,7 @@ use crate::entity::{submission, user};
 use crate::error::AppError;
 use crate::models::shared::ListPagination;
 use crate::models::submission::SubmissionListQuery;
-use crate::services::submission_feedback::public_status_sql;
+use crate::services::submission_feedback::{is_compilation_error, public_status_sql};
 use crate::state::AppState;
 use crate::visibility::{Action, Decision, Resource, VisibilityKernel};
 use broccoli_api_types::submission::SubmissionListItem;
@@ -312,8 +312,12 @@ pub(super) fn filtered_fields(query: &SubmissionListQuery) -> Vec<&'static str> 
     if query.status.is_some() {
         fields.push("status");
     }
-    if query.verdict.is_some() {
-        fields.push("verdict");
+    if let Some(verdict) = &query.verdict {
+        fields.push(if is_compilation_error(verdict) {
+            "status"
+        } else {
+            "verdict"
+        });
     }
     if query.q.is_some() {
         fields.extend(["username", "problem_title", "contest_id"]);
