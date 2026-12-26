@@ -155,7 +155,8 @@ pub struct AgentReport {
     pub screen: bool,
     /// The screen is not captured because the desktop runs on Wayland.
     pub wayland: bool,
-    /// Whether each encoder runs now.
+    /// Whether each feed goes out now: its encoder runs and has sent a
+    /// frame.
     pub cam_running: bool,
     pub screen_running: bool,
     /// How many times an encoder was started again since the agent started.

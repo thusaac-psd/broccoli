@@ -167,6 +167,7 @@ pub struct Report {
     /// The screen is not captured because the desktop runs on Wayland:
     /// the lab image must sign in to Xorg.
     pub wayland: bool,
+    /// Whether each feed goes out: its ffmpeg runs and has sent a frame.
     pub cam_running: bool,
     pub screen_running: bool,
     pub restarts: u32,
@@ -671,12 +672,23 @@ impl Feed {
             gate: None,
             target: watch::channel(None).0,
             copy_failed: Arc::new(AtomicBool::new(false)),
-            sent: Arc::new(Mutex::new(Sent::default())),
+            sent: Arc::new(Mutex::new(Sent::new(now))),
         }
     }
 
     fn running(&self) -> bool {
         self.child.is_some()
+    }
+
+    /// Whether its ffmpeg runs and has sent a frame: one that waits on a
+    /// stuck camera or a relay it cannot reach captures nothing.
+    fn sending(&self) -> bool {
+        self.running() && self.sent.lock().is_ok_and(|sent| sent.any())
+    }
+
+    /// Whether its ffmpeg runs on without sending ([`Sent::stalled`]).
+    fn stalled(&self, now: Instant) -> bool {
+        self.running() && self.sent.lock().is_ok_and(|sent| sent.stalled(now))
     }
 
     /// The activity value to report: only while the feed runs and measures.
@@ -788,7 +800,7 @@ fn spawn(
         command.creation_flags(CREATE_NO_WINDOW);
     }
     if let Ok(mut sent) = sent.lock() {
-        sent.restarted();
+        sent.restarted(Instant::now());
     }
     let mut child = command
         .spawn()
@@ -963,7 +975,14 @@ pub async fn run(
             let exited = match feed.child.as_mut().map(Child::try_wait) {
                 Some(Ok(Some(status))) => Some(status.to_string()),
                 Some(Err(e)) => Some(e.to_string()),
-                _ => None,
+                _ => feed.stalled(now).then(|| {
+                    // Killed without waiting for it: one stuck in a camera
+                    // driver may not go at once, and the other feed goes on.
+                    if let Some(child) = feed.child.as_mut() {
+                        let _ = child.start_kill();
+                    }
+                    format!("no new frame for {} s", pace::STALLED_AFTER.as_secs())
+                }),
             };
             if let Some(status) = exited {
                 feed.child = None;
@@ -1019,15 +1038,15 @@ pub async fn run(
                 cameras: cameras.clone(),
                 screen: screen_ok,
                 wayland: note.as_deref() == Some(crate::devices::WAYLAND),
-                cam_running: feeds[0].running(),
-                screen_running: feeds[1].running(),
+                cam_running: feeds[0].sending(),
+                screen_running: feeds[1].sending(),
                 restarts: restarts.load(Ordering::Relaxed),
                 last_error: note
                     .clone()
                     .or_else(|| {
                         feeds
                             .iter()
-                            .filter(|f| !f.running())
+                            .filter(|f| !f.sending())
                             .find_map(Feed::last_error)
                     })
                     .or_else(|| feeds.iter().find_map(Feed::last_error)),
@@ -1657,7 +1676,7 @@ mod tests {
         };
         let error = Arc::new(Mutex::new(None));
         let meter = Arc::new(Mutex::new(Meter::default()));
-        let sent = Arc::new(Mutex::new(Sent::default()));
+        let sent = Arc::new(Mutex::new(Sent::new(Instant::now())));
         let mut child = spawn(
             &ffmpeg,
             &want,

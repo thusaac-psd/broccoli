@@ -20,6 +20,10 @@ pub const WINDOW: Duration = Duration::from_secs(10);
 /// The least span a rate is given over: a feed that started moments ago
 /// has none yet.
 const LEAST: Duration = Duration::from_secs(8);
+/// An ffmpeg that has sent no new frame for this long is stuck, as on a
+/// camera that hangs or a network that takes no more bytes: it may never
+/// exit by itself, so the agent starts it again.
+pub const STALLED_AFTER: Duration = Duration::from_secs(15);
 
 /// The arguments that have ffmpeg write its progress to standard error.
 pub const PROGRESS_ARGS: [&str; 2] = ["-progress", "pipe:2"];
@@ -46,19 +50,41 @@ pub fn frame_count(line: &str) -> Option<u64> {
 }
 
 /// The frame counts one ffmpeg has reported, by when they came.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Sent {
     counts: VecDeque<(Instant, u64)>,
+    /// When ffmpeg started or last sent a new frame.
+    moved: Instant,
 }
 
 impl Sent {
-    /// A new ffmpeg starts counting from zero.
-    pub fn restarted(&mut self) {
-        self.counts.clear();
+    pub fn new(now: Instant) -> Self {
+        Self {
+            counts: VecDeque::new(),
+            moved: now,
+        }
+    }
+
+    /// A new ffmpeg, started at `now`, counts from zero.
+    pub fn restarted(&mut self, now: Instant) {
+        *self = Self::new(now);
+    }
+
+    /// Whether ffmpeg has sent a frame since it started.
+    pub fn any(&self) -> bool {
+        self.counts.back().is_some_and(|(_, frames)| *frames > 0)
+    }
+
+    /// Whether ffmpeg has sent no new frame for [`STALLED_AFTER`].
+    pub fn stalled(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.moved) >= STALLED_AFTER
     }
 
     /// ffmpeg has sent `frames` by `at`.
     pub fn frames(&mut self, at: Instant, frames: u64) {
+        if frames > self.counts.back().map_or(0, |(_, last)| *last) {
+            self.moved = at;
+        }
         self.counts.push_back((at, frames));
         // Keep one count at or before the window's start, so a rate always
         // spans the whole window once the feed has run that long.
@@ -186,7 +212,7 @@ mod tests {
     fn the_rate_spans_the_last_ten_seconds() {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
-        let mut sent = Sent::default();
+        let mut sent = Sent::new(start);
         // 30 frames a second for 20 s, counted every half second.
         for half in 0..=40u64 {
             sent.frames(at(half * 500), half * 15);
@@ -212,7 +238,7 @@ mod tests {
     #[test]
     fn an_ffmpeg_that_stops_reporting_goes_toward_nothing() {
         let start = Instant::now();
-        let mut sent = Sent::default();
+        let mut sent = Sent::new(start);
         for s in 0..=10u64 {
             sent.frames(start + Duration::from_secs(s), s * 5);
         }
@@ -220,8 +246,31 @@ mod tests {
         // Nothing for 5 s: half the window sent nothing.
         let fps = sent.fps(start + Duration::from_secs(15)).unwrap();
         assert!((fps - 2.5).abs() < 0.01, "{fps}");
-        sent.restarted();
+        sent.restarted(start + Duration::from_secs(16));
         assert_eq!(sent.fps(start + Duration::from_secs(16)), None);
+    }
+
+    #[test]
+    fn an_ffmpeg_whose_count_stands_still_is_stalled() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        // One that never sends its first frame.
+        let mut sent = Sent::new(at(0));
+        sent.frames(at(10), 0);
+        assert!(!sent.any());
+        assert!(!sent.stalled(at(14)));
+        assert!(sent.stalled(at(15)));
+        // One that sent for a while, and still reports the same count.
+        sent.restarted(at(20));
+        for s in 21..=60 {
+            sent.frames(at(s), (s - 20).min(20) * 30);
+        }
+        assert!(sent.any());
+        assert!(!sent.stalled(at(54)));
+        assert!(sent.stalled(at(55)));
+        // Started again, it has its time anew.
+        sent.restarted(at(60));
+        assert!(!sent.any() && !sent.stalled(at(74)));
     }
 
     #[test]
