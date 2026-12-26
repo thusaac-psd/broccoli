@@ -1438,7 +1438,7 @@ test.describe('director console', () => {
           /^\/contests\/1\/broadcast\/sources\/dock%40old$/,
           () => {
             forgotten.push('dock@old');
-            return new ErrorReply(204);
+            return null;
           },
         ],
       ],
