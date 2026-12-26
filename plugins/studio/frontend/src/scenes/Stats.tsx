@@ -2,6 +2,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Swap } from '@broccoli/web-sdk/motion';
 
 import type { BoardFeed } from '../feed/types.ts';
+import { hidesResults } from '../standing.ts';
 import { problemStats, unsolvedSays } from '../stats.ts';
 
 /** The height the table's rows share: the frame less its head and the bar. */
@@ -36,10 +37,14 @@ export function Stats({
 }) {
   const { t } = useTranslation();
   // Nothing to count: the scene says so rather than drawing zeros.
-  if (board.problem_results_hidden) {
+  if (hidesResults(board)) {
     return (
       <div className="panel stats">
-        <div className="withheld">{t('studio.screen.board.resultsHidden')}</div>
+        <div className="withheld">
+          {board.full
+            ? t('studio.screen.board.resultsHidden')
+            : t('studio.screen.board.standingsHidden')}
+        </div>
       </div>
     );
   }

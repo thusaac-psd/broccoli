@@ -44,6 +44,7 @@ import { LIMITS } from '../contract.gen.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { useSlatesApi } from '../slate/editor/api.ts';
 import type { SlateSummary } from '../slate/model.ts';
+import { StaffOnly } from '../StaffOnly.tsx';
 import { StudioLinks } from '../StudioLinks.tsx';
 import {
   useVenue,
@@ -80,7 +81,11 @@ export function VenueScreens() {
       <EmptyState className="p-8">{t('studio.console.noContest')}</EmptyState>
     );
   }
-  return <Screens key={contestId} contestId={contestId} />;
+  return (
+    <StaffOnly>
+      <Screens key={contestId} contestId={contestId} />
+    </StaffOnly>
+  );
 }
 
 function Screens({ contestId }: { contestId: number }) {

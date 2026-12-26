@@ -42,3 +42,14 @@ export function notUpdatingFor(
   const age = Math.max(0, ...ages);
   return age >= STALE_MS ? age : null;
 }
+
+/**
+ * The run feed as a read whose age counts, or none where the server gives
+ * this page no runs (403: before the start, and while the contest hides its
+ * standings). That is its answer, not a page fallen behind.
+ */
+export function given<R extends Read>(runs: R): R[] {
+  return runs.failed === 403 || (runs.okAt === null && runs.failed === null)
+    ? []
+    : [runs];
+}

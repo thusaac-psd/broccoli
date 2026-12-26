@@ -1048,10 +1048,10 @@ test.describe('broadcast setup', () => {
     });
     await expect(check(page, 'boardTeams')).toHaveAttribute(
       'data-state',
-      'fail',
+      'warn',
     );
     await expect(check(page, 'boardTeams')).toContainText(
-      'does not show its board publicly',
+      'hides its standings from the public',
     );
   });
 

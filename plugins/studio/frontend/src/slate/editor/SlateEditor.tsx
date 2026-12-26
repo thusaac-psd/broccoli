@@ -61,6 +61,7 @@ import { KeyFailed } from '../../console/StudioConsole.tsx';
 import { LIMITS } from '../../contract.gen.ts';
 import type { Show } from '../../feed/types.ts';
 import { useScreenFeed } from '../../feed/use-screen-feed.ts';
+import { StaffOnly } from '../../StaffOnly.tsx';
 import { StudioLinks } from '../../StudioLinks.tsx';
 import { useVenue } from '../../venue/api.ts';
 import { screensShowing } from '../../venue/usage.ts';
@@ -99,7 +100,11 @@ export function SlateEditor() {
       <EmptyState className="p-8">{t('studio.console.noContest')}</EmptyState>
     );
   }
-  return <KeyGate key={contestId} contestId={contestId} />;
+  return (
+    <StaffOnly>
+      <KeyGate key={contestId} contestId={contestId} />
+    </StaffOnly>
+  );
 }
 
 function KeyGate({ contestId }: { contestId: number }) {

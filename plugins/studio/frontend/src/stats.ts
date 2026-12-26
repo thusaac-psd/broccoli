@@ -26,7 +26,7 @@ export interface ProblemStats {
  * board alone: while the board holds results back, a held try counts as
  * pending, never as solved or rejected. A disqualified team counts nowhere,
  * as on the contest's own scoreboard. A board that hides its problems'
- * results (`problem_results_hidden`) has nothing to count: its lines are all
+ * results (`hidesResults`) has nothing to count: its lines are all
  * zero and say nothing.
  */
 export function problemStats(board: BoardFeed): ProblemStats[] {

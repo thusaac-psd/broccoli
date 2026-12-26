@@ -1490,6 +1490,34 @@ test.describe('program overlay', () => {
     await expect(screen.locator('.stats')).toHaveText('Problem results hidden');
   });
 
+  test('a contest that hides its standings puts that on air, never a board of zeros', async ({
+    page,
+  }) => {
+    let shot = show('board');
+    await open(page, [
+      studio('GET /show', () => shot),
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () => ({ ...board(false), full: false, rows: [] }),
+      ],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        () => new ErrorReply(403, { code: 'RUNS_HIDDEN', message: '' }),
+      ],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.board')).toHaveText(
+      'Standings hidden for now',
+    );
+    shot = show('stats', {}, 2);
+    await page.clock.runFor(2_000);
+    await expect(screen.locator('.stats')).toHaveText(
+      'Standings hidden for now',
+    );
+  });
+
   test('the latest results on a slate run newest first, each said as the ticker says it, beside the time left', async ({
     page,
   }) => {

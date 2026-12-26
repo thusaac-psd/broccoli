@@ -279,8 +279,11 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     relay: noFeeds,
   });
   const byId = Object.fromEntries(hidden.map((c) => [c.id, c]));
-  assert.equal(byId.boardTeams!.state, 'fail');
-  assert.equal(byId.boardTeams!.reason, 'private');
+  assert.deepEqual(byId.boardTeams, {
+    id: 'boardTeams',
+    state: 'warn',
+    reason: 'private',
+  });
   assert.equal(byId.healthy!.state, 'fail');
   assert.deepEqual(byId.release, {
     id: 'release',
@@ -288,6 +291,24 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     values: { count: 1 },
   });
   assert.equal(overall(hidden), 'fail');
+});
+
+test('standings the contest hides leave a broadcast ready, its run feed hidden with them', () => {
+  const checks = preflight({
+    overlayKeys: 1,
+    sources: [{ standing: 'live', release: 'studio@1' }],
+    release: 'studio@1',
+    started: true,
+    board: { data: { teams: 0, full: false } },
+    runs: { failed: 403 },
+    show: { data: show('board') },
+    relay: noFeeds,
+  });
+  assert.deepEqual(
+    checks.find((c) => c.id === 'runFeed'),
+    { id: 'runFeed', state: 'warn', reason: 'private' },
+  );
+  assert.equal(overall(checks), 'warn');
 });
 
 test('a read that fails is a failure with its status, never "checking" forever', () => {

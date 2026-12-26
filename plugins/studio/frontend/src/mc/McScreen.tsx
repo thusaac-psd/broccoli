@@ -254,6 +254,7 @@ export function McScreen() {
           ) : tab === 'teams' ? (
             <TeamList
               rows={board?.rows ?? []}
+              standingsHidden={board?.full === false}
               says={says}
               seats={seats}
               shown={shown}
@@ -434,6 +435,7 @@ function TeamList({
   onAir,
   next,
   onOpen,
+  standingsHidden,
 }: {
   rows: BoardRow[];
   says: Map<number, string>;
@@ -442,6 +444,8 @@ function TeamList({
   onAir: Subject;
   next: Subject;
   onOpen: (userId: number) => void;
+  /** The contest keeps its standings from the public, so none is listed. */
+  standingsHidden: boolean;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -460,6 +464,11 @@ function TeamList({
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
+      {standingsHidden && rows.length === 0 ? (
+        <p className="p-3 text-sm text-muted-foreground">
+          {t('studio.mc.standingsHidden')}
+        </p>
+      ) : null}
       <ul
         className="min-h-0 flex-1 divide-y overflow-y-auto"
         aria-label={t('studio.mc.teams')}
@@ -545,12 +554,14 @@ function ProblemList({
                   </span>
                 ) : null}
               </span>
-              <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
-                {t('studio.mc.solvedOf', {
-                  solved: problem.solved,
-                  tried: problem.tried,
-                })}
-              </span>
+              {problem.counted ? (
+                <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                  {t('studio.mc.solvedOf', {
+                    solved: problem.solved,
+                    tried: problem.tried,
+                  })}
+                </span>
+              ) : null}
               <SubjectTag subject={subject} onAir={onAir} next={next} />
             </button>
           </li>
@@ -734,20 +745,25 @@ function ProblemCribView({
       {problem.note ? (
         <p className="whitespace-pre-wrap text-lg">{problem.note}</p>
       ) : null}
-      <dl className="flex flex-wrap gap-px overflow-hidden rounded-md border bg-border">
-        <Stat label={t('studio.screen.stats.solved')} value={problem.solved} />
-        <Stat label={t('studio.screen.stats.tried')} value={problem.tried} />
-        <Stat
-          label={t('studio.screen.stats.first')}
-          value={
-            problem.first
-              ? problem.first.minute !== undefined
-                ? `${problem.first.row.display_name} · ${t('studio.screen.team.minute', { minute: problem.first.minute })}`
-                : problem.first.row.display_name
-              : '–'
-          }
-        />
-      </dl>
+      {problem.counted ? (
+        <dl className="flex flex-wrap gap-px overflow-hidden rounded-md border bg-border">
+          <Stat
+            label={t('studio.screen.stats.solved')}
+            value={problem.solved}
+          />
+          <Stat label={t('studio.screen.stats.tried')} value={problem.tried} />
+          <Stat
+            label={t('studio.screen.stats.first')}
+            value={
+              problem.first
+                ? problem.first.minute !== undefined
+                  ? `${problem.first.row.display_name} · ${t('studio.screen.team.minute', { minute: problem.first.minute })}`
+                  : problem.first.row.display_name
+                : '–'
+            }
+          />
+        </dl>
+      ) : null}
     </article>
   );
 }

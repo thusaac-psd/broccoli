@@ -45,6 +45,7 @@ import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
+import { StaffOnly } from '../StaffOnly.tsx';
 import { StudioLinks } from '../StudioLinks.tsx';
 import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
@@ -107,7 +108,11 @@ export function BroadcastSetup() {
       <EmptyState className="p-8">{t('studio.console.noContest')}</EmptyState>
     );
   }
-  return <Setup key={contestId} contestId={contestId} />;
+  return (
+    <StaffOnly>
+      <Setup key={contestId} contestId={contestId} />
+    </StaffOnly>
+  );
 }
 
 function Setup({ contestId }: { contestId: number }) {
@@ -903,7 +908,9 @@ function Preflight({
             />
             <div className="min-w-0">
               <div className="font-medium">
-                {t(`studio.setup.preflight.${check.id}.label`, check.values)}
+                {check.id === 'boardTeams' && check.reason === 'private'
+                  ? t('studio.setup.preflight.boardTeams.label.private')
+                  : t(`studio.setup.preflight.${check.id}.label`, check.values)}
               </div>
               {check.state !== 'ok' && check.state !== 'unknown' ? (
                 <div className="text-xs text-muted-foreground">

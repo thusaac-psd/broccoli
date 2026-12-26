@@ -256,14 +256,11 @@ export function preflight(input: PreflightInput): Check[] {
   checks.push(feedLine('boardFeed', input.board, 'fail'));
   if (input.board !== null && 'data' in input.board) {
     const { teams, full } = input.board.data;
+    // Standings kept from the public are the contest's choice, which the
+    // broadcast follows: worth knowing, nothing to repair.
     checks.push(
       !full
-        ? {
-            id: 'boardTeams',
-            state: 'fail',
-            reason: 'private',
-            values: { count: 0 },
-          }
+        ? { id: 'boardTeams', state: 'warn', reason: 'private' }
         : teams === 0
           ? {
               id: 'boardTeams',
@@ -276,15 +273,16 @@ export function preflight(input: PreflightInput): Check[] {
   }
   // Without runs the board still shows; only the first-solve and ticker
   // scenes go without.
-  const runsHidden =
-    input.started === false &&
-    input.runs !== null &&
-    'failed' in input.runs &&
-    input.runs.failed === 403;
+  const runsRefused =
+    input.runs !== null && 'failed' in input.runs && input.runs.failed === 403;
+  const boardPrivate =
+    input.board !== null && 'data' in input.board && !input.board.data.full;
   checks.push(
-    runsHidden
+    runsRefused && input.started === false
       ? { id: 'runFeed', state: 'ok', reason: 'hidden' }
-      : feedLine('runFeed', input.runs, 'warn'),
+      : runsRefused && boardPrivate
+        ? { id: 'runFeed', state: 'warn', reason: 'private' }
+        : feedLine('runFeed', input.runs, 'warn'),
   );
   const relay = relayLine(input.relay, input.sources);
   if (relay) checks.push(relay);

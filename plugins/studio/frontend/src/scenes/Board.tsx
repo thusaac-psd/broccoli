@@ -632,6 +632,15 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
           id === change.flier?.id ||
           (lifted?.change === change && lifted.ids.has(id))
       : () => false;
+  if (!board.full && board.rows.length === 0) {
+    return (
+      <div className="panel board">
+        <div className="withheld">
+          {t('studio.screen.board.standingsHidden')}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="panel board">
       <div className="head" style={{ gridTemplateColumns: columns }}>

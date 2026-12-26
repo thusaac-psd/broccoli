@@ -297,7 +297,9 @@ export const Standings = memo(function Standings({
           <p className="px-3 py-2 text-sm text-muted-foreground">
             {query.trim()
               ? t('studio.console.standings.noMatch')
-              : t('studio.console.standings.empty')}
+              : board.full
+                ? t('studio.console.standings.empty')
+                : t('studio.console.standings.private')}
           </p>
         ) : null}
       </div>

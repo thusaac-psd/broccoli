@@ -12,13 +12,14 @@ import { contestClock } from '../clock.ts';
 import { readFloor } from '../slate/floor.ts';
 import { kitPictures, readKit } from '../slate/kit.ts';
 import type { SlateSource } from '../slate/SlateScene.tsx';
+import { hidesResults } from '../standing.ts';
 import type { Served } from '../suggestions/suggestions.ts';
 import { Coalescer } from './coalesce.ts';
 import { type DeliveryReader, DeliveryReads } from './deliveries.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
 import { PICTURE_RETRY_MS, PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
-import { notUpdatingFor, READ_TIMEOUT_MS } from './stale.ts';
+import { given, notUpdatingFor, READ_TIMEOUT_MS } from './stale.ts';
 import type {
   ActivityFeed,
   BoardFeed,
@@ -740,7 +741,7 @@ export function ceremonyOffered(feed: ScreenFeed): boolean | null {
  * is down, how long since the board was last read.
  */
 export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
-  const sources = [feed.board, feed.runs];
+  const sources = [feed.board, ...given(feed.runs)];
   if (sources.some((source) => source.okAt === null)) return null;
   if (feed.live === 'live') {
     const waiting = sources
@@ -798,7 +799,7 @@ export function screensOnAir(
   const clock = contestClock(contest, nowMs, board.holds_from_seconds);
   return screensAllowed(
     feed.feeds.data?.results ?? null,
-    board.held_back || !board.full || board.problem_results_hidden === true,
+    board.held_back || hidesResults(board),
     { agoMs: perfNow - feed.board.okAt, current },
     clock.elapsedMs,
     board.holds_from_seconds,

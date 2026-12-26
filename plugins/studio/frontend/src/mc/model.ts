@@ -7,6 +7,7 @@ import type {
   Crib,
   Shot,
 } from '../feed/types.ts';
+import { hidesResults } from '../standing.ts';
 import { type ProblemStats, problemStats } from '../stats.ts';
 import { reasonTeam, type Suggestion } from '../suggestions/suggestions.ts';
 
@@ -84,6 +85,8 @@ export function sameSubject(a: Subject, b: Subject): boolean {
 
 /** One problem as the MC reads it: the board's counts and the desk's notes. */
 export interface ProblemCrib extends ProblemStats {
+  /** The board says who solved what, so the counts mean something. */
+  counted: boolean;
   title?: string;
   idea: string;
   note: string;
@@ -100,10 +103,12 @@ export function problemCribs(
   const notes = new Map(
     (crib?.problems ?? []).map((problem) => [problem.problem_id, problem]),
   );
+  const counted = board !== null && !hidesResults(board);
   return (board ? problemStats(board) : []).map((line) => {
     const note = notes.get(line.id);
     return {
       ...line,
+      counted,
       title: note?.title,
       idea: note?.idea ?? '',
       note: note?.note ?? '',

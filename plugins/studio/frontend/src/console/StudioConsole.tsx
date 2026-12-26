@@ -42,7 +42,7 @@ import { Link, useLocation } from 'react-router';
 import { contestClock } from '../clock.ts';
 import { chatOf, DanmakuPanel } from '../danmaku/DanmakuPanel.tsx';
 import { useDanmaku } from '../danmaku/use-danmaku.ts';
-import { notUpdatingFor } from '../feed/stale.ts';
+import { given, notUpdatingFor } from '../feed/stale.ts';
 import type { Seats } from '../feed/team-search.ts';
 import type { BoardRow, Shot, Show } from '../feed/types.ts';
 import {
@@ -63,6 +63,7 @@ import {
 import { chatUp } from '../ShotFrame.tsx';
 import type { SlateSummary } from '../slate/model.ts';
 import { toggleTeam } from '../split.ts';
+import { StaffOnly } from '../StaffOnly.tsx';
 import {
   SuggestionList,
   useReasonText,
@@ -128,6 +129,12 @@ const SET_BY_SHOWN_MS = 8_000;
     so the picker below keeps its height. */
 const MONITOR = 'flex-1 sm:max-w-[calc(36svh*16/9)]';
 
+/** No suggestions, kept one identity across renders. */
+const NO_SUGGESTIONS: readonly Suggestion[] = [];
+/** The scenes that play a team's feed: its webcam alone while screens may
+    not go on air. */
+const CAM_ONLY_SCENES: ReadonlySet<string> = new Set(['team', 'split']);
+
 /**
  * The director console: preview and program side by side, the next shot
  * built below, Take, Undo and Hold, and every overlay's health. Its panes
@@ -135,12 +142,6 @@ const MONITOR = 'flex-1 sm:max-w-[calc(36svh*16/9)]';
  * director's own account may see (a frozen board's hidden results) reaches
  * a pane, a team search or a template.
  */
-/** No suggestions, kept one identity across renders. */
-const NO_SUGGESTIONS: readonly Suggestion[] = [];
-/** The scenes that play a team's feed: its webcam alone while screens may
-    not go on air. */
-const CAM_ONLY_SCENES: ReadonlySet<string> = new Set(['team', 'split']);
-
 export function StudioConsole() {
   const { t } = useTranslation();
   const { pathname } = useLocation();
@@ -150,7 +151,11 @@ export function StudioConsole() {
       <EmptyState className="p-8">{t('studio.console.noContest')}</EmptyState>
     );
   }
-  return <ConsoleKeyGate key={contestId} contestId={contestId} />;
+  return (
+    <StaffOnly>
+      <ConsoleKeyGate key={contestId} contestId={contestId} />
+    </StaffOnly>
+  );
 }
 
 function ConsoleKeyGate({ contestId }: { contestId: number }) {
@@ -872,7 +877,7 @@ function Desk({
         counts={counts}
         held={held}
         notUpdatingMs={notUpdatingFor(
-          [feed.show, feed.board, feed.runs],
+          [feed.show, feed.board, ...given(feed.runs)],
           feed.live === 'live',
           performance.now(),
           openedAt,
