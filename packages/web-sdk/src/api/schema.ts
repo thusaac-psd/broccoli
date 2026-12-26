@@ -24953,7 +24953,7 @@ export interface operations {
           'application/json': components['schemas']['SubmissionResponseAfterMutation'];
         };
       };
-      /** @description Judgement is not finalized, or was superseded before it got a result (VALIDATION_ERROR) */
+      /** @description Judgement was superseded before it got a result (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -24989,7 +24989,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
+      /** @description The judgement is already the current one, or is still running, a system error the retry has yet to decide included (CONFLICT); or it was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -25057,7 +25057,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Cannot discard current judgement (CONFLICT) */
+      /** @description The judgement is the current one, or is still running, a system error the retry has yet to decide included (CONFLICT) */
       409: {
         headers: {
           [name: string]: unknown;

@@ -63,11 +63,11 @@ use super::response::{VisibilityContext, build_submission_response};
     ),
     responses(
         (status = 200, description = "Applied judgement", body = SubmissionResponseAfterMutation),
-        (status = 400, description = "Judgement is not finalized, or was superseded before it got a result (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Judgement was superseded before it got a result (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Submission or judgement not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS)", body = ErrorBody),
+        (status = 409, description = "The judgement is already the current one, or is still running, a system error the retry has yet to decide included (CONFLICT); or it was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS)", body = ErrorBody),
         (status = 503, description = "A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After", body = ErrorBody),
     ),
     security(("jwt" = [])),
@@ -94,8 +94,8 @@ pub async fn apply_submission_judgement(
             return Err(AppError::NotFound("Judgement not found".into()));
         }
         ApplyJudgement::NotFinalized => {
-            return Err(AppError::Validation(
-                "Cannot apply a judgement that is not finalized".into(),
+            return Err(AppError::Conflict(
+                "Cannot apply a judgement that is still running".into(),
             ));
         }
         ApplyJudgement::AlreadyCurrent => {
@@ -137,7 +137,7 @@ pub async fn apply_submission_judgement(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Submission or judgement not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Cannot discard current judgement (CONFLICT)", body = ErrorBody),
+        (status = 409, description = "The judgement is the current one, or is still running, a system error the retry has yet to decide included (CONFLICT)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
