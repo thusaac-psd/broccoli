@@ -1072,6 +1072,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     ],
   ],
   ['GET', /^\/contests\/\d+\/submissions\/progress$/, () => []],
+  ['GET', /^\/contests\/\d+\/participants$/, () => []],
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
   [
     'GET',
