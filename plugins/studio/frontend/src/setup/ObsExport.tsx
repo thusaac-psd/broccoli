@@ -9,6 +9,7 @@ import {
   SelectValue,
   Switch,
 } from '@broccoli/web-sdk/ui';
+import { randomUuid } from '@broccoli/web-sdk/utils';
 import { Download } from 'lucide-react';
 import { useId, useState } from 'react';
 
@@ -63,7 +64,7 @@ export function ObsExport({
       cutName: t('studio.setup.obs.cutName'),
       programUrl,
       checkUrl,
-      uuid: () => crypto.randomUUID(),
+      uuid: () => randomUuid(),
     });
     const blob = new Blob([JSON.stringify(collection, null, 2)], {
       type: 'application/json',

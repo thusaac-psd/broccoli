@@ -67,7 +67,7 @@ export interface SceneCollectionInput {
   cutName: string;
   programUrl: string;
   checkUrl: string;
-  /** Makes the ids OBS keys sources by; `crypto.randomUUID` in a browser. */
+  /** Makes the ids OBS keys sources by; `randomUuid` in a browser. */
   uuid: () => string;
 }
 

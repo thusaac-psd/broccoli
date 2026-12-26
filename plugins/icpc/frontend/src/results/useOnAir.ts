@@ -1,5 +1,5 @@
 import { RequestError } from '@broccoli/web-sdk/api';
-import { sleep } from '@broccoli/web-sdk/utils';
+import { randomUuid, sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { CeremonyWrite } from '../contract.gen';
@@ -16,12 +16,12 @@ export function presenterId(contestId: number): string {
   try {
     const kept = sessionStorage.getItem(key);
     if (kept) return kept;
-    const made = crypto.randomUUID();
+    const made = randomUuid();
     sessionStorage.setItem(key, made);
     return made;
   } catch {
     // Storage may be unavailable: this window is a new presenter.
-    return crypto.randomUUID();
+    return randomUuid();
   }
 }
 
