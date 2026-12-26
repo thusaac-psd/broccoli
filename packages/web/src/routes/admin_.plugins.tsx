@@ -450,8 +450,8 @@ export default function PluginsPage() {
   );
 
   // Without a bundled copy the plugin goes altogether, and with it what its
-  // running contests wait for: unlike a disabled plugin's, their submissions
-  // fail. So it is confirmed against them.
+  // running contests need: unlike a disabled plugin's, their submissions
+  // still waiting to be judged fail. So it is confirmed against them.
   const handleRemoveUpload = async (plugin: PluginFullDetail) => {
     const { bundled } = plugin.source;
     const dependents = bundled

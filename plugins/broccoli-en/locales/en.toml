@@ -1541,7 +1541,7 @@
 'plugins.detail.removeUploadTitle' = "Remove the upload of {name}?"
 'plugins.detail.removeUploadToBundle' = "Every server returns to the bundled version."
 'plugins.detail.removeUploadDeletes' = "There is no bundled version, so the plugin is removed from every server. Its settings and data are kept for when you upload it again."
-'plugins.detail.removeUploadContests' = "{count, plural, one {This contest is running in its format. New submissions to it fail instead of waiting for the plugin:} other {These # contests are running in its format. New submissions to them fail instead of waiting for the plugin:}}"
+'plugins.detail.removeUploadContests' = "{count, plural, one {This contest is running in its format. It stops accepting submissions, and those still waiting to be judged fail:} other {These # contests are running in its format. They stop accepting submissions, and those still waiting to be judged fail:}}"
 'plugins.detail.removeUploadConfirm' = "Remove"
 'plugins.detail.removeUploadError' = "Failed to remove the upload"
 'plugins.disableConfirm.title' = "Disable {name}?"

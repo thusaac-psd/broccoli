@@ -1618,7 +1618,7 @@
 'plugins.detail.removeUploadTitle' = "移除上传的 {name}？"
 'plugins.detail.removeUploadToBundle' = "所有服务器将恢复为内置版本。"
 'plugins.detail.removeUploadDeletes' = "此插件没有内置版本，将从所有服务器移除。其设置和数据会保留，重新上传后可继续使用。"
-'plugins.detail.removeUploadContests' = "以下 {count} 场正在进行的比赛使用其赛制，移除后新的提交会直接评测失败，而不会等待插件恢复："
+'plugins.detail.removeUploadContests' = "以下 {count} 场正在进行的比赛使用其赛制，移除后将无法接收新的提交，仍在等待评测的提交会评测失败："
 'plugins.detail.removeUploadConfirm' = "移除"
 'plugins.detail.removeUploadError' = "移除上传失败"
 'plugins.disableConfirm.title' = "停用 {name}？"
