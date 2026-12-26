@@ -1,7 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useTheme } from '@broccoli/web-sdk/theme';
 import { Badge, Button, Skeleton } from '@broccoli/web-sdk/ui';
-import { cn } from '@broccoli/web-sdk/utils';
+import { cn, copyText } from '@broccoli/web-sdk/utils';
 import { ChevronDown, Copy, FileText, GripHorizontal } from 'lucide-react';
 import { Suspense, useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -11,7 +11,6 @@ import {
   LANG_DISPLAY,
   LANG_TO_MONACO,
 } from '@/features/submission/utils/source-language';
-import { copyText } from '@/lib/clipboard';
 
 // Monaco loads when the source is first opened, not with the page.
 const SourceEditor = lazyImpl(
