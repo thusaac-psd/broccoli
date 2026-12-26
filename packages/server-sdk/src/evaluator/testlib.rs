@@ -8,7 +8,19 @@ use crate::types::{CheckerVerdict, Verdict};
 /// The verdict a testlib program's exit code and stderr give: a checker's
 /// (`registerTestlibCmd`) or an interactor's (`registerInteraction`), which
 /// share testlib's exit codes and its `points` line.
+///
+/// `quitf(_pc(n), ...)` exits with `PC_BASE_EXIT_CODE + n`, and that base is
+/// 0 in a build without testlib's judge macros: `_pc(0)` exits as `_ok` does
+/// and `_pc(1)` as `_wa` does. Only its `partially correct (n)` line tells it
+/// from them, so the line is read before the exit code. testlib gives `n` no
+/// scale (each judge reads its own), so the program has said no score.
 pub fn verdict_of_exit(exit_code: i32, stderr: &str) -> CheckerVerdict {
+    if let Some(n) = partially_correct(stderr) {
+        return checker_failure(format!(
+            "The checker ended with _pc({n}), and testlib defines no scale for the {n}: \
+             end with quitp(score, ...) instead, with a score from 0 to 1"
+        ));
+    }
     match exit_code {
         0 => CheckerVerdict {
             checker_failure: None,
@@ -100,6 +112,16 @@ fn message_of(stderr: &str) -> Option<String> {
     } else {
         Some(truncate(msg, 1024))
     }
+}
+
+/// The `n` of a program that ended with `quitf(_pc(n), ...)`: testlib starts
+/// its outcome line with `partially correct (n) `. The program may have
+/// written lines of its own before it.
+fn partially_correct(stderr: &str) -> Option<u32> {
+    stderr.lines().find_map(|line| {
+        let (n, _) = line.strip_prefix("partially correct (")?.split_once(')')?;
+        n.parse().ok()
+    })
 }
 
 /// The score and the message of a `points` line, or why it gives none.
@@ -234,6 +256,30 @@ mod tests {
         let v = verdict_of_exit(7, "points 1.0 perfect\n");
         assert_eq!(v.verdict, Verdict::Accepted);
         assert_eq!(v.score, 1.0);
+    }
+
+    /// `_pc(0)` exits 0 as `_ok` does and `_pc(1)` exits 1 as `_wa` does, so
+    /// the outcome line decides, whatever the exit code.
+    #[test]
+    fn a_partially_correct_outcome_is_a_checker_failure_and_never_full_marks() {
+        for (code, stderr) in [
+            (0, "partially correct (0) nothing right\n"),
+            (1, "partially correct (1) \n"),
+            (4, "partially correct (4) close\n"),
+            (7, "partially correct (7) close\n"),
+            (50, "partially correct (50) half\n"),
+            // A build with testlib's TESTSYS macro has a base of 50.
+            (63, "partially correct (13) result=13\n"),
+            (0, "debug output\npartially correct (0) nothing right\n"),
+        ] {
+            let v = verdict_of_exit(code, stderr);
+            assert_eq!(v.verdict, Verdict::SystemError, "{stderr:?}");
+            assert_eq!(v.score, 0.0, "{stderr:?}");
+            let failure = v.checker_failure.expect(stderr);
+            assert!(failure.contains("quitp"), "{failure}");
+        }
+        let v = verdict_of_exit(0, "ok partially correct (0) is no outcome here\n");
+        assert_eq!(v.verdict, Verdict::Accepted);
     }
 
     /// `quitp(30, ...)` means 30 points on another judge: it fails the

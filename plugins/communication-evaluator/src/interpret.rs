@@ -1384,6 +1384,26 @@ mod tests {
         assert!(interactor.problem_failure.is_some(), "{interactor:?}");
     }
 
+    /// `quitf(_pc(0), ...)` exits 0, as acceptance does.
+    #[test]
+    fn a_testlib_interactors_partially_correct_is_never_full_marks() {
+        let verdict = interpret_result(
+            42,
+            &manager_run(
+                true,
+                ExecutionResult {
+                    stderr: "partially correct (0) nothing right\n".to_string(),
+                    ..mgr_result("", "")
+                },
+            ),
+            1,
+            ManagerProtocol::Testlib,
+            1000,
+        );
+        assert_eq!(verdict.verdict, Verdict::SystemError);
+        assert!(verdict.problem_failure.is_some(), "{verdict:?}");
+    }
+
     /// One rule decides every pairing of the manager's outcome with a
     /// contestant's. The worker keeps the manager's channel ends open until
     /// every contestant has ended, so no contestant failure is the manager's
