@@ -3259,6 +3259,12 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
                 runs.text
             );
             assert_eq!(
+                runs.body["runs"][2]["at_seconds"],
+                230 * 60,
+                "{when}: {}",
+                runs.text
+            );
+            assert_eq!(
                 runs.body["runs"][2]["accepted"], true,
                 "{when}: {}",
                 runs.text
