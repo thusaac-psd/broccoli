@@ -734,30 +734,9 @@ pub async fn create_contest_submission(
     // this gate does not merge into them, and the submission cooldown and limit
     // plugins' own rejections are untouched by it either.
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
-    let decision = kernel
-        .decide(
-            Action::Submit,
-            Resource::Problem {
-                contest_id: Some(contest_id),
-                problem_id,
-            },
-        )
-        .await;
-    // A plugin the decision needs is disabled: for a submission that is the
-    // contest type being closed, and it is not an answer to retry.
-    if let Err(AppError::PluginDisabled(plugin_id)) = &decision
-        && let Some(contest_type) = contest_model.contest_type.as_deref()
-    {
-        return Err(AppError::ContestTypeDisabled {
-            contest_type: contest_type.to_string(),
-            plugin_id: plugin_id.clone(),
-        });
-    }
-    if decision?.is_denied() {
-        return Err(AppError::NotFound(
-            "Problem not found in this contest".into(),
-        ));
-    }
+    kernel
+        .require_contest_submit(&contest_model, problem_id)
+        .await?;
 
     let now = state.clock.now();
     require_contest_running(&auth_user, &contest_model, now)?;

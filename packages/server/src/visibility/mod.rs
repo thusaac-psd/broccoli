@@ -224,6 +224,43 @@ impl<'a> VisibilityKernel<'a> {
         Ok(self.decide_batch(action, &[resource]).await?.remove(0))
     }
 
+    /// Refuses work for problem `problem_id` of `contest` (a submission or a
+    /// code run) that this subject may not submit to it, as the 404 a problem
+    /// outside the contest gets, naming no reason. Every path that runs a
+    /// contestant's code against a contest's problem asks this before its own
+    /// checks of the contest's time.
+    pub async fn require_contest_submit(
+        &self,
+        contest: &crate::entity::contest::Model,
+        problem_id: i32,
+    ) -> Result<(), AppError> {
+        let decision = self
+            .decide(
+                Action::Submit,
+                Resource::Problem {
+                    contest_id: Some(contest.id),
+                    problem_id,
+                },
+            )
+            .await;
+        // A plugin the decision needs is disabled: for new work that is the
+        // contest type being closed, and it is not an answer to retry.
+        if let Err(AppError::PluginDisabled(plugin_id)) = &decision
+            && let Some(contest_type) = contest.contest_type.as_deref()
+        {
+            return Err(AppError::ContestTypeDisabled {
+                contest_type: contest_type.to_string(),
+                plugin_id: plugin_id.clone(),
+            });
+        }
+        if decision?.is_denied() {
+            return Err(AppError::NotFound(
+                "Problem not found in this contest".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Whether a visibility plugin may narrow what the host rules allow this
     /// subject on resources of `kind` under `scope`: the contest type every row of a
     /// list query falls under, or [`ResourceScope::Unknown`] for a list that

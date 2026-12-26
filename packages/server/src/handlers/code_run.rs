@@ -27,8 +27,8 @@ use crate::extractors::path::AppPath;
 use crate::models::code_run::*;
 use crate::state::AppState;
 use crate::utils::contest::{
-    find_contest, is_problem_in_contest, lock_participant_window, require_contest_running,
-    require_participant_window, required_contest_type,
+    find_contest, lock_participant_window, require_contest_running, require_participant_window,
+    required_contest_type,
 };
 use crate::utils::diagnostics::{Diagnostics, is_system_error};
 use crate::utils::judging::{files_from_json, files_to_json, validate_run_language};
@@ -315,11 +315,11 @@ pub async fn run_contest_code(
     // for the full analysis. Each step runs on the pool directly.
     let contest_model = find_contest(&state.db, contest_id).await?;
     let problem = find_problem(&state.db, problem_id).await?;
-    if !is_problem_in_contest(&state.db, contest_id, problem_id).await? {
-        return Err(AppError::NotFound(
-            "Problem not found in this contest".into(),
-        ));
-    }
+    // Reachability first, as a submission to the contest: a run tells the
+    // caller as much about the problem as a submission does.
+    VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user))
+        .require_contest_submit(&contest_model, problem_id)
+        .await?;
 
     let now = state.clock.now();
     require_contest_running(&auth_user, &contest_model, now)?;
