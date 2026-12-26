@@ -43,6 +43,7 @@ export function editorSectionOf(issue: ReadinessIssue): EditorSection | null {
       return 'settings';
     case 'no_problems':
     case 'not_activated':
+    case 'no_participants':
       return null;
   }
 }

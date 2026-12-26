@@ -16,7 +16,7 @@ use broccoli_api_types::readiness::{ContestReadiness, ProblemReadiness, Readines
 use plugin_core::manifest::ConfigScope;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 
-use crate::entity::{contest, contest_problem, problem, test_case};
+use crate::entity::{contest, contest_problem, contest_user, problem, test_case};
 use crate::error::AppError;
 use crate::providers::{KnownKeys, Provided};
 use crate::services::config_issues::{ConfigChecker, Subject, config_issues_and_undecided};
@@ -68,7 +68,8 @@ pub(crate) async fn problem_readiness(
 /// The readiness of `contest` and of each of its problems as the contest
 /// judges them, in contest order. Its reads are bounded whatever the number
 /// of problems: one for the problems, one for their test case counts, one
-/// for their checker languages and one config check of them all.
+/// for their checker languages, one for a participant and one config check of
+/// them all.
 pub(crate) async fn contest_readiness(
     state: &AppState,
     contest: &contest::Model,
@@ -111,6 +112,15 @@ pub(crate) async fn contest_readiness(
     }
     if contest.activate_time.is_none() {
         issues.push(ReadinessIssue::NotActivated);
+    }
+    if !contest.is_public
+        && contest_user::Entity::find()
+            .filter(contest_user::Column::ContestId.eq(contest.id))
+            .one(&state.db)
+            .await?
+            .is_none()
+    {
+        issues.push(ReadinessIssue::NoParticipants);
     }
 
     // Every config of the contest and of its problems as it judges them,

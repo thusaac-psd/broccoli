@@ -246,12 +246,19 @@ pub async fn results_of(
     let Some(rule) = rule(state, contest.id, contest_type).await else {
         return (ResultsHeld::Unknown, None);
     };
-    let clock =
-        crate::utils::contest::clock_of(contest.start_time, contest.end_time, &contest.pauses);
-    (
-        rule.at(&clock, state.clock.now().timestamp_millis()),
-        Some(rule),
-    )
+    let now = state.clock.now();
+    // A contest held until its end is held until its last contestant's end:
+    // one with extra time still competes past everyone else's.
+    let held =
+        if rule == ResultsHold::UntilEnd && now < crate::utils::contest::closes_at(contest, now) {
+            ResultsHeld::Held
+        } else {
+            rule.at(
+                &crate::utils::contest::clock(contest),
+                now.timestamp_millis(),
+            )
+        };
+    (held, Some(rule))
 }
 
 #[cfg(test)]

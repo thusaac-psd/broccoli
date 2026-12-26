@@ -172,6 +172,7 @@ export function useContestActions({
             resourceLabel={contest.title}
             title={t('sidebar.contestSettings')}
             focus={shown.at.settings}
+            contestType={contest.contest_type}
             leading={{
               label: t('admin.contestDetails'),
               content: <ContestDetailsPanel contest={contest} />,

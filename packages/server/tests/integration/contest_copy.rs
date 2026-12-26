@@ -50,6 +50,14 @@ async fn a_copy_has_the_settings_and_problems_but_no_people_or_secrets() {
     assert!(res.status == 200 || res.status == 201, "{}", res.text);
 
     timed(&app, contest).await;
+    let res = app
+        .patch_with_token(
+            &routes::contest(contest),
+            &json!({ "public_results": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
 
     let config = |id| routes::contest_config_ns(id, "server-plugin", "bundled");
     let res = app
@@ -86,6 +94,7 @@ async fn a_copy_has_the_settings_and_problems_but_no_people_or_secrets() {
     assert_ne!(id, contest);
     assert_eq!(made["title"], "Round 2");
     assert_eq!(made["is_public"], false, "the original is public");
+    assert_eq!(made["public_results"], false, "so are its results");
     assert_eq!(made["show_compile_output"], false);
     assert_eq!(made["activate_time"], "2030-02-01T08:00:00Z");
     assert_eq!(made["end_time"], "2030-02-01T14:00:00Z");

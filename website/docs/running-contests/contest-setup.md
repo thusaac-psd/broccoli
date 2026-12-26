@@ -73,6 +73,14 @@ What the problem still lacks is listed above the sections. Creating a problem
 opens its editor once the problem is saved. In a contest's problem list, the
 same menu also opens the problem's settings in that contest.
 
+## Order and label the problems
+
+**Contest problems**, in a contest's actions, holds its problem list. Search
+for a problem by title or ID to add it, move problems with the arrows, and
+type in a label to change it. Moving a problem keeps its label, so problems
+that contestants already know by letter keep it. **Relabel in order** gives
+every problem the letter of its position, starting at A.
+
 ## Attach files to the whole contest
 
 A file that belongs to the contest rather than to one problem, such as one PDF
@@ -93,7 +101,7 @@ The contest page shows administrators whether the contest is ready to run.
 When it is not, the line opens the contest's problems, where everything still
 missing is listed. That covers a contest with no problems, a contest without an
 activate time (it stays a draft no contestant sees, even past its start), a
-contest type no enabled plugin provides, settings the plugins find wrong, and, problem by problem,
+private contest with no contestants, a contest type no enabled plugin provides, settings the plugins find wrong, and, problem by problem,
 what each one lacks. A problem lacks test cases, a plugin for its problem
 type or checker format (none installed, disabled, or loaded on no server), or
 a checker source its checker can compile. The same list for one problem shows
@@ -116,7 +124,8 @@ right to manage them.
 | Plugin settings of the contest and of its problems there | Questions, announcements and judge assignments |
 | Which plugins are switched off | Attachments |
 
-The copy is private, even when the original is public. Its problems are the
+The copy is private and its results are not public, even when the original's
+are. Its problems are the
 same problems, so an edit to one shows in both contests.
 
 Passwords and tokens in plugin settings, such as a print station's token, are

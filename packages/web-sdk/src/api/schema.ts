@@ -1851,7 +1851,7 @@ export interface paths {
     put?: never;
     /**
      * Copy a contest
-     * @description Creates a contest with the settings, problems and plugin settings of another, starting at `start_time`: its end, activation and deactivation move by as much. The copy is private, whatever the contest it comes from, and has no contestants, submissions, questions or attachments. A plugin's secrets are never copied, and the settings of a plugin this server does not serve are left out; the response names both. Requires `contest:create` and `contest:manage`.
+     * @description Creates a contest with the settings, problems and plugin settings of another, starting at `start_time`: its end, activation and deactivation move by as much. The copy and its results are private, whatever the contest it comes from, and the copy has no contestants, submissions, questions or attachments. A plugin's secrets are never copied, and the settings of a plugin this server does not serve are left out; the response names both. Requires `contest:create` and `contest:manage`.
      */
     post: operations['copyContest'];
     delete?: never;
@@ -2454,7 +2454,7 @@ export interface paths {
     get?: never;
     /**
      * Reorder problems in a contest
-     * @description Replaces the ordering of all problems in a contest. Requires `contest:manage` permission. The ID array must contain exactly all problems currently in the contest. Positions are assigned by array index starting at 0.
+     * @description Replaces the ordering of all problems in a contest. Requires `contest:manage` permission. The ID array must contain exactly all problems currently in the contest. Positions are assigned by array index starting at 0. With `relabel`, the labels become `A`..`Z`, `AA`, ... in the same order; without it each problem keeps its own.
      */
     put: operations['reorderContestProblems'];
     post?: never;
@@ -8828,6 +8828,10 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'not_activated';
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_participants';
         };
     RegisterRequest: {
       /** @description Defaults to the initial username when omitted or blank. */
@@ -8934,6 +8938,11 @@ export interface components {
        *     ]
        */
       problem_ids: number[];
+      /**
+       * @description Also label the problems `A`, `B`, ... in the new order, in place of
+       *     the labels they have.
+       */
+      relabel?: boolean;
     };
     ReorderTestCasesRequest: {
       /**
