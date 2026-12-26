@@ -946,7 +946,9 @@ async fn capture_ends_with_the_contest_unless_staff_keep_it_on() {
     let contest = app
         .create_typed_contest(&admin, "Finals", "ioi", true, false)
         .await;
-    let token = app.create_authenticated_user("over_alpha", "pass1234").await;
+    let token = app
+        .create_authenticated_user("over_alpha", "pass1234")
+        .await;
     app.register_for_contest(contest, &token).await;
     let res = app
         .put_with_token(

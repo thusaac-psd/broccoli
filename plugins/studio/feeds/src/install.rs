@@ -419,6 +419,51 @@ pub fn uninstall_danmaku(contest: i32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The contests other than `contest` whose relay is installed on this
+/// machine, by the units in `units`. A relay takes fixed ports, so two on
+/// one machine, as a practice contest's left behind, keep each other down.
+fn relays_beside(units: &Path, contest: i32) -> Vec<i32> {
+    let mut others: Vec<i32> = fs::read_dir(units)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            name.to_str()?
+                .strip_prefix("broccoli-feeds-c")?
+                .strip_suffix(".service")?
+                .parse()
+                .ok()
+        })
+        .filter(|other| *other != contest)
+        .collect();
+    others.sort_unstable();
+    others
+}
+
+/// Fails while another contest's relay is installed on this machine, naming
+/// the command that removes it.
+pub fn check_no_other_relay(exe: &Path, contest: i32) -> anyhow::Result<()> {
+    let others = relays_beside(Path::new(UNIT_DIR), contest);
+    if others.is_empty() {
+        return Ok(());
+    }
+    let commands: Vec<String> = others
+        .iter()
+        .map(|other| {
+            format!(
+                "  sudo {} relay uninstall --contest {other}",
+                quoted(&exe.to_string_lossy())
+            )
+        })
+        .collect();
+    bail!(
+        "another contest's relay is installed on this machine, and two relays cannot share its \
+         ports. Remove it first, then run this again:\n{}",
+        commands.join("\n")
+    )
+}
+
 /// Installs and starts contest `contest`'s relay as a service, with `key`,
 /// and with `director` the director it runs: a director key already
 /// installed here stays when none is given. Answers whether a relay was
@@ -673,6 +718,25 @@ mod tests {
         assert!(unit.contains("WantedBy=multi-user.target\n"));
         assert!(!unit.contains("bk_"), "the key stays in its file");
         assert_eq!(service(7), "broccoli-feeds-c7");
+    }
+
+    #[test]
+    fn a_relay_of_another_contest_on_the_machine_is_found() {
+        let dir = std::env::temp_dir().join(format!("broccoli-units-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(relays_beside(&dir, 7), Vec::<i32>::new());
+        fs::create_dir_all(&dir).unwrap();
+        for unit in [
+            "broccoli-feeds-c7.service",
+            "broccoli-feeds-c12.service",
+            "broccoli-feeds-c3.service",
+            "broccoli-clics-c9.service",
+            "broccoli-feeds-cx.service",
+        ] {
+            fs::write(dir.join(unit), "").unwrap();
+        }
+        assert_eq!(relays_beside(&dir, 7), [3, 12]);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -513,9 +513,10 @@ pub fn relay_urls(addresses: &[String]) -> Vec<String> {
     urls
 }
 
-/// The most feeds one report holds: a webcam and a screen for each team of
-/// a large final, with a margin.
-pub const REPORT_FEEDS_MAX: usize = 1_000;
+/// The most feeds one report holds: every kind of feed from every machine a
+/// contest enrols. Such a report is about 600 kB, well within the 2 MiB the
+/// server takes of a JSON body.
+pub const REPORT_FEEDS_MAX: usize = crate::capture::AGENTS_MAX as usize * FEED_KINDS.len();
 
 #[derive(Deserialize)]
 struct ContestRow {

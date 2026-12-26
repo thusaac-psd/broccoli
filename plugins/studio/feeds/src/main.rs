@@ -635,11 +635,12 @@ async fn run(
 #[cfg(target_os = "linux")]
 fn install(target: Target) -> anyhow::Result<()> {
     use broccoli_feeds::install;
-    let key = relay_key(None)?;
-    let director = optional_director_key()?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .context("finding this program")?;
+    install::check_no_other_relay(&exe, target.contest)?;
+    let key = relay_key(None)?;
+    let director = optional_director_key()?;
     let mediamtx = std::fs::canonicalize(default_mediamtx())
         .context("no mediamtx beside this program; keep the two together")?;
     let restarted = install::install(

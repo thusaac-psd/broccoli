@@ -225,3 +225,92 @@ async fn the_relay_lets_only_a_current_feed_token_read_and_stops_once_taken_over
     stop.cancel();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A practice contest's relay left on the machine holds the ports: this
+/// contest's relay neither reads that one's feeds nor reads as healthy, and
+/// serves by itself once the other is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_never_takes_another_relays_mediamtx_for_its_own() {
+    let _ports = RELAY_PORTS.lock().await;
+    let mediamtx = mediamtx();
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ports_admin", "pass1234", "admin")
+        .await;
+    let practice = app
+        .create_typed_contest(&admin, "Practice", "ioi", true, false)
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let overlay = make_key(&app, &admin, contest, "overlay").await;
+    let relay_key = make_key(&app, &admin, contest, "relay").await;
+    let practice_key = make_key(&app, &admin, practice, "relay").await;
+    let dir = std::env::temp_dir().join(format!("broccoli-ports-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // The practice relay's MediaMTX, on its own config.
+    let config = format!("/api/v1/p/studio/api/plugins/studio/contests/{practice}/relay/config");
+    let (status, body) = with_key(&app, &config, &practice_key).await;
+    assert_eq!(status, 200, "{body}");
+    let file = dir.join("practice.yml");
+    std::fs::write(&file, body["mediamtx"].as_str().unwrap()).unwrap();
+    let auth = format!("{}{}", app.base_url, body["auth_path"].as_str().unwrap());
+    let mut left_behind = tokio::process::Command::new(&mediamtx)
+        .arg(&file)
+        .env("MTX_AUTHHTTPADDRESS", auth)
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    until("the practice relay holds the ports", || async {
+        reqwest::get(format!("{}/v3/paths/list", relay::MEDIAMTX_API))
+            .await
+            .is_ok()
+    })
+    .await;
+
+    let stop = CancellationToken::new();
+    let running = tokio::spawn(relay::run(
+        RelayOptions {
+            server: app.base_url.clone(),
+            contest,
+            key: relay_key,
+            mediamtx,
+            dir: dir.clone(),
+            take_over: false,
+            source: "relay".into(),
+            director: None,
+            demand: None,
+        },
+        stop.clone(),
+    ));
+    let health = format!("/api/v1/contests/{contest}/broadcast/health");
+    let stands = || async {
+        let (_, body) = with_key(&app, &health, &overlay).await;
+        body["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|source| source["source"] == "relay")
+            .map(|source| source["health"].as_str().unwrap().to_string())
+    };
+    until("the relay says it cannot serve", || async {
+        stands().await.as_deref() == Some("degraded")
+    })
+    .await;
+    let feeds = format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/relay/feeds");
+    let res = app.get_with_token(&feeds, &admin).await;
+    assert_eq!(res.body["heard_secs_ago"], Value::Null, "{}", res.text);
+
+    left_behind.kill().await.unwrap();
+    until("the relay serves once the ports are free", || async {
+        stands().await.as_deref() == Some("live")
+    })
+    .await;
+    let res = app.get_with_token(&feeds, &admin).await;
+    assert!(res.body["heard_secs_ago"].is_number(), "{}", res.text);
+    stop.cancel();
+    running.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}

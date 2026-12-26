@@ -42,6 +42,17 @@ const RETRY: [Duration; 4] = [
     Duration::from_secs(10),
 ];
 
+/// The most paths MediaMTX lists on one page.
+const PAGE: usize = 1_000;
+
+/// How long MediaMTX must run after it was started again before the relay
+/// says it is well: one that keeps exiting comes up for a moment each time.
+const STEADY_AFTER: Duration = Duration::from_secs(15);
+
+/// How often the order hub tries its port again while another program holds
+/// it.
+const HUB_RETRY: Duration = Duration::from_secs(5);
+
 /// The wait before MediaMTX is started again after it exits.
 const RESTART_AFTER: Duration = Duration::from_secs(1);
 
@@ -166,7 +177,10 @@ impl Source {
 
 /// MediaMTX's list of paths (`GET /v3/paths/list`).
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PathList {
+    #[serde(default)]
+    page_count: usize,
     items: Vec<PathItem>,
 }
 
@@ -186,13 +200,26 @@ struct PathItem {
     source: Option<Source>,
 }
 
-/// The feeds in MediaMTX's path list `body`, read at `now` on the relay's
-/// clock.
-pub fn feeds_of(body: &str, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<Vec<FeedReport>> {
+/// Whether `path` is a team feed of contest `contest`
+/// (`c{contest}/u{user}/{kind}`): the relay reports those alone.
+fn is_feed_of(contest: i32, path: &str) -> bool {
+    path.strip_prefix(&format!("c{contest}/u"))
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(user, _)| !user.is_empty() && user.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Contest `contest`'s feeds on one page of MediaMTX's path list, `body`,
+/// read at `now` on the relay's clock, and how many pages the list has.
+pub fn feeds_of(
+    contest: i32,
+    body: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> anyhow::Result<(Vec<FeedReport>, usize)> {
     let list: PathList = serde_json::from_str(body).context("MediaMTX's path list")?;
-    Ok(list
+    let feeds = list
         .items
         .into_iter()
+        .filter(|item| is_feed_of(contest, &item.name))
         .map(|item| FeedReport {
             path: item.name,
             ready: item.ready,
@@ -204,7 +231,8 @@ pub fn feeds_of(body: &str, now: chrono::DateTime<chrono::Utc>) -> anyhow::Resul
                 .map(|at| (now - at).num_milliseconds().max(0) as f64 / 1000.0),
             source: item.source,
         })
-        .collect())
+        .collect();
+    Ok((feeds, list.page_count))
 }
 
 /// `feeds` with every path in `seen` that MediaMTX no longer lists added
@@ -216,21 +244,17 @@ pub fn with_dropped(
     mut feeds: Vec<FeedReport>,
     seen: &mut std::collections::BTreeSet<String>,
 ) -> Vec<FeedReport> {
-    for feed in &feeds {
-        seen.insert(feed.path.clone());
-    }
-    for path in seen.iter() {
-        if !feeds.iter().any(|feed| &feed.path == path) {
-            feeds.push(FeedReport {
-                path: path.clone(),
-                ready: false,
-                readers: 0,
-                bytes_received: 0,
-                ready_secs: None,
-                source: None,
-            });
-        }
-    }
+    let listed: std::collections::BTreeSet<String> =
+        feeds.iter().map(|feed| feed.path.clone()).collect();
+    feeds.extend(seen.difference(&listed).map(|path| FeedReport {
+        path: path.clone(),
+        ready: false,
+        readers: 0,
+        bytes_received: 0,
+        ready_secs: None,
+        source: None,
+    }));
+    seen.extend(listed);
     feeds
 }
 
@@ -298,25 +322,19 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
     let hub = Hub::new(options.contest).with_auth(&auth);
     let hub_stop = stop.child_token();
     let _hub = hub_stop.clone().drop_guard();
-    let mut hub_down = None;
-    match tokio::net::TcpListener::bind(("0.0.0.0", config.hub_port)).await {
-        Ok(listener) => {
-            let (hub, stop) = (hub.clone(), hub_stop.clone());
-            tokio::spawn(async move {
-                if let Err(e) = crate::hub::serve(hub, listener, stop).await {
-                    error!("the order hub stopped: {e:#}");
-                }
-            });
-        }
-        Err(e) => {
-            let summary = format!(
-                "The order hub cannot listen on port {}: {e}. Machines send every feed at full rate",
-                config.hub_port
-            );
-            error!("{summary}");
-            hub_down = Some(summary);
-        }
-    }
+    let ops = Operations::new(
+        client.clone(),
+        &server,
+        options.contest,
+        &options.key,
+        &options.source,
+    );
+    tokio::spawn(serve_hub(
+        hub.clone(),
+        config.hub_port,
+        ops.clone(),
+        hub_stop.clone(),
+    ));
     let wake = std::sync::Arc::new(tokio::sync::Notify::new());
     tokio::spawn(crate::hub::listen(
         server.clone(),
@@ -344,13 +362,6 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
     let mut last_read = Instant::now();
     let mut answer = None;
     let mut raised = Conditions::default();
-    let ops = Operations::new(
-        client.clone(),
-        &server,
-        options.contest,
-        &options.key,
-        &options.source,
-    );
     // The director stops with the relay, whichever way the relay ends.
     let director_stop = stop.child_token();
     let _director = director_stop.clone().drop_guard();
@@ -362,11 +373,10 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
             director_stop,
         ));
     }
-    if let Some(summary) = hub_down {
-        let ops = ops.clone();
-        tokio::spawn(async move { ops.issue("hub", &summary).await });
-    }
     let mut seen = std::collections::BTreeSet::new();
+    // Whether MediaMTX's API port answers for the one this relay started.
+    let mut ours = false;
+    let mut trouble = Trouble::default();
     let mut recorder = Recorder::default();
     let mut demand_paths = DemandPaths::default();
     loop {
@@ -377,8 +387,9 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
             }
             status = child.wait() => {
                 warn!(?status, "MediaMTX exited; starting it again");
+                ours = false;
                 if raised.due("media-restart", Instant::now()) {
-                    let summary = match status {
+                    let summary = match &status {
                         Ok(status) => format!("MediaMTX exited ({status}); the relay started it again"),
                         Err(e) => format!("MediaMTX could not be waited on ({e}); the relay started it again"),
                     };
@@ -387,6 +398,10 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                 }
                 tokio::time::sleep(RESTART_AFTER).await;
                 child = start(&options, &config_file, &auth, &errors)?;
+                match status {
+                    Ok(status) => trouble.exited(&status.to_string(), Instant::now()),
+                    Err(e) => trouble.exited(&e.to_string(), Instant::now()),
+                }
                 recorder.applied = None;
                 demand_paths = DemandPaths::default();
             }
@@ -397,9 +412,28 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                 }
             }
             _ = tick.tick() => {
-                let feeds = match read_feeds(&client).await {
+                // Never another relay's MediaMTX: its feeds are another
+                // contest's, and its settings are not this one's to change.
+                if !ours {
+                    match is_ours(&client, &auth).await {
+                        Ok(true) => ours = true,
+                        Ok(false) => {
+                            error!("another relay's MediaMTX runs on this machine and holds the ports");
+                            trouble.occupied();
+                        }
+                        // It is still starting, or exited.
+                        Err(e) => debug!("asking MediaMTX whose it is: {e:#}"),
+                    }
+                }
+                let read = if ours {
+                    read_feeds(&client, options.contest).await
+                } else {
+                    Err(anyhow::anyhow!("this relay's MediaMTX does not answer"))
+                };
+                let feeds = match read {
                     Ok(feeds) => {
                         last_read = Instant::now();
+                        trouble.answered(last_read);
                         Some(with_dropped(feeds, &mut seen))
                     }
                     Err(e) => {
@@ -426,6 +460,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                     let deleted = recorder.deleted.clone();
                     match report_feeds(&client, &report, feeds, recorder.disk.as_ref(), deleted.as_deref(), &hub.clip_reports()).await {
                         Reported::Done(new) => {
+                            trouble.report = None;
                             if deleted.is_some() {
                                 recorder.deleted = None;
                             }
@@ -439,7 +474,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                             }
                             answer = new;
                         }
-                        Reported::Failed => {}
+                        Reported::Failed(why) => trouble.report = Some(why),
                         Reported::Replaced => {
                             error!(
                                 "another relay took over this contest, so this one stops; \
@@ -450,8 +485,37 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         }
                     }
                 }
-                heartbeat(&ops, feeds.as_deref(), answer.as_ref(), &hub, last_read).await;
+                heartbeat(&ops, feeds.as_deref(), answer.as_ref(), trouble.now(), &hub, last_read).await;
             }
+        }
+    }
+}
+
+/// Serves the order hub on `port` until `stop`, trying again while another
+/// program holds the port, which Operations hears of once.
+async fn serve_hub(hub: Hub, port: u16, ops: Operations, stop: CancellationToken) {
+    let mut told = false;
+    loop {
+        match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => {
+                if let Err(e) = crate::hub::serve(hub, listener, stop).await {
+                    error!("the order hub stopped: {e:#}");
+                }
+                return;
+            }
+            Err(e) if !told => {
+                let summary = format!(
+                    "The order hub cannot listen on port {port}: {e}. Machines send every feed at full rate"
+                );
+                error!("{summary}");
+                ops.issue("hub", &summary).await;
+                told = true;
+            }
+            Err(_) => {}
+        }
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = tokio::time::sleep(HUB_RETRY) => {}
         }
     }
 }
@@ -668,9 +732,31 @@ pub fn redact(text: &str) -> String {
     out
 }
 
-async fn read_feeds(client: &reqwest::Client) -> anyhow::Result<Vec<FeedReport>> {
+/// Contest `contest`'s feeds as MediaMTX lists them, every page of them.
+async fn read_feeds(client: &reqwest::Client, contest: i32) -> anyhow::Result<Vec<FeedReport>> {
+    // By path: one that moves to the next page between two reads is listed
+    // twice.
+    let mut feeds = std::collections::BTreeMap::new();
+    let mut page = 0;
+    loop {
+        let (listed, pages) = read_page(client, contest, page).await?;
+        feeds.extend(listed.into_iter().map(|feed| (feed.path.clone(), feed)));
+        page += 1;
+        if page >= pages {
+            return Ok(feeds.into_values().collect());
+        }
+    }
+}
+
+async fn read_page(
+    client: &reqwest::Client,
+    contest: i32,
+    page: usize,
+) -> anyhow::Result<(Vec<FeedReport>, usize)> {
     let body = client
-        .get(format!("{MEDIAMTX_API}/v3/paths/list?itemsPerPage=1000"))
+        .get(format!(
+            "{MEDIAMTX_API}/v3/paths/list?itemsPerPage={PAGE}&page={page}"
+        ))
         .send()
         .await?
         .error_for_status()?
@@ -681,7 +767,75 @@ async fn read_feeds(client: &reqwest::Client) -> anyhow::Result<Vec<FeedReport>>
     // duration leaves the relay.
     #[allow(clippy::disallowed_methods)]
     let now = chrono::Utc::now();
-    feeds_of(&body, now)
+    feeds_of(contest, &body, now)
+}
+
+/// MediaMTX's own settings (`GET /v3/config/global/get`), as far as they
+/// tell whose it is.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GlobalConfig {
+    #[serde(default, rename = "authHTTPAddress")]
+    auth_http_address: String,
+}
+
+/// Whether the MediaMTX on this machine's API port asks `auth`, the sign-in
+/// check only this relay's run knows, so it is the one this relay started:
+/// another contest's relay left running here holds the port, and its feeds
+/// are not this contest's.
+async fn is_ours(client: &reqwest::Client, auth: &str) -> anyhow::Result<bool> {
+    let config: GlobalConfig = client
+        .get(format!("{MEDIAMTX_API}/v3/config/global/get"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(config.auth_http_address == auth)
+}
+
+/// What keeps this relay from serving its contest while its process runs,
+/// for its heartbeat to say: a relay whose reports are refused or whose
+/// MediaMTX keeps exiting must not read as healthy.
+#[derive(Debug, Default)]
+struct Trouble {
+    /// Why MediaMTX is not serving, and since when it runs again.
+    media: Option<String>,
+    started: Option<Instant>,
+    /// Why studio did not take the last report.
+    report: Option<String>,
+}
+
+impl Trouble {
+    fn exited(&mut self, status: &str, now: Instant) {
+        self.media = Some(format!(
+            "MediaMTX keeps stopping ({status}); see this relay's log"
+        ));
+        self.started = Some(now);
+    }
+
+    /// MediaMTX's API port answers for another program.
+    fn occupied(&mut self) {
+        self.media = Some(
+            "another relay on this machine holds its ports; stop that one: \
+             sudo broccoli-feeds relay uninstall --contest ID"
+                .into(),
+        );
+    }
+
+    /// MediaMTX answered: it is well once it has run a while.
+    fn answered(&mut self, now: Instant) {
+        if self
+            .started
+            .is_none_or(|at| now.duration_since(at) >= STEADY_AFTER)
+        {
+            self.media = None;
+        }
+    }
+
+    fn now(&self) -> Option<&str> {
+        self.media.as_deref().or(self.report.as_deref())
+    }
 }
 
 /// What studio answers a report: how the feeds stand against the teams
@@ -707,7 +861,8 @@ pub struct ReportAnswer {
 enum Reported {
     /// Recorded, with studio's answer when it could be read.
     Done(Option<ReportAnswer>),
-    Failed,
+    /// Not recorded, and why.
+    Failed(String),
     Replaced,
 }
 
@@ -744,16 +899,17 @@ async fn report_feeds(
                 Reported::Replaced
             } else {
                 warn!("studio refused the report: {}", refusal.code);
-                Reported::Failed
+                Reported::Failed(format!("the server refuses its reports ({})", refusal.code))
             }
         }
         Ok(res) => {
             warn!("studio answered {} to the report", res.status());
-            Reported::Failed
+            Reported::Failed(format!("the server refuses its reports ({})", res.status()))
         }
         Err(e) => {
-            warn!("reporting to studio: {}", e.without_url());
-            Reported::Failed
+            let why = e.without_url();
+            warn!("reporting to studio: {why}");
+            Reported::Failed(format!("its reports do not reach the server ({why})"))
         }
     }
 }
@@ -1043,18 +1199,20 @@ fn demand_patch(demand: &str, on: bool) -> serde_json::Value {
 }
 
 /// Tells Broccoli the relay is up, as a broadcast source of kind `relay`
-/// that Operations watches, degraded when studio says too many feeds are
-/// down.
+/// that Operations watches, degraded while `trouble` keeps it from serving
+/// or when studio says too many feeds are down.
 /// Its data age is the time since MediaMTX last answered, so a MediaMTX
 /// that stopped answering shows as behind.
 async fn heartbeat(
     ops: &Operations,
     feeds: Option<&[FeedReport]>,
     answer: Option<&ReportAnswer>,
+    trouble: Option<&str>,
     hub: &Hub,
     last_read: Instant,
 ) {
     let mut showing = match (answer, feeds) {
+        _ if trouble.is_some() => trouble.unwrap_or_default().to_string(),
         (Some(answer), _) => format!("{} of {} feeds up", answer.up, answer.expected),
         (None, Some(feeds)) => showing(feeds),
         (None, None) => String::new(),
@@ -1067,7 +1225,7 @@ async fn heartbeat(
     ops.heartbeat(
         "relay",
         &showing,
-        answer.is_some_and(|answer| answer.degraded),
+        trouble.is_some() || answer.is_some_and(|answer| answer.degraded),
         Some(last_read.elapsed()),
     )
     .await;
@@ -1088,7 +1246,8 @@ mod tests {
             {"name":"c7/u4/screen","ready":false,"readers":[],"bytesReceived":0}
         ]}"#;
         let now = "2026-12-14T10:00:42.5Z".parse().unwrap();
-        let feeds = feeds_of(body, now).unwrap();
+        let (feeds, pages) = feeds_of(7, body, now).unwrap();
+        assert_eq!(pages, 1);
         assert_eq!(
             feeds,
             vec![
@@ -1169,9 +1328,44 @@ mod tests {
     #[test]
     fn an_empty_relay_reports_no_feeds() {
         let now = "2026-12-14T10:00:00Z".parse().unwrap();
-        let feeds = feeds_of(r#"{"itemCount":0,"pageCount":0,"items":[]}"#, now).unwrap();
+        let (feeds, _) = feeds_of(7, r#"{"itemCount":0,"pageCount":0,"items":[]}"#, now).unwrap();
         assert!(feeds.is_empty());
-        assert!(feeds_of("not json", now).is_err());
+        assert!(feeds_of(7, "not json", now).is_err());
+    }
+
+    #[test]
+    fn only_this_contests_feeds_are_reported() {
+        let now = "2026-12-14T10:00:00Z".parse().unwrap();
+        let body = r#"{"itemCount":2400,"pageCount":3,"items":[
+            {"name":"c7/u3/cam-thumb"},{"name":"c70/u3/cam"},{"name":"c7/x"},
+            {"name":"c7/u/cam"},{"name":"c4/u3/cam"},{"name":"probe"}]}"#;
+        let (feeds, pages) = feeds_of(7, body, now).unwrap();
+        assert_eq!(pages, 3);
+        let paths: Vec<_> = feeds.iter().map(|feed| feed.path.as_str()).collect();
+        assert_eq!(paths, ["c7/u3/cam-thumb"]);
+    }
+
+    #[test]
+    fn a_relay_that_cannot_serve_says_why_until_it_has_run_a_while() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut trouble = Trouble::default();
+        trouble.answered(at(0));
+        assert_eq!(trouble.now(), None);
+        // MediaMTX exits again and again, up for a moment in between.
+        trouble.exited("exit status: 1", at(10));
+        trouble.answered(at(12));
+        assert!(trouble.now().unwrap().contains("exit status: 1"));
+        trouble.exited("exit status: 1", at(20));
+        trouble.answered(at(26));
+        assert!(trouble.now().is_some());
+        trouble.answered(at(20) + STEADY_AFTER);
+        assert_eq!(trouble.now(), None);
+        // A refused report shows once MediaMTX is well.
+        trouble.report = Some("413".into());
+        assert_eq!(trouble.now(), Some("413"));
+        trouble.occupied();
+        assert!(trouble.now().unwrap().contains("another relay"));
     }
 
     #[tokio::test]
