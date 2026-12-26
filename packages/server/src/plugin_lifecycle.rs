@@ -1154,7 +1154,8 @@ pub async fn accepting_handler(
 }
 
 /// Plugins that are enabled in the desired state but not `Loaded` here in the
-/// published version, sorted by id. In-memory only, so it is cheap enough for every health probe.
+/// published version, sorted by id. In-memory only, so it is cheap enough for
+/// every health probe.
 pub fn not_ready(state: &AppState) -> Vec<PluginNotReady> {
     let mut out = Vec::new();
     let Ok(registry) = state.plugins.get_registry().read() else {
@@ -1167,13 +1168,15 @@ pub fn not_ready(state: &AppState) -> Vec<PluginNotReady> {
         Ok(reported) => reported
             .iter()
             .flat_map(|r| &r.report)
-            .filter(|(_, p)| {
-                matches!(
-                    p.status,
-                    ReplicaPluginStatus::Outdated | ReplicaPluginStatus::Mismatched
-                )
+            .filter_map(|(id, p)| {
+                let runs = match p.status {
+                    ReplicaPluginStatus::Outdated => "still on the previous version",
+                    ReplicaPluginStatus::Mismatched => "its files are not the published version",
+                    _ => return None,
+                };
+                let error = p.error.as_deref().unwrap_or_default();
+                Some((id.clone(), format!("{runs}: {error}")))
             })
-            .map(|(id, p)| (id.clone(), p.error.clone().unwrap_or_default()))
             .collect(),
         Err(_) => HashMap::new(),
     };
@@ -1181,7 +1184,7 @@ pub fn not_ready(state: &AppState) -> Vec<PluginNotReady> {
         let outdated = outdated.get(&id).cloned();
         let reason = match registry.get(&id).map(|e| &e.status) {
             Some(PluginStatus::Loaded) => match outdated {
-                Some(error) => format!("not the published version: {error}"),
+                Some(reason) => reason,
                 None => continue,
             },
             Some(PluginStatus::Failed(error)) => error.clone(),
