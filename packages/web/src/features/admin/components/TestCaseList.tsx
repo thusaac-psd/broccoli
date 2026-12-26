@@ -1,5 +1,14 @@
-import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
-import { useDebouncedValue } from '@broccoli/web-sdk/hooks';
+import {
+  API_LIMITS,
+  parseApiError,
+  TranslatedError,
+  useApiClient,
+} from '@broccoli/web-sdk/api';
+import {
+  SubmitEnded,
+  useAsyncSubmit,
+  useDebouncedValue,
+} from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
@@ -24,15 +33,23 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Eye, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import { toast } from 'sonner';
 
 import { TestCaseBulkUploadDialog } from '@/features/admin/components/TestCaseBulkUploadDialog';
 import { TestCaseFormDialog } from '@/features/admin/components/TestCaseFormDialog';
 import { testCasesQueryKey } from '@/features/admin/hooks/test-case-queries';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
+import { useSavedJudgingToast } from '@/features/submission/hooks/use-saved-judging-toast';
 
 /** Test cases on a page of the list. */
 const PER_PAGE = 20;
+
+/** The most test cases one bulk request changes. */
+const BULK_MAX = 1000;
+
+interface ListFilters {
+  search?: string;
+  is_sample?: boolean;
+}
 
 type SampleFilter = 'all' | 'samples' | 'hidden';
 
@@ -46,13 +63,18 @@ export function TestCaseList({ problemId }: { problemId: number }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
+  const toastSaved = useSavedJudgingToast();
   const [confirm, confirmDialog] = useConfirmDialog();
   const [sendTestDataWrite, configBreakDialog] = useTestDataWrite();
   const [formOpen, setFormOpen] = useState(false);
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | undefined>();
-  // Picked test cases; ones deleted elsewhere drop out as the list reloads.
+  // Picked test cases; ones deleted elsewhere drop out once an action on
+  // them is refused for it.
   const [picked, setPicked] = useState<ReadonlySet<number>>(() => new Set());
+
+  const updating = useAsyncSubmit();
+  const picking = useAsyncSubmit();
 
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<SampleFilter>('all');
@@ -66,12 +88,10 @@ export function TestCaseList({ problemId }: { problemId: number }) {
     (next: number) => setPaging({ filterKey, page: next }),
     [filterKey],
   );
-  const listQuery = (pageNumber: number, perPage: number) => ({
-    page: pageNumber,
-    per_page: perPage,
+  const filters: ListFilters = {
     search: query || undefined,
     is_sample: kind === 'all' ? undefined : kind === 'samples',
-  });
+  };
 
   const testCasesQuery = useQuery({
     queryKey: [...testCasesQueryKey(problemId), { page, query, kind }],
@@ -79,7 +99,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
       const { data, error } = await apiClient.GET('/problems/{id}/test-cases', {
         params: {
           path: { id: problemId },
-          query: listQuery(page, PER_PAGE),
+          query: { page, per_page: PER_PAGE, ...filters },
         },
       });
       if (error) throw error;
@@ -89,43 +109,92 @@ export function TestCaseList({ problemId }: { problemId: number }) {
   });
   const total = testCasesQuery.data?.pagination.total;
 
-  /** Every test case the filters match, on all pages. */
-  async function pickMatching() {
+  /** The id of every test case `filters` match, on all pages. */
+  async function fetchIds(filters: ListFilters): Promise<number[]> {
     const ids: number[] = [];
     for (let next = 1; ; next++) {
       const { data, error } = await apiClient.GET('/problems/{id}/test-cases', {
         params: {
           path: { id: problemId },
-          query: listQuery(next, API_LIMITS.pageMax),
+          query: { page: next, per_page: API_LIMITS.pageMax, ...filters },
         },
       });
-      if (error) {
-        toast.error(t('admin.testCases.loadFailed'));
-        return;
-      }
+      if (error) throw error;
       ids.push(...data.data.map((tc) => tc.id));
-      if (next >= data.pagination.total_pages) break;
+      if (next >= data.pagination.total_pages) return ids;
     }
-    togglePicked(ids, true);
   }
 
-  async function updatePicked(change: { score?: number; is_sample?: boolean }) {
-    const ids = [...picked];
-    const result = await sendTestDataWrite((force) =>
-      apiClient.PATCH('/problems/{id}/test-cases/bulk', {
-        params: { path: { id: problemId }, query: { force } },
-        body: { test_case_ids: ids, ...change },
-      }),
-    );
-    if (result === null) return;
-    if (result.error) {
-      toast.error(t('admin.testCases.bulkUpdateFailed'));
-      return;
+  /** Picks every test case the filters match, on all pages. */
+  const pickMatching = () =>
+    picking.submit(async () => {
+      togglePicked(await fetchIds(filters), true);
+    }, t('admin.testCases.loadFailed'));
+
+  /** Changes every picked test case, answering whether it did. */
+  const updatePicked = (change: { score?: number; is_sample?: boolean }) =>
+    updating.submit(async () => {
+      const updated = await writePicked((ids, force) =>
+        apiClient
+          .PATCH('/problems/{id}/test-cases/bulk', {
+            params: { path: { id: problemId }, query: { force } },
+            body: { test_case_ids: ids, ...change },
+          })
+          .then(({ data, error }) => ({ count: data?.updated, error })),
+      );
+      if (updated === null) throw new SubmitEnded();
+      toastSaved(
+        problemId,
+        t('admin.testCases.bulkUpdated', { count: updated }),
+      );
+    }, t('admin.testCases.bulkUpdateFailed'));
+
+  /**
+   * Runs a bulk write on every picked test case, as many at a time as one
+   * request takes, and answers how many it changed, or null when the user
+   * keeps the test data as it is. A write the server refuses part way leaves
+   * the requests before it done, so the list is read again however it ends.
+   */
+  async function writePicked(
+    write: (
+      ids: number[],
+      force: boolean,
+    ) => Promise<{ count?: number; error?: unknown }>,
+  ): Promise<number | null> {
+    const waiting = [...picked];
+    let changed = 0;
+    try {
+      const result = await sendTestDataWrite(async (force) => {
+        while (waiting.length > 0) {
+          const ids = waiting.slice(0, BULK_MAX);
+          const { count, error } = await write(ids, force);
+          if (error) return { error };
+          changed += count ?? 0;
+          waiting.splice(0, ids.length);
+        }
+        return {};
+      });
+      if (result === null) return null;
+      if (result.error) throw result.error;
+      return changed;
+    } catch (error) {
+      if (parseApiError(error)?.code !== 'NOT_FOUND') throw error;
+      const gone = await dropGone();
+      if (gone === 0) throw error;
+      throw new TranslatedError(
+        t('admin.testCases.pickedGone', { count: gone }),
+      );
+    } finally {
+      void announceChange('test-cases', { problem: problemId });
     }
-    toast.success(
-      t('admin.testCases.bulkUpdated', { count: result.data.updated }),
-    );
-    void announceChange('test-cases', { problem: problemId });
+  }
+
+  /** Unpicks what the problem no longer has, answering how many. */
+  async function dropGone(): Promise<number> {
+    const present = new Set(await fetchIds({}));
+    const gone = [...picked].filter((id) => !present.has(id));
+    togglePicked(gone, false);
+    return gone.length;
   }
 
   function openForm(testCaseId?: number) {
@@ -151,14 +220,15 @@ export function TestCaseList({ problemId }: { problemId: number }) {
         );
         if (result === null) return;
         if (result.error) throw result.error;
-        toast.success(t('toast.testCase.deleted'));
+        togglePicked([testCaseId], false);
+        toastSaved(problemId, t('toast.testCase.deleted'));
         void announceChange('test-cases', { problem: problemId });
       },
     });
   }
 
-  function confirmDeletePicked(ids: number[]) {
-    const count = ids.length;
+  function confirmDeletePicked() {
+    const count = picked.size;
     confirm({
       title: t('admin.testCases.bulkDeleteTitle', { count }),
       description: t('admin.testCases.deleteKeepsResults'),
@@ -166,19 +236,22 @@ export function TestCaseList({ problemId }: { problemId: number }) {
       destructive: true,
       failureMessage: t('toast.testCase.deleteError'),
       onConfirm: async () => {
-        const result = await sendTestDataWrite((force) =>
-          apiClient.DELETE('/problems/{id}/test-cases/bulk', {
-            params: { path: { id: problemId }, query: { force } },
-            body: { test_case_ids: ids },
-          }),
+        const deleted = await writePicked((ids, force) =>
+          apiClient
+            .DELETE('/problems/{id}/test-cases/bulk', {
+              params: { path: { id: problemId }, query: { force } },
+              body: { test_case_ids: ids },
+            })
+            .then(({ data, error }) => {
+              if (data) togglePicked(ids, false);
+              return { count: data?.deleted, error };
+            }),
         );
-        if (result === null) return;
-        if (result.error) throw result.error;
-        toast.success(
-          t('admin.testCases.bulkDeleted', { count: result.data.deleted }),
+        if (deleted === null) return;
+        toastSaved(
+          problemId,
+          t('admin.testCases.bulkDeleted', { count: deleted }),
         );
-        setPicked(new Set());
-        void announceChange('test-cases', { problem: problemId });
       },
     });
   }
@@ -246,6 +319,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
           type="button"
           variant="outline"
           className="h-8"
+          disabled={updating.submitting}
           onClick={() => void updatePicked({ is_sample: true })}
         >
           {t('admin.testCases.markSample')}
@@ -254,16 +328,20 @@ export function TestCaseList({ problemId }: { problemId: number }) {
           type="button"
           variant="outline"
           className="h-8"
+          disabled={updating.submitting}
           onClick={() => void updatePicked({ is_sample: false })}
         >
           {t('admin.testCases.markHidden')}
         </Button>
-        <SetScoreButton onApply={(score) => updatePicked({ score })} />
+        <SetScoreButton
+          disabled={updating.submitting}
+          onApply={(score) => updatePicked({ score })}
+        />
         <Button
           type="button"
           variant="outline"
           className="h-8 gap-1 text-destructive hover:text-destructive"
-          onClick={() => confirmDeletePicked([...picked])}
+          onClick={() => confirmDeletePicked()}
         >
           <Trash2 className="h-3.5 w-3.5" />
           {t('admin.delete')}
@@ -444,6 +522,8 @@ export function TestCaseList({ problemId }: { problemId: number }) {
         problemId={problemId}
         open={bulkUploadOpen}
         onOpenChange={setBulkUploadOpen}
+        // An upload may have replaced the picked test cases with new ones.
+        onUploaded={() => setPicked(new Set())}
       />
       {confirmDialog}
       {configBreakDialog}
@@ -453,15 +533,22 @@ export function TestCaseList({ problemId }: { problemId: number }) {
 
 /** Sets one score on every selected test case. */
 function SetScoreButton({
+  disabled,
   onApply,
 }: {
-  onApply: (score: number) => Promise<void>;
+  disabled: boolean;
+  /** Answers whether the score was set. */
+  onApply: (score: number) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [score, setScore] = useState('');
   const value = Number(score);
-  const valid = score.trim() !== '' && Number.isInteger(value) && value >= 0;
+  const valid =
+    score.trim() !== '' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= API_LIMITS.testCaseScoreMax;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -475,7 +562,9 @@ function SetScoreButton({
           onSubmit={(event) => {
             event.preventDefault();
             if (!valid) return;
-            void onApply(value).then(() => setOpen(false));
+            void onApply(value).then((applied) => {
+              if (applied) setOpen(false);
+            });
           }}
         >
           <Input
@@ -488,7 +577,7 @@ function SetScoreButton({
             className="h-8"
             autoFocus
           />
-          <Button type="submit" className="h-8" disabled={!valid}>
+          <Button type="submit" className="h-8" disabled={!valid || disabled}>
             {t('admin.testCases.setScoreApply')}
           </Button>
         </form>
