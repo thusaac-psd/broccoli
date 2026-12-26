@@ -1,6 +1,6 @@
 import { parseApiError, serverNow, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuthReady } from '@broccoli/web-sdk/auth';
-import { type Contest, contestPollPace } from '@broccoli/web-sdk/contest';
+import { type Contest, contestInfoPace } from '@broccoli/web-sdk/contest';
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useEffect, useState } from 'react';
 
@@ -10,13 +10,14 @@ export const contestQueryKey = (contestId: number) =>
 
 /**
  * The contest `contestId`, with the phase and plugin outage the server
- * reports. The query polls itself (`contestPollPace`): once the server clock
+ * reports. The query polls itself (`contestInfoPace`): once the server clock
  * passes the instant the phase next changes, until the server reports the
  * new phase; about once a minute while the contest runs, so an outage that
  * starts or ends shows; every 10 s or so while it is paused (ten times as
  * seldom while the page hears of the contest's changes live, which tell it
- * of a resume at once); and slowly while the contest's plugin is out, until
- * it is back.
+ * of a resume at once); about once a minute before the start and just after
+ * the end while the page hears nothing live, in case either is moved; and
+ * slowly while the contest's plugin is out, until it is back.
  * Every view of the contest shares this one query, so they move on together
  * and on the server's word, and a poll still in flight is never cancelled
  * for the next.
@@ -39,7 +40,7 @@ export function useContestInfo(contestId: number) {
     // reads the contest once. Its phase turns over with time, not with an
     // event, so its pace keeps every deadline and slows only a pause.
     pace: (contest: Contest | undefined, live) =>
-      contest ? contestPollPace(contest, serverNow(), undefined, live) : false,
+      contest ? contestInfoPace(contest, serverNow(), undefined, live) : false,
     live: {
       channel: contestChannel(contestId),
       livePace: null,
