@@ -1,8 +1,35 @@
 import type { BoardFeed, BoardRow } from './feed/types.ts';
 
-/** A board that ranks by points (IOI style) rather than by problems. */
+/**
+ * A board that ranks by points (IOI style) rather than by problems: it says
+ * the most a problem scores, or gives a team a total. A board that hides its
+ * totals, or has no team yet, still says the first.
+ */
 export function isScored(board: BoardFeed): boolean {
-  return board.rows.some((row) => row.score !== undefined);
+  return (
+    board.problems.some((problem) => problem.max_score !== undefined) ||
+    board.rows.some((row) => row.score !== undefined)
+  );
+}
+
+/**
+ * The teams a figure counts, in board order: every row but the disqualified,
+ * which the board shows and counts nowhere. A share is of these.
+ */
+export function countedRows(board: BoardFeed): BoardRow[] {
+  return board.rows.filter((row) => !row.disqualified);
+}
+
+/**
+ * A scored board that gives no team's total: its contest hides them, so its
+ * rows stand in no order of merit and none of them has "0".
+ */
+export function hidesTotals(board: BoardFeed): boolean {
+  return (
+    isScored(board) &&
+    board.rows.length > 0 &&
+    board.rows.every((row) => row.score === undefined)
+  );
 }
 
 /**

@@ -2,7 +2,14 @@
 // stands, how far the team above is, and how its problem goes for everyone.
 // Kept apart from React so it unit-tests.
 import type { BoardFeed } from '../feed/types.ts';
-import { type Gap, gapTo, isScored, placeOf } from '../standing.ts';
+import {
+  countedRows,
+  type Gap,
+  gapTo,
+  hidesTotals,
+  isScored,
+  placeOf,
+} from '../standing.ts';
 import { type Suggestion, suggestionTeam } from './suggestions.ts';
 
 export interface SuggestionContext {
@@ -30,8 +37,7 @@ export function contextOf(
 ): SuggestionContext {
   const context: SuggestionContext = {};
   if (!board) return context;
-  // A disqualified team ranks nowhere.
-  const rows = board.rows.filter((row) => !row.disqualified);
+  const rows = countedRows(board);
   const scored = isScored(board);
   const team = suggestionTeam(suggestion);
   const index =
@@ -41,7 +47,8 @@ export function contextOf(
     const place = placeOf(row);
     if (place !== undefined) context.rank = place;
     const above = rows[index - 1];
-    if (above) {
+    // Without totals the rows stand in no order of merit.
+    if (above && !hidesTotals(board)) {
       context.above = {
         name: above.display_name,
         gap: gapTo(row, above, scored),
@@ -51,7 +58,7 @@ export function contextOf(
   const label = problemOf(suggestion);
   const j = board.problems.findIndex((p) => p.label === label);
   const problem = board.problems[j];
-  if (problem) {
+  if (problem && !board.problem_results_hidden) {
     let solved = 0;
     let tried = 0;
     for (const each of rows) {

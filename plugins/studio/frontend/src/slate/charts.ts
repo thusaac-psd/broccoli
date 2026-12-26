@@ -1,8 +1,9 @@
 // What a slate's chart blocks draw, counted from the public board alone, so
 // a chart shows no more than the board does: under a freeze, a try the
-// board holds back counts nowhere.
+// board holds back counts nowhere, and neither does a disqualified team.
 
 import type { BoardCell, BoardFeed } from '../feed/types.ts';
+import { countedRows, hidesTotals, isScored } from '../standing.ts';
 import { textEms } from './floor.ts';
 
 /** One problem's bar: teams by where the board shows them. */
@@ -27,10 +28,12 @@ const shown = (cell: BoardCell): boolean =>
 
 /**
  * Each problem's bar, in board order; null where the board lists only the
- * reader's own row, so the counts would not be the contest's.
+ * reader's own row, so the counts would not be the contest's, or hides its
+ * problems' results.
  */
 export function problemBars(board: BoardFeed): ProblemBar[] | null {
-  if (!board.full) return null;
+  if (!board.full || board.problem_results_hidden) return null;
+  const rows = countedRows(board);
   return board.problems.map((problem, column) => {
     const bar = {
       id: problem.id,
@@ -39,7 +42,7 @@ export function problemBars(board: BoardFeed): ProblemBar[] | null {
       partial: 0,
       tried: 0,
     };
-    for (const row of board.rows) {
+    for (const row of rows) {
       const cell = row.cells[column];
       if (!cell || !shown(cell)) continue;
       bar.tried += 1;
@@ -49,10 +52,6 @@ export function problemBars(board: BoardFeed): ProblemBar[] | null {
     return bar;
   });
 }
-
-/** Whether the board's problems are scored rather than solved. */
-export const scored = (board: BoardFeed): boolean =>
-  board.problems.some((problem) => problem.max_score !== undefined);
 
 /** Problems solved across the contest by each minute, as steps. */
 export interface SolveLine {
@@ -67,9 +66,9 @@ export interface SolveLine {
  * scores problems rather than solving them, or a solve carries no minute.
  */
 export function solveLine(board: BoardFeed): SolveLine | null {
-  if (!board.full || scored(board)) return null;
+  if (!board.full || isScored(board)) return null;
   const minutes: number[] = [];
-  for (const row of board.rows) {
+  for (const row of countedRows(board)) {
     for (const cell of row.cells) {
       if (cell.status !== 'solved') continue;
       if (cell.solved_minute === undefined) return null;
@@ -118,12 +117,15 @@ export interface ScoreSpread {
  * How a scored contest's teams spread over the scores, from each row's
  * total on the public board, over the most a team can score (or the best
  * total where a problem gives no maximum). Null where the board lists only
- * the reader's row, or solves problems rather than scoring them.
+ * the reader's row, hides the totals, or solves problems rather than scoring
+ * them.
  */
 export function scoreSpread(board: BoardFeed): ScoreSpread | null {
-  if (!board.full || !scored(board) || board.rows.length === 0) return null;
+  const rows = countedRows(board);
+  if (!board.full || !isScored(board) || rows.length === 0) return null;
+  if (hidesTotals(board)) return null;
   const maxima = board.problems.map((problem) => problem.max_score);
-  const best = Math.max(0, ...board.rows.map((row) => row.score ?? 0));
+  const best = Math.max(0, ...rows.map((row) => row.score ?? 0));
   const most = maxima.every((m) => m !== undefined)
     ? Math.max(
         best,
@@ -132,7 +134,7 @@ export function scoreSpread(board: BoardFeed): ScoreSpread | null {
     : best;
   const { top, step } = niceScale(most, 10);
   const teams = Array.from({ length: Math.max(1, top / step) }, () => 0);
-  for (const row of board.rows) {
+  for (const row of rows) {
     const band = Math.min(
       teams.length - 1,
       Math.floor(Math.max(0, row.score ?? 0) / step),
@@ -157,19 +159,21 @@ export interface LeaderLine {
 }
 
 /**
- * The board's first `count` rows, in its order, each with its solves over
+ * The board's first `count` counted rows, in its order, each with its solves over
  * contest time; a scored contest's rows carry their score and no steps,
  * since a score has no minute. Null where the board lists only the
- * reader's row, has no rows, or a solve carries no minute.
+ * reader's row, has no rows, hides the totals it ranks by, or a solve
+ * carries no minute.
  */
 export function leaderLines(
   board: BoardFeed,
   count: number,
 ): LeaderLine[] | null {
-  if (!board.full || board.rows.length === 0) return null;
-  const withScores = scored(board);
+  const rows = countedRows(board);
+  if (!board.full || rows.length === 0 || hidesTotals(board)) return null;
+  const withScores = isScored(board);
   const lines: LeaderLine[] = [];
-  for (const [i, row] of board.rows.slice(0, count).entries()) {
+  for (const [i, row] of rows.slice(0, count).entries()) {
     const name = row.short_name ?? row.display_name;
     const rank = row.rank ?? i + 1;
     if (withScores) {

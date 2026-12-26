@@ -32,9 +32,10 @@ export const dayParts = (hours: number, minutes: number): Part[] => [
 ];
 
 /**
- * How much of a ring is left: before the start, counting down to it, the
+ * How much of a ring is drawn: before the start, counting down to it, the
  * share of the last `spanMinutes`; counting the contest down, the share of
- * its length left. Null for the time of day, which has no end to run to.
+ * its length left; counting its time run, the share run, so the ring fills.
+ * Null for the time of day, which has no end to run to.
  */
 export function ringShare(
   mode: ClockMode,
@@ -48,8 +49,11 @@ export function ringShare(
       return clock.state === 'before'
         ? clamp(clock.leftMs / (spanMinutes * 60_000))
         : 0;
-    case 'to_end':
     case 'contest':
+      return lengthSeconds > 0
+        ? clamp(clock.elapsedMs / (lengthSeconds * 1000))
+        : 0;
+    case 'to_end':
       if (clock.state === 'before') return 1;
       return lengthSeconds > 0
         ? clamp(clock.leftMs / (lengthSeconds * 1000))

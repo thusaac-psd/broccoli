@@ -945,6 +945,40 @@ test.describe('program overlay', () => {
       .toBe(true);
   });
 
+  test('a contest that hides results its board never says are held plays webcams, until they are public', async ({
+    page,
+  }) => {
+    const rows = board(false, { scored: true }).rows;
+    let results: 'held' | 'open' = 'held';
+    const offers = await serveRelay(page);
+    const screens = () =>
+      offers.filter((offer) => offer.path.endsWith('/screen/whep')).length;
+    await open(page, [
+      studio('GET /show', () => show('team', { team: rows[0]!.user_id })),
+      studio('GET /feeds', () =>
+        feeds({
+          relay_url: RELAY,
+          tokens_enforced: true,
+          results,
+          hold: 'until_end',
+        }),
+      ),
+      ['GET', at(`${FEED}/board`), () => board(false, { scored: true })],
+    ]);
+    await expect.poll(() => offers.length).toBeGreaterThan(0);
+    await page.clock.runFor(5_000);
+    expect(screens()).toBe(0);
+    results = 'open';
+    await page.clock.runFor(5_000);
+    await expect.poll(screens).toBeGreaterThan(0);
+    // Held again: the screen on air gives way to the webcam.
+    await expect(page.locator('.focusbar')).toBeVisible();
+    const webcams = offers.length - screens();
+    results = 'held';
+    await page.clock.runFor(5_000);
+    await expect.poll(() => offers.length - screens()).toBeGreaterThan(webcams);
+  });
+
   test('a team at work on its screen is marked 20 s after it starts and until 20 s after it stops', async ({
     page,
   }) => {
@@ -1404,6 +1438,108 @@ test.describe('program overlay', () => {
     await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
     await page.clock.runFor(1_500);
     await expect(k.locator('.face.in .none')).toHaveText('Nobody solved it');
+  });
+
+  test('a problem nobody solved on a board still frozen after the end has a result to come', async ({
+    page,
+  }) => {
+    const served = board(true);
+    for (const row of served.rows) row.cells[10] = { status: 'untried' };
+    await open(
+      page,
+      [
+        studio('GET /show', () => show('stats', {})),
+        ['GET', at(`${FEED}/board`), () => served],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      true,
+    );
+    const k = page.locator('.bc-screen .stats .row').nth(10);
+    await expect(k.locator('.face.in .none')).toHaveText('Not solved yet');
+    await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
+    await page.clock.runFor(1_500);
+    await expect(k.locator('.face.in .none')).toHaveText('Result to come');
+  });
+
+  test("a contest that hides each problem's result says so on the board and in the stats, and counts nothing", async ({
+    page,
+  }) => {
+    const hidden = board(false, { scored: true });
+    const served = {
+      ...hidden,
+      problem_results_hidden: true,
+      problems: hidden.problems.map((p) => ({ ...p, max_score: 100 })),
+      rows: hidden.rows.map((row) => ({
+        ...row,
+        cells: row.cells.map(() => ({ status: 'untried' as const })),
+      })),
+    };
+    let shot = show('board');
+    await open(page, [
+      studio('GET /show', () => shot),
+      ['GET', at(`${FEED}/board`), () => served],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.board .head')).toContainText(
+      'Problem results hidden',
+    );
+    shot = show('stats', {}, 2);
+    await page.clock.runFor(2_000);
+    await expect(screen.locator('.stats')).toHaveText('Problem results hidden');
+  });
+
+  test('the latest results on a slate run newest first, each said as the ticker says it, beside the time left', async ({
+    page,
+  }) => {
+    const slate = {
+      background: { source: 'theme' },
+      blocks: [
+        {
+          id: 'runs',
+          kind: 'live',
+          x: 96,
+          y: 96,
+          w: 900,
+          h: 280,
+          props: { feed: 'ticker' },
+        },
+        {
+          id: 'left',
+          kind: 'live',
+          x: 96,
+          y: 500,
+          w: 900,
+          h: 96,
+          props: { feed: 'bar' },
+        },
+      ],
+    } as unknown as Slate;
+    await open(page, [
+      studio('GET /show', () => show('slate', { slate: 7, version: 2 })),
+      ['GET', at(`${FEED}/board`), () => board(true)],
+      studio(
+        'GET /slates/{slate_id}',
+        () => ({ id: 7, name: 'live', version: 2, slate }),
+        { slate_id: 7 },
+      ),
+    ]);
+    // The newest run is still being judged: it has no result yet.
+    const judged = runs(false).runs.filter((run) => run.status === 'judged');
+    const lines = page.locator('.bc-slate-live li');
+    await expect(lines).toHaveCount(4);
+    await expect(lines.locator('.name')).toHaveText(
+      judged.slice(0, 4).map((run) => run.display_name!),
+    );
+    await expect(lines.locator('b')).toHaveText([
+      'First solve',
+      'Time limit',
+      'Accepted',
+      'Runtime error',
+    ]);
+    // A frozen board moves no clock: the block counts the contest's time.
+    await expect(page.locator('.bc-slate-bar .lbl')).toHaveText('Left');
   });
 
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
@@ -2419,6 +2555,8 @@ test.describe('program overlay', () => {
             screen.locator(`.board .row ${cell}`).first(),
           ).toHaveText('');
         }
+        // The runs beside it name no place either.
+        await expect(screen.locator('.ticker .rank').first()).toHaveText('');
       } else if (scene === 'split') {
         await expect(screen.locator('.split .plate')).toHaveCount(4);
         // No place yet: the plate's rank is empty and draws no box.
@@ -3540,6 +3678,77 @@ test.describe('program overlay', () => {
     await expect(first).toContainText('炸鸡块不加辣');
   });
 
+  test('a held rotating split stays on its teams while the clock runs, and turns again once released', async ({
+    page,
+  }) => {
+    let held = false;
+    await open(
+      page,
+      [
+        studio('GET /show', () => ({ ...show('split', { rotate: 4 }), held })),
+        ['GET', at(`${FEED}/board`), () => board(false)],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      true,
+    );
+    const teams = () =>
+      page
+        .locator('.bc-screen .split .slot')
+        .evaluateAll((els) =>
+          els.map((el) => (el as HTMLElement).dataset.team),
+        );
+    const clock = page.locator('.bc-screen .bar .clock').first();
+    await expect(page.locator('.bc-screen .split .slot')).toHaveCount(4);
+    held = true;
+    await page.clock.runFor(2_000);
+    const before = await teams();
+    const time = await clock.textContent();
+    // Server time follows the page's clock: two turns of the split go by.
+    await page.clock.setFixedTime(NOW + 45_000);
+    await page.clock.runFor(2_000);
+    expect(await teams()).toEqual(before);
+    await expect(clock).not.toHaveText(time!);
+    held = false;
+    await page.clock.runFor(2_000);
+    await expect.poll(teams).not.toEqual(before);
+  });
+
+  test('an overlay whose key is revoked goes blank and asks for nothing more; one the server fails keeps its frame', async ({
+    page,
+  }) => {
+    let answer: ErrorReply | null = null;
+    await open(page, [
+      studio('GET /show', () => answer ?? show('board')),
+      ['GET', at(`${FEED}/board`), () => answer ?? board(false)],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.board')).toBeVisible();
+    // A refusal that is not of the key itself keeps the last frame.
+    for (const reply of [
+      new ErrorReply(503, { code: 'DATABASE_UNAVAILABLE', message: '' }),
+      new ErrorReply(401, { code: 'TOKEN_INVALID', message: '' }),
+    ]) {
+      answer = reply;
+      await page.clock.runFor(5_000);
+      await expect(screen.locator('.board')).toBeVisible();
+    }
+    answer = new ErrorReply(401, {
+      code: 'BROADCAST_KEY_INVALID',
+      message: '',
+    });
+    await page.clock.runFor(3_000);
+    await expect(screen).toBeEmpty();
+    let asked = 0;
+    page.on('request', (request) => {
+      if (request.headers()['x-broadcast-key']) asked += 1;
+    });
+    await page.clock.runFor(60_000);
+    expect(asked).toBe(0);
+    await expect(screen).toBeEmpty();
+  });
+
   test('a feed that keeps failing and a crash each reach Operations once, without the key, and never show on air', async ({
     page,
   }) => {
@@ -3775,6 +3984,42 @@ test.describe('program overlay', () => {
     const frame = page.locator('.bc-screen[data-scene="ceremony"]');
     await expect(frame.locator('.board')).toBeVisible();
     await expect(frame.locator('.stage')).toHaveCount(0);
+  });
+
+  test('a ceremony the plugin could not serve is asked for again, slowly', async ({
+    page,
+  }) => {
+    const team = board(true).rows[0]!;
+    let up = false;
+    let asked = 0;
+    await open(page, [
+      studio('GET /show', () => show('ceremony')),
+      [
+        'GET',
+        at(`${FEED}/ceremony`),
+        () => {
+          asked += 1;
+          return up
+            ? ceremony({
+                focus: {
+                  user_id: team.user_id,
+                  moment: 'armed',
+                  problem: 0,
+                },
+              })
+            : new ErrorReply(404, { code: 'NOT_FOUND', message: '' });
+        },
+      ],
+    ]);
+    const frame = page.locator('.bc-screen[data-scene="ceremony"]');
+    await expect(frame.locator('.board')).toBeVisible();
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    const before = asked;
+    await page.clock.runFor(30_000);
+    expect(asked - before).toBeLessThanOrEqual(1);
+    up = true;
+    await page.clock.runFor(65_000);
+    await expect(frame.locator('.stage')).toHaveCount(1);
   });
 });
 
@@ -4410,6 +4655,40 @@ test.describe('on-air motion', () => {
     await expect(cell).toHaveClass(/gap/);
     await expect(cell.locator('.face.out')).toHaveCount(1);
     await expect(cell.locator('.face.out')).toHaveCSS('opacity', '1');
+  });
+
+  test('a solve lights its cell through every render until the light ends, then never again', async ({
+    page,
+  }) => {
+    const live = board(false);
+    let rows = live.rows;
+    await open(page, [
+      studio('GET /show', () => show('board')),
+      ['GET', at(`${FEED}/board`), () => ({ ...live, rows })],
+    ]);
+    const flash = page.locator('.bc-screen .board .cell .flash');
+    await expect(page.locator('.bc-screen .board .row').first()).toBeVisible();
+    await settled(page);
+    await expect(flash).toHaveCount(0);
+    await hold(page);
+    const j = rows[2]!.cells.findIndex((cell) => cell.status !== 'solved');
+    // The team solves it and climbs a place with it.
+    const solver = {
+      ...rows[2]!,
+      cells: rows[2]!.cells.map((cell, k) =>
+        k === j ? { status: 'solved' as const, solved_minute: 60 } : cell,
+      ),
+    };
+    rows = [rows[0]!, solver, rows[1]!, ...rows.slice(3)] as typeof rows;
+    await page.clock.runFor(3_000);
+    await expect(flash).toHaveCount(1);
+    // The page draws four times a second: the light outlives every render.
+    await page.clock.runFor(2_000);
+    await expect(flash).toHaveCount(1);
+    await flash.evaluate((el) => el.getAnimations()[0]!.finish());
+    await expect(flash).toHaveCount(0);
+    await page.clock.runFor(5_000);
+    await expect(flash).toHaveCount(0);
   });
 
   test('an untried cell that gets a result fills in from nothing, never a frame with only its outline', async ({

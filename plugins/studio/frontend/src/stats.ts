@@ -1,10 +1,11 @@
 import type { BoardFeed, BoardRow } from './feed/types.ts';
+import { countedRows } from './standing.ts';
 
 /** One problem's line of the stats scene, counted from the public board. */
 export interface ProblemStats {
   id: number;
   label: string;
-  /** Teams on the board: what the shares are of. */
+  /** The teams counted: what the shares are of. */
   teams: number;
   /** Teams that solved it (a full score, where the contest scores). */
   solved: number;
@@ -23,15 +24,18 @@ export interface ProblemStats {
 /**
  * Solved and tried per problem, and who solved each first, from the public
  * board alone: while the board holds results back, a held try counts as
- * pending, never as solved or rejected. A disqualified team counts like the
- * rest, since the board still shows its cells.
+ * pending, never as solved or rejected. A disqualified team counts nowhere,
+ * as on the contest's own scoreboard. A board that hides its problems'
+ * results (`problem_results_hidden`) has nothing to count: its lines are all
+ * zero and say nothing.
  */
 export function problemStats(board: BoardFeed): ProblemStats[] {
+  const rows = countedRows(board);
   return board.problems.map((problem, column) => {
     const line: ProblemStats = {
       id: problem.id,
       label: problem.label,
-      teams: board.rows.length,
+      teams: rows.length,
       solved: 0,
       partial: 0,
       pending: 0,
@@ -39,7 +43,7 @@ export function problemStats(board: BoardFeed): ProblemStats[] {
       tried: 0,
       first: null,
     };
-    for (const row of board.rows) {
+    for (const row of rows) {
       const cell = row.cells[column];
       if (!cell || cell.status === 'untried') continue;
       line.tried += 1;
@@ -65,4 +69,18 @@ export function problemStats(board: BoardFeed): ProblemStats[] {
     }
     return line;
   });
+}
+
+/**
+ * What to say of a problem no team has solved on the board, a key under
+ * `studio.screen.stats.`: nobody solved it only once the contest is over and
+ * every result shows; while a try's result is still to come, that it is.
+ */
+export function unsolvedSays(
+  line: ProblemStats,
+  { heldBack, ended }: { heldBack: boolean; ended: boolean },
+): 'unsolved' | 'awaiting' | 'neverSolved' {
+  const waiting = line.pending > 0;
+  if (ended) return heldBack || waiting ? 'awaiting' : 'neverSolved';
+  return heldBack && waiting ? 'awaiting' : 'unsolved';
 }

@@ -3,9 +3,9 @@
 // one cell per problem. Pure, so the paging and the cells are tested apart
 // from the page.
 
+import { scoreText } from '../cells.ts';
 import type { BoardCell, BoardFeed } from '../feed/types.ts';
-import { hasResult } from '../standing.ts';
-import { scored } from './charts.ts';
+import { hasResult, isScored } from '../standing.ts';
 
 /** A tile and the room around it, in slate pixels. */
 export const TILE = { min: 480, h: 80, gap: 12, colGap: 16 } as const;
@@ -103,7 +103,9 @@ export function tileFigure(
   row: BoardFeed['rows'][number],
 ): { main: string; side: string | null } | null {
   if (!hasResult(row)) return null;
-  if (scored(board)) return { main: String(row.score ?? 0), side: null };
+  if (isScored(board)) {
+    return { main: scoreText(row.score ?? 0), side: null };
+  }
   return {
     main: String(row.solved ?? 0),
     side:

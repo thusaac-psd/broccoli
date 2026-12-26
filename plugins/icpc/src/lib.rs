@@ -1574,6 +1574,7 @@ pub fn handle_board(
             held_back: false,
             holds_from_seconds: None,
             full: false,
+            problem_results_hidden: false,
             problems: board_columns(&hidden.problems, named(req)?),
             rows: Vec::new(),
             penalty: None,
@@ -1615,6 +1616,7 @@ fn board_feed_of(board: &Board, named: bool) -> BoardFeed {
         held_back: board.frozen,
         holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
         full: board.full_board,
+        problem_results_hidden: false,
         problems: board_columns(&board.problems, named),
         rows: board
             .entries

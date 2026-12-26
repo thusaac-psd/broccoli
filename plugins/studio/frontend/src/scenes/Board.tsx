@@ -12,15 +12,27 @@ import {
   type CSSProperties,
   memo,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 
-import { BOARD_ROWS, boardCell, boardColumns } from '../cells.ts';
-import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
+import {
+  BOARD_ROWS,
+  boardCell,
+  boardColumns,
+  cellDecimals,
+  scoreText,
+} from '../cells.ts';
+import type { BoardFeed, BoardRow } from '../feed/types.ts';
+import {
+  cellId,
+  type CellStates,
+  cellStates,
+  newlySolved,
+  teamOfCell,
+} from '../lit.ts';
 import { figuresOf, isScored, standingOf } from '../standing.ts';
 import { steady } from '../steady.ts';
 
@@ -31,6 +43,12 @@ export const ROW_PX = 64;
     cells share. */
 const SHARED_PX = 1280 - 88 - 88;
 const CELL_PX = 48;
+/** A scored cell's room, where the problems leave it: a score to two
+    decimals. */
+const SCORE_CELL_PX = 72;
+/** The type of a full-width cell's sign (`--bc-size-s`); a narrower cell's
+    steps down with it, so three figures still fit. */
+const SIGN_PX = 28;
 const TEAM_MIN_PX = 240;
 /** Rows kept in the page past each edge of the window, so a row that
     slides in is already there. */
@@ -44,6 +62,8 @@ const FOLLOW_ROWS = 1;
     places a frame at its fastest, and the page follows a frame or two
     behind. */
 const TRAVEL_OVERSCAN = 6;
+
+const NONE_LIT: ReadonlySet<string> = new Set();
 
 /** The moves this board started on `el`: not its CSS transitions (a lift
     fading in) or animations (a cell lighting). */
@@ -176,7 +196,7 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
   const cellPx = Math.max(
     24,
     Math.min(
-      CELL_PX,
+      scored ? SCORE_CELL_PX : CELL_PX,
       Math.floor((SHARED_PX - 56 - TEAM_MIN_PX) / Math.max(1, count)),
     ),
   );
@@ -577,32 +597,30 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
     }
   });
 
-  // A cell that turned solved since the last board lights once.
-  const seen = useRef(new Map<string, BoardCell['status']>());
-  const lit = new Map<number, string>();
-  for (const row of shown.rows) {
-    row.cells.forEach((cell, j) => {
-      const id = `${row.user_id}:${board.problems[j]?.id}`;
-      const before = seen.current.get(id);
-      if (
-        before !== undefined &&
-        before !== 'solved' &&
-        cell.status === 'solved'
-      ) {
-        lit.set(row.user_id, `${lit.get(row.user_id) ?? ''} ${id}`);
-      }
+  // A cell on screen that turned solved since the last board lights once,
+  // through every render its light lasts, and is dark again once it ends.
+  const [lit, setLit] = useState<ReadonlySet<string>>(NONE_LIT);
+  const seen = useRef<CellStates | null>(null);
+  useLayoutEffect(() => {
+    const solved = seen.current ? newlySolved(seen.current, board) : [];
+    seen.current = cellStates(board);
+    const inView = new Set(shown.rows.map((row) => row.user_id));
+    // A row that left the view took its light with it: coming back later,
+    // it does not light again.
+    setLit((was) => {
+      const now = [...was, ...solved].filter((id) =>
+        inView.has(teamOfCell(id)),
+      );
+      return now.length === 0 && was.size === 0 ? was : new Set(now);
     });
-  }
-  useEffect(() => {
-    for (const row of board.rows) {
-      row.cells.forEach((cell, j) => {
-        seen.current.set(
-          `${row.user_id}:${board.problems[j]?.id}`,
-          cell.status,
-        );
-      });
-    }
   }, [board]);
+  const dark = useCallback((id: string) => {
+    setLit((was) => {
+      const left = new Set(was);
+      left.delete(id);
+      return left;
+    });
+  }, []);
 
   const flying = moving ? change.flier?.id : undefined;
   const riding = moving && lifted?.change === change ? lifted.ids : null;
@@ -622,6 +640,10 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
           {t('studio.screen.board.team')}
           {board.held_back ? (
             <span className="frozen">{t('studio.screen.board.held')}</span>
+          ) : board.problem_results_hidden ? (
+            <span className="frozen">
+              {t('studio.screen.board.resultsHidden')}
+            </span>
           ) : null}
         </div>
         {scored ? (
@@ -658,7 +680,12 @@ export function Board({ board: read, page, around, armed = null }: BoardProps) {
               lifted={riding?.has(row.user_id) ?? false}
               landing={settling(row.user_id)}
               armed={armed?.userId === row.user_id ? armed.problem : null}
-              lit={lit.get(row.user_id) ?? ''}
+              decimals={cellDecimals(cellPx)}
+              signPx={Math.floor(SIGN_PX * Math.min(1, cellPx / CELL_PX))}
+              lit={[...lit]
+                .filter((id) => teamOfCell(id) === row.user_id)
+                .join(' ')}
+              dark={dark}
               bind={bind}
               offView={!moving && (i < from || i >= from + BOARD_ROWS)}
             />
@@ -683,8 +710,14 @@ interface LineProps {
   landing: boolean;
   /** The index of this row's cell about to open, if any. */
   armed: number | null;
+  /** How many decimals a score has room for in a cell. */
+  decimals: number;
+  /** The size a cell's sign sets at. */
+  signPx: number;
   /** The ids of this row's cells that light, space-separated. */
   lit: string;
+  /** A cell's light has ended. */
+  dark: (id: string) => void;
   bind: (id: number, el: HTMLDivElement | null) => void;
   /** Kept in the page just past the window's edge, so a move finds it. */
   offView: boolean;
@@ -702,7 +735,10 @@ const Line = memo(function Line({
   lifted,
   landing,
   armed,
+  decimals,
+  signPx,
   lit,
+  dark,
   bind,
   offView,
 }: LineProps) {
@@ -733,7 +769,11 @@ const Line = memo(function Line({
       <div className="team">{row.display_name}</div>
       {scored ? (
         <div className="num">
-          <Swap value={figures.score} />
+          <Swap
+            value={
+              figures.score === undefined ? undefined : scoreText(figures.score)
+            }
+          />
         </div>
       ) : (
         <>
@@ -746,18 +786,20 @@ const Line = memo(function Line({
         </>
       )}
       {row.cells.map((cell, j) => {
-        const look = boardCell(cell);
-        const key = `${id}:${problems[j]?.id}`;
+        const look = boardCell(cell, decimals);
+        const key = cellId(id, problems[j]?.id);
         return look ? (
           <div
             key={key}
             className={['cell', look.kind, armed === j ? 'armed' : ''].join(
               ' ',
             )}
-            style={{ '--bc-cell': j } as CSSProperties}
+            style={{ '--bc-cell': j, fontSize: signPx } as CSSProperties}
           >
             <Swap value={look.sign} />
-            {lit.split(' ').includes(key) ? <i className="flash" /> : null}
+            {lit.split(' ').includes(key) ? (
+              <i className="flash" onAnimationEnd={() => dark(key)} />
+            ) : null}
           </div>
         ) : (
           <div

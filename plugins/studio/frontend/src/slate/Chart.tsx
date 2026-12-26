@@ -1,14 +1,15 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { scoreText } from '../cells.ts';
 import { contestClock, contestLength } from '../clock.ts';
+import { countedRows, hidesTotals, isScored } from '../standing.ts';
 import {
   clipped,
   type LeaderLine,
   leaderLines,
   niceScale,
   problemBars,
-  scored,
   scoreSpread,
   solveLine,
   spreadLabels,
@@ -36,7 +37,8 @@ const NAME_GAP = 24;
 /**
  * A chart of the contest so far, from the public board alone. One the
  * board cannot draw honestly (it keeps its rows to itself, or does not say
- * when solves came) draws nothing.
+ * when solves came) draws nothing; one whose contest hides what it counts
+ * says so under its heading.
  */
 export function ChartBlock({
   chart,
@@ -53,17 +55,26 @@ export function ChartBlock({
     case 'solves':
       // A scored contest has no solves to count over time: the same place
       // shows how its teams spread over the scores.
-      return data.board && scored(data.board) ? (
+      if (data.board?.full && hidesTotals(data.board)) {
+        return <Hidden w={w} h={h} head="spread" says="scoresHidden" />;
+      }
+      return data.board && isScored(data.board) ? (
         <Spread w={w} h={h} data={data} />
       ) : (
         <Solves w={w} h={h} data={data} />
       );
     case 'problems':
+      if (data.board?.full && data.board.problem_results_hidden) {
+        return <Hidden w={w} h={h} head="problems" says="resultsHidden" />;
+      }
       return <Problems w={w} h={h} data={data} />;
     case 'leaders':
       // A score carries no minute, so a scored contest's leaders show as
       // bars of where they stand now.
-      return data.board && scored(data.board) ? (
+      if (data.board?.full && hidesTotals(data.board)) {
+        return <Hidden w={w} h={h} head="scores" says="scoresHidden" />;
+      }
+      return data.board && isScored(data.board) ? (
         <LeaderScores w={w} h={h} data={data} />
       ) : (
         <Leaders w={w} h={h} data={data} />
@@ -71,6 +82,37 @@ export function ChartBlock({
     default:
       return chart satisfies never;
   }
+}
+
+/** A chart of what the contest hides: its heading, and that it is hidden. */
+function Hidden({
+  w,
+  h,
+  head,
+  says,
+}: {
+  w: number;
+  h: number;
+  head: 'spread' | 'problems' | 'scores';
+  says: 'resultsHidden' | 'scoresHidden';
+}) {
+  const { t } = useTranslation();
+  return (
+    <svg
+      className="bc-chart"
+      data-chart="hidden"
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+    >
+      <text className="head" x={0} y={40}>
+        {t(`studio.slate.chart.${head}`)}
+      </text>
+      <text className="note" x={0} y={HEAD + 28}>
+        {t(`studio.screen.board.${says}`)}
+      </text>
+    </svg>
+  );
 }
 
 /** Problems solved over contest time, up to now or to the freeze. */
@@ -447,7 +489,7 @@ function LeaderScores({
               textAnchor="end"
               dominantBaseline="central"
             >
-              {line.total}
+              {scoreText(line.total)}
             </text>
           </g>
         );
@@ -582,14 +624,14 @@ function minuteText(
 }
 
 /** Each problem's teams: solved, partly scored, and tried without either,
-    as shares of every team on the board, with "solved / tried" beside. */
+    as shares of every team counted, with "solved / tried" beside. */
 function Problems({ w, h, data }: { w: number; h: number; data: SlateData }) {
   const { t } = useTranslation();
   const board = data.board;
   const bars = board ? problemBars(board) : null;
   if (!board || !bars || bars.length === 0) return null;
-  const teams = Math.max(1, board.rows.length);
-  const withPartial = scored(board);
+  const teams = Math.max(1, countedRows(board).length);
+  const withPartial = isScored(board);
   const legend = 56;
   const row = Math.min(56, Math.max(20, (h - HEAD - legend) / bars.length));
   const bar = Math.max(12, Math.round(row * 0.62));

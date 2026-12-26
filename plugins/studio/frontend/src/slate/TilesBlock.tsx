@@ -44,7 +44,7 @@ export function TilesBlock({
   const { cols, rows } = tileGrid(w, h);
   const perPage = cols * rows;
   const { page, pages } = pageAt(
-    data.now,
+    data.turn ?? data.now,
     board.rows.length,
     perPage,
     props.seconds ?? TILE_SECONDS.start,
@@ -163,6 +163,9 @@ export function TilesBlock({
             : null}
         </span>
         <span className="legend">
+          {board.problem_results_hidden ? (
+            <span>{t('studio.screen.board.resultsHidden')}</span>
+          ) : null}
           {legendOf(board).map((look) => (
             <span key={look}>
               <i data-cell={look} />
