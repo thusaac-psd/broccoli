@@ -32,8 +32,15 @@ pub fn run(args: InfoArgs) -> anyhow::Result<()> {
         .get_contest_my_info(cid)
         .context("Failed to fetch registration status")?;
 
-    // Problems are listed once the contest has started.
-    let problems = match contest.phase.has_started() {
+    // The viewer's own times: a late start, extra time or a pause of their
+    // own moves them from the contest's.
+    let own = OwnTimes::of(&contest, Some(&my_info));
+    // Counted on the server's clock; without one, the contest's phase stands.
+    let now = client.clock().now();
+    let phase = now.map_or(contest.phase, |now| own.phase(contest.phase, now));
+
+    // Problems are listed once the contest has started for the viewer.
+    let problems = match phase.has_started() {
         true => client
             .list_contest_problems(cid)
             .context("Failed to fetch contest problems")?,
@@ -43,15 +50,11 @@ pub fn run(args: InfoArgs) -> anyhow::Result<()> {
     println!();
     println!("  {}", style(&contest.title).bold().underlined());
     println!();
-    println!("  Status: {}", style(phase_label(contest.phase)).bold());
-    // The viewer's own times: a late start, extra time or a pause of their
-    // own moves them from the contest's.
-    let own = OwnTimes::of(&contest, Some(&my_info));
+    println!("  Status: {}", style(phase_label(phase)).bold());
     println!("  Start:  {}", local_time(&own.start));
     println!("  End:    {}", local_time(&own.end));
 
-    // Counted on the server's clock; without one, the times above stand.
-    if let Some(now) = client.clock().now() {
+    if let Some(now) = now {
         let countdown = match own.countdown(now) {
             Countdown::StartsIn(span) => Some(format!("starts in {}", span_minutes(span))),
             Countdown::EndsIn(span) => Some(format!("{} remaining", span_minutes(span))),
@@ -65,7 +68,7 @@ pub fn run(args: InfoArgs) -> anyhow::Result<()> {
 
     if my_info.is_registered {
         println!("  {}  Registered", style("\u{2713}").green().bold());
-    } else if contest.phase.has_ended() {
+    } else if phase.has_ended() {
         println!("  {}  Not registered", style("\u{2717}").red());
     } else {
         println!(
