@@ -23,7 +23,7 @@ import {
   useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
-import { saveBlob } from '@broccoli/web-sdk/utils';
+import { copyText, saveBlob } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
@@ -756,13 +756,9 @@ function GenerateDialog({
   const commands = generatorCommands(contestId, shell);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(commands);
-      setCopied(true);
-      toast.success(t('dolos.references.copied'));
-    } catch {
-      setCopied(false);
-    }
+    const done = await copyText(commands);
+    setCopied(done);
+    if (done) toast.success(t('dolos.references.copied'));
   };
 
   const step = (n: number) => (

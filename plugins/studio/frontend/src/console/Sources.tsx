@@ -1,5 +1,6 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 
+import { useVenue, venueSource } from '../venue/api.ts';
 import type { Source, Standing } from './model.ts';
 
 const DOT: Record<Standing, string> = {
@@ -18,7 +19,11 @@ const ROW: Record<Standing, string> = {
   silent: 'bg-red-600/10',
 };
 
+/** How often the list reads the venue screens' names: they rarely change. */
+const NAMES_POLL_MS = 60_000;
+
 interface Props {
+  contestId: number;
   sources: { source: Source; standing: Standing }[];
 }
 
@@ -27,8 +32,16 @@ interface Props {
  * shows its last frame, a behind one old data, a lagging one not what is
  * on air.
  */
-export function Sources({ sources }: Props) {
+export function Sources({ contestId, sources }: Props) {
   const { t } = useTranslation();
+  const { data: venue } = useVenue(contestId, {
+    pace: NAMES_POLL_MS,
+    enabled: sources.some(({ source }) => source.kind === 'venue'),
+  });
+  // A venue screen reports under its id: shown by the name staff gave it.
+  const names = new Map(
+    venue?.screens.map((screen) => [venueSource(screen.id), screen.name]),
+  );
   if (sources.length === 0) {
     return (
       <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
@@ -57,7 +70,7 @@ export function Sources({ sources }: Props) {
             className="min-w-0 flex-1 truncate font-medium"
             title={source.key_label}
           >
-            {source.source}
+            {names.get(source.source) ?? source.source}
           </span>
           <span className="truncate text-xs text-muted-foreground">
             {source.showing}

@@ -266,7 +266,7 @@ test.describe('broadcast setup', () => {
     const download = page.waitForEvent('download');
     await page.getByTestId('download-obs').click();
     const file = await download;
-    expect(file.suggestedFilename()).toBe('broccoli-contest-1-broadcast.json');
+    expect(file.suggestedFilename()).toBe('broccoli-contest-1-obs-main.json');
     const collection = JSON.parse(
       await readFile((await file.path())!, 'utf8'),
     ) as {
@@ -292,6 +292,104 @@ test.describe('broadcast setup', () => {
       await main.inputValue(),
       expect.stringMatching(/&check$/),
     ]);
+  });
+
+  test('lays out the backup OBS under its own names, on a page over plain http', async ({
+    page,
+  }) => {
+    // A page over plain http has neither.
+    await page.addInitScript(() => {
+      Object.defineProperty(crypto, 'randomUUID', { value: undefined });
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => ({ key: OBS_KEY, broadcast_key: broadcastKey(3, 'OBS') }),
+        ],
+      ],
+    });
+    await page.getByRole('button', { name: 'New key for OBS' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Copy Key', exact: true }).click();
+    await page.evaluate(() => {
+      const field = document.createElement('textarea');
+      document.querySelector('[role="dialog"]')!.append(field);
+      field.setAttribute('aria-label', 'Pasted');
+    });
+    const pasted = dialog.getByRole('textbox', { name: 'Pasted' });
+    await pasted.press('ControlOrMeta+v');
+    await expect(pasted).toHaveValue(OBS_KEY);
+
+    await dialog.getByTestId('obs-machine').click();
+    await page.getByRole('option', { name: 'Backup OBS' }).click();
+    const download = page.waitForEvent('download');
+    await page.getByTestId('download-obs').click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('broccoli-contest-1-obs-backup.json');
+    const collection = JSON.parse(
+      await readFile((await file.path())!, 'utf8'),
+    ) as { sources: { uuid: string; settings: { url?: string } }[] };
+    expect(new Set(collection.sources.map((s) => s.uuid)).size).toBe(
+      collection.sources.length,
+    );
+    expect(collection.sources.flatMap((s) => s.settings.url ?? [])).toEqual([
+      expect.stringMatching(/&source=program%40obs-backup$/),
+      expect.stringMatching(/&source=check%40obs-backup&check$/),
+    ]);
+  });
+
+  test('says what stops when a key is revoked, by what the key is for', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [
+        broadcastKey(2, 'OBS main'),
+        broadcastKey(6, 'Media relay', false, 'relay'),
+      ],
+    });
+    await keysTab(page).click();
+    for (const [id, says] of [
+      [2, 'freezes on its last frame'],
+      [6, 'A running relay keeps its feeds until it next restarts'],
+    ] as const) {
+      await page
+        .locator(`[data-key-id="${id}"]`)
+        .getByRole('button', { name: 'Revoke' })
+        .click();
+      await expect(page.getByRole('dialog')).toContainText(says);
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Cancel' })
+        .click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+  });
+
+  test('leads to the studio’s other pages, with the sidebar lit on each', async ({
+    page,
+  }, info) => {
+    await open(page);
+    const nav = page.getByRole('navigation', { name: 'Studio', exact: true });
+    await expect(nav.getByRole('link')).toHaveText([
+      'Director console',
+      'Broadcast setup',
+      'Slates',
+      'Venue screens',
+    ]);
+    await expect(
+      nav.getByRole('link', { name: 'Broadcast setup' }),
+    ).toHaveAttribute('aria-current', 'page');
+    await nav.getByRole('link', { name: 'Venue screens' }).click();
+    await expect(page).toHaveURL(/\/studio\/screens$/);
+    await expect(nav).toBeVisible();
+    if (info.project.name !== 'desktop') return;
+    await expect(
+      page.getByRole('link', { name: 'Studio', exact: true }),
+    ).toHaveAttribute('data-active', 'true');
   });
 
   test('saves a desk note for one problem and keeps the others', async ({

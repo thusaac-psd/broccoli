@@ -6,7 +6,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import type { Venue } from '../src/contract.gen';
+import type { SlateList, Venue } from '../src/contract.gen';
 import { board, broadcastKey, FEED, feeds, servePictures, show } from './data';
 import { serveRelay } from './relay';
 import { keyOf, studio } from './studio';
@@ -269,6 +269,20 @@ test.describe('venue screen', () => {
     expect(leaked).toEqual([]);
   });
 
+  test('reports to the studio under a name the host takes, whatever staff called it', async ({
+    page,
+  }) => {
+    const screen = new FakeScreen();
+    screen.paired = true;
+    const beat = page.waitForRequest(/\/broadcast\/heartbeat$/);
+    await openScreen(page, screen);
+    expect((await beat).postDataJSON()).toMatchObject({
+      source: 'venue@4',
+      kind: 'venue',
+      watched: true,
+    });
+  });
+
   test('a forgotten screen drops its key and shows a new code', async ({
     page,
   }) => {
@@ -287,6 +301,9 @@ test.describe('venue screen', () => {
 
 /** The venue as the mocked studio keeps it. */
 class FakeVenue {
+  /** The contest's slates, and the one the lobby TV shows instead of a hold. */
+  slates: SlateList['slates'] = [];
+  lobbySlate: number | null = null;
   revoked: number[] = [];
   forgotten: number[] = [];
   paired = 0;
@@ -326,7 +343,13 @@ class FakeVenue {
           id: 2,
           name: 'Lobby TV',
           group: 'lobby',
-          item: { kind: 'shot', shot: { scene: 'hold', params: {} } },
+          item: {
+            kind: 'shot',
+            shot:
+              this.lobbySlate === null
+                ? { scene: 'hold', params: {} }
+                : { scene: 'slate', params: { slate: this.lobbySlate } },
+          },
           code: null,
           paired_at_ms: seen - 60_000,
           seen_at_ms: seen - 120_000,
@@ -400,7 +423,7 @@ async function openPage(
     ],
     ['GET', /^\/contests\/1\/broadcast-keys$/, () => ({ keys: [] })],
     ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources: [] })],
-    studio('GET /slates', () => ({ slates: [], max: 50 })),
+    studio('GET /slates', () => ({ slates: venue.slates, max: 50 })),
   ];
   await mockApi(page, 'admin', { plugins: ['studio'], pluginRoutes: routes });
   await page.goto(`/contests/1/studio/screens${query}`);
@@ -441,6 +464,53 @@ test.describe('screens page', () => {
       .click();
     await expect.poll(() => venue.revoked).toContain(22);
     expect(venue.forgotten).toEqual([2]);
+  });
+
+  test('names the slate a screen shows, and says when it was deleted', async ({
+    page,
+  }) => {
+    const venue = new FakeVenue();
+    venue.lobbySlate = 3;
+    venue.slates = [
+      {
+        id: 3,
+        name: 'Welcome',
+        version: 1,
+        changed_at_ms: 0,
+        changed_by: 'admin',
+        pictures: [],
+      },
+    ];
+    await openPage(page, venue);
+    const shows = page.getByRole('combobox', { name: 'What Lobby TV shows' });
+    await expect(shows).toHaveText('Welcome');
+    venue.slates = [];
+    await page.reload();
+    await expect(shows).toHaveText('Deleted slate: shows Program');
+  });
+
+  test('copies the screen address on a page with no clipboard API', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await openPage(page, new FakeVenue());
+    await page.getByRole('button', { name: 'Screen address' }).click();
+    const copied = page.evaluate(
+      () =>
+        new Promise<string>((resolve) =>
+          document.addEventListener('copy', () =>
+            resolve(
+              (document.activeElement as HTMLTextAreaElement | null)?.value ??
+                '',
+            ),
+          ),
+        ),
+    );
+    await page.getByRole('button', { name: 'Copy address' }).click();
+    expect(await copied).toMatch(/\/screen\/contests\/1\/venue$/);
+    await expect(page.getByText('Address copied.')).toBeVisible();
   });
 
   test('looks right in English and Chinese', async ({ page }, info) => {

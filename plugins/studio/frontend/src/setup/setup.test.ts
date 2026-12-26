@@ -157,7 +157,10 @@ test('the scene collection lays out every scene over one locked, full-frame over
   assert.equal(new Set(uuids).size, uuids.length);
   // No stream settings ride along.
   assert.doesNotMatch(JSON.stringify(collection), /rtmp|stream_key|"key"/i);
-  assert.equal(collectionFileName(7), 'broccoli-contest-7-broadcast.json');
+  assert.equal(
+    collectionFileName(7, 'main'),
+    'broccoli-contest-7-obs-main.json',
+  );
 });
 
 test('the desk picture sits clear of the ticker column and the bottom bar', () => {

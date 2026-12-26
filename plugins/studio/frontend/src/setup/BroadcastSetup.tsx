@@ -45,10 +45,11 @@ import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
+import { StudioLinks } from '../StudioLinks.tsx';
 import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
-  CHECK_SOURCE,
+  CHECK_SOURCES,
   consoleAddress,
   directorInstallCommand,
   directorUninstallCommand,
@@ -79,6 +80,17 @@ const KEYS_POLL_MS = 10_000;
 const SOURCES_POLL_MS = 3_000;
 /** The capture machines' code changes rarely: read now and then. */
 const CAPTURE_POLL_MS = 10_000;
+
+/** The page's tabs, as a link names them. */
+const TABS = [
+  'preflight',
+  'keys',
+  'notes',
+  'feeds',
+  'machines',
+  'recording',
+  'danmaku',
+] as const;
 
 /**
  * Setting up a contest's broadcast: a key for OBS with every address and an
@@ -141,6 +153,10 @@ function Setup({ contestId }: { contestId: number }) {
   const feedsState = useQueryState(feedsQuery);
   const noRelay = feedsState.status === 'data' && !feedsState.data.relay_url;
 
+  // A link names the tab it leads to: `?tab=machines`.
+  const asked = new URLSearchParams(useLocation().search).get('tab');
+  const tab = TABS.find((each) => each === asked) ?? 'preflight';
+
   return (
     <PageLayout
       pageId="studio-setup"
@@ -149,6 +165,7 @@ function Setup({ contestId }: { contestId: number }) {
         label: t('studio.setup.back'),
         link: <Link to={`/contests/${contestId}/studio`} />,
       }}
+      subtitle={<StudioLinks contestId={contestId} />}
       actions={
         <div className="flex flex-wrap gap-2">
           <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />
@@ -168,7 +185,7 @@ function Setup({ contestId }: { contestId: number }) {
       }
     >
       <div data-testid="studio-setup">
-        <Tabs defaultValue="preflight" className="flex min-w-0 flex-col gap-3">
+        <Tabs defaultValue={tab} className="flex min-w-0 flex-col gap-3">
           <TabsList className="max-w-full self-start overflow-x-auto">
             <TabsTrigger value="preflight" className="gap-1.5">
               {verdict ? (
@@ -435,12 +452,13 @@ function MadeKeyDialog({
   const { t } = useTranslation();
   const origin = window.location.origin;
   const [main, backup] = OVERLAY_SOURCES;
+  const [mainCheck, backupCheck] = CHECK_SOURCES;
   const mainUrl = overlayAddress(origin, contestId, made.key, { source: main });
   const backupUrl = overlayAddress(origin, contestId, made.key, {
     source: backup,
   });
   const checkUrl = overlayAddress(origin, contestId, made.key, {
-    source: CHECK_SOURCE,
+    source: mainCheck,
     check: true,
   });
   const mcUrl = mcAddress(origin, contestId, made.key);
@@ -548,8 +566,16 @@ function MadeKeyDialog({
             <ObsExport
               contestId={contestId}
               label={made.label}
-              programUrl={mainUrl}
-              checkUrl={checkUrl}
+              addresses={{
+                main: { programUrl: mainUrl, checkUrl },
+                backup: {
+                  programUrl: backupUrl,
+                  checkUrl: overlayAddress(origin, contestId, made.key, {
+                    source: backupCheck,
+                    check: true,
+                  }),
+                },
+              }}
             />
           </div>
         )}
@@ -603,7 +629,11 @@ function KeyList({
   const revoke = (key: BroadcastKey) =>
     confirm({
       title: t('studio.setup.keys.revokeTitle', { label: keyName(key.label) }),
-      description: t('studio.setup.keys.revokeHint'),
+      description: t(
+        `studio.setup.keys.revokeHint.${
+          consoleKeyOwner(key.label) !== null ? 'console' : key.scope
+        }`,
+      ),
       confirmLabel: t('studio.setup.keys.revoke'),
       destructive: true,
       onConfirm: async () => {

@@ -14,6 +14,7 @@ import { useHeldData } from '../held.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { resolveShot, type SceneShot } from '../shot.ts';
 import { ShotFrame, shotName } from '../ShotFrame.tsx';
+import { venueSource } from './api.ts';
 import { type Report, storedKey, useVenueHello } from './hello.ts';
 
 /** How long a screen keeps its last frame when its data stops coming,
@@ -112,7 +113,7 @@ export function VenueScreen() {
     key,
     kind: 'venue',
     watched: true,
-    source: answer ? `${answer.name ?? ''} #${answer.id}` : '',
+    source: answer ? venueSource(answer.id) : '',
     showing,
     showVersion: feed.show.data?.version ?? null,
     dataAgeMs: () => dataAgeMs(feed, performance.now()),

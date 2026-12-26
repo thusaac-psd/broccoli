@@ -9,7 +9,7 @@ import {
   QueryErrorState,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { formatBytes, saveBlob } from '@broccoli/web-sdk/utils';
+import { copyText, formatBytes, saveBlob } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import {
   Check,
@@ -36,7 +36,6 @@ import {
   isImageType,
 } from '@/features/problem/api/attachments';
 import { useAttachmentUpload } from '@/features/problem/hooks/useAttachmentUpload';
-import { copyText } from '@/lib/clipboard';
 
 const NO_ATTACHMENTS: Attachment[] = [];
 

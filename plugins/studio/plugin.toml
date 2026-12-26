@@ -615,6 +615,7 @@ css = ["styles.css", "fonts.css"]
 ProgramScreen = "ProgramScreen"
 StudioConsole = "StudioConsole"
 StudioNavItem = "StudioNavItem"
+BroadcastAttention = "BroadcastAttention"
 BroadcastSetup = "BroadcastSetup"
 McScreen = "McScreen"
 DockScreen = "DockScreen"
@@ -635,6 +636,14 @@ component = "RecordingNotice"
 name = "sidebar.contest.staff"
 position = "append"
 component = "StudioNavItem"
+permission = "contest:manage"
+
+# The broadcast's gear gone quiet, among what needs attention on the staff's
+# overview.
+[[web.slots]]
+name = "contest-overview.attention"
+position = "append"
+component = "BroadcastAttention"
 permission = "contest:manage"
 
 [[web.routes]]

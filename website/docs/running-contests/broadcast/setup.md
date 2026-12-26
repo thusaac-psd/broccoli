@@ -25,14 +25,30 @@ never the desk notes.
 
 1. Choose **New key for OBS** at the top of the page.
 2. Give it a name, such as the machine it is for, and choose **Make key**.
-3. Choose **Download OBS scene collection**.
-4. In OBS, open **Scene Collection**, choose **Import**, pick the file, then
+3. Choose what the file is for: **Main OBS** or **Backup OBS**, the system the
+   OBS computer runs, how many cameras the desk has and whether it has a mic.
+4. Choose **Download OBS scene collection**.
+5. In OBS, open **Scene Collection**, choose **Import**, pick the file, then
    switch to the new collection.
+6. Open the properties of each camera and pick its device once.
 
-The collection holds two scenes. **Program** carries the overlay, a 1920 by
-1080 browser source at 60 frames a second. **Check card** carries a test card
-that shows whether the page reached the server, accepted the key and receives
-live updates. Look at the check card first on each OBS machine.
+Download a file for each OBS. The main and the backup carry different
+addresses, so the director console can tell the two apart.
+
+The collection holds these scenes:
+
+| Scene             | What it holds                                                                          |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| Program           | The overlay, full screen, and the desk mic.                                            |
+| Program with desk | The overlay with the first camera in a corner, and the desk mic. Needs a camera.       |
+| Desk              | The first camera full screen under the overlay, and the desk mic.                      |
+| Desk two-shot     | Two cameras side by side under the overlay, and the desk mic. Needs two cameras.       |
+| Break             | The overlay and break music, with no mic. The music has no file and starts muted.      |
+| Check             | A card that shows whether the page reached the server and receives live updates.       |
+
+Keep the scene names, since the OBS dock finds the scenes by them. A third
+camera comes as a source in no scene, for you to place. Look at **Check** first
+on each OBS machine.
 
 Set OBS itself to 60 frames a second too: in **Settings → Video**, choose
 **60** under **Common FPS Values**. The overlay's motion is planned for 60
@@ -58,10 +74,24 @@ before the day. At
 30 frames a second the same picture needs about 4000 Kbps. Keep the upload
 link at least twice the bitrate.
 
-The key is shown only once. Download the scene collection or copy the
-addresses before you close the dialog. The dialog gives an overlay address for
-the main OBS and another for a backup OBS, so the director console can tell
-the two apart, and the address of the check card.
+The key is shown only once. Download the scene collections or copy the
+addresses before you close the dialog.
+
+## Add the OBS dock
+
+The Broccoli dock sits inside OBS. It switches OBS to the scene that goes with
+each take in the console, and tells Operations if the stream stops.
+
+1. In OBS, open **Docks → Custom Browser Docks**.
+2. Give the dock a name and paste **OBS dock address (main OBS)** from the key's
+   dialog. On the backup machine paste the backup's address.
+3. In **Tools → WebSocket Server Settings**, tick **Enable WebSocket server**.
+   If the dock asks for the server's password, copy it from **Show Connect
+   Info**.
+
+With **Follow the console** on, a slate or a hold card goes to **Program**,
+whose mic is live. To mute the desk for a break, switch OBS to **Break**
+yourself. It stays there until the next take.
 
 ## Make a key for the MC tablet
 
@@ -100,6 +130,10 @@ in another one.
 | Board feed for broadcast        | The contest's format serves a board the overlays can read.                                                                                          |
 | Teams on the board              | The board is public and lists teams.                                                                                                                |
 | Run feed for broadcast          | The contest's format serves the runs behind first solves. Before the start the feed is hidden, and the line says so as fine.                        |
+| Team feeds relay                | The relay is reporting, and the overlays reach it at the address you set. Shown once a relay is in use.                                             |
+| Results held while the contest runs | Shown when the contest keeps results from the public. It says until when team screens stay off the air.                                         |
+| Enrolment code still works      | Shown when the contest has started and the code still enrols machines. Revoke it.                                                                   |
+| Team machines capturing         | Every enrolled machine sends its feeds. Shown once a machine has enrolled.                                                                          |
 | Director (Auto and suggestions) | The director is posting. It posts from before the start, so this checks its key and machine in the pre-show; only Auto and the suggestions need it. |
 | Something on air                | Program is not blank.                                                                                                                               |
 
@@ -109,9 +143,10 @@ settings to show them.
 
 ## Revoke a key
 
-Choose **Revoke** beside a key. Every overlay opened with it goes blank within
-seconds, and the key cannot be restored. Make a new key to put the overlays
-back. **Show revoked keys** lists the keys you have revoked. The list also
+Choose **Revoke** beside a key. Every overlay opened with it stops at its last
+frame, and the key cannot be restored. Hide the overlay in OBS if that frame
+must leave the stream. Make a new key and open the overlays with it to bring
+them back. **Show revoked keys** lists the keys you have revoked. The list also
 shows when each key was last used.
 
 The director console makes a key of its own the first time a browser opens it

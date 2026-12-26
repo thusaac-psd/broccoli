@@ -3,7 +3,8 @@ import { SidebarNavItem } from '@broccoli/web-sdk/ui';
 import { Clapperboard } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 
-/** The director console in the contest's sidebar, for its organizers. */
+/** The studio in the contest's sidebar, for its organizers: lit on the console
+    and on the pages it links to. */
 export function StudioNavItem({ contestId }: { contestId?: number }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
@@ -13,7 +14,7 @@ export function StudioNavItem({ contestId }: { contestId?: number }) {
     <SidebarNavItem
       label={t('studio.console.nav')}
       icon={Clapperboard}
-      isActive={pathname === path}
+      isActive={pathname === path || pathname.startsWith(`${path}/`)}
     >
       <Link to={path} />
     </SidebarNavItem>

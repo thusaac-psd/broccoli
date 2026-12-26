@@ -1,7 +1,7 @@
 import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -32,6 +32,7 @@ import {
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { copyText } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
@@ -43,19 +44,21 @@ import { LIMITS } from '../contract.gen.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { useSlatesApi } from '../slate/editor/api.ts';
 import type { SlateSummary } from '../slate/model.ts';
+import { StudioLinks } from '../StudioLinks.tsx';
 import {
+  useVenue,
   useVenueApi,
   type Venue,
   type VenueGroup,
   type VenuePlan,
   type VenueScreenRow,
+  venueSource,
 } from './api.ts';
 import type { VenueItem } from './hello.ts';
+import { SILENT_MS, slateOf } from './usage.ts';
 
 /** How often the page reads the screens: their health moves with time. */
 const POLL_MS = 5_000;
-/** A screen unheard this long is silent, as Operations counts it. */
-const SILENT_MS = 30_000;
 /** A display key no screen holds, made this long ago, is revoked: longer
     than a pairing takes to be picked up. */
 const STRAY_KEY_MS = 10 * 60_000;
@@ -82,20 +85,9 @@ export function VenueScreens() {
 
 function Screens({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
-  const api = useVenueApi(contestId);
   const broadcast = useBroadcastApi(contestId);
   const slatesApi = useSlatesApi(contestId);
-  const venueQuery = useLiveQuery<Venue>({
-    queryKey: ['studio', String(contestId), 'venue'],
-    queryFn: api.read,
-    pace: POLL_MS,
-    live: {
-      channel: contestChannel(contestId),
-      topics: 'studio.venue',
-      // How long each screen has been unheard moves with time.
-      livePace: null,
-    },
-  });
+  const venueQuery = useVenue(contestId, { pace: POLL_MS });
   const sourcesState = useQueryState(
     useLiveQuery<Source[]>({
       queryKey: ['studio', String(contestId), 'sources'],
@@ -120,7 +112,7 @@ function Screens({ contestId }: { contestId: number }) {
     }),
   );
   const sources = sourcesState.status === 'data' ? sourcesState.data : null;
-  const slates = slatesState.status === 'data' ? slatesState.data.slates : [];
+  const slates = slatesState.status === 'data' ? slatesState.data.slates : null;
   const keys = keysState.status === 'data' ? keysState.data : null;
   const [linkOpen, setLinkOpen] = useState(false);
   const [groupsOpen, setGroupsOpen] = useState(false);
@@ -133,6 +125,7 @@ function Screens({ contestId }: { contestId: number }) {
         label: t('studio.setup.back'),
         link: <Link to={`/contests/${contestId}/studio`} />,
       }}
+      subtitle={<StudioLinks contestId={contestId} />}
       actions={
         <div className="flex flex-wrap gap-2">
           <Button
@@ -223,7 +216,7 @@ function Sweep({
   useEffect(() => {
     if (!sources) return;
     const paired = new Set(
-      venue.screens.filter((s) => s.name).map((s) => sourceName(s)),
+      venue.screens.filter((s) => s.name).map((s) => venueSource(s.id)),
     );
     const gone = sources.filter(
       (source) => source.kind === 'venue' && !paired.has(source.source),
@@ -236,11 +229,6 @@ function Sweep({
   return null;
 }
 
-/** The name a paired screen reports under in the source list. */
-function sourceName(screen: VenueScreenRow): string {
-  return `${screen.name ?? ''} #${screen.id}`;
-}
-
 function Body({
   contestId,
   venue,
@@ -250,7 +238,8 @@ function Body({
   contestId: number;
   venue: Venue;
   sources: Source[] | null;
-  slates: SlateSummary[];
+  /** Null while not read. */
+  slates: SlateSummary[] | null;
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -351,7 +340,7 @@ function Body({
                   contestId={contestId}
                   venue={venue}
                   screen={screen}
-                  source={bySource.get(sourceName(screen)) ?? null}
+                  source={bySource.get(venueSource(screen.id)) ?? null}
                   slates={slates}
                 />
               ))}
@@ -566,7 +555,8 @@ function ScreenRow({
   venue: Venue;
   screen: VenueScreenRow;
   source: Source | null;
-  slates: SlateSummary[];
+  /** Null while not read. */
+  slates: SlateSummary[] | null;
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -604,7 +594,9 @@ function ScreenRow({
           const { key_id } = await api.forget(screen.id);
           if (key_id !== null) await broadcast.revokeKey(key_id);
           if (screen.name) {
-            await broadcast.forgetSource(sourceName(screen)).catch(() => {});
+            await broadcast
+              .forgetSource(venueSource(screen.id))
+              .catch(() => {});
           }
         }, t('studio.venue.forgetFailed')),
     });
@@ -728,7 +720,8 @@ function ItemPicker({
 }: {
   value: VenueItem | null;
   fallback?: VenueItem;
-  slates: SlateSummary[];
+  /** Null while not read. */
+  slates: SlateSummary[] | null;
   label: string;
   onChange: (item: VenueItem | null) => void;
 }) {
@@ -740,7 +733,7 @@ function ItemPicker({
       : item.kind === 'program'
         ? 'program'
         : item.shot.scene === 'slate'
-          ? `slate:${String(item.shot.params?.slate)}`
+          ? `slate:${slateOf(item)}`
           : `scene:${item.shot.scene}`;
   const decode = (value: string): VenueItem | null => {
     if (value === 'group') return null;
@@ -753,6 +746,10 @@ function ItemPicker({
         }
       : { kind: 'shot', shot: { scene: rest, params: {} } };
   };
+  const chosen = value && slateOf(value);
+  // A slate deleted since, or a list not read yet: listed by itself, so the
+  // picker never reads as empty.
+  const lost = chosen !== null && !slates?.some((slate) => slate.id === chosen);
   return (
     <Select
       value={encode(value)}
@@ -773,7 +770,10 @@ function ItemPicker({
             {t(`studio.console.scenes.${scene}`)}
           </SelectItem>
         ))}
-        {slates.length > 0 ? (
+        {lost && value ? (
+          <SelectItem value={encode(value)}>{itemName(value)}</SelectItem>
+        ) : null}
+        {slates && slates.length > 0 ? (
           <SelectGroup>
             <SelectLabel>{t('studio.slates.title')}</SelectLabel>
             {slates.map((slate) => (
@@ -789,15 +789,16 @@ function ItemPicker({
 }
 
 /** An item's name for people. */
-function useItemName(slates: SlateSummary[]) {
+function useItemName(slates: SlateSummary[] | null) {
   const { t } = useTranslation();
   return (item: VenueItem) => {
     if (item.kind === 'program') return t('studio.venue.program');
     if (item.shot.scene === 'slate') {
-      const id = Number(item.shot.params?.slate);
+      if (!slates) return t('studio.console.scenes.slate');
+      const id = slateOf(item);
       return (
         slates.find((slate) => slate.id === id)?.name ??
-        t('studio.console.scenes.slate')
+        t('studio.venue.deletedSlate')
       );
     }
     return (SCENES as readonly string[]).includes(item.shot.scene)
@@ -896,7 +897,8 @@ function GroupsDialog({
 }: {
   contestId: number;
   venue: Venue;
-  slates: SlateSummary[];
+  /** Null while not read. */
+  slates: SlateSummary[] | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -1043,9 +1045,11 @@ function LinkDialog({
             type="button"
             variant="outline"
             onClick={() =>
-              void navigator.clipboard
-                .writeText(url)
-                .then(() => toast.success(t('studio.venue.copied')))
+              void copyText(url).then((copied) =>
+                copied
+                  ? toast.success(t('studio.venue.copied'))
+                  : toast.error(t('studio.venue.copyFailed')),
+              )
             }
           >
             {t('studio.venue.copy')}
