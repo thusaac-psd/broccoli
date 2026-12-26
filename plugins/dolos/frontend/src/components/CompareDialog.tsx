@@ -1,5 +1,7 @@
 import { type IdempotentResult, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_REVIEW_ACTIVITY } from '@broccoli/web-sdk/permissions';
 import {
   SourceViewToggle,
   useSourceView,
@@ -130,6 +132,8 @@ function CompareBody({
   const { t } = useTranslation();
   const api = useSimilarityApi(contestId);
   const { pair } = detail;
+  const { user } = useAuth();
+  const canReview = !!user?.permissions.includes(CONTEST_REVIEW_ACTIVITY);
   const leftName = personName(pair.left_username, pair.left_display_name);
   const rightName = personName(pair.right_username, pair.right_display_name);
 
@@ -157,13 +161,19 @@ function CompareBody({
             <span>{pair.title}</span>
             <span>{t('dolos.compare.longest', { count: pair.longest })}</span>
             <span>{t('dolos.compare.overlap', { count: pair.overlap })}</span>
-            <Link
-              to={integrityPairPath(contestId, pair.left_user, pair.right_user)}
-              className="inline-flex items-center gap-1 text-primary hover:underline"
-            >
-              <History className="h-3.5 w-3.5" />
-              {t('dolos.compare.timeline')}
-            </Link>
+            {canReview && (
+              <Link
+                to={integrityPairPath(
+                  contestId,
+                  pair.left_user,
+                  pair.right_user,
+                )}
+                className="inline-flex items-center gap-1 text-primary hover:underline"
+              >
+                <History className="h-3.5 w-3.5" />
+                {t('dolos.compare.timeline')}
+              </Link>
+            )}
           </div>
         </DialogDescription>
       </DialogHeader>
