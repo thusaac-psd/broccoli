@@ -332,6 +332,27 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
         Ok(())
     }
 
+    /// Resolves the open letters of `submission_id`'s failed rejudges
+    /// (`REJUDGE_FAILED`) on behalf of operator `resolved_by`, who rejudges
+    /// the submission again: the new rejudge takes over from every one of
+    /// them, and files its own letter if it fails too.
+    pub async fn resolve_failed_rejudges(
+        &self,
+        submission_id: i32,
+        resolved_by: i32,
+    ) -> Result<u64, DbErr> {
+        self.resolve_many(
+            sea_orm::Condition::all()
+                .add(dead_letter_message::Column::SubmissionId.eq(submission_id))
+                .add(
+                    dead_letter_message::Column::ErrorCode
+                        .eq(DlqErrorCode::RejudgeFailed.to_string()),
+                ),
+            resolved_by,
+        )
+        .await
+    }
+
     /// Resolves message `id` on behalf of operator `resolved_by`.
     pub async fn resolve(&self, id: i32, resolved_by: i32) -> Result<ResolveResult, DbErr> {
         let update = dead_letter_message::Entity::update_many()

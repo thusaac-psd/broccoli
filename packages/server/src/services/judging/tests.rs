@@ -1110,6 +1110,41 @@ async fn an_applied_replacement_resolves_its_dead_letter() {
     assert!(letter.resolved);
 }
 
+/// The letter of a rejudge that failed is settled by a later rejudge of the
+/// submission whose verdict stands and becomes its result; a letter of
+/// another kind about an earlier judgement is not.
+#[tokio::test]
+async fn a_later_result_resolves_the_letters_of_failed_rejudges() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1, replacement) = final_replacement(&db).await;
+    for (code, judgement_id) in [
+        (common::DlqErrorCode::RejudgeFailed, j1.id),
+        (common::DlqErrorCode::MaxRetriesExceeded, j1.id + 1000),
+    ] {
+        crate::dlq::DlqService::new(&db)
+            .dead_letter(
+                crate::dlq::DlqSubject::Judgement(judgement_id),
+                Some(s.id),
+                serde_json::json!({}),
+                code,
+                "failed",
+            )
+            .await
+            .unwrap();
+    }
+
+    apply_when_final(&db, replacement.id).await.unwrap();
+    let open: Vec<String> = dead_letter_message::Entity::find()
+        .filter(dead_letter_message::Column::Resolved.eq(false))
+        .all(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|letter| letter.error_code)
+        .collect();
+    assert_eq!(open, ["MAX_RETRIES_EXCEEDED"]);
+}
+
 #[tokio::test]
 async fn an_immediate_rejudge_queues_both_rows_with_no_owner() {
     let (_pg, db) = crate::test_support::postgres().await;

@@ -276,8 +276,11 @@ system error stands (once the system-error retry has spent its budget, or at
 once for an error that always stands) is withdrawn instead of applied. The
 result it would have replaced stays current, the replacement stays in the
 version history, and it is dead-lettered as `REJUDGE_FAILED` under its
-judgement, so an admin sees that the rejudge failed for the submission. Applying a replacement resolves its own dead
-letter, filed if it spent its retries before it was judged. A rejudge of a
+judgement, so an admin sees that the rejudge failed for the submission.
+Retrying that letter opens a new rejudge and resolves the letter, and any later
+judgement whose verdict stands resolves it once it is the submission's result.
+Applying a replacement resolves its own dead letter, filed if it spent its
+retries before it was judged. A rejudge of a
 submission still being judged has no result to keep: it becomes current at
 once and supersedes the attempt in flight.
 
@@ -576,9 +579,11 @@ A submission's row resolves itself: when its current judgement finishes with a
 verdict that stands (anything terminal but a system error), the same statement
 resolves the row and leaves `resolved_by` NULL. A DLQ retry rejudges a
 submission whose verdict is a `SystemError` and records the retry in the
-history, leaving the row open until the rejudge recovers. Nothing re-judges a
-stuck deferred judgement or code run, so an operator resolves those; discarding
-the judgement resolves its row. An operator resolution names the operator.
+history, leaving the row open until the rejudge recovers. A DLQ retry of a
+failed rejudge (`REJUDGE_FAILED`) opens a new rejudge and resolves the
+submission's rows with that code, since the new one reports its own failure.
+Nothing re-judges any other stuck deferred judgement or code run, so an operator
+resolves those; discarding the judgement resolves its row. An operator resolution names the operator.
 
 An operation task that a worker dead-letters (its execution retries or its
 deliveries ran out) carries the judgement it ran for, so its row is filed

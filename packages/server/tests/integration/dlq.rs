@@ -1,9 +1,9 @@
 use chrono::Utc;
 use common::SubmissionStatus;
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde_json::json;
 
-use server::entity::{dead_letter_message, submission};
+use server::entity::{dead_letter_message, submission, submission_judgement};
 
 use crate::common::{SpawnOptions, TestApp, routes};
 
@@ -499,6 +499,70 @@ mod dlq_retry {
     /// Retrying a dead hook event gives it a fresh run: its attempts start
     /// over and it is due at once. Retrying it again, while it is no longer
     /// dead, is refused.
+    /// Retrying the letter of a failed rejudge rejudges its submission, which
+    /// keeps its earlier result meanwhile, and settles every such letter of
+    /// the submission: the new rejudge reports its own failure.
+    #[tokio::test]
+    async fn retrying_a_failed_rejudge_opens_a_new_one_and_resolves_its_letters() {
+        let app = TestApp::spawn_with_options(SpawnOptions {
+            disable_claim_fiber: true,
+            ..Default::default()
+        })
+        .await;
+        let admin = app
+            .create_user_with_role("admin_retry_rj", "password123", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Failed rejudge").await;
+        let sub_id = insert_submission(&app, 1, problem_id, SubmissionStatus::Judged).await;
+        let mut letters = Vec::new();
+        for judgement_id in [1, 2] {
+            let id = create_dlq_entry(
+                &app,
+                sub_id + judgement_id,
+                "stuck_submission_judgement",
+                false,
+            )
+            .await;
+            dead_letter_message::ActiveModel {
+                id: Set(id),
+                submission_id: Set(Some(sub_id)),
+                error_code: Set("REJUDGE_FAILED".into()),
+                ..Default::default()
+            }
+            .update(&app.db)
+            .await
+            .unwrap();
+            letters.push(id);
+        }
+        let deferred = create_dlq_entry(&app, sub_id, "stuck_submission_judgement", false).await;
+
+        let res = app
+            .post_with_token(&routes::dlq_retry(letters[0]), &json!({}), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let judgements = submission_judgement::Entity::find()
+            .filter(submission_judgement::Column::SubmissionId.eq(sub_id))
+            .filter(submission_judgement::Column::Status.eq(SubmissionStatus::Queued))
+            .all(&app.db)
+            .await
+            .unwrap();
+        assert_eq!(judgements.len(), 1, "one new rejudge");
+        for id in letters {
+            let letter = dead_letter_message::Entity::find_by_id(id)
+                .one(&app.db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(letter.resolved);
+        }
+
+        let res = app
+            .post_with_token(&routes::dlq_retry(deferred), &json!({}), &admin)
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+    }
+
     #[tokio::test]
     async fn admin_can_retry_a_dead_hook_event() {
         use sea_orm::ConnectionTrait;

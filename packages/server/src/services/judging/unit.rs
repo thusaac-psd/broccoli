@@ -351,13 +351,16 @@ fn recovered(alias: &str) -> String {
 /// SQL: the dead letter `d` is one that its submission's current judgement
 /// `j` settles once its verdict stands: the submission's own letter, `j`'s
 /// own (filed while it was not current: a deferred rejudge, or a replacement
-/// of the submission's result), or an operation task that ran for one of its judgements (a lost attempt, or an
-/// operation the attempt that stands re-ran).
+/// of the submission's result), an earlier rejudge of the submission that
+/// failed (`REJUDGE_FAILED`), or an operation task that ran for one of its
+/// judgements (a lost attempt, or an operation the attempt that stands
+/// re-ran).
 fn settled_by_submission(d: &str, j: &str) -> String {
     format!(
         "{d}.submission_id = {j}.submission_id \
          AND ({d}.message_id = {submission} OR {d}.message_id = {judgement} \
-              OR {d}.direction = '{operation}')",
+              OR {d}.error_code = '{rejudge_failed}' OR {d}.direction = '{operation}')",
+        rejudge_failed = DlqErrorCode::RejudgeFailed,
         submission = DlqSubject::Submission(0).sql_message_id(&format!("{j}.submission_id")),
         judgement = DlqSubject::Judgement(0).sql_message_id(&format!("{j}.id")),
         operation = common::DlqMessageType::OperationTask.as_str(),
