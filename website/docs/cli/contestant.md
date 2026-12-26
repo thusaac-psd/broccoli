@@ -84,11 +84,15 @@ broccoli login --server https://judge.example.com --no-browser
 ```
 
 If your contest signs you in with a username and password rather than the browser
-flow, pass them and Broccoli skips the browser.
+flow, pass your username and Broccoli asks for the password instead of opening
+the browser.
 
 ```bash
-broccoli login --server https://judge.example.com -u alice -p secret
+broccoli login --server https://judge.example.com -u alice
 ```
+
+You can pass the password too, with `-p`, but it then stays in your shell's
+history, so keep that for scripts.
 
 When a login fails, the message says why. Either nothing answered at the address, the
 address answers but is not a Broccoli server, or the username or password is
@@ -121,7 +125,9 @@ broccoli contest info "Spring Round"
 ```
 
 Before the contest starts, it shows the start and end times, how long until the
-start, and whether you are registered. The problems appear once it starts.
+start, and whether you are registered. The problems appear once it starts. When
+the organizers gave you a start or an end of your own, the status, times and
+problems follow yours.
 Every status and countdown follows the server's clock, so they stay right even
 when the clock on your computer is wrong. Times show in your computer's time
 zone with its offset from UTC (`2030-01-01 18:00 UTC+08:00`), so a computer set
@@ -170,7 +176,10 @@ command exits with status 3 when a sample fails, so a script can tell a wrong
 answer from an error. Add
 `--local` to run on your own machine instead of the server, which is faster and
 works offline once you have downloaded the problem. `--local` checks a sample by
-comparing your program's output with the expected output, so it is refused for
+comparing your program's output with the expected output, and says when it
+differs. When the problem accepts more than one answer, such as any valid
+construction or a number within a tolerance, a different output may still be
+right, so test without `--local` to have the server check it. It is refused for
 a problem only the server can judge, such as one where your solution talks to a
 manager or an interactor. Test those without `--local`. `broccoli contest
 problems` suggests `--local` only for problems it can check.
@@ -186,6 +195,16 @@ produced.
 broccoli test sol.cpp --local -i input.txt
 ```
 
+`--local` compiles and runs your program with the tools installed on your
+machine, such as `g++` or `python3` (`python` on Windows). To use another
+command for a language, set it under `[runtimes]` in your configuration file,
+with `{file}` for your source file and `{outdir}` for a folder to compile into.
+
+```toml
+[runtimes]
+python3 = "python3.12 {file}"
+```
+
 ## Submit
 
 Send your solution to a problem.
@@ -193,6 +212,9 @@ Send your solution to a problem.
 ```bash
 broccoli submit sol.cpp -c "Spring Round" -p A
 ```
+
+Save your source as UTF-8. Broccoli still sends a file in another encoding, such
+as GBK, but warns that its non-English characters cannot be read.
 
 Broccoli detects the language, submits, and prints a submission number. Override
 the language with `-l` when you need to. Add `-w` to wait for the verdict right
@@ -312,18 +334,20 @@ Read the answers, and any announcements, with the list.
 broccoli clarifications list "Spring Round"
 ```
 
+Each entry shows the problem it is about. A question reads `open` until someone
+replies, then `answered`, or `resolved` once it is closed.
+
 ## Set your defaults
 
-Most commands take a contest with `-c` and a problem with `-p`. You can stop
-repeating yourself in two ways.
+Most commands take a contest with `-c`. You can stop repeating it in two ways.
 
-A `.broccoli` file in your working folder sets the contest, problem, and language
-for everything you run there. Broccoli writes one for you on your first submit,
-and you can edit it by hand.
+A `.broccoli` file in your working folder sets the contest and language for
+everything you run there. Broccoli writes one for you on your first submit, and
+you can edit it by hand. It holds no problem; name your file for the problem, or
+pass `-p`.
 
 ```toml
 contest  = "Spring Round"
-problem  = "A"
 language = "cpp"
 ```
 
@@ -355,8 +379,9 @@ exact path.
 ## Languages
 
 Broccoli picks the language from your file extension, using the languages and
-extensions the contest server supports. Set `-l`, or your `language` default,
-when you want a different one. If Broccoli cannot tell the language, or the
+extensions the contest server supports. Pass `-l` when you want a different one.
+Your `language` default decides only when the extension does not, because several
+languages share it or none has it. If Broccoli cannot tell the language, or the
 server does not accept the one you named, the message lists what the server
 supports. `test --local` remembers the list from the last time it reached the
 server, so it keeps working offline.
@@ -368,7 +393,7 @@ server, so it keeps working offline.
 | `0`    | The command succeeded                                              |
 | `1`    | Something went wrong, such as no connection or no login            |
 | `2`    | The command line was not understood                                |
-| `3`    | `test` had a sample fail, or `submit -w` got a verdict other than Accepted |
+| `3`    | `test` had a sample fail or your code did not compile, or `submit -w` got a verdict other than Accepted |
 | `4`    | `submit -w` or `test` stopped waiting for the judge; the work is not cancelled |
 | `5`    | `submit -w` got a result the contest hides until it releases it    |
 

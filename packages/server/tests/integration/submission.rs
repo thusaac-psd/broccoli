@@ -2403,6 +2403,73 @@ mod contest_submissions {
         );
     }
 
+    /// Before the start, which problems a contest holds is not told: one in
+    /// it, one outside it and one that does not exist answer alike.
+    #[tokio::test]
+    async fn before_the_start_no_answer_tells_which_problems_a_contest_holds() {
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let inside = app.create_problem(&admin_token, "Inside").await;
+        let outside = app.create_problem(&admin_token, "Outside").await;
+        let user_token = app.create_authenticated_user("user1", "pass1234").await;
+        let mut contests = Vec::new();
+        for is_public in [true, false] {
+            let res = app
+                .post_with_token(
+                    routes::CONTESTS,
+                    &json!({
+                        "title": "Future Contest",
+                        "description": "Hasn't started yet",
+                        "activate_time": "2020-01-01T00:00:00Z",
+                        "start_time": "2099-01-01T00:00:00Z",
+                        "end_time": "2099-12-31T00:00:00Z",
+                        "is_public": is_public,
+                        "submissions_visible": false,
+                        "contest_type": "standard",
+                    }),
+                    &admin_token,
+                )
+                .await;
+            assert_eq!(res.status, 201);
+            app.add_problem_to_contest(res.id(), inside, &admin_token)
+                .await;
+            contests.push(res.id());
+        }
+
+        // A public contest says it has not started; a private one the user
+        // is not in says nothing of itself either.
+        for (contest_id, status, code) in [
+            (contests[0], 400, "CONTEST_NOT_STARTED"),
+            (contests[1], 404, "NOT_FOUND"),
+        ] {
+            let mut messages = std::collections::BTreeSet::new();
+            for problem_id in [inside, outside, i32::MAX] {
+                for (route, body) in [
+                    (
+                        routes::contest_problem_submissions(contest_id, problem_id),
+                        valid_submission_body("cpp"),
+                    ),
+                    (
+                        routes::contest_problem_code_runs(contest_id, problem_id),
+                        json!({
+                            "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+                            "language": "cpp",
+                            "custom_test_cases": [{"input": "1", "expected_output": "1"}],
+                        }),
+                    ),
+                ] {
+                    let res = app.post_with_token(&route, &body, &user_token).await;
+                    assert_eq!(res.status, status, "{route}: {}", res.text);
+                    assert_eq!(res.body["code"], code, "{route}");
+                    messages.insert(res.body["message"].to_string());
+                }
+            }
+            assert_eq!(messages.len(), 1, "{messages:?}");
+        }
+    }
+
     #[tokio::test]
     async fn cannot_submit_after_contest_ends() {
         let app = TestApp::spawn().await;

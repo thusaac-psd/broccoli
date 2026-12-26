@@ -39,8 +39,8 @@ use crate::services::account_activity::RequestClient;
 use crate::services::judging;
 use crate::state::AppState;
 use crate::utils::contest::{
-    compile_output_public, find_contest, lock_participant_window, require_contest_running,
-    require_participant_window, required_contest_type,
+    compile_output_public, find_contest, lock_participant_window, require_open_to_participant,
+    required_contest_type,
 };
 use crate::utils::diagnostics::Diagnostics;
 use crate::utils::judging::{files_to_json, validate_code_payload, validate_submission_contract};
@@ -713,7 +713,7 @@ pub async fn create_contest_submission(
     let contest_id = id;
     // No wrapping transaction: see `create_submission` for the full rationale.
     // Holding a pooled txn connection open across the subsequent `&state.db`
-    // acquisitions (`require_participant_window`, `fetch_resource_enablements`)
+    // acquisitions (`require_open_to_participant`, `fetch_resource_enablements`)
     // and the slow WASM `before_submission` dispatch deadlocked the core pool
     // under sustained contest load (all connections parked `idle in
     // transaction`, each request then blocking to check out a second connection
@@ -721,27 +721,20 @@ pub async fn create_contest_submission(
     // holds two connections at once.
     let contest_model = find_contest(&state.db, contest_id).await?;
 
+    let now = state.clock.now();
+    require_open_to_participant(&state.db, &auth_user, &contest_model, now).await?;
+
     let problem = find_problem(&state.db, problem_id).await?;
-    // The kernel OWNS the subject: one kernel per request per subject.
-    // REACHABILITY FIRST, BUSINESS RULES SECOND: this decision - contest
-    // window/access plus contest-problem membership, ported verbatim from
-    // `is_problem_in_contest` (see `visibility::host_rules::decide_problem_or_sample`)
-    // - must run, and does, before `require_contest_running`/
-    // `require_participant_window` below and before the `before_submission`
-    // hook dispatch further down. A denied decision fails closed and silent
-    // (404); it must never grow a reason string. `require_contest_running`'s
-    // "not started yet" / "already ended" and `require_participant_window`'s
-    // "forbidden" rejections are separate, later, loud business-rule checks -
-    // this gate does not merge into them, and the submission cooldown and limit
-    // plugins' own rejections are untouched by it either.
+    // The kernel OWNS the subject: one kernel per request per subject. It
+    // decides whether the problem is in the contest and open to this
+    // contestant (`visibility::host_rules::decide_problem_or_sample`), before
+    // the `before_submission` hooks run. A denied decision fails closed and
+    // silent (404); it must never grow a reason string.
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
     kernel
         .require_contest_submit(&contest_model, problem_id)
         .await?;
 
-    let now = state.clock.now();
-    require_contest_running(&auth_user, &contest_model, now)?;
-    require_participant_window(&state.db, &auth_user, &contest_model, now).await?;
     let known_languages = state.known_languages().await;
     validate_submission_contract(
         &payload.files,

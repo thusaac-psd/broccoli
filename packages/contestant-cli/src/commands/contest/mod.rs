@@ -95,6 +95,19 @@ impl OwnTimes {
         }
     }
 
+    /// The contest's `phase` as the viewer lives it at `now`, the server's
+    /// time: a late starter is still before the start of a running contest,
+    /// and one with extra time still inside one that ended.
+    pub fn phase(&self, phase: ContestPhase, now: DateTime<Utc>) -> ContestPhase {
+        match phase {
+            ContestPhase::Running | ContestPhase::Ended if now < self.start => {
+                ContestPhase::Upcoming
+            }
+            ContestPhase::Ended if now < self.end => ContestPhase::Running,
+            phase => phase,
+        }
+    }
+
     /// Where the viewer's own timeline stands at `now`, the server's time.
     pub fn countdown(&self, now: DateTime<Utc>) -> Countdown {
         Countdown::at(self.start, self.end, self.paused_since, now)
@@ -167,7 +180,7 @@ pub fn span_minutes(span: TimeDelta) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ContestTimeline, ContestWindow, Countdown, OwnTimes};
+    use super::{ContestPhase, ContestTimeline, ContestWindow, Countdown, OwnTimes};
     use chrono::{DateTime, TimeDelta, Utc};
 
     fn at(text: &str) -> DateTime<Utc> {
@@ -196,6 +209,23 @@ mod tests {
         assert_eq!(
             own.countdown(at("2026-01-01T10:05:00Z")),
             Countdown::StartsIn(TimeDelta::minutes(10))
+        );
+        let phase = |phase, now| own.phase(phase, at(now));
+        assert_eq!(
+            phase(ContestPhase::Running, "2026-01-01T10:05:00Z"),
+            ContestPhase::Upcoming
+        );
+        assert_eq!(
+            phase(ContestPhase::Running, "2026-01-01T10:15:00Z"),
+            ContestPhase::Running
+        );
+        assert_eq!(
+            phase(ContestPhase::Ended, "2026-01-01T13:15:00Z"),
+            ContestPhase::Running
+        );
+        assert_eq!(
+            phase(ContestPhase::Ended, "2026-01-01T13:45:00Z"),
+            ContestPhase::Ended
         );
         // Extra time: still running past the contest's end.
         assert_eq!(

@@ -42,7 +42,7 @@ Most commands take a **contest by id or name** and a **problem by id, label
 
 ```bash
 broccoli login                          # browser callback flow
-broccoli login -u alice -p '<password>' # direct username/password (no browser)
+broccoli login -u alice                 # direct login: asks for the password (no browser)
 broccoli login --server http://host:3000
 broccoli whoami                         # who am I logged in as? (alias: me)
 broccoli logout                         # end the session on the server and forget it here
@@ -118,7 +118,7 @@ A real-time TUI with three tabs (Submissions / Problems / Clarifications):
 ```bash
 broccoli config show
 broccoli config set contest 3
-broccoli config set language python
+broccoli config set language python3
 broccoli config unset contest
 ```
 
@@ -166,8 +166,8 @@ same problem.
 ## Exit status
 
 `0` on success, `1` on an error, `2` on a command line that does not parse, and
-`3` when `test` has a failing sample or `submit -w` gets a verdict other than
-Accepted.
+`3` when `test` has a failing sample or code that does not compile, or
+`submit -w` gets a verdict other than Accepted.
 
 ## Configuration & environment
 
@@ -179,12 +179,12 @@ machine-wide value applies again, and the command says so.
 ```toml
 # ~/.config/broccoli/config.toml
 contest  = "3"            # default contest when -c is omitted
-language = "cpp"          # default language
+language = "cpp"          # used where a file's extension does not decide
 server   = "https://judge.example.com"
 tls      = "default"      # default | webpki | system | insecure  — see TLS
 
 [runtimes]                # how to run each language locally (for `test --local`)
-python = "python3.12"
+python3 = "python3.12 {file}"
 ```
 
 Environment overrides:

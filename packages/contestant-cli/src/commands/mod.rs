@@ -2,9 +2,11 @@ pub mod clarifications;
 pub mod config;
 pub mod contest;
 pub mod context;
+pub mod local;
 pub mod login;
 pub mod logout;
 pub mod prewarm;
+pub mod source;
 pub mod status;
 pub mod submit;
 pub mod test;
@@ -63,7 +65,8 @@ pub fn server_option() -> Option<&'static ServerUrl> {
 }
 
 /// The command did its work and the answer is no: a verdict other than
-/// Accepted, or a sample whose output differs. It is reported on the way out
+/// Accepted, code that does not compile, or a sample whose output differs. It
+/// is reported on the way out
 /// so scripts can tell it from an error; `broccoli` exits with
 /// [`Rejected::EXIT_CODE`], while an error exits with 1 and a usage error
 /// with 2.

@@ -1,8 +1,7 @@
 use super::wait;
-use super::{Rejected, ResultHidden, context};
+use super::{Rejected, ResultHidden, context, source};
 use anyhow::Context;
 use broccoli_cli_core::api::contest::ContestProblemResponse;
-use broccoli_cli_core::api::submission::SubmissionFileDto;
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::fmt;
 use broccoli_cli_core::ids::{ContestId, ProblemId};
@@ -13,7 +12,6 @@ use console::style;
 use dialoguer::Select;
 use dialoguer::theme::ColorfulTheme;
 use std::collections::HashMap;
-use std::fs;
 use std::io::IsTerminal;
 use std::time::Duration;
 
@@ -96,21 +94,12 @@ pub fn run(args: SubmitArgs) -> anyhow::Result<()> {
         )?,
     };
 
-    let mut submission_files = Vec::new();
-    for path in &args.files {
-        let content =
-            fs::read_to_string(path).with_context(|| format!("Failed to read: {}", path))?;
-        let filename = std::path::Path::new(path)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        submission_files.push(SubmissionFileDto { filename, content });
-    }
+    let mut submission_files = source::read_files(&args.files)?;
 
     let language = context::resolve_language(
         &args.files,
         args.language.as_deref(),
+        &context::default_languages(),
         || context::server_languages(&client),
         || context::Closed::of(&client, contest_id, problem_id),
     )?

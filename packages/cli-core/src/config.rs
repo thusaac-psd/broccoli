@@ -159,7 +159,8 @@ pub struct UserConfig {
     #[serde(default)]
     pub tls: Option<String>,
 
-    /// Per-language runtimes (e.g. `{"python": "python3.12"}`).
+    /// The command that runs each language locally, by language id (e.g.
+    /// `{"python3": "python3.12 {file}"}`).
     #[serde(default)]
     pub runtimes: HashMap<String, String>,
 }

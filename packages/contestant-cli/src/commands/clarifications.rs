@@ -4,8 +4,10 @@ use anyhow::{Context, bail};
 use clap::Args;
 use console::style;
 
+use broccoli_cli_core::api::clarification::ClarificationResponse;
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::ids::{ContestId, ProblemId};
+use broccoli_cli_core::model::ClarificationKind;
 use broccoli_cli_core::resolve;
 
 use super::context::contest_ref as context_contest;
@@ -89,22 +91,33 @@ fn list(client: &Client, contest: ContestId) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    // A clarification names its problem by id; without the list, by nothing.
+    let problems = match resp.data.iter().any(|c| c.problem_id.is_some()) {
+        true => client.list_contest_problems(contest).unwrap_or_default(),
+        false => Vec::new(),
+    };
     for c in &resp.data {
         let kind = match c.clarification_type.as_str() {
             "announcement" => style("[announcement]").yellow().bold(),
             "question" => style("[question]").cyan(),
             other => style(other).dim(),
         };
-        let resolved = if c.resolved {
-            style(" ✓ answered").green()
-        } else {
-            style(" • open").dim()
+        let about = problems
+            .iter()
+            .find(|p| Some(p.problem_id) == c.problem_id)
+            .map(|p| format!(" Problem {}", p.label))
+            .unwrap_or_default();
+        let status = match Status::of(&kind_of(c), c.resolved, c.replies.len()) {
+            None => style(String::new()),
+            Some(status @ Status::Open) => style(format!(" • {}", status.human())).dim(),
+            Some(status) => style(format!(" ✓ {}", status.human())).green(),
         };
         println!(
-            "  {} {}{}",
+            "  {} {}{}{}",
             style(format!("#{}", c.id)).bold(),
             kind,
-            resolved
+            style(about).bold(),
+            status
         );
         println!(
             "    {}: {}",
@@ -172,8 +185,58 @@ fn ask(
     Ok(())
 }
 
+pub(crate) fn kind_of(c: &ClarificationResponse) -> ClarificationKind {
+    match c.clarification_type.parse() {
+        Ok(kind) => kind,
+        Err(never) => match never {},
+    }
+}
+
+/// Where a question stands. A reply answers it; staff may also mark it
+/// resolved, with or without one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Status {
+    Open,
+    Answered,
+    Resolved,
+}
+
+impl Status {
+    /// `None` for what asks nothing: an announcement or a direct message.
+    pub(crate) fn of(kind: &ClarificationKind, resolved: bool, replies: usize) -> Option<Self> {
+        match kind {
+            ClarificationKind::Announcement | ClarificationKind::DirectMessage => None,
+            _ if resolved => Some(Self::Resolved),
+            _ if replies > 0 => Some(Self::Answered),
+            _ => Some(Self::Open),
+        }
+    }
+
+    pub(crate) fn human(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Answered => "answered",
+            Self::Resolved => "resolved",
+        }
+    }
+}
+
 /// The name shown for a clarification's author: the server leaves it out of a
 /// question someone else asked.
 pub(crate) fn author_label(name: &Option<String>) -> &str {
     name.as_deref().unwrap_or("a contestant")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_answers_a_question_and_an_announcement_asks_nothing() {
+        let question = ClarificationKind::Question;
+        assert_eq!(Status::of(&question, false, 0), Some(Status::Open));
+        assert_eq!(Status::of(&question, false, 1), Some(Status::Answered));
+        assert_eq!(Status::of(&question, true, 0), Some(Status::Resolved));
+        assert_eq!(Status::of(&ClarificationKind::Announcement, false, 0), None);
+    }
 }
