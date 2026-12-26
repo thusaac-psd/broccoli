@@ -50,7 +50,7 @@ use crate::state::AppState;
 use crate::upload_limits::{BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_BYTES, LARGE_UPLOAD_LIMIT_BYTES};
 use crate::utils::filename::{validate_flat_filename, validate_virtual_path};
 use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
-use crate::utils::zip_unpack::{UnpackBudget, open_archive};
+use crate::utils::zip_unpack::{UnpackBudget, entry_path, open_archive};
 
 /// The largest file whose text a format reads; a larger one is listed only.
 const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
@@ -179,16 +179,10 @@ impl Package {
             if entry.is_dir() {
                 continue;
             }
-            // A name that leaves the archive (`..`, an absolute path) is
-            // never a package file.
-            let Some(path) = entry.enclosed_name() else {
+            // A name that leaves the archive is never a package file.
+            let Some(path) = entry_path(&entry) else {
                 continue;
             };
-            let path = path
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
             if path.split('/').any(|segment| segment == "__MACOSX")
                 || path
                     .rsplit('/')

@@ -22,7 +22,7 @@ use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::filename::{is_sample_directory, split_dir_filename};
 use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
-use crate::utils::zip_unpack::{UnpackBudget, open_archive};
+use crate::utils::zip_unpack::{UnpackBudget, entry_path, open_archive};
 
 use super::test_cases::{delete_test_cases, next_test_case_position, tc_to_list_item};
 use crate::extractors::query::AppQuery;
@@ -365,9 +365,8 @@ fn parse_zip_test_cases(
             continue;
         }
 
-        let name = match file.enclosed_name() {
-            Some(path) => path.to_string_lossy().to_string(),
-            None => continue,
+        let Some(name) = entry_path(&file) else {
+            continue;
         };
 
         let (dir, filename) = split_dir_filename(&name);

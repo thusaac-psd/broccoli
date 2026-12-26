@@ -115,9 +115,85 @@ pub fn open_archive<R: Read + std::io::Seek>(file: R) -> Result<zip::ZipArchive<
     Ok(archive)
 }
 
+/// The path of an archive's file, `/` between its segments, or `None` for a
+/// name that leaves the archive (`..`) or holds a NUL.
+///
+/// A name that is not UTF-8 is GB18030 when it reads as such, since archives
+/// made by a Chinese Windows hold their names in GBK with nothing saying so,
+/// and otherwise CP437, the format's own default.
+pub fn entry_path<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Option<String> {
+    let raw = entry.name_raw();
+    if std::str::from_utf8(raw).is_err()
+        && let Some(name) =
+            encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(raw)
+    {
+        return enclosed_path(&name);
+    }
+    enclosed_path(&entry.name().ok()?)
+}
+
+/// `name` as a relative path. Its separators are found in the decoded text:
+/// the second byte of a GBK character can be a `\`.
+fn enclosed_path(name: &str) -> Option<String> {
+    if name.contains('\0') {
+        return None;
+    }
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in name.split(['/', '\\']) {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            segment => segments.push(segment),
+        }
+    }
+    (!segments.is_empty()).then(|| segments.join("/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The paths of an archive whose one file is named `raw`, written with no
+    /// flag saying the name's encoding, as Windows Explorer writes it.
+    fn path_of(raw: &[u8]) -> Option<String> {
+        let placeholder = "n".repeat(raw.len());
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        writer
+            .start_file(&placeholder, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        while let Some(at) = bytes
+            .windows(raw.len())
+            .position(|w| w == placeholder.as_bytes())
+        {
+            bytes[at..at + raw.len()].copy_from_slice(raw);
+        }
+        let mut archive = open_archive(std::io::Cursor::new(bytes)).unwrap();
+        entry_path(&archive.by_index_raw(0).unwrap())
+    }
+
+    #[test]
+    fn names_are_utf8_then_gb18030_then_cp437() {
+        assert_eq!(path_of("题/1.in".as_bytes()).as_deref(), Some("题/1.in"));
+        assert_eq!(
+            path_of(b"\xc7\xf3\xba\xcd/\xd1\xf9\xc0\xfd1.in").as_deref(),
+            Some("求和/样例1.in")
+        );
+        // The second byte of this character is a backslash.
+        assert_eq!(path_of(b"\x8c\x5c.in").as_deref(), Some("孿.in"));
+        // `\xff` starts no GB18030 character.
+        assert_eq!(path_of(b"a\xff.in").as_deref(), Some("a\u{a0}.in"));
+    }
+
+    #[test]
+    fn a_name_that_leaves_the_archive_has_no_path() {
+        assert_eq!(enclosed_path("a/../../b"), None);
+        assert_eq!(enclosed_path("a\0b"), None);
+        assert_eq!(enclosed_path("./a\\b/../c").as_deref(), Some("a/c"));
+        assert_eq!(enclosed_path("/etc/x").as_deref(), Some("etc/x"));
+    }
 
     fn unpack(budget: &mut UnpackBudget, bytes: &[u8], limit: Option<u64>) -> Result<u64, String> {
         budget
