@@ -27,18 +27,37 @@ export interface CsvOptions {
 /**
  * A text cell a spreadsheet would read as a formula: one that starts with
  * `=`, `+`, `-` or `@`, after any whitespace a spreadsheet trims first, or
- * with a tab, a carriage return or a line feed. Such a cell is written with
- * a leading `'`, so a spreadsheet shows it as text instead of running it.
- * Quoting the field does not stop a spreadsheet from evaluating it, and a
- * cell's text is often someone else's (a contestant's display name, a review
- * note), so it must never run in the organizer's spreadsheet.
+ * with a tab, a carriage return or a line feed. Any `'` before it counts
+ * with it, so a cell that already reads like a guarded one is guarded too and
+ * `unguardFormula` gives back exactly what was written.
  */
-const FORMULA_START = /^(?:[\t\r\n]|\s*[=+\-@])/u;
+const FORMULA_START = /^'*(?:[\t\r\n]|\s*[=+\-@])/u;
+
+/**
+ * `text` as a spreadsheet may hold it: text it would run as a formula gets a
+ * leading `'`, so it is shown as text instead. Quoting the field does not
+ * stop a spreadsheet from evaluating it, and a cell's text is often someone
+ * else's (a contestant's display name, a review note), so it must never run
+ * in the organizer's spreadsheet.
+ */
+export function guardFormula(text: string): string {
+  return FORMULA_START.test(text) ? `'${text}` : text;
+}
+
+/**
+ * The text a cell of a sheet this app saved holds: without the `'`
+ * `guardFormula` put before it, and unchanged when it has none.
+ */
+export function unguardFormula(text: string): string {
+  return text.startsWith("'") && FORMULA_START.test(text)
+    ? text.slice(1)
+    : text;
+}
 
 function field(cell: CsvCell, verbatim: boolean): string {
   if (cell === null) return '';
   if (typeof cell !== 'string') return String(cell);
-  const text = !verbatim && FORMULA_START.test(cell) ? `'${cell}` : cell;
+  const text = verbatim ? cell : guardFormula(cell);
   return /[",\r\n]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 

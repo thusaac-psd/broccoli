@@ -10,13 +10,19 @@ use tracing::instrument;
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::path::AppPath;
+use crate::models::contest::{SEAT_PLAN_MAX, walking_order};
 use crate::models::contest_attendance::*;
 use crate::services::account_activity::WINDOW_MARGIN_MINUTES;
 use crate::state::AppState;
 use crate::utils::contest::find_contest;
 
 /// The most absent participants one read names; `absent_count` counts all.
-const MAX_ABSENT: i64 = 200;
+const MAX_ABSENT: usize = 200;
+
+/// The most absent participants one read sorts: a whole roster, whose placed
+/// participants are read first, so the ones named are the first in walking
+/// order. SQL has no natural order to cut by.
+const MAX_SORTED: i64 = SEAT_PLAN_MAX as i64;
 
 /// The contest's participants, with whether each has been signed in since
 /// `$2`: a page open in a browser takes a new refresh token every few
@@ -43,7 +49,7 @@ struct Counts {
     tag = "Contests",
     operation_id = "getContestAttendance",
     summary = "Who has not signed in to a contest",
-    description = "Participants with no session in use since an hour before the contest starts, ordered by room and seat, at most 200 of them named. A disqualified participant is not counted. Requires `contest:manage` or `contest:assist`.",
+    description = "Participants with no session in use since an hour before the contest starts, ordered by room and seat in natural order (`A2` before `A10`), at most 200 of them named. A disqualified participant is not counted. Requires `contest:manage` or `contest:assist`.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "The contest's attendance", body = ContestAttendance),
@@ -75,19 +81,26 @@ pub async fn get_contest_attendance(
     .await?
     .ok_or_else(|| AppError::Internal("the attendance count returned no row".into()))?;
 
-    let absent = AbsentParticipant::find_by_statement(Statement::from_sql_and_values(
+    let mut absent = AbsentParticipant::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
         format!(
             r#"{PRESENCE} SELECT u.id AS user_id, u.username, u.display_name, a.room, a.seat
                FROM presence a JOIN "user" u ON u.id = a.user_id
                WHERE NOT a.present
-               ORDER BY a.room NULLS LAST, length(a.seat), a.seat, u.username
+               ORDER BY (a.room IS NULL AND a.seat IS NULL), u.username
                LIMIT $3"#
         ),
-        [contest_id.into(), since.into(), MAX_ABSENT.into()],
+        [contest_id.into(), since.into(), MAX_SORTED.into()],
     ))
     .all(&state.db)
     .await?;
+    absent.sort_by(|a, b| {
+        walking_order(
+            (a.room.as_deref(), a.seat.as_deref(), &a.username),
+            (b.room.as_deref(), b.seat.as_deref(), &b.username),
+        )
+    });
+    absent.truncate(MAX_ABSENT);
 
     Ok(Json(ContestAttendance {
         since,

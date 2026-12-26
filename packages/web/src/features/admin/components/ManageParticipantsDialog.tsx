@@ -19,7 +19,6 @@ import {
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
-  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -72,7 +71,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { ImportTeams } from '@/features/admin/components/ImportTeams';
@@ -89,13 +88,22 @@ import {
   ParticipantTimeCell,
   TimeLogTab,
 } from '@/features/admin/components/ParticipantTime';
+import { SeatWarning } from '@/features/admin/components/SeatChart';
 import { SeatingTab } from '@/features/admin/components/SeatingTab';
 import {
   PicturesTab,
   TeamPicturesCell,
 } from '@/features/admin/components/TeamPictures';
 import type { BatchTargets } from '@/features/admin/participant-batch';
-import { naturalCompare } from '@/features/admin/seat-plan';
+import {
+  naturalCompare,
+  newSeatingIssues,
+  readSeating,
+} from '@/features/admin/seat-plan';
+import {
+  type ImportHold,
+  PasswordsLeaveGuard,
+} from '@/features/user-management/components/PasswordsLeaveGuard';
 import {
   joinMembers,
   PROFILE_FIELDS,
@@ -103,6 +111,7 @@ import {
   type ProfileField,
   splitMembers,
 } from '@/features/user-management/lib/bulk-users';
+import { changedFields } from '@/lib/changed-fields';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
 // -- Types --
@@ -226,6 +235,28 @@ async function fetchRoster(
   return data;
 }
 
+/**
+ * The roster rows of `ids`, with their time: read a page at a time until
+ * each is found, since a pasted list names teams on any page.
+ */
+async function fetchRosterRows(
+  apiClient: ApiClient,
+  contestId: number,
+  ids: ReadonlySet<number>,
+) {
+  const rows = new Map<number, RosterItem>();
+  for (let page = 1; rows.size < ids.size; page += 1) {
+    const { data, pagination } = await fetchRoster(apiClient, contestId, {
+      page,
+      per_page: API_LIMITS.pageMax,
+    });
+    for (const row of data)
+      if (ids.has(row.user_id)) rows.set(row.user_id, row);
+    if (page >= pagination.total_pages) break;
+  }
+  return rows;
+}
+
 function EnrolledTab({
   contest,
   participants,
@@ -240,7 +271,7 @@ function EnrolledTab({
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const announceChange = useAnnounceChange();
-  const [confirm, confirmDialog] = useConfirmDialog();
+  const errorMessage = useErrorMessage();
   // Under the contest's participants, so whatever changes them (a seat, a
   // seat plan, an enrollment) refreshes the roster.
   const rosterKey = ['contest-participants', contest.id, 'roster'] as const;
@@ -248,6 +279,9 @@ function EnrolledTab({
   const [selected, setSelected] = useState<Map<number, RosterItem>>(
     () => new Map(),
   );
+  // Every row a page was read with, so a selection of ids from any page is
+  // a selection of rows.
+  const readRows = useRef(new Map<number, RosterItem>());
   const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
   const [judged, setJudged] = useState<RosterItem | null>(null);
   const [filters, setFilters] = useState<RosterFilters>({});
@@ -257,10 +291,12 @@ function EnrolledTab({
   const rooms = useMemo(() => roomsOf(participants), [participants]);
   const roomFilter = room === null ? {} : { room };
   const filtersKey = JSON.stringify({ ...filters, ...roomFilter });
-  // What the roster's search matches, so the selection can take every match.
-  const [matching, setMatching] = useState({ search: '', total: 0 });
-  const [allMatching, setAllMatching] = useState(false);
-  const [bulk, setBulk] = useState<BulkKind | null>(null);
+  // The change being previewed, and the contestants it is for: those picked,
+  // or the one whose row it came from.
+  const [bulk, setBulk] = useState<{ kind: BulkKind; ids: number[] } | null>(
+    null,
+  );
+  const [readingTimes, setReadingTimes] = useState(false);
   const [undoing, setUndoing] = useState<number | null>(null);
   // The batch just applied, offered for undo above the list.
   const [lastBatch, setLastBatch] = useState<{
@@ -268,16 +304,9 @@ function EnrolledTab({
     count: number;
   } | null>(null);
   const [pickingList, setPickingList] = useState(false);
-  // The contestants the bulk bar acts on: every match, or the rows picked.
-  const targets: BatchTargets = allMatching
-    ? { by: 'search', search: matching.search, ...filters, ...roomFilter }
-    : { by: 'user_ids', user_ids: [...selected.keys()] };
-  // Every match of one search is not every match of the next.
-  useEffect(() => setAllMatching(false), [matching.search, filtersKey]);
-  const clearSelection = () => {
-    setSelected(new Map());
-    setAllMatching(false);
-  };
+  const targets: BatchTargets = { by: 'user_ids', user_ids: bulk?.ids ?? [] };
+  const startBulk = (kind: BulkKind) =>
+    setBulk({ kind, ids: [...selected.keys()] });
 
   const refresh = () => {
     void announceChange('participants', { contest: contest.id });
@@ -293,28 +322,33 @@ function EnrolledTab({
     return rows;
   };
 
+  /** Opens the time change for the rows picked. A team picked from a list
+      comes without its time, which says whether the change reopens it. */
+  async function adjustSelected() {
+    const rows = [...selected.values()];
+    if (rows.every((row) => row.time !== undefined)) {
+      setAdjusting(rows);
+      return;
+    }
+    setReadingTimes(true);
+    try {
+      const timed = await fetchRosterRows(
+        apiClient,
+        contest.id,
+        new Set(selected.keys()),
+      );
+      setAdjusting(rows.map((row) => timed.get(row.user_id) ?? row));
+    } catch (error) {
+      toast.error(errorMessage(error, t('admin.participants.loadFailed')));
+    } finally {
+      setReadingTimes(false);
+    }
+  }
+
   const disqualifyLabel = (row: RosterItem) =>
     row.disqualification
       ? t('contest.disqualification.reinstate')
       : t('contest.disqualification.disqualify');
-
-  function handleRemove(userId: number, username: string) {
-    confirm({
-      title: t('admin.participants.removeConfirm', { username }),
-      confirmLabel: t('admin.participants.remove'),
-      destructive: true,
-      failureMessage: t('toast.participant.removeError'),
-      onConfirm: async () => {
-        const { error } = await apiClient.DELETE(
-          '/contests/{id}/participants/{user_id}',
-          { params: { path: { id: contest.id, user_id: userId } } },
-        );
-        if (error) throw error;
-        toast.success(t('toast.participant.removed'));
-        refresh();
-      },
-    });
-  }
 
   const columns: DataTableColumn<RosterItem>[] = [
     {
@@ -385,7 +419,11 @@ function EnrolledTab({
       header: t('admin.participants.seat'),
       size: 106,
       cell: ({ row }) => (
-        <SeatCell contestId={contest.id} participant={row.original} />
+        <SeatCell
+          contestId={contest.id}
+          participant={row.original}
+          participants={participants}
+        />
       ),
     },
     {
@@ -447,7 +485,7 @@ function EnrolledTab({
             size="icon"
             className="h-7 w-7 text-destructive hover:text-destructive"
             onClick={() =>
-              handleRemove(row.original.user_id, row.original.username)
+              setBulk({ kind: 'unenroll', ids: [row.original.user_id] })
             }
           >
             <UserMinus className="h-3.5 w-3.5" />
@@ -468,8 +506,7 @@ function EnrolledTab({
             ...filters,
             ...roomFilter,
           });
-          const search = params.search ?? '';
-          setMatching({ search, total: page.pagination.total });
+          for (const row of page.data) readRows.current.set(row.user_id, row);
           // A picked row keeps the time it was picked with up to date.
           setSelected((prev) => {
             if (prev.size === 0) return prev;
@@ -484,12 +521,14 @@ function EnrolledTab({
           getRowId: (row) => row.user_id,
           selected: new Set(selected.keys()),
           onSelectedChange: (ids) => {
-            setAllMatching(false);
+            const cached = rosterRows();
             setSelected((prev) => {
               const next = new Map<number, RosterItem>();
               for (const id of ids) {
                 const row =
-                  prev.get(Number(id)) ?? rosterRows().get(Number(id));
+                  prev.get(Number(id)) ??
+                  readRows.current.get(Number(id)) ??
+                  cached.get(Number(id));
                 if (row) next.set(Number(id), row);
               }
               return next;
@@ -498,52 +537,46 @@ function EnrolledTab({
         }}
         rowLabel={(row) => row.username}
         layout="fixed"
-        bulkBar={
-          selected.size > 0 || allMatching ? (
-            <BulkActionBar
-              selectedCount={selected.size}
-              matchingCount={matching.total}
-              allMatching={allMatching}
-              onSelectAllMatching={() => setAllMatching(true)}
-              onClear={clearSelection}
+        bulkActions={
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => startBulk('move_room')}
             >
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setBulk('move_room')}
-              >
-                <MapPin className="mr-1.5 h-3.5 w-3.5" />
-                {t('admin.batch.action.move_room')}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setBulk('clear_seats')}
-              >
-                <Eraser className="mr-1.5 h-3.5 w-3.5" />
-                {t('admin.batch.action.clear_seats')}
-              </Button>
-              {!allMatching && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setAdjusting([...selected.values()])}
-                >
-                  <Clock className="mr-1.5 h-3.5 w-3.5" />
-                  {t('admin.participants.time.adjustSelected')}
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                className="text-destructive hover:text-destructive"
-                onClick={() => setBulk('unenroll')}
-              >
-                <UserMinus className="mr-1.5 h-3.5 w-3.5" />
-                {t('admin.batch.action.unenroll')}
-              </Button>
-            </BulkActionBar>
-          ) : lastBatch ? (
+              <MapPin className="mr-1.5 h-3.5 w-3.5" />
+              {t('admin.batch.action.move_room')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => startBulk('clear_seats')}
+            >
+              <Eraser className="mr-1.5 h-3.5 w-3.5" />
+              {t('admin.batch.action.clear_seats')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={readingTimes}
+              onClick={() => void adjustSelected()}
+            >
+              <Clock className="mr-1.5 h-3.5 w-3.5" />
+              {t('admin.participants.time.adjustSelected')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-destructive hover:text-destructive"
+              onClick={() => startBulk('unenroll')}
+            >
+              <UserMinus className="mr-1.5 h-3.5 w-3.5" />
+              {t('admin.batch.action.unenroll')}
+            </Button>
+          </>
+        }
+        bulkBar={
+          selected.size === 0 && lastBatch ? (
             <div
               role="status"
               className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
@@ -677,17 +710,24 @@ function EnrolledTab({
       />
       <BulkActionDialog
         contestId={contest.id}
+        participants={participants}
         targets={targets}
-        kind={bulk}
+        kind={bulk?.kind ?? null}
         onClose={() => setBulk(null)}
         onApplied={(batchId, count) => {
-          clearSelection();
+          // Whoever was changed is done with; the rest stay picked.
+          setSelected((prev) => {
+            const next = new Map(prev);
+            for (const id of bulk?.ids ?? []) next.delete(id);
+            return next;
+          });
           toast.success(t('admin.batch.appliedToast', { count }));
           setLastBatch(batchId === null ? null : { id: batchId, count });
         }}
       />
       <UndoBatchDialog
         contestId={contest.id}
+        participants={participants}
         batchId={undoing}
         onClose={() => setUndoing(null)}
         onUndone={() => setLastBatch(null)}
@@ -696,12 +736,10 @@ function EnrolledTab({
         open={pickingList}
         onOpenChange={setPickingList}
         participants={participants}
-        onSelect={(picked) => {
-          setAllMatching(false);
-          setSelected(new Map(picked.map((p) => [p.user_id, p])));
-        }}
+        onSelect={(picked) =>
+          setSelected(new Map(picked.map((p) => [p.user_id, p])))
+        }
       />
-      {confirmDialog}
     </>
   );
 }
@@ -773,7 +811,11 @@ function CellEditor({
           />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-0">
+      <PopoverContent
+        align="start"
+        aria-label={title}
+        className="w-80 max-w-[calc(100vw-2rem)] p-0"
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -806,13 +848,19 @@ function CellEditor({
   );
 }
 
+const SEAT_FIELDS = ['room', 'seat', 'machine'] as const;
+const NO_SEAT = { room: '', seat: '', machine: '' };
+
 /** Where a participant sits: a room, a seat and a machine, edited in a popover. */
 function SeatCell({
   contestId,
   participant,
+  participants,
 }: {
   contestId: number;
   participant: ParticipantItem;
+  /** Everyone enrolled, to warn of a seat or machine another team has. */
+  participants: readonly ParticipantItem[];
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -820,27 +868,55 @@ function SeatCell({
   const announceChange = useAnnounceChange();
   const formId = useId();
   const [editing, setEditing] = useState(false);
-  const [room, setRoom] = useState(participant.room ?? '');
-  const [seat, setSeat] = useState(participant.seat ?? '');
-  const [machine, setMachine] = useState(participant.machine ?? '');
+  // What the editor opened with: only a field that differs from it is sent,
+  // so a change someone else made to the rest meanwhile stays.
+  const [opened, setOpened] = useState(NO_SEAT);
+  const [draft, setDraft] = useState(NO_SEAT);
   const [saving, setSaving] = useState(false);
 
   const openChange = (next: boolean) => {
     if (next) {
-      setRoom(participant.room ?? '');
-      setSeat(participant.seat ?? '');
-      setMachine(participant.machine ?? '');
+      const now = {
+        room: participant.room ?? '',
+        seat: participant.seat ?? '',
+        machine: participant.machine ?? '',
+      };
+      setOpened(now);
+      setDraft(now);
     }
     setEditing(next);
   };
+  const set = (field: keyof typeof NO_SEAT) => (value: string) =>
+    setDraft((prev) => ({ ...prev, [field]: value }));
+  const clashes = useMemo(
+    () =>
+      editing
+        ? newSeatingIssues(
+            readSeating(participants),
+            readSeating(
+              participants.map((p) =>
+                p.user_id === participant.user_id ? { ...p, ...draft } : p,
+              ),
+            ),
+          )
+        : null,
+    [editing, participants, participant.user_id, draft],
+  );
 
   async function save() {
+    const edited = SEAT_FIELDS.filter((f) => draft[f] !== opened[f]);
+    if (edited.length === 0) {
+      setEditing(false);
+      return;
+    }
     setSaving(true);
     const { error } = await apiClient.PUT(
       '/contests/{id}/participants/{user_id}/seat',
       {
         params: { path: { id: contestId, user_id: participant.user_id } },
-        body: { room, seat, machine },
+        body: Object.fromEntries(
+          edited.map((f) => [f, draft[f].trim() || null]),
+        ),
       },
     );
     setSaving(false);
@@ -875,8 +951,8 @@ function SeatCell({
           <Input
             id={`${formId}-room`}
             autoFocus
-            value={room}
-            onChange={(e) => setRoom(e.target.value)}
+            value={draft.room}
+            onChange={(e) => set('room')(e.target.value)}
             maxLength={API_LIMITS.seatFieldMaxChars}
             className="h-8"
           />
@@ -887,8 +963,8 @@ function SeatCell({
           </Label>
           <Input
             id={`${formId}-seat`}
-            value={seat}
-            onChange={(e) => setSeat(e.target.value)}
+            value={draft.seat}
+            onChange={(e) => set('seat')(e.target.value)}
             maxLength={API_LIMITS.seatFieldMaxChars}
             className="h-8"
           />
@@ -899,8 +975,8 @@ function SeatCell({
           </Label>
           <Input
             id={`${formId}-machine`}
-            value={machine}
-            onChange={(e) => setMachine(e.target.value)}
+            value={draft.machine}
+            onChange={(e) => set('machine')(e.target.value)}
             maxLength={API_LIMITS.seatFieldMaxChars}
             spellCheck={false}
             autoCapitalize="off"
@@ -908,6 +984,7 @@ function SeatCell({
           />
         </div>
       </div>
+      {clashes && <SeatWarning seating={clashes} />}
     </CellEditor>
   );
 }
@@ -991,6 +1068,12 @@ function MembersCell({
   );
 }
 
+const NO_PROFILE: Record<ProfileField, string> = {
+  organization: '',
+  short_name: '',
+  pronunciation: '',
+};
+
 /**
  * Where a team comes from, its short name and how to say it, edited in a
  * popover; the cell shows the school with the short name beside it.
@@ -1008,31 +1091,37 @@ function ProfileCell({
   const announceChange = useAnnounceChange();
   const formId = useId();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<Record<ProfileField, string>>({
-    organization: '',
-    short_name: '',
-    pronunciation: '',
-  });
+  // What the editor opened with: only a field that differs from it is sent,
+  // so a change someone else made to the rest meanwhile stays.
+  const [opened, setOpened] = useState(NO_PROFILE);
+  const [draft, setDraft] = useState(NO_PROFILE);
   const [saving, setSaving] = useState(false);
 
   const openChange = (next: boolean) => {
     if (next) {
-      setDraft({
+      const now = {
         organization: participant.organization ?? '',
         short_name: participant.short_name ?? '',
         pronunciation: participant.pronunciation ?? '',
-      });
+      };
+      setOpened(now);
+      setDraft(now);
     }
     setEditing(next);
   };
 
   async function save() {
+    const edited = changedFields(opened, draft);
+    if (Object.keys(edited).length === 0) {
+      setEditing(false);
+      return;
+    }
     setSaving(true);
     const { error } = await apiClient.PUT(
       '/contests/{id}/participants/{user_id}/profile',
       {
         params: { path: { id: contestId, user_id: participant.user_id } },
-        body: draft,
+        body: edited,
       },
     );
     setSaving(false);
@@ -1323,11 +1412,16 @@ export function ManageParticipantsDialog({
   const [view, setView] = useState<ParticipantsView>(
     initialTab === 'seats' ? 'seating' : 'participants',
   );
-  const [unsavedCredentials, setUnsavedCredentials] = useState(false);
+  // What closing the dialog would lose of an import.
+  const [hold, setHold] = useState<ImportHold>(null);
   const [confirm, confirmDialog] = useConfirmDialog();
   const requestOpenChange = (next: boolean) => {
-    if (next || !unsavedCredentials) {
+    if (next || hold === null) {
       onOpenChange(next);
+      return;
+    }
+    if (hold === 'running') {
+      toast.info(t('admin.importTeams.waitToClose'), { id: 'import-running' });
       return;
     }
     confirm({
@@ -1336,7 +1430,7 @@ export function ManageParticipantsDialog({
       confirmLabel: t('users.create.closeUnsaved'),
       destructive: true,
       onConfirm: () => {
-        setUnsavedCredentials(false);
+        setHold(null);
         onOpenChange(false);
       },
     });
@@ -1436,7 +1530,10 @@ export function ManageParticipantsDialog({
                     <TimeLogTab contestId={contest.id} />
                   </TabsContent>
                   <TabsContent value="batches">
-                    <BatchHistoryTab contestId={contest.id} />
+                    <BatchHistoryTab
+                      contestId={contest.id}
+                      participants={participants}
+                    />
                   </TabsContent>
                 </Tabs>
               )}
@@ -1448,7 +1545,7 @@ export function ManageParticipantsDialog({
                 <ImportTeams
                   contest={contest}
                   participants={participants}
-                  onUnsavedCredentials={setUnsavedCredentials}
+                  onHold={setHold}
                   onShowSeating={() => {
                     setAction(null);
                     setView('seating');
@@ -1463,6 +1560,7 @@ export function ManageParticipantsDialog({
         </QueryView>
       </DialogContent>
       {confirmDialog}
+      <PasswordsLeaveGuard hold={hold} />
     </Dialog>
   );
 }

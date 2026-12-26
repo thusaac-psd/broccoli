@@ -1,6 +1,17 @@
 //! Types shared by several endpoints.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Reads a field that tells "left out" (`None`: keep what is stored) from
+/// `null` (`Some(None)`: clear it). The field also takes `#[serde(default)]`
+/// and, on a type a client sends, `skip_serializing_if = "Option::is_none"`.
+pub fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Pagination {

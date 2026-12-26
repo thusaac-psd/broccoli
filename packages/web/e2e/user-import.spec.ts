@@ -245,3 +245,47 @@ test('a roster file not saved as UTF-8 is refused instead of garbling names', as
   await expect(page.getByText('ØUUU').first()).toBeVisible();
   await expect(page.getByText('第一队').first()).toBeVisible();
 });
+
+// The passwords of accounts just created are shown only here, so leaving the
+// page asks like closing the dialog does.
+test('the browser’s Back asks before it leaves passwords not downloaded', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route(/\/api\/v1\/users\/bulk$/, (route) =>
+    route.fulfill({
+      status: 201,
+      json: [
+        {
+          id: 100,
+          username: 'seat_1',
+          display_name: 'seat_1',
+          created_at: new Date(NOW).toISOString(),
+          roles: ['contestant'],
+          password: 'generated_pw_123',
+        },
+      ],
+    }),
+  );
+  await page.goto('/contests');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.evaluate(() => {
+    window.history.pushState({ idx: 1 }, '', '/admin/users');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: { idx: 1 } }));
+  });
+  await page.getByRole('button', { name: 'Create users' }).click();
+  await page.getByRole('tab', { name: 'Bulk import' }).click();
+  await page.getByRole('textbox', { name: /CSV roster/ }).fill('seat_1');
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await page.getByRole('button', { name: 'Create all users' }).click();
+  await expect(
+    page.getByRole('cell', { name: 'seat_1' }).first(),
+  ).toBeVisible();
+
+  await page.evaluate(() => window.history.back());
+  const ask = page.getByRole('dialog', {
+    name: 'Close without downloading the passwords?',
+  });
+  await ask.getByRole('button', { name: 'Close anyway' }).click();
+  await expect(page).toHaveURL(/\/contests$/);
+});

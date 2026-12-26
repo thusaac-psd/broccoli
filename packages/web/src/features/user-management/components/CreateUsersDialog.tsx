@@ -32,6 +32,7 @@ import { useId, useState } from 'react';
 import { toast } from 'sonner';
 
 import { DisplayNameField } from '@/components/DisplayNameField';
+import { PasswordsLeaveGuard } from '@/features/user-management/components/PasswordsLeaveGuard';
 import {
   createdUsers,
   type ImportBatch,
@@ -96,9 +97,10 @@ export function CreateUsersDialog({
   // The credentials on screen: the single user's, or every user the bulk
   // import created so far.
   const credentials = created ?? (batches ? createdUsers(batches) : null);
+  const unsaved = !!credentials?.length && !downloaded;
   function close() {
     if (busy) return;
-    if (!credentials?.length || downloaded) {
+    if (!unsaved) {
       onOpenChange(false);
       return;
     }
@@ -579,6 +581,9 @@ export function CreateUsersDialog({
         )}
       </DialogContent>
       {confirmDialog}
+      <PasswordsLeaveGuard
+        hold={busy ? 'running' : unsaved ? 'unsaved' : null}
+      />
     </Dialog>
   );
 }

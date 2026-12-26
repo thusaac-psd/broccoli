@@ -88,7 +88,7 @@ async fn run_plan(
     tag = "Contest Participants",
     operation_id = "runParticipantBatch",
     summary = "Change many participants at once",
-    description = "Enrols, unenrols, seats or moves to a room every user `targets` names: usernames (a pasted list), user ids (picked in the roster) or the roster search, up to 10,000. With `dry_run` it only answers what it would do, changing nothing. Otherwise it makes the change and records it as a batch that can be undone. An unenrolment keeps every participant who has submitted or run code in the contest or whose own time was changed. Requires `contest:manage`.",
+    description = "Enrols, unenrols, seats or moves to a room every user `targets` names: usernames (a pasted list), user ids (picked in the roster) or the roster search, up to 10,000. With `dry_run` it only answers what it would do, changing nothing. Otherwise it makes the change and records it as a batch that can be undone. An unenrolment keeps every participant who has submitted or run code in the contest or whose own time was changed. Clearing both the room and the seat clears the machine too, which stays at the desk for the next team; a move to a room keeps the seat and the machine. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = ParticipantBatchRequest,
     responses(
@@ -126,7 +126,7 @@ pub async fn run_participant_batch(
     tag = "Contest Participants",
     operation_id = "undoParticipantBatch",
     summary = "Undo a batch change to participants",
-    description = "Reverses a batch: enrolled participants are removed, removed ones are put back with their registration time and seat, and moved ones go back where they sat. It is checked like any batch, so with `dry_run` it only answers what it would do, and a participant who has since submitted is kept enrolled. A batch is undone once. Requires `contest:manage`.",
+    description = "Reverses a batch: enrolled participants are removed, removed ones are put back with their registration time and seat, and moved ones go back where they sat, with the machine they had. It is checked like any batch, so with `dry_run` it only answers what it would do, a participant who has since submitted is kept enrolled, and one whose room, seat or machine was changed again since stays there (`moved_since`). A batch is undone once. Requires `contest:manage`.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("batch_id" = i64, Path, description = "Batch ID"),
@@ -134,7 +134,7 @@ pub async fn run_participant_batch(
     request_body = UndoParticipantBatchRequest,
     responses(
         (status = 200, description = "What the undo does or did", body = ParticipantBatchResponse),
-        (status = 400, description = "The batch changed nothing (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "The batch cannot be undone (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Contest or batch not found (NOT_FOUND)", body = ErrorBody),

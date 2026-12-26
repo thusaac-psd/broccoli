@@ -102,9 +102,10 @@ opens the place that handles it:
 - Contestants who haven't signed in, from an hour before the start until the
   end. Open it for their rooms and seats. A contestant who signed out counts
   as not signed in, and a disqualified one isn't counted.
-- What plugins add, such as balloons waiting, a stalled printer, print jobs
-  with no print station online, similar code nobody has reviewed, or, once an
-  ICPC contest has ended with a frozen board, final results not released yet.
+- What plugins add, such as balloons waiting, a stalled printer, print jobs no
+  working printer takes, prints that failed, similar code nobody has reviewed,
+  or, once an ICPC contest has ended with a frozen board, final results not
+  released yet.
 
 A line goes away once nothing waits behind it. The problem list below it shows
 organizers how many contestants tried and solved each problem so far. A solved

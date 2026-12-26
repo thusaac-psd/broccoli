@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub use broccoli_types::types::ContestPhase;
 
-use crate::shared::Pagination;
+use crate::shared::{Pagination, double_option};
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateContestRequest {
@@ -420,29 +420,63 @@ pub struct BulkAddParticipantsResponse {
 }
 
 /// One row of a seat plan: an enrolled contestant, by username, where they
-/// sit and who they are. A blank or missing field clears it.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+/// sit and who they are. A field left out keeps what is stored; a null or
+/// blank one clears it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SeatAssignment {
     #[schema(example = "team042")]
     pub username: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     #[schema(example = "Hall B")]
-    pub room: Option<String>,
+    pub room: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     #[schema(example = "B12")]
-    pub seat: Option<String>,
+    pub seat: Option<Option<String>>,
     /// The hostname of the machine the contestant uses.
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     #[schema(example = "lab-b-12")]
-    pub machine: Option<String>,
-    /// The team's members, in order.
-    #[serde(default)]
+    pub machine: Option<Option<String>>,
+    /// The team's members, in order; an empty list clears them too.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     #[schema(example = json!(["Alice Wang", "Bob Li"]))]
-    pub members: Vec<String>,
+    pub members: Option<Option<Vec<String>>>,
     /// The school or organisation the team comes from.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     #[schema(example = "Tsinghua University")]
-    pub organization: Option<String>,
+    pub organization: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
     #[schema(example = "THU-1")]
-    pub short_name: Option<String>,
-    pub pronunciation: Option<String>,
+    pub short_name: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub pronunciation: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -452,7 +486,7 @@ pub struct AssignSeatsRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AssignSeatsResponse {
-    /// How many enrolled contestants the plan seated.
+    /// How many enrolled contestants the plan names.
     #[schema(example = 118)]
     pub updated: usize,
     /// Usernames the plan names that are not enrolled in the contest, in

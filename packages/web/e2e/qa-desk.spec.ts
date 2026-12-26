@@ -151,3 +151,23 @@ test('a contestant writes again on a resolved question', async ({ page }) => {
     .poll(() => sent)
     .toEqual([expect.objectContaining({ content: 'Which part of it?' })]);
 });
+
+// A reply's visibility is changed from the menu beside it, opened by touch
+// or from the keyboard.
+test('a reply’s actions open and change who sees it', async ({ page }) => {
+  await serve(page, 'admin', [
+    thread(1, { replies: [reply(11, 'judge', 'Yes, it is sorted.')] }),
+  ]);
+  await page.goto('/contests/1/QA?id=1');
+  const actions = page
+    .getByRole('region', { name: 'Selected question' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Yes, it is sorted.' })
+    .getByRole('button', { name: 'Actions' });
+  await actions.click();
+  await expect(page.getByRole('menuitem')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await actions.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem')).toHaveCount(1);
+});

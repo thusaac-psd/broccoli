@@ -67,6 +67,8 @@ flate2.workspace = true
 tar.workspace = true
 tempfile = "3"
 clap.workspace = true
+# Seat labels typed in full width compare as their plain forms.
+unicode-normalization = "0.1"
 hex.workspace = true
 sha2 = { workspace = true }
 hmac = "0.12"

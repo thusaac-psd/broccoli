@@ -19,6 +19,8 @@ export interface SeatedTeam {
   /** The hostname of the team's machine. */
   machine?: string | null;
   members?: readonly string[];
+  /** Whether the account is deleted, so the team sits nowhere. */
+  is_deleted?: boolean;
 }
 
 const collator = new Intl.Collator('und', {
@@ -31,18 +33,48 @@ export function naturalCompare(a: string, b: string): number {
   return collator.compare(a, b);
 }
 
-/** The key two spellings of one room or seat share: trimmed, case folded. */
-export function placeKey(text: string | null | undefined): string {
-  return (text ?? '').normalize('NFKC').trim().toLowerCase();
+/**
+ * The key the spellings of one room or one seat share: "A1", "a01", "A-1"
+ * and "Ａ１" are one desk, and so are "Hall A" and "hall-a". A separator
+ * counts only between two digits, so "1-11" is not "11-1". A copy of
+ * `desk_key` in the server's `models/contest.rs`, since the browser reads a
+ * sheet before it is sent; pinned by `two spellings of one desk share a key`.
+ * A machine is not a desk: "lab-1" and "lab-01" are two hosts.
+ */
+export function deskKey(text: string | null | undefined): string {
+  return (text ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/(?<=[0-9])[\s\-_./]+(?=[0-9])/gu, '|')
+    .replace(/[\s\-_./]+/gu, '')
+    .replaceAll('|', '-')
+    .replace(/[0-9]+/g, (digits) => digits.replace(/^0+(?=[0-9])/, ''));
+}
+
+/** The key two spellings of one machine's hostname share. */
+function machineKey(hostname: string): string {
+  return hostname.trim().toLowerCase();
 }
 
 /**
- * The key rooms that read the same share: `placeKey` without spaces or
- * punctuation, so "Hall A", "hall  a" and "Hall-A" are one room typed
- * three ways.
+ * Whether a search for `query` finds `team`: by what it is called, its
+ * machine, or its seat, whichever way either is written. An empty search
+ * finds none.
  */
-function lookalikeKey(room: string): string {
-  return placeKey(room).replace(/[\s\p{P}]+/gu, '');
+export function teamMatches(team: SeatedTeam, query: string): boolean {
+  const text = query.trim().toLowerCase();
+  if (text === '') return false;
+  return (
+    [
+      team.username,
+      team.display_name,
+      team.short_name,
+      team.organization,
+      team.seat,
+      team.machine,
+    ].some((field) => field?.toLowerCase().includes(text)) ||
+    (!!team.seat && deskKey(team.seat) === deskKey(text))
+  );
 }
 
 /** A seat label as a row and a number in it. */
@@ -96,6 +128,39 @@ export interface RoomChart {
   columns: { first: number; last: number } | null;
 }
 
+/**
+ * A row's cells as the places along it: seats that share a number ("A12L"
+ * and "A12R") share one place, so the seats after them keep their column.
+ */
+export function seatSlots(cells: readonly ChartCell[]): ChartCell[][] {
+  const slots: ChartCell[][] = [];
+  for (const cell of cells) {
+    const last = slots.at(-1);
+    if (last && cell.number !== null && last[0]!.number === cell.number) {
+      last.push(cell);
+    } else slots.push([cell]);
+  }
+  return slots;
+}
+
+/**
+ * The columns of a room as blocks of at most `max`, of about the same width
+ * each, for a page too narrow for the whole row.
+ */
+export function columnBlocks(
+  { first, last }: { first: number; last: number },
+  max: number,
+): { first: number; last: number }[] {
+  const size = Math.ceil(
+    (last - first + 1) / Math.ceil((last - first + 1) / max),
+  );
+  const blocks = [];
+  for (let at = first; at <= last; at += size) {
+    blocks.push({ first: at, last: Math.min(at + size - 1, last) });
+  }
+  return blocks;
+}
+
 /** The most columns a room is drawn with before its rows wrap instead. */
 const ALIGNED_COLUMNS_MAX = 40;
 
@@ -137,16 +202,16 @@ function roomChart(room: string | null, teams: SeatedTeam[]): RoomChart {
       continue;
     }
     const position = seatPosition(seat);
-    const rowKey = placeKey(position.row);
+    const rowKey = deskKey(position.row);
     let row = rows.get(rowKey);
     if (!row) {
       row = { label: position.row, seats: new Map() };
       rows.set(rowKey, row);
     }
-    const cell = row.seats.get(placeKey(seat));
+    const cell = row.seats.get(deskKey(seat));
     if (cell) cell.teams.push(team);
     else {
-      row.seats.set(placeKey(seat), {
+      row.seats.set(deskKey(seat), {
         seat,
         number: position.number,
         teams: [team],
@@ -221,8 +286,12 @@ function grouped<T>(items: readonly T[], key: (item: T) => string | null) {
   return groups;
 }
 
-/** Reads `teams` as a venue: rooms, rows, and what the plan gets wrong. */
-export function readSeating(teams: readonly SeatedTeam[]): Seating {
+/**
+ * Reads `everyone` as a venue: rooms, rows, and what the plan gets wrong. A
+ * deleted account's team takes no seat.
+ */
+export function readSeating(everyone: readonly SeatedTeam[]): Seating {
+  const teams = everyone.filter((team) => !team.is_deleted);
   const byRoom = new Map<
     string,
     { room: string | null; teams: SeatedTeam[] }
@@ -248,7 +317,7 @@ export function readSeating(teams: readonly SeatedTeam[]): Seating {
 
   const conflicts: SeatConflict[] = [];
   const seatGroups = grouped(teams, (team) =>
-    team.seat?.trim() ? `${placeKey(team.room)}\0${placeKey(team.seat)}` : null,
+    team.seat?.trim() ? `${deskKey(team.room)}\0${deskKey(team.seat)}` : null,
   );
   for (const group of seatGroups.values()) {
     if (group.length < 2) continue;
@@ -266,7 +335,7 @@ export function readSeating(teams: readonly SeatedTeam[]): Seating {
 
   const machineConflicts: MachineConflict[] = [];
   const machineGroups = grouped(teams, (team) =>
-    team.machine?.trim() ? placeKey(team.machine) : null,
+    team.machine?.trim() ? machineKey(team.machine) : null,
   );
   for (const group of machineGroups.values()) {
     if (group.length < 2) continue;
@@ -277,7 +346,7 @@ export function readSeating(teams: readonly SeatedTeam[]): Seating {
   const lookalikeRooms: string[][] = [];
   const spellings = grouped(
     rooms.filter((r) => r.room !== null),
-    (r) => lookalikeKey(r.room!),
+    (r) => deskKey(r.room),
   );
   for (const group of spellings.values()) {
     if (group.length < 2) continue;
@@ -293,6 +362,29 @@ export function readSeating(teams: readonly SeatedTeam[]): Seating {
     conflicts,
     machineConflicts,
     lookalikeRooms,
+  };
+}
+
+/**
+ * `after` with only what it gets wrong that `before` did not: a clash that
+ * holds a team it did not hold before, and a room spelled a new way.
+ */
+export function newSeatingIssues(before: Seating, after: Seating): Seating {
+  const usernames = (teams: readonly SeatedTeam[]) =>
+    teams.map((team) => team.username);
+  const fresh = (now: readonly string[], had: readonly string[][]) =>
+    !had.some((group) => now.every((name) => group.includes(name)));
+  const seats = before.conflicts.map((c) => usernames(c.teams));
+  const machines = before.machineConflicts.map((c) => usernames(c.teams));
+  return {
+    ...after,
+    conflicts: after.conflicts.filter((c) => fresh(usernames(c.teams), seats)),
+    machineConflicts: after.machineConflicts.filter((c) =>
+      fresh(usernames(c.teams), machines),
+    ),
+    lookalikeRooms: after.lookalikeRooms.filter((rooms) =>
+      fresh(rooms, before.lookalikeRooms),
+    ),
   };
 }
 

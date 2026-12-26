@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { csvHeaderLine, csvLine, tableCsv } from './csv.ts';
+import {
+  csvHeaderLine,
+  csvLine,
+  guardFormula,
+  tableCsv,
+  unguardFormula,
+} from './csv.ts';
 
 test('a table is RFC 4180 CSV with a byte-order mark and CRLF lines', () => {
   const csv = tableCsv({
@@ -83,4 +89,24 @@ test('a verbatim column is written exactly, every other column is guarded', () =
     `"'\n-1","\n-1"`,
     '',
   ]);
+});
+
+test('a formula guard comes off to the text it was put on, whatever that was', () => {
+  for (const text of [
+    '@_@',
+    '=1+1',
+    '-team',
+    '  +1',
+    "'@_@",
+    "''=1",
+    "'quoted'",
+    "it's",
+    'plain',
+    '',
+  ]) {
+    assert.equal(unguardFormula(guardFormula(text)), text, text);
+  }
+  assert.equal(guardFormula('@_@'), "'@_@");
+  assert.equal(guardFormula("'quoted'"), "'quoted'");
+  assert.equal(unguardFormula("'quoted'"), "'quoted'");
 });

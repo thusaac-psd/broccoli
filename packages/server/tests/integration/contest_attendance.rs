@@ -70,6 +70,60 @@ async fn attendance_names_who_has_no_session_in_use_by_seat() {
     );
 }
 
+/// The absent come in the order staff walk the venue, row by row and room by
+/// room, and the 200 named are the first of that order, not of another.
+#[tokio::test]
+async fn the_absent_are_named_in_walking_order() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "C1", true, false).await;
+    // Rooms `Hall 10` and `Hall 2` of 120 teams each, in rows A and B, and
+    // teams with no seat, who come last.
+    run(
+        &app,
+        &format!(
+            "WITH made AS ( \
+               INSERT INTO \"user\" (username, display_name, password, created_at) \
+               SELECT 'w' || n, 'w' || n, 'x', now() FROM generate_series(0, 299) AS n \
+               RETURNING id, username \
+             ), numbered AS ( \
+               SELECT id, substr(username, 2)::int AS n FROM made \
+             ) \
+             INSERT INTO contest_user (contest_id, user_id, registered_at, room, seat) \
+             SELECT {contest}, id, now(), \
+                    CASE WHEN n < 120 THEN 'Hall 10' WHEN n < 240 THEN 'Hall 2' END, \
+                    CASE WHEN n < 240 THEN \
+                      CASE WHEN n % 2 = 0 THEN 'A' ELSE 'B' END || (n % 120) / 2 + 1 END \
+             FROM numbered"
+        ),
+    )
+    .await;
+
+    let res = app.get_with_token(&attendance(contest), &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["absent_count"], 300);
+    let places: Vec<(String, String)> = res.body["absent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["room"].as_str().unwrap().to_string(),
+                p["seat"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let expected: Vec<(String, String)> = ["Hall 2", "Hall 10"]
+        .iter()
+        .flat_map(|room| ["A", "B"].map(|row| (*room, row)))
+        .flat_map(|(room, row)| (1..=60).map(move |n| (room.to_string(), format!("{row}{n}"))))
+        .take(200)
+        .collect();
+    assert_eq!(places, expected);
+}
+
 #[tokio::test]
 async fn only_staff_read_attendance() {
     let app = TestApp::spawn().await;

@@ -163,13 +163,11 @@ fn team_details(run_id: &str, participants: &[Participant]) -> Vec<SeatAssignmen
         })
         .map(|(index, p)| SeatAssignment {
             username: contestant_username(run_id, index as u32),
-            room: None,
-            seat: None,
-            machine: None,
-            members: p.members.clone(),
-            organization: p.organization.clone(),
-            short_name: p.short_name.clone(),
-            pronunciation: p.pronunciation.clone(),
+            members: Some(Some(p.members.clone())),
+            organization: Some(p.organization.clone()),
+            short_name: Some(p.short_name.clone()),
+            pronunciation: Some(p.pronunciation.clone()),
+            ..SeatAssignment::default()
         })
         .collect()
 }
@@ -1197,12 +1195,16 @@ mod tests {
         );
         assert_eq!(plan.len(), 1, "a team with no details is left alone");
         assert_eq!(plan[0].username, contestant_username("01a2b3", 1));
-        assert_eq!(plan[0].organization.as_deref(), Some("Tsinghua University"));
-        assert_eq!(plan[0].short_name.as_deref(), Some("T"));
-        assert_eq!(plan[0].members, ["Ana", "Bo"]);
         assert_eq!(
-            (plan[0].room.as_deref(), plan[0].seat.as_deref()),
-            (None, None)
+            serde_json::to_value(&plan[0]).unwrap(),
+            serde_json::json!({
+                "username": contestant_username("01a2b3", 1),
+                "members": ["Ana", "Bo"],
+                "organization": "Tsinghua University",
+                "short_name": "T",
+                "pronunciation": null,
+            }),
+            "the plan leaves the room, seat and machine out"
         );
     }
 

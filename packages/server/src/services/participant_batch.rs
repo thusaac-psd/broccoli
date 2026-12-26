@@ -24,7 +24,7 @@ use crate::error::AppError;
 use crate::models::contest::{
     PARTICIPANT_BATCH_MAX, ParticipantBatchAction, ParticipantBatchChange, ParticipantBatchKept,
     ParticipantBatchKeptReason, ParticipantBatchResponse, ParticipantBatchSummary,
-    ParticipantBatchTargets, ParticipantBatchUser, ParticipantPlacement,
+    ParticipantBatchTargets, ParticipantBatchUser, ParticipantPlacement, roster_search_condition,
 };
 use crate::models::shared::escape_like;
 
@@ -46,12 +46,15 @@ pub struct RestoreRow {
     pub photo_hash: Option<String>,
 }
 
-/// Where the reverse of a seat change puts a participant back.
+/// How the reverse of a seat change puts a participant back.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SeatBack {
     pub user_id: i32,
-    pub room: Option<String>,
-    pub seat: Option<String>,
+    /// Where they sat, which the reverse puts back.
+    pub before: ParticipantPlacement,
+    /// Where the change put them: whoever is somewhere else by the time it is
+    /// reversed was moved since, and stays.
+    pub after: ParticipantPlacement,
 }
 
 /// The change that reverses a batch, as `participant_batch.undo` stores it.
@@ -78,7 +81,7 @@ enum Op {
         room: Option<String>,
     },
     Restore(HashMap<i32, RestoreRow>),
-    Reseat(HashMap<i32, ParticipantPlacement>),
+    Reseat(HashMap<i32, SeatBack>),
 }
 
 /// A batch to run: who it reaches and what it does.
@@ -125,19 +128,7 @@ impl Plan {
             ),
             Stored::Reseat { rows } => (
                 rows.iter().map(|r| r.user_id).collect(),
-                Op::Reseat(
-                    rows.into_iter()
-                        .map(|r| {
-                            (
-                                r.user_id,
-                                ParticipantPlacement {
-                                    room: r.room,
-                                    seat: r.seat,
-                                },
-                            )
-                        })
-                        .collect(),
-                ),
+                Op::Reseat(rows.into_iter().map(|r| (r.user_id, r)).collect()),
             ),
         };
         Self {
@@ -291,13 +282,10 @@ async fn resolve(
                 format!(
                     "SELECT {COLUMNS} FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
                      WHERE cu.contest_id = $1 \
-                       AND (lower(u.username) LIKE $2 ESCAPE '\\' \
-                            OR lower(u.display_name) LIKE $2 ESCAPE '\\' \
-                            OR lower(cu.room) LIKE $2 ESCAPE '\\' \
-                            OR lower(cu.seat) LIKE $2 ESCAPE '\\' \
-                            OR lower(cu.members::text) LIKE $2 ESCAPE '\\') \
+                       AND {} \
                        {}{} \
                      ORDER BY cu.registered_at, cu.user_id LIMIT $3",
+                    roster_search_condition("cu", "u", "$2"),
                     filters
                         .sql_conditions("cu")
                         .iter()
@@ -364,6 +352,7 @@ fn placement(row: &contest_user::Model) -> ParticipantPlacement {
     ParticipantPlacement {
         room: row.room.clone(),
         seat: row.seat.clone(),
+        machine: row.machine.clone(),
     }
 }
 
@@ -425,14 +414,9 @@ pub async fn run(
             (Op::Enroll, None) if t.deleted => {
                 kept.push(keep(t, ParticipantBatchKeptReason::AccountDeleted));
             }
-            (Op::Enroll, None) => changes.push(change(
-                t,
-                None,
-                Some(ParticipantPlacement {
-                    room: None,
-                    seat: None,
-                }),
-            )),
+            (Op::Enroll, None) => {
+                changes.push(change(t, None, Some(ParticipantPlacement::default())))
+            }
             (Op::Unenroll, None) => unchanged.push(t.user()),
             (Op::Unenroll, Some(r)) => {
                 let own_time =
@@ -456,6 +440,7 @@ pub async fn run(
                     Some(ParticipantPlacement {
                         room: b.room.clone(),
                         seat: b.seat.clone(),
+                        machine: b.machine.clone(),
                     }),
                 ));
             }
@@ -466,19 +451,29 @@ pub async fn run(
                 let after = ParticipantPlacement {
                     room: room.clone(),
                     seat: seat.clone(),
+                    // The machine stays at the desk they leave.
+                    machine: r
+                        .machine
+                        .clone()
+                        .filter(|_| room.is_some() || seat.is_some()),
                 };
                 seat_change(t, r, after, &mut changes, &mut unchanged);
             }
             (Op::MoveRoom { room }, Some(r)) => {
                 let after = ParticipantPlacement {
                     room: room.clone(),
-                    seat: r.seat.clone(),
+                    ..placement(r)
                 };
                 seat_change(t, r, after, &mut changes, &mut unchanged);
             }
             (Op::Reseat(back), Some(r)) => {
-                let after = back[&t.user_id].clone();
-                seat_change(t, r, after, &mut changes, &mut unchanged);
+                let back = &back[&t.user_id];
+                let now_at = placement(r);
+                if now_at != back.after && now_at != back.before {
+                    kept.push(keep(t, ParticipantBatchKeptReason::MovedSince));
+                } else {
+                    seat_change(t, r, back.before.clone(), &mut changes, &mut unchanged);
+                }
             }
         }
     }
@@ -649,22 +644,22 @@ async fn write(
                 changes
                     .iter()
                     .map(|c| {
-                        let after = c.after.clone().unwrap_or(ParticipantPlacement {
-                            room: None,
-                            seat: None,
-                        });
+                        let after = c.after.clone().unwrap_or_default();
                         serde_json::json!({
                             "user_id": c.user_id,
                             "room": after.room,
                             "seat": after.seat,
+                            "machine": after.machine,
                         })
                     })
                     .collect(),
             );
             txn.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "UPDATE contest_user cu SET room = p.room, seat = p.seat \
-                 FROM jsonb_to_recordset($2::jsonb) AS p(user_id int, room text, seat text) \
+                "UPDATE contest_user cu \
+                 SET room = p.room, seat = p.seat, machine = p.machine \
+                 FROM jsonb_to_recordset($2::jsonb) \
+                      AS p(user_id int, room text, seat text, machine text) \
                  WHERE cu.contest_id = $1 AND cu.user_id = p.user_id",
                 [contest_id.into(), plan.into()],
             ))
@@ -672,16 +667,10 @@ async fn write(
             Ok(Some(Stored::Reseat {
                 rows: changes
                     .iter()
-                    .map(|c| {
-                        let before = c.before.clone().unwrap_or(ParticipantPlacement {
-                            room: None,
-                            seat: None,
-                        });
-                        SeatBack {
-                            user_id: c.user_id,
-                            room: before.room,
-                            seat: before.seat,
-                        }
+                    .map(|c| SeatBack {
+                        user_id: c.user_id,
+                        before: c.before.clone().unwrap_or_default(),
+                        after: c.after.clone().unwrap_or_default(),
                     })
                     .collect(),
             }))
@@ -704,15 +693,12 @@ pub async fn undo_plan(
     if batch.undone_by.is_some() {
         return Err(AppError::Conflict("This batch was already undone".into()));
     }
-    let Some(undo) = batch.undo else {
-        return Err(AppError::Validation(
-            "This batch changed nothing to undo".into(),
-        ));
-    };
-    let stored: Stored = serde_json::from_value(undo).map_err(|e| {
-        AppError::Internal(format!(
-            "participant batch {batch_id} has an unreadable undo: {e}"
-        ))
+    let cannot = || AppError::Validation("This batch cannot be undone".into());
+    let stored: Stored = serde_json::from_value(batch.undo.ok_or_else(cannot)?).map_err(|e| {
+        // A server of another release running beside this one may record a
+        // change this one cannot reverse.
+        tracing::warn!(batch_id, error = %e, "participant batch has an unreadable undo");
+        cannot()
     })?;
     Ok(Plan::reversing(stored, batch_id))
 }
