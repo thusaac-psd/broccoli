@@ -77,7 +77,7 @@ import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
-import { ResourceConfigDialog } from '@/components/config';
+import { ResourceConfigDialog, useUnsavedEdits } from '@/components/config';
 import { Markdown } from '@/components/Markdown';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { RecordLoader } from '@/components/RecordLoader';
@@ -351,6 +351,7 @@ function ContestForm({
   // open across saves, so it must follow them.
   const [saved, setSaved] = useState(initial);
   const isEdit = contestId !== undefined;
+  useUnsavedEdits(isEdit && JSON.stringify(values) !== JSON.stringify(saved));
   // The server fixes a contest's type at its first submission
   // (CONTEST_TYPE_LOCKED), so the form shows it read-only from then on, and
   // until it knows the contest has none.

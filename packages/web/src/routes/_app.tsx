@@ -16,6 +16,7 @@ import { ContestProvider } from '@/features/contest/contexts/contest-context';
 import { ClientIssueWatcher } from '@/features/ops/components/ClientIssueWatcher';
 import { SubmissionNavigationProvider } from '@/features/submission/contexts/submission-navigation-context';
 import { useFollowSubmissionVisibility } from '@/features/submission/hooks/use-follow-submission-visibility';
+import { reportPluginFailure } from '@/lib/plugin-failures';
 import { queryClient } from '@/lib/query-client';
 
 export default function AppShell() {
@@ -33,6 +34,7 @@ export default function AppShell() {
                 <SlotPermissionsBridge>
                   <PluginRegistryProvider
                     backendUrl={appConfig.plugin.backendUrl}
+                    onPluginFailure={reportPluginFailure}
                   >
                     <ProblemPresentationProvider>
                       <SubmissionNavigationProvider>

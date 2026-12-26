@@ -13,7 +13,11 @@ import {
   useLiveQuery,
 } from '@broccoli/web-sdk/live';
 import { PLUGIN_MANAGE } from '@broccoli/web-sdk/permissions';
-import type { PluginDetail, UploadRemoval } from '@broccoli/web-sdk/plugin';
+import type {
+  PluginDetail,
+  PluginFullDetail,
+  UploadRemoval,
+} from '@broccoli/web-sdk/plugin';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import {
   BulkActionBar,
@@ -23,9 +27,7 @@ import {
   FilterDropdown,
   QueryErrorState,
   SearchInput,
-  ShowMoreList,
   Skeleton,
-  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
@@ -47,6 +49,7 @@ import { keptLine, namesLine } from '@/features/admin/bulk-outcome';
 import { PluginDetailDialog } from '@/features/plugin/components/PluginDetailDialog';
 import { PluginRow } from '@/features/plugin/components/PluginRow';
 import { PluginUploadDialog } from '@/features/plugin/components/PluginUploadDialog';
+import { RunningContests } from '@/features/plugin/components/RunningContests';
 import {
   filterPlugins,
   PLUGIN_STATUSES,
@@ -160,12 +163,11 @@ export default function PluginsPage() {
         invalidatePluginQueries();
         if (error) {
           toast.error(errorMessage(error, t('validation.pluginToggleError')));
-        } else {
-          // Unnecessary to load the plugin immediately, as it will be lazily
-          // loaded when the user navigates to a page that uses it.
-          if (!enable && plugin.has_web) {
-            unloadPlugin(plugin.id);
-          }
+        } else if (plugin.has_web) {
+          // Plugins load when the app opens, so this page takes one enabled
+          // since then itself. The switch does not wait for its bundle.
+          if (enable) void reloadPlugin(plugin.id);
+          else void unloadPlugin(plugin.id);
         }
       } finally {
         setTogglingIds((prev) => {
@@ -175,7 +177,14 @@ export default function PluginsPage() {
         });
       }
     },
-    [errorMessage, apiClient, invalidatePluginQueries, unloadPlugin, t],
+    [
+      errorMessage,
+      apiClient,
+      invalidatePluginQueries,
+      reloadPlugin,
+      unloadPlugin,
+      t,
+    ],
   );
 
   // Disabling stops the contests in a format the plugin provides from
@@ -203,20 +212,7 @@ export default function PluginsPage() {
             {t('plugins.disableConfirm.runningContests', {
               count: running.length,
             })}
-            <ShowMoreList items={running}>
-              {(shown) => (
-                <ul className="mt-2 list-disc pl-5">
-                  {shown.map((contest) => (
-                    <li key={contest.id}>
-                      {contest.title}{' '}
-                      <span className="text-muted-foreground">
-                        (<Timestamp value={contest.end_time} />)
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </ShowMoreList>
+            <RunningContests contests={running} />
           </>
         ),
         confirmLabel: t('plugins.disableConfirm.confirm'),
@@ -327,6 +323,8 @@ export default function PluginsPage() {
           continue;
         }
         if (action === 'disable' && plugin.has_web) unloadPlugin(plugin.id);
+        // As for one plugin: loaded here, and not waited for.
+        if (action === 'enable' && plugin.has_web) void reloadPlugin(plugin.id);
         if (action === 'reload') {
           // Reloaded on the server; this page still shows the old version
           // until it loads the new one.
@@ -408,7 +406,7 @@ export default function PluginsPage() {
     });
   };
 
-  const handleRemoveUpload = useCallback(
+  const applyRemoveUpload = useCallback(
     async (pluginId: string, expect: UploadRemoval) => {
       setRemovingUploadId(pluginId);
       try {
@@ -450,6 +448,51 @@ export default function PluginsPage() {
       unloadPlugin,
     ],
   );
+
+  // Without a bundled copy the plugin goes altogether, and with it what its
+  // running contests wait for: unlike a disabled plugin's, their submissions
+  // fail. So it is confirmed against them.
+  const handleRemoveUpload = async (plugin: PluginFullDetail) => {
+    const { bundled } = plugin.source;
+    const dependents = bundled
+      ? null
+      : await apiClient.GET('/admin/plugins/{id}/dependents', {
+          params: { path: { id: plugin.id } },
+        });
+    const running = dependents?.data?.running_contests ?? [];
+    confirm({
+      title: t('plugins.detail.removeUploadTitle', {
+        name: pluginText(pluginKeys.name(plugin.id), plugin.name),
+      }),
+      description: bundled ? (
+        t('plugins.detail.removeUploadToBundle')
+      ) : (
+        <>
+          {t('plugins.detail.removeUploadDeletes')}
+          {dependents?.error ? (
+            <span className="mt-2 block text-destructive">
+              {t('plugins.disableConfirm.unknownContests')}
+            </span>
+          ) : running.length > 0 ? (
+            <>
+              <span className="mt-2 block text-destructive">
+                {t('plugins.detail.removeUploadContests', {
+                  count: running.length,
+                })}
+              </span>
+              <RunningContests contests={running} />
+            </>
+          ) : null}
+        </>
+      ),
+      confirmLabel: t('plugins.detail.removeUploadConfirm'),
+      destructive: true,
+      // The outcome this confirmation describes: the server refuses if it
+      // would do the other.
+      onConfirm: () =>
+        applyRemoveUpload(plugin.id, bundled ? 'bundle_restored' : 'removed'),
+    });
+  };
 
   if (!canManagePlugins) {
     return <Unauthorized />;

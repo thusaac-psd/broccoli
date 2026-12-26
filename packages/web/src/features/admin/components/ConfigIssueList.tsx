@@ -1,4 +1,4 @@
-import type { ApiSchemas } from '@broccoli/web-sdk/api';
+import { type ApiSchemas, useApiClient } from '@broccoli/web-sdk/api';
 import {
   pluginKeys,
   pluginName,
@@ -6,6 +6,7 @@ import {
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
 import { ShowMoreList } from '@broccoli/web-sdk/ui';
+import { useQuery } from '@tanstack/react-query';
 
 import type { JsonSchema } from '@/components/config/types';
 import { useFieldName } from '@/components/config/use-field-name';
@@ -18,10 +19,71 @@ type IncompatibleConfig = ApiSchemas['IncompatibleConfig'];
 export const SHOW_MORE = 'h-7 px-2 text-xs';
 
 /**
- * Whose config issues a list shows: a problem's, or a contest's, which names
- * each of its problems by its label there.
+ * Whose config issues a list shows: a problem's; a contest's, which names
+ * each of its problems by its label there; or a plugin's, across the site,
+ * which names every contest and problem.
  */
-export type ConfigIssuesOf = 'problem' | 'contest';
+export type ConfigIssuesOf = 'problem' | 'contest' | 'plugin';
+
+/** Names a problem by its title, which an issue carries only the id of. */
+function useProblemTitle(problemId: number | null) {
+  const apiClient = useApiClient();
+  const titleQuery = useQuery({
+    queryKey: ['problem', problemId, 'picker-label', null],
+    enabled: problemId !== null,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/problems/{id}', {
+        params: { path: { id: problemId! } },
+      });
+      if (error) throw error;
+      return { value: data.id, label: data.title, detail: `#${data.id}` };
+    },
+  });
+  // Its id names it until, or unless, the title loads.
+  return titleQuery.isSuccess ? titleQuery.data.label : `#${problemId}`;
+}
+
+/** What a config is set on, as the list's reader knows it. */
+function ConfigPlace({
+  issue,
+  of,
+  config,
+}: {
+  issue: IncompatibleConfig;
+  of: ConfigIssuesOf;
+  config: string;
+}) {
+  const { t } = useTranslation();
+  const problemTitle = useProblemTitle(
+    of === 'plugin' && issue.scope === 'problem'
+      ? (issue.problem_id ?? null)
+      : null,
+  );
+  const contest = issue.contest_title ?? `#${issue.contest_id}`;
+  const label = issue.label ?? String(issue.problem_id ?? '');
+  switch (issue.scope) {
+    case 'plugin':
+      return t('admin.configIssues.siteWide', { config });
+    case 'contest':
+      return of === 'plugin'
+        ? t('admin.configIssues.inContest', { config, contest })
+        : t('admin.configIssues.onContest', { config });
+    case 'contest_problem':
+      return of === 'plugin'
+        ? t('admin.configIssues.forContestProblem', {
+            config,
+            problem: label,
+            contest,
+          })
+        : of === 'contest'
+          ? t('admin.configIssues.forProblem', { config, problem: label })
+          : t('admin.configIssues.inContest', { config, contest });
+    case 'problem':
+      return of === 'plugin'
+        ? t('admin.configIssues.forProblem', { config, problem: problemTitle })
+        : t('admin.configIssues.onProblem', { config });
+  }
+}
 
 /**
  * Configs their plugins find something wrong with, each with where it is set
@@ -34,7 +96,7 @@ export function ConfigIssueList({
   issues: readonly IncompatibleConfig[];
   of: ConfigIssuesOf;
 }) {
-  const { t, lookup } = useTranslation();
+  const { lookup } = useTranslation();
   const pluginText = usePluginText();
   const problemText = useFieldProblemText();
   const fieldName = useFieldName();
@@ -45,23 +107,6 @@ export function ConfigIssueList({
       schema?.title ?? issue.namespace,
     );
     return `${pluginName(lookup, issue.plugin_id)} › ${title}`;
-  }
-  function where(issue: IncompatibleConfig, config: string) {
-    if (issue.scope === 'contest') {
-      return t('admin.configIssues.onContest', { config });
-    }
-    if (issue.scope === 'contest_problem') {
-      return of === 'contest'
-        ? t('admin.configIssues.forProblem', {
-            config,
-            problem: issue.label ?? String(issue.problem_id ?? ''),
-          })
-        : t('admin.configIssues.inContest', {
-            config,
-            contest: issue.contest_title ?? `#${issue.contest_id}`,
-          });
-    }
-    return t('admin.configIssues.onProblem', { config });
   }
   return (
     <ShowMoreList items={issues} step={10} buttonClassName={SHOW_MORE}>
@@ -88,7 +133,9 @@ export function ConfigIssueList({
               <li
                 key={`${issue.scope}/${issue.ref_id}/${issue.plugin_id}/${issue.namespace}`}
               >
-                <span className="font-medium">{where(issue, config)}</span>
+                <span className="font-medium">
+                  <ConfigPlace issue={issue} of={of} config={config} />
+                </span>
                 <ShowMoreList
                   items={issue.errors}
                   limit={3}
