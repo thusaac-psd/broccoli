@@ -124,9 +124,11 @@ test('a failing onInit is retried, and success clears the error', async () => {
 test('a plugin whose tries are spent is failed, and the next sync tries it again', async () => {
   let down = true;
   let imports = 0;
+  const freshness: boolean[] = [];
   const { r, removed } = registry({
-    importRemote: async () => {
+    importRemote: async (_m, fresh) => {
       imports += 1;
+      freshness.push(fresh);
       if (down)
         throw new TypeError('Failed to fetch dynamically imported module');
       return moduleFor();
@@ -142,6 +144,8 @@ test('a plugin whose tries are spent is failed, and the next sync tries it again
   down = false;
   assert.equal(await r.sync(), 'ok');
   assert.equal(registryView(r.getLoads()).plugins.size, 1);
+  // The browser remembers the URL that failed, so no later try asks for it.
+  assert.deepEqual(freshness, [false, true, true, true]);
 });
 
 test('retries and reloads fetch fresh copies', async () => {
@@ -250,4 +254,39 @@ test('a plugin unloaded while its load waits to retry is not imported again', as
   await syncing;
   assert.equal(imports, 1);
   assert.equal(r.getLoads().size, 0);
+});
+
+test('a failed plugin is reported once, and stays failed while it is tried again', async () => {
+  let down = true;
+  const again = deferred<PluginModule>();
+  const failures: string[] = [];
+  const { r } = registry({
+    importRemote: () =>
+      down ? Promise.reject(new Error('502')) : again.promise,
+    onLoadFailed: (m, error) => failures.push(`${m.id}: ${error.message}`),
+  });
+  await r.sync();
+  await r.sync();
+  assert.deepEqual(failures, ['a: 502']);
+
+  down = false;
+  const syncing = r.sync();
+  await untilLoading(r, 'a');
+  const retrying = registryView(r.getLoads());
+  assert.deepEqual(
+    retrying.failed.map((m) => m.id),
+    ['a'],
+  );
+  assert.equal(retrying.loading, false);
+
+  again.resolve(moduleFor());
+  await syncing;
+  const view = registryView(r.getLoads());
+  assert.deepEqual(view.failed, []);
+  assert.equal(view.errors.size, 0);
+
+  // A plugin that loaded and then breaks again is news again.
+  down = true;
+  await r.reload('a');
+  assert.deepEqual(failures, ['a: 502', 'a: 502']);
 });

@@ -8,6 +8,7 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
 import {
+  PageContext,
   QueryErrorState,
   QueryLoading,
   RefreshFailedNotice,
@@ -20,14 +21,27 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  type ReactNode,
+  use,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { ConfigForm } from './ConfigForm';
 import { PluginEnablementToggle } from './PluginEnablementToggle';
 import { type ConfigEntry, useConfigCascade, useConfigList } from './queries';
 import type { ConfigScope, InheritedConfig } from './types';
+import {
+  UnsavedEditsContext,
+  useAfterTyping,
+  useUnsavedForms,
+} from './unsaved-edits';
 
 type ConfigSchemaResponse = PluginDetail['config_schemas'][number];
 
@@ -413,11 +427,53 @@ export function ResourceConfigDialog({
     focusNamespace,
   ]);
 
-  const selectTab = (v: string) => {
-    setActivePlugin(v);
-    const entry = pluginsWithSchemas.find((e) => e.pluginId === v);
-    if (entry) setActiveNamespace(entry.schemas[0]?.namespace ?? '');
+  // A plugin's form goes with its tab; the resource's own stays while
+  // another tab shows, so only closing the sheet drops its edits.
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const pluginForms = useUnsavedForms();
+  const ownForms = useUnsavedForms();
+  const afterTyping = useAfterTyping();
+  const askToLeave = (unsaved: () => boolean, leave: () => void) =>
+    afterTyping(() => {
+      if (!unsaved()) {
+        leave();
+        return;
+      }
+      confirm({
+        title: t('admin.editor.unsaved.title'),
+        description: t('config.unsaved.description'),
+        confirmLabel: t('admin.editor.unsaved.leave'),
+        destructive: true,
+        onConfirm: leave,
+      });
+    });
+
+  // The sheet also closes when the page changes, which has already left.
+  const page = use(PageContext);
+  const openedOn = useRef(page);
+  useEffect(() => {
+    if (open) openedOn.current = page;
+    // Only an opening counts: the page changing is what is compared.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const changeOpen = (next: boolean) => {
+    if (next || openedOn.current !== page) onOpenChange(next);
+    else {
+      askToLeave(
+        () => pluginForms.any() || ownForms.any(),
+        () => onOpenChange(false),
+      );
+    }
   };
+
+  const selectTab = (v: string) =>
+    askToLeave(pluginForms.any, () => {
+      setActivePlugin(v);
+      const entry = pluginsWithSchemas.find((e) => e.pluginId === v);
+      if (entry) setActiveNamespace(entry.schemas[0]?.namespace ?? '');
+    });
+  const selectNamespace = (namespace: string) =>
+    askToLeave(pluginForms.any, () => setActiveNamespace(namespace));
   // Each plugin's tab, ready once its settings load.
   const loadedPlugins =
     loadedData(source) === undefined ? [] : pluginsWithSchemas;
@@ -438,14 +494,14 @@ export function ResourceConfigDialog({
           scope={scope}
           open={open && activePlugin === entry.pluginId}
           activeNamespace={activeNamespace}
-          onNamespaceChange={setActiveNamespace}
+          onNamespaceChange={selectNamespace}
         />
       )}
     </TabsContent>
   ));
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={changeOpen}>
       <SheetContent
         side="right"
         size="3xl"
@@ -460,66 +516,76 @@ export function ResourceConfigDialog({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          {leading ? (
-            <Tabs value={activePlugin} onValueChange={selectTab}>
-              <TabsList className="h-auto flex-wrap">
-                <TabsTrigger value={LEADING_TAB}>{leading.label}</TabsTrigger>
-                {source.status === 'error' && (
-                  <TabsTrigger value={PLUGINS_FAILED_TAB}>
-                    {t('config.pluginsTab')}
-                  </TabsTrigger>
-                )}
-                {pluginTriggers}
-              </TabsList>
-              {/* Kept mounted while another tab shows, so edits made here
+        <UnsavedEditsContext value={pluginForms.track}>
+          <div className="flex-1 overflow-y-auto px-6 py-5">
+            {leading ? (
+              <Tabs value={activePlugin} onValueChange={selectTab}>
+                <TabsList className="h-auto flex-wrap">
+                  <TabsTrigger value={LEADING_TAB}>{leading.label}</TabsTrigger>
+                  {source.status === 'error' && (
+                    <TabsTrigger value={PLUGINS_FAILED_TAB}>
+                      {t('config.pluginsTab')}
+                    </TabsTrigger>
+                  )}
+                  {pluginTriggers}
+                </TabsList>
+                {/* Kept mounted while another tab shows, so edits made here
                 survive a look at a plugin's settings. */}
-              <TabsContent
-                value={LEADING_TAB}
-                forceMount
-                className="data-[state=inactive]:hidden"
-              >
-                {leading.content}
-              </TabsContent>
-              {source.status === 'error' && (
-                <TabsContent value={PLUGINS_FAILED_TAB}>
-                  <QueryErrorState
-                    state={source}
-                    failure={t('config.loadFailed')}
-                  />
+                <TabsContent
+                  value={LEADING_TAB}
+                  forceMount
+                  className="data-[state=inactive]:hidden"
+                >
+                  <UnsavedEditsContext value={ownForms.track}>
+                    {leading.content}
+                  </UnsavedEditsContext>
                 </TabsContent>
-              )}
-              {pluginContents}
-            </Tabs>
-          ) : source.status === 'error' ? (
-            <QueryErrorState state={source} failure={t('config.loadFailed')} />
-          ) : source.status === 'loading' ? (
-            <QueryLoading />
-          ) : pluginsWithSchemas.length === 0 ? (
-            <div className="py-12 text-center text-muted-foreground text-sm">
-              {t('config.noSchemas')}
-            </div>
-          ) : pluginsWithSchemas.length === 1 ? (
-            pluginsWithSchemas[0].unavailable ? (
-              <UnavailableNotice settings={pluginsWithSchemas[0]} />
-            ) : (
-              <SinglePluginContent
-                pluginId={pluginsWithSchemas[0].pluginId}
-                schemas={pluginsWithSchemas[0].schemas}
-                apiClient={apiClient}
-                scope={scope}
-                open={open}
-                activeNamespace={activeNamespace || undefined}
-                onNamespaceChange={setActiveNamespace}
+                {source.status === 'error' && (
+                  <TabsContent value={PLUGINS_FAILED_TAB}>
+                    <QueryErrorState
+                      state={source}
+                      failure={t('config.loadFailed')}
+                    />
+                  </TabsContent>
+                )}
+                {pluginContents}
+              </Tabs>
+            ) : source.status === 'error' ? (
+              <QueryErrorState
+                state={source}
+                failure={t('config.loadFailed')}
               />
-            )
-          ) : (
-            <Tabs value={activePlugin} onValueChange={selectTab}>
-              <TabsList className="h-auto flex-wrap">{pluginTriggers}</TabsList>
-              {pluginContents}
-            </Tabs>
-          )}
-        </div>
+            ) : source.status === 'loading' ? (
+              <QueryLoading />
+            ) : pluginsWithSchemas.length === 0 ? (
+              <div className="py-12 text-center text-muted-foreground text-sm">
+                {t('config.noSchemas')}
+              </div>
+            ) : pluginsWithSchemas.length === 1 ? (
+              pluginsWithSchemas[0].unavailable ? (
+                <UnavailableNotice settings={pluginsWithSchemas[0]} />
+              ) : (
+                <SinglePluginContent
+                  pluginId={pluginsWithSchemas[0].pluginId}
+                  schemas={pluginsWithSchemas[0].schemas}
+                  apiClient={apiClient}
+                  scope={scope}
+                  open={open}
+                  activeNamespace={activeNamespace || undefined}
+                  onNamespaceChange={selectNamespace}
+                />
+              )
+            ) : (
+              <Tabs value={activePlugin} onValueChange={selectTab}>
+                <TabsList className="h-auto flex-wrap">
+                  {pluginTriggers}
+                </TabsList>
+                {pluginContents}
+              </Tabs>
+            )}
+          </div>
+        </UnsavedEditsContext>
+        {confirmDialog}
       </SheetContent>
     </Sheet>
   );

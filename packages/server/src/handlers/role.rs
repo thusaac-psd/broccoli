@@ -27,7 +27,7 @@ use crate::state::AppState;
     tag = "Roles",
     operation_id = "listRoles",
     summary = "List all roles",
-    description = "Returns a list of all roles. Requires `role:manage` permission.",
+    description = "Returns the name of every role. Requires `role:manage` or `user:manage` permission: who assigns roles picks from them.",
     responses(
         (status = 200, description = "List of roles", body = Vec<String>),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
@@ -39,7 +39,7 @@ pub async fn list_roles(
     auth_user: AuthUser,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, AppError> {
-    auth_user.require_permission(perm::ROLE_MANAGE)?;
+    auth_user.require_any_permission(&[perm::ROLE_MANAGE, perm::USER_MANAGE])?;
 
     let roles: Vec<String> = role::Entity::find()
         .all(&state.db)

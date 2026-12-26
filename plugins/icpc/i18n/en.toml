@@ -88,6 +88,8 @@
 # Results presentation (the awards-ceremony reveal of a frozen board)
 'icpc.results.title' = "Present results"
 'icpc.results.action' = "Present results"
+'icpc.results.waiting' = "Final results not released"
+'icpc.results.waitingDetail' = "Contestants still see the frozen board"
 'icpc.results.backToScoreboard' = "Back to scoreboard"
 'icpc.results.forbidden' = "Only organizers can present results."
 'icpc.results.notFound' = "Contest not found."

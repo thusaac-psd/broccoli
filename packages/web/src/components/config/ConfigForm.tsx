@@ -28,6 +28,7 @@ import type {
   InheritedConfig,
   JsonSchema,
 } from './types';
+import { useUnsavedEdits } from './unsaved-edits';
 import { useFieldName } from './use-field-name';
 import { useFieldProblemText } from './use-field-problem-text';
 import {
@@ -169,6 +170,7 @@ function ConfigFormFields({
 
   // Nothing to save until a field changes or the defaults are picked.
   const dirty = edits.size > 0 || fromDefaults;
+  useUnsavedEdits(dirty);
 
   const isDirty = useCallback(
     (path: string[]) => edits.has(path.join('.')),
@@ -204,12 +206,22 @@ function ConfigFormFields({
     );
   }
 
+  /** Says which fields stopped the save, on each field and in one list. */
+  function refuse(problems: Record<string, FieldProblem>) {
+    setErrors(problems);
+    setMessage({
+      type: 'error',
+      text: t('plugins.config.saveError'),
+      fields: Object.entries(problems),
+    });
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
     const validationErrors = validateAll(values, jsonSchema);
     if (Object.keys(validationErrors).length > 0) {
-      setErrors(validationErrors);
+      refuse(validationErrors);
       return;
     }
 
@@ -251,12 +263,7 @@ function ConfigFormFields({
           return next;
         });
       }
-      setErrors(fieldErrors);
-      setMessage({
-        type: 'error',
-        text: t('plugins.config.saveError'),
-        fields: Object.entries(fieldErrors),
-      });
+      refuse(fieldErrors);
     } else {
       // The server's answer: each secret it stores shows the ref it now
       // holds, which the next save sends back to keep it.
@@ -367,6 +374,7 @@ function ConfigFormFields({
 
         {message && (
           <div
+            role={message.type === 'error' ? 'alert' : 'status'}
             className={`rounded-lg px-4 py-3 text-sm ${
               message.type === 'success'
                 ? 'bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20'

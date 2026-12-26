@@ -1,10 +1,11 @@
-import React, { type ReactNode } from 'react';
+import React, { type ReactNode, useState } from 'react';
 
 import { PluginErrorBoundary } from '@/plugin/PluginErrorBoundary';
 import { usePluginRegistry } from '@/plugin/registry/use-plugin-registry';
 import type { SlotConfig } from '@/plugin/types';
 import { useContestSlotContext } from '@/slot/contest-slot-context';
 import { useSlotPermissions } from '@/slot/slot-permissions-context';
+import { threwIt, WrappedContent } from '@/slot/WrappedContent';
 
 interface SlotProps {
   name: string;
@@ -34,6 +35,8 @@ export function Slot({
   const userPermissions = slotPermissions?.permissions ?? [];
   const contestSlotContext = useContestSlotContext();
   const currentContestType = contestSlotContext?.contestType ?? null;
+
+  const [contentThrew] = useState(() => new WeakSet<object>());
 
   const allSlots = getSlots(name);
 
@@ -70,7 +73,11 @@ export function Slot({
   const Container = as;
 
   // Render slots based on their position
-  const renderSlot = (slot: SlotConfig, index: number) => {
+  const renderSlot = (
+    slot: SlotConfig,
+    index: number,
+    fallback?: ReactNode,
+  ) => {
     const SlotComponent = components[slot.component];
     if (!SlotComponent) {
       console.warn(`Component ${slot.component} not found for slot ${name}`);
@@ -82,6 +89,7 @@ export function Slot({
         key={`${slot.name}-${slot.component}-${index}`}
         pluginName={slot._pluginName ?? 'unknown'}
         componentName={slot.component}
+        fallback={fallback}
       >
         <SlotComponent {...mergedSlotProps} />
       </PluginErrorBoundary>
@@ -96,24 +104,34 @@ export function Slot({
   const afterSlots = slots.filter((s) => s.position === 'after');
   const appendSlots = slots.filter((s) => s.position === 'append');
 
+  const render = (slot: SlotConfig, index: number) => renderSlot(slot, index);
+
   // Build content based on position types
   let content: ReactNode;
 
-  // If there are replace slots, use them instead of children
+  // If there are replace slots, use them instead of children. One that
+  // crashes gives the host's own content back.
   if (replaceSlots.length > 0) {
-    content = replaceSlots.map(renderSlot);
+    content = replaceSlots.map((slot, index) =>
+      renderSlot(slot, index, index === 0 ? children : undefined),
+    );
   } else {
     // Normal flow: prepend, before, children, after, append
     content = (
       <>
-        {beforeSlots.map(renderSlot)}
-        {children}
-        {afterSlots.map(renderSlot)}
+        {beforeSlots.map(render)}
+        {wrapSlots.length > 0 ? (
+          <WrappedContent thrown={contentThrew}>{children}</WrappedContent>
+        ) : (
+          children
+        )}
+        {afterSlots.map(render)}
       </>
     );
   }
 
-  // Apply wrap slots (from outermost to innermost)
+  // Apply wrap slots (from outermost to innermost). One that crashes gives
+  // back what it wraps, so a plugin never hides the host's content.
   wrapSlots.reverse().forEach((slot) => {
     const WrapperComponent = components[slot.component];
     if (WrapperComponent) {
@@ -125,6 +143,8 @@ export function Slot({
         <PluginErrorBoundary
           pluginName={slot._pluginName ?? 'unknown'}
           componentName={slot.component}
+          fallback={content}
+          passOn={(error) => threwIt(contentThrew, error)}
         >
           <WrapperComponent {...wrapperProps} />
         </PluginErrorBoundary>
@@ -134,7 +154,7 @@ export function Slot({
 
   return (
     <>
-      {prependSlots.map(renderSlot)}
+      {prependSlots.map(render)}
       {Container === null ? (
         content
       ) : (
@@ -142,7 +162,7 @@ export function Slot({
           {content}
         </Container>
       )}
-      {appendSlots.map(renderSlot)}
+      {appendSlots.map(render)}
     </>
   );
 }

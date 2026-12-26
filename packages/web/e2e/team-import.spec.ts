@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi, NOW, pageOf, participant } from './api';
+import { mockApi, pageOf, participant } from './api';
 
 const team = (i: number, room: string | null, seat: string | null) => ({
   ...participant(100 + i, `team_${i}`),
@@ -101,20 +101,12 @@ test('one sheet creates the missing accounts, enrols and seats the teams, and ha
   const accounts = [
     { id: 100, username: 'team_0', display_name: 'Team 0' },
     { id: 7, username: 'old_1', display_name: 'Old One' },
-  ].map((a) => ({
-    ...a,
-    roles: ['contestant'],
-    has_password: true,
-    created_at: new Date(NOW).toISOString(),
-  }));
-  await page.route('**/api/v1/users?**', (route) => {
+  ];
+  await page.route('**/api/v1/users/lookup?**', (route) => {
     const url = new URL(route.request().url());
     const names = (url.searchParams.get('usernames') ?? '').split(',');
     return route.fulfill({
-      json: pageOf(
-        accounts.filter((a) => names.includes(a.username)),
-        url,
-      ),
+      json: accounts.filter((a) => names.includes(a.username)),
     });
   });
   const sent: { url: string; body: unknown }[] = [];
