@@ -360,7 +360,10 @@ fn reports(
     {
         let label = texts("ops.channels.push.viewReports")
             .unwrap_or_else(|| "ops.channels.push.viewReports".into());
-        out.push_str(&format!("[{label}]({site}/admin/system?tab=issues)\n"));
+        // The filters the app's own alert opens (`features/ops/alerts.ts`).
+        out.push_str(&format!(
+            "[{label}]({site}/admin/system?tab=issues&kind=report&open=1&window=1440)\n"
+        ));
     }
     more(out, texts, arrived.len());
 }
@@ -739,7 +742,7 @@ mod tests {
              <font color=\"comment\">请查看。</font>\n\
              \n> 提交按钮没反应\n\
              **李四 (s002)** · 省选模拟赛\n\
-             [查看选手问题](https://oj.example.org/admin/system?tab=issues)\n"
+             [查看选手问题](https://oj.example.org/admin/system?tab=issues&kind=report&open=1&window=1440)\n"
         );
 
         // With no address known there are no links; past the few shown,

@@ -92,6 +92,7 @@ export function NotifyMenu() {
             if (prefs.sound) playAlertTone(true);
             if (prefs.desktop) {
               showDesktopNotification(
+                'test',
                 t('ops.notify.title'),
                 t('ops.notify.testBody'),
                 () => undefined,

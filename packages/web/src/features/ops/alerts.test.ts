@@ -48,8 +48,19 @@ test('waiting questions lead to their contest desk, or to the contests', () => {
   assert.equal(to(null), '/contests');
   assert.equal(
     alertTarget({ kind: 'technical_reports', contest_id: null }, '/ops'),
-    '/ops?tab=issues',
+    '/admin/system?tab=issues&kind=report&open=1&window=1440',
   );
+});
+
+test('another worker going offline is news; a stream of dead letters is once', () => {
+  const at = (minutes: number) => new Date(minutes * 60_000).toISOString();
+  const news = (kind: OpsAlert['kind'], was: number, now: number) =>
+    newAlerts(seenAlerts([alert(kind, 'warning', at(was))]), [
+      alert(kind, 'warning', at(now)),
+    ]).length;
+  assert.equal(news('workers_offline', 5, 6), 1);
+  assert.equal(news('dead_letters', 5, 15), 0);
+  assert.equal(news('dead_letters', 5, 16), 1);
 });
 
 test('durations read in seconds, minutes or hours', () => {

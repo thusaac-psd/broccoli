@@ -15,8 +15,8 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { Loader2, RotateCw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { CheckCheck, Loader2, RotateCw } from 'lucide-react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
@@ -40,27 +40,22 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
   const messageState = useQueryState(messageQuery);
   const meta = data ? messageTypeMeta(data.message_type) : null;
 
-  const [busy, setBusy] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
 
-  async function handleRetry() {
-    if (!messageId) return;
-    setBusy(true);
-    try {
+  const retry = useMutation({
+    mutationFn: async (id: number) => {
       const { error } = await apiClient.POST('/dlq/{id}/retry', {
-        params: { path: { id: messageId } },
+        params: { path: { id } },
       });
-      if (error) {
-        toast.error(errorMessage(error, t('dlq.detail.retryError')));
-        return;
-      }
+      if (error) throw error;
       toast.success(t('dlq.detail.retrySuccess'));
       await announceChange('dlq');
       onOpenChange(false);
-    } finally {
-      setBusy(false);
-    }
-  }
+    },
+    onError: (error) =>
+      toast.error(errorMessage(error, t('dlq.detail.retryError'))),
+  });
+  const busy = retry.isPending;
 
   function handleDelete() {
     if (!messageId) return;
@@ -193,12 +188,12 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
             onClick={handleDelete}
             disabled={busy || !data || data.resolved}
           >
-            <Trash2 className="h-4 w-4 mr-2" />
+            <CheckCheck className="h-4 w-4 mr-2" />
             {t('dlq.detail.deleteAction')}
           </Button>
           {meta?.retryable && (
             <Button
-              onClick={handleRetry}
+              onClick={() => messageId && retry.mutate(messageId)}
               disabled={busy || !data || data.resolved}
             >
               {busy ? (

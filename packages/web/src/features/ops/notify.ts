@@ -48,7 +48,10 @@ export async function requestDesktopPermission(): Promise<boolean> {
   return (await Notification.requestPermission()) === 'granted';
 }
 
+/** Shows a desktop notification. One of the same `kind` is replaced and
+ * announced again; one of another kind stays beside it. */
 export function showDesktopNotification(
+  kind: string,
   title: string,
   body: string,
   onClick: () => void,
@@ -60,7 +63,11 @@ export function showDesktopNotification(
     return;
   }
   try {
-    const n = new Notification(title, { body, tag: 'broccoli-ops' });
+    const n = new Notification(title, {
+      body,
+      tag: `broccoli-ops-${kind}`,
+      renotify: true,
+    } as NotificationOptions);
     n.onclick = () => {
       window.focus();
       onClick();

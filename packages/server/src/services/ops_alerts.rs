@@ -47,6 +47,8 @@ pub struct Inputs<'a> {
     pub queue_unreachable: bool,
     pub intake: Option<FleetIntake>,
     pub offline_workers: u64,
+    /// When the latest of them was last seen.
+    pub newest_offline_at: Option<DateTime<Utc>>,
     pub incompatible_workers: u64,
     pub latency_p95_secs: Option<f64>,
     pub oldest_waiting_secs: Option<f64>,
@@ -57,6 +59,8 @@ pub struct Inputs<'a> {
     pub queued: u64,
     pub parked: u64,
     pub dead_letters: u64,
+    /// When the latest unresolved one failed.
+    pub newest_dead_letter_at: Option<DateTime<Utc>>,
     pub servers_not_ready: u64,
     pub servers_mixed: bool,
     /// A hold is in place. The trend counts held submissions as arriving
@@ -90,7 +94,12 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
             severity,
             count,
             seconds,
-            newest_at: None,
+            newest_at: match kind {
+                K::WorkersOffline => inputs.newest_offline_at,
+                K::DeadLetters => inputs.newest_dead_letter_at,
+                K::TechnicalReports => inputs.newest_report_at,
+                _ => None,
+            },
             contest_id: None,
         });
     };
@@ -195,9 +204,6 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
             Some(inputs.open_reports),
             None,
         );
-        if let Some(alert) = alerts.last_mut() {
-            alert.newest_at = inputs.newest_report_at;
-        }
     }
     let questions = &inputs.questions;
     if questions.count > 0 {
@@ -288,10 +294,27 @@ impl From<&OpsAlert> for Seen {
     }
 }
 
+/// Minutes without a new dead letter after which the next one is news. A
+/// broken plugin can fail work all contest long: a stream of dead letters is
+/// one piece of news, told when it starts. The browsers use the same number
+/// (`features/ops/alerts.ts`, `DEAD_LETTER_QUIET_MINUTES`), pinned by
+/// `browsers_wait_as_long_between_dead_letters`.
+pub const DEAD_LETTER_QUIET_MINUTES: i64 = 10;
+
+/// How much later than the last one seen something new behind `kind` must
+/// come to be news.
+fn quiet(kind: AlertKind) -> chrono::Duration {
+    match kind {
+        AlertKind::DeadLetters => chrono::Duration::minutes(DEAD_LETTER_QUIET_MINUTES),
+        _ => chrono::Duration::zero(),
+    }
+}
+
 /// The alerts of `now` that are news after `before`: raised since, turned
-/// critical since, or with something sent since (a later `newest_at`, such
-/// as another question while questions already wait). The browsers tell
-/// news by the same rule (`features/ops/alerts.ts`, `newAlerts`).
+/// critical since, or with something new since (a later `newest_at`, such
+/// as another question while questions already wait, or another worker gone
+/// offline while one already is). The browsers tell news by the same rule
+/// (`features/ops/alerts.ts`, `newAlerts`).
 pub fn news<'a>(before: &[Seen], now: &'a [OpsAlert]) -> Vec<&'a OpsAlert> {
     now.iter()
         .filter(|alert| {
@@ -300,9 +323,10 @@ pub fn news<'a>(before: &[Seen], now: &'a [OpsAlert]) -> Vec<&'a OpsAlert> {
                 .find(|seen| seen.kind == alert.kind)
                 .is_none_or(|seen| {
                     alert.severity < seen.severity
-                        || alert
-                            .newest_at
-                            .is_some_and(|at| seen.newest_at.is_none_or(|was| at > was))
+                        || alert.newest_at.is_some_and(|at| {
+                            seen.newest_at
+                                .is_none_or(|was| at > was + quiet(alert.kind))
+                        })
                 })
         })
         .collect()
@@ -356,6 +380,58 @@ mod tests {
 
     fn kinds(alerts: &[OpsAlert]) -> Vec<(AlertKind, AlertSeverity)> {
         alerts.iter().map(|a| (a.kind, a.severity)).collect()
+    }
+
+    /// The alerts of a platform with one worker offline since `offline` and a
+    /// dead letter from `failed`, in seconds.
+    fn standing(offline: i64, failed: i64) -> Vec<OpsAlert> {
+        assess(&Inputs {
+            intake: Some(FleetIntake::Accepting),
+            offline_workers: 1,
+            newest_offline_at: DateTime::from_timestamp(offline, 0),
+            dead_letters: 1,
+            newest_dead_letter_at: DateTime::from_timestamp(failed, 0),
+            ..Default::default()
+        })
+    }
+
+    fn told(before: &[OpsAlert], now: &[OpsAlert]) -> Vec<AlertKind> {
+        let seen: Vec<Seen> = before.iter().map(Seen::from).collect();
+        news(&seen, now).iter().map(|a| a.kind).collect()
+    }
+
+    #[test]
+    fn another_worker_going_offline_is_news_while_one_already_is() {
+        let before = standing(100, 100);
+        assert_eq!(told(&before, &standing(100, 100)), []);
+        assert_eq!(
+            told(&before, &standing(130, 100)),
+            [AlertKind::WorkersOffline]
+        );
+        // The latest one came back, an older one is still gone.
+        assert_eq!(told(&before, &standing(50, 100)), []);
+    }
+
+    #[test]
+    fn a_stream_of_dead_letters_is_news_once_until_it_pauses() {
+        let quiet = DEAD_LETTER_QUIET_MINUTES * 60;
+        assert_eq!(told(&standing(0, 0), &standing(0, quiet)), []);
+        assert_eq!(
+            told(&standing(0, quiet), &standing(0, 2 * quiet + 1)),
+            [AlertKind::DeadLetters]
+        );
+    }
+
+    #[test]
+    fn browsers_wait_as_long_between_dead_letters() {
+        let browser = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../web/src/features/ops/alerts.ts"
+        ))
+        .unwrap();
+        assert!(browser.contains(&format!(
+            "DEAD_LETTER_QUIET_MINUTES = {DEAD_LETTER_QUIET_MINUTES};"
+        )));
     }
 
     #[test]

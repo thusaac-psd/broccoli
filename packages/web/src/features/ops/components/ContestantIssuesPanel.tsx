@@ -22,7 +22,7 @@ import {
   Switch,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   Bug,
   CheckCircle2,
@@ -50,11 +50,12 @@ import {
   useFilteredPage,
   usePageInRange,
 } from '../paging';
-import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
+import { useUrlFilters } from '../use-url-filters';
 import {
   Chip,
   DEFAULT_WINDOW,
+  parseWindow,
   SearchBox,
   type Window,
   WindowSelect,
@@ -95,11 +96,14 @@ const ISSUES_POLL_MS = 10_000;
  */
 export function ContestantIssuesPanel() {
   const { t } = useTranslation();
-  const [search, setSearch] = useState('');
-  const [kind, setKind] = useState<ClientIssueKind | null>(null);
-  const [openOnly, setOpenOnly] = useState(false);
-  const [since, setSince] = useState<Window>(DEFAULT_WINDOW);
-  const q = useDebounced(search.trim());
+  const { params, setParam, search, setSearch, q } = useUrlFilters();
+  const kind = KINDS.find((k) => k === params.get('kind')) ?? null;
+  const openOnly = params.get('open') === '1';
+  const since = parseWindow(params.get('window'));
+  const setKind = (next: ClientIssueKind | null) => setParam('kind', next);
+  const setOpenOnly = (next: boolean) => setParam('open', next ? '1' : null);
+  const setSince = (next: Window) =>
+    setParam('window', next === DEFAULT_WINDOW ? null : String(next));
 
   const [page, setPage] = useFilteredPage(
     JSON.stringify([q, openOnly, since, kind]),
@@ -293,7 +297,6 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
   const canResolve = !!user?.permissions.includes(SUBMISSION_REJUDGE);
   const canSeeSubmissions = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
   const [open, setOpen] = useState(false);
-  const [resolving, setResolving] = useState(false);
   const Icon = KIND_ICON[issue.kind];
   const resolved = issue.resolved_at != null;
   const { detail } = issue;
@@ -317,22 +320,18 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
     }
   })();
 
-  async function resolve() {
-    setResolving(true);
-    try {
+  const resolve = useMutation({
+    mutationFn: async () => {
       const { error } = await apiClient.POST(
         '/admin/system/client-issues/{id}/resolve',
         { params: { path: { id: issue.id } } },
       );
-      if (error) {
-        toast.error(errorMessage(error, t('ops.issues.resolveFailed')));
-        return;
-      }
+      if (error) throw error;
       await announceChange('issues');
-    } finally {
-      setResolving(false);
-    }
-  }
+    },
+    onError: (error) =>
+      toast.error(errorMessage(error, t('ops.issues.resolveFailed'))),
+  });
 
   type Fact = { label: string; value: React.ReactNode };
   const facts = (
@@ -434,8 +433,8 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
               aria-label={t('ops.issues.resolveFor', {
                 name: issue.user.display_name,
               })}
-              disabled={resolving}
-              onClick={() => void resolve()}
+              disabled={resolve.isPending}
+              onClick={() => resolve.mutate()}
             >
               <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden />
               {t('ops.issues.resolve')}
