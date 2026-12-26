@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
@@ -17,12 +17,12 @@ const SPIN_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Args)]
 pub struct LoginArgs {
-    /// Username for direct login.
+    /// Username for direct login; asks for the password unless -p gives it.
     #[arg(short, long)]
     pub username: Option<String>,
 
     /// Password for direct login.
-    #[arg(short, long)]
+    #[arg(short, long, requires = "username")]
     pub password: Option<String>,
 
     /// Skip the browser callback and go straight to paste mode.
@@ -35,8 +35,12 @@ pub fn run(args: LoginArgs) -> Result<()> {
     // `server` in config.toml, then http://localhost:3000.
     let server = config::login_server(super::server_option())?;
 
-    if let (Some(username), Some(password)) = (&args.username, &args.password) {
-        return login_direct(&server, username, password);
+    if let Some(username) = &args.username {
+        let password = match args.password {
+            Some(password) => password,
+            None => ask_password(username)?,
+        };
+        return login_direct(&server, username, &password);
     }
 
     let no_browser = args.no_browser || is_headless();
@@ -52,6 +56,25 @@ pub fn run(args: LoginArgs) -> Result<()> {
     }
 
     login_via_paste(&server)
+}
+
+/// The password typed at the terminal, unseen, or the first line piped in.
+fn ask_password(username: &str) -> Result<String> {
+    let password = if std::io::stdin().is_terminal() {
+        let terminal = console::Term::stderr();
+        terminal.write_str(&format!("Password for {username}: "))?;
+        terminal.read_secure_line()
+    } else {
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map(|_| line.trim_end_matches(['\r', '\n']).to_string())
+    }
+    .context("Failed to read the password")?;
+    if password.is_empty() {
+        bail!("No password provided.");
+    }
+    Ok(password)
 }
 
 fn login_direct(server: &ServerUrl, username: &str, password: &str) -> Result<()> {
