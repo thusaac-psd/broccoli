@@ -128,6 +128,8 @@ pub enum AppError {
     ContestEnded,
     /// A contestant leaving a contest that has started.
     ContestAlreadyStarted,
+    /// The registration to remove holds a disqualification.
+    ParticipantDisqualified,
     /// A start offset change for a participant who already submitted or ran
     /// code in the contest.
     StartOffsetAfterActivity,
@@ -440,6 +442,13 @@ impl AppError {
             AppError::ContestEnded => (
                 StatusCode::BAD_REQUEST,
                 simple(HostCode::ContestEnded, "Contest has already ended".into()),
+            ),
+            AppError::ParticipantDisqualified => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ParticipantDisqualified,
+                    "This participant is disqualified. Reinstate them before removing them".into(),
+                ),
             ),
             AppError::ContestAlreadyStarted => (
                 StatusCode::BAD_REQUEST,

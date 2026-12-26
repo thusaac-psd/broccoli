@@ -194,6 +194,8 @@ host_codes! {
     /// A contestant tried to leave a contest that has started: their
     /// results already count.
     ContestAlreadyStarted = "CONTEST_ALREADY_STARTED";
+    /// The registration to remove is a disqualified participant's.
+    ParticipantDisqualified = "PARTICIPANT_DISQUALIFIED";
     /// A start offset change for a participant who has already submitted or
     /// run code in the contest: their results already count from their start.
     StartOffsetAfterActivity = "START_OFFSET_AFTER_ACTIVITY";

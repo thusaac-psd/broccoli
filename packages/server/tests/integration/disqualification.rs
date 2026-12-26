@@ -2,6 +2,7 @@
 //! contest types read from `contest_user`.
 
 use crate::common::{TestApp, routes};
+use sea_orm::ConnectionTrait;
 use serde_json::json;
 
 struct Setup {
@@ -235,4 +236,48 @@ async fn stored_rows(app: &TestApp, contest_id: i32) -> Vec<(i32, bool, Option<S
             )
         })
         .collect()
+}
+
+#[tokio::test]
+async fn a_disqualified_participant_stays_until_reinstated() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let alice = app.create_authenticated_user("alice", "pass1234").await;
+    let contest_id = app.create_contest(&admin, "Upcoming", true, true).await;
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE contest SET start_time = now() + interval '1 day' WHERE id = {contest_id}"
+        ))
+        .await
+        .unwrap();
+    app.register_for_contest(contest_id, &alice).await;
+    let me = app
+        .get_with_token(&format!("{}/{contest_id}/me", routes::CONTESTS), &alice)
+        .await;
+    let id = me.body["user_id"].as_i64().expect("user id") as i32;
+    let s = Setup {
+        admin,
+        contestant: alice,
+        alice: id,
+        bob: id,
+        contest_id,
+    };
+    let res = set(&app, &s, &[id], true, "Copied code").await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let own = format!("{}/{contest_id}/register", routes::CONTESTS);
+    let left = app.delete_with_token(&own, &s.contestant).await;
+    assert_eq!(left.status, 409, "{}", left.text);
+    assert_eq!(left.body["code"], "PARTICIPANT_DISQUALIFIED");
+    let one = path(contest_id, &id.to_string());
+    let removed = app.delete_with_token(&one, &s.admin).await;
+    assert_eq!(removed.status, 409, "{}", removed.text);
+    assert_eq!(stored_rows(&app, contest_id).await.len(), 1);
+
+    let res = set(&app, &s, &[id], false, "Appeal upheld").await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let removed = app.delete_with_token(&one, &s.admin).await;
+    assert_eq!(removed.status, 204, "{}", removed.text);
 }
