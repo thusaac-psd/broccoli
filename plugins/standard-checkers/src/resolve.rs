@@ -411,11 +411,13 @@ fn interpret_testlib_compile(result: &CheckerRunOutcome) -> CheckerVerdict {
     }
 }
 
-/// How the problem's testlib checker crashed, when the sandbox says it did:
-/// it was killed by a signal (an `abort()`, a segfault), or failed at run
-/// time without an exit code (it could not even start). Every attempt
-/// repeats that, so it is the problem's failure. A timeout, a step that never
-/// ran or a sandbox that failed is the platform's, and is judged again.
+/// How the problem's testlib checker failed without an exit code, when the
+/// sandbox says it did: it was killed by a signal (an `abort()`, a segfault),
+/// spent its whole CPU time limit, or failed at run time without an exit code
+/// (it could not even start). Every attempt repeats that, so it is the
+/// problem's failure. A checker out of wall-clock time was starved of a CPU by
+/// its machine; that, a step that never ran and a sandbox that failed are the
+/// platform's, and are judged again.
 fn testlib_crash(result: &CheckerRunOutcome) -> Option<String> {
     let how = match result.sandbox.sandbox_status {
         SandboxStatus::Signaled => match result.sandbox.signal {
@@ -426,8 +428,8 @@ fn testlib_crash(result: &CheckerRunOutcome) -> Option<String> {
             None => "Checker was terminated by a signal".to_string(),
         },
         SandboxStatus::NonZeroExit => "Checker failed at run time without an exit code".to_string(),
+        SandboxStatus::TimedOut => "Checker ran out of its CPU time limit".to_string(),
         SandboxStatus::Ok
-        | SandboxStatus::TimedOut
         | SandboxStatus::WallTimedOut
         | SandboxStatus::InternalError
         | SandboxStatus::Unknown => return None,
@@ -849,6 +851,22 @@ mod tests {
         }
     }
 
+    /// A checker that spends its whole CPU time limit does so on every
+    /// attempt; one out of wall-clock time only waited for a CPU.
+    #[test]
+    fn a_checker_out_of_cpu_time_is_a_checker_failure() {
+        let v = interpret_checker("testlib", &small(None, "", Some("TO")));
+        assert_eq!(v.verdict, Verdict::SystemError);
+        let failure = v.checker_failure.expect("the checker's own failure stands");
+        assert!(failure.contains("CPU time limit"), "{failure}");
+
+        let mut starved = small(None, "", Some("TO"));
+        starved.sandbox.sandbox_status = SandboxStatus::WallTimedOut;
+        let v = interpret_checker("testlib", &starved);
+        assert_eq!(v.verdict, Verdict::SystemError);
+        assert_eq!(v.checker_failure, None);
+    }
+
     /// A checker whose compile spent its whole CPU time limit fails the same
     /// way on every attempt: the checker's own failure.
     #[test]
@@ -931,7 +949,6 @@ mod tests {
     #[test]
     fn only_the_checkers_own_failure_is_a_checker_failure() {
         for outcome in [
-            small(None, "", Some("TO")),
             small(None, "", Some("UNKNOWN")),
             small(None, "", Some("XX")),
             small(Some(1), "wrong answer", None),
