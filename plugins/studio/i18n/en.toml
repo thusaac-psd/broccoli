@@ -402,9 +402,11 @@
 'studio.slates.editor.delete' = 'Delete slate'
 'studio.slates.editor.deleteTitle' = 'Delete “{name}”?'
 'studio.slates.editor.deleteBody' = 'The slate and its saved versions go away. A slate on air keeps showing the version it took until the next take.'
+'studio.slates.editor.deleteOnScreens' = 'It is on {count, plural, one {# venue screen} other {# venue screens}}. They go to Program instead.'
 'studio.slates.editor.name' = 'Slate name'
 'studio.slates.editor.unsaved' = 'Unsaved changes'
 'studio.slates.editor.save' = 'Save'
+'studio.slates.editor.onScreens' = 'Shown on {count, plural, one {# venue screen} other {# venue screens}}: saving changes them at once'
 'studio.slates.editor.saved' = 'Saved'
 'studio.slates.editor.saveFailed' = "Couldn't save the slate."
 'studio.slates.editor.createFailed' = "Couldn't make a new slate."

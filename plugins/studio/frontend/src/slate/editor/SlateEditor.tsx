@@ -135,6 +135,10 @@ interface Open {
   history: history.History<Slate>;
 }
 
+/** How often the editor reads which venue screens show the slate: a change on
+    the Screens page is heard at once. */
+const VENUE_POLL_MS = 30_000;
+
 /** The align buttons, in toolbar order. */
 const ALIGN_TOOLS = [
   ['left', AlignStartVertical],
@@ -199,6 +203,8 @@ function Workbench({
     if (assets) feed.slates.want(assets.map((a) => a.hash));
   }, [assets, feed.slates]);
 
+  const { data: venue } = useVenue(contestId, { pace: VENUE_POLL_MS });
+
   const [open, setOpen] = useState<Open | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [conflict, setConflict] = useState(false);
@@ -212,6 +218,9 @@ function Workbench({
         JSON.stringify(open.history.present) !==
           JSON.stringify(open.base.slate)),
   );
+
+  /** The paired venue screens the open slate is on: a save changes them. */
+  const onScreens = open && venue ? screensShowing(venue, open.base.id) : 0;
 
   useEffect(() => {
     if (slate) feed.slates.want(slatePictures(slate));
@@ -369,7 +378,19 @@ function Workbench({
     if (!open) return;
     confirm({
       title: t('studio.slates.editor.deleteTitle', { name: open.base.name }),
-      description: t('studio.slates.editor.deleteBody'),
+      description: (
+        <>
+          {t('studio.slates.editor.deleteBody')}
+          {onScreens > 0 ? (
+            <span
+              className="mt-2 block font-medium text-foreground"
+              data-testid="slate-delete-screens"
+            >
+              {t('studio.slates.editor.deleteOnScreens', { count: onScreens })}
+            </span>
+          ) : null}
+        </>
+      ),
       confirmLabel: t('studio.slates.editor.delete'),
       destructive: true,
       onConfirm: async () => {
@@ -766,6 +787,14 @@ function Workbench({
           </>
         ) : null}
         <div className="ml-auto flex items-center gap-2">
+          {view === 'slates' && onScreens > 0 ? (
+            <span
+              className="text-xs text-muted-foreground"
+              data-testid="slate-on-screens"
+            >
+              {t('studio.slates.editor.onScreens', { count: onScreens })}
+            </span>
+          ) : null}
           {view === 'slates' && dirty ? (
             <span
               className="text-xs text-amber-700 dark:text-amber-400"
