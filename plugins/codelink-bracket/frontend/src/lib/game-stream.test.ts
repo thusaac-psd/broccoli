@@ -139,7 +139,9 @@ test('a viewer the server refuses the bracket stops following it', async () => {
 });
 
 test('the games seen before a reload are the baseline, so only games decided since are notified', async () => {
-  const decided = [makeMatch({ games: [game(0, 10), game(1, 20)] })];
+  const decided = [
+    makeMatch({ state: 'intermission', games: [game(0, 10), game(1, 20)] }),
+  ];
   const reloaded = await follow(
     [{ answer: snapshotStream(decided), livesMs: healthy }],
     ['game:0:0:1000'],
