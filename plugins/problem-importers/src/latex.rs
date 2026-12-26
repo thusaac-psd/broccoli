@@ -12,7 +12,7 @@
 /// The Markdown of `source`; `image` maps an `\includegraphics` file name to
 /// the URL the image is linked by.
 pub fn to_markdown(source: &str, image: &mut dyn FnMut(&str) -> String) -> String {
-    let chars: Vec<char> = strip_comments(source).chars().collect();
+    let chars: Vec<char> = source.chars().collect();
     let mut parser = Parser {
         chars: &chars,
         at: 0,
@@ -26,27 +26,24 @@ pub fn to_markdown(source: &str, image: &mut dyn FnMut(&str) -> String) -> Strin
 /// Stands for `\&` until tables are split on `&`.
 const LITERAL_AMP: char = '\u{E000}';
 
-/// `source` without its comments: `%` to the end of the line, unless
-/// escaped. The line break after a comment goes too, as in TeX.
+/// Math `source` without its comments: `%` through the end of its line,
+/// unless escaped.
 fn strip_comments(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     for line in source.split_inclusive('\n') {
         let mut escaped = false;
-        let mut cut = None;
+        let mut cut = line.len();
         for (i, c) in line.char_indices() {
             match c {
                 '\\' => escaped = !escaped,
                 '%' if !escaped => {
-                    cut = Some(i);
+                    cut = i;
                     break;
                 }
                 _ => escaped = false,
             }
         }
-        match cut {
-            Some(i) => out.push_str(&line[..i]),
-            None => out.push_str(line),
-        }
+        out.push_str(&line[..cut]);
     }
     out
 }
@@ -104,12 +101,29 @@ impl Parser<'_, '_> {
             .all(|(i, c)| self.peek_at(i) == Some(c))
     }
 
+    /// Skips blanks and comments, none of which are text between a command
+    /// and its argument.
     fn skip_spaces(&mut self) {
-        while self
-            .peek()
-            .is_some_and(|c| c == ' ' || c == '\t' || c == '\n')
-        {
+        while let Some(c) = self.peek() {
+            match c {
+                ' ' | '\t' | '\n' => self.at += 1,
+                '%' => self.comment(),
+                _ => break,
+            }
+        }
+    }
+
+    /// Skips a comment at `%`, with the line break that ends it, as in TeX;
+    /// the break before a blank line stays, since it ends a paragraph.
+    ///
+    /// Only what reads text skips comments, never a pass over the source
+    /// before it is read: a `%` in a listing or a URL is itself.
+    fn comment(&mut self) {
+        while self.peek().is_some_and(|c| c != '\n') {
             self.at += 1;
+        }
+        if self.peek_at(1) != Some('\n') {
+            self.at = (self.at + 1).min(self.chars.len());
         }
     }
 
@@ -131,6 +145,7 @@ impl Parser<'_, '_> {
                     self.at += 1;
                 }
                 '$' => out.push_str(&self.dollar_math()),
+                '%' => self.comment(),
                 '~' => {
                     self.at += 1;
                     out.push('\u{a0}');
@@ -279,6 +294,12 @@ impl Parser<'_, '_> {
         Some(self.chars[start..].iter().collect())
     }
 
+    /// The math from `start` to here, without its comments.
+    fn math(&self, start: usize) -> String {
+        let end = self.at.min(self.chars.len());
+        strip_comments(&self.chars[start..end].iter().collect::<String>())
+    }
+
     /// Math between `$` or `$$`, as it is.
     fn dollar_math(&mut self) -> String {
         let display = self.starts_with("$$");
@@ -291,13 +312,13 @@ impl Parser<'_, '_> {
                 continue;
             }
             if self.starts_with(fence) {
-                let body: String = self.chars[start..self.at].iter().collect();
+                let body = self.math(start);
                 self.at += fence.len();
                 return format!("{fence}{body}{fence}");
             }
             self.at += 1;
         }
-        let body: String = self.chars[start..].iter().collect();
+        let body = self.math(start);
         format!("{fence}{body}{fence}")
     }
 
@@ -307,13 +328,13 @@ impl Parser<'_, '_> {
         let start = self.at;
         while self.at < self.chars.len() {
             if self.starts_with(close) {
-                let body: String = self.chars[start..self.at].iter().collect();
+                let body = self.math(start);
                 self.at += close.len();
                 return format!("{fence}{body}{fence}");
             }
             self.at += 1;
         }
-        let body: String = self.chars[start..].iter().collect();
+        let body = self.math(start);
         format!("{fence}{body}{fence}")
     }
 
@@ -357,6 +378,23 @@ impl Parser<'_, '_> {
             "texttt" | "t" | "code" => {
                 let raw = self.argument();
                 styled(&raw.replace('\\', ""), "`")
+            }
+            "verb" | "lstinline" => {
+                // Between two of the same character, whatever they hold.
+                let Some(fence) = self.peek() else {
+                    return String::new();
+                };
+                let close = if fence == '{' { '}' } else { fence };
+                self.at += 1;
+                let start = self.at;
+                while self.peek().is_some_and(|c| c != close && c != '\n') {
+                    self.at += 1;
+                }
+                let body: String = self.chars[start..self.at].iter().collect();
+                if self.peek() == Some(close) {
+                    self.at += 1;
+                }
+                styled(&body, "`")
             }
             "underline" | "textsc" | "textrm" | "textsf" | "textnormal" | "mbox" | "text"
             | "textup" | "hbox" => self.argument(),
@@ -468,7 +506,11 @@ impl Parser<'_, '_> {
                 if name == "minted" {
                     self.raw_argument();
                 }
-                self.optional();
+                // Options stand right after the opening; anything later is
+                // the listing's.
+                if name != "verbatim" && self.peek() == Some('[') {
+                    self.optional();
+                }
                 let start = self.at;
                 while self.at < self.chars.len() && !self.starts_with(&end) {
                     self.at += 1;
@@ -507,7 +549,7 @@ impl Parser<'_, '_> {
                 while self.at < self.chars.len() && !self.starts_with(&end) {
                     self.at += 1;
                 }
-                let body: String = self.chars[start..self.at].iter().collect();
+                let body = self.math(start);
                 self.at = (self.at + end.chars().count()).min(self.chars.len());
                 let body = if name == "equation" || name == "displaymath" {
                     body.trim().to_string()
@@ -628,6 +670,35 @@ mod tests {
     fn comments_dashes_quotes_and_ties_are_typeset() {
         assert_eq!(md("a % comment\nb"), "a b");
         assert_eq!(md("1--2 --- ``q'' <<r>> a~b"), "1–2 — “q” «r» a\u{a0}b");
+    }
+
+    #[test]
+    fn a_percent_sign_in_a_listing_or_url_starts_no_comment() {
+        assert_eq!(
+            md(
+                "\\begin{lstlisting}[language=C]\nprintf(\"%d\", n); % 2\n\\end{lstlisting}% end\nx"
+            ),
+            "```\nprintf(\"%d\", n); % 2\n```\n\nx"
+        );
+        assert_eq!(
+            md("\\begin{verbatim}\n% a\n\\end{verbatim}"),
+            "```\n% a\n```"
+        );
+        assert_eq!(
+            md("\\verb|%d|, \\url{https://x.org/%20a}"),
+            "`%d`, <https://x.org/%20a>"
+        );
+    }
+
+    #[test]
+    fn comments_go_from_math_and_between_arguments() {
+        assert_eq!(md("$a % one\n+ b\\%$"), "$a + b\\%$");
+        assert_eq!(
+            md("\\illustration{0.3}%\n  {pic.png}% two\n{Cap}"),
+            "![Cap](package:pic.png)"
+        );
+        assert_eq!(md("a% one\n\nb"), "a\n\nb");
+        assert_eq!(md("a\n% one\nb"), "a\nb");
     }
 
     #[test]
