@@ -1,4 +1,4 @@
-//! Readiness: what a problem or contest still lacks before it can be judged
+//! Readiness: what a problem or contest still lacks before it can be used
 //! (`GET /problems/{id}/readiness`, `GET /contests/{id}/readiness`).
 
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::plugin::IncompatibleConfig;
 use crate::visibility::{ClosedBy, Provided};
 
-/// One thing that keeps a problem or contest from being judged as set up.
+/// One thing that keeps a problem or contest from being judged as set up, or
+/// a contest from being entered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum ReadinessIssue {
@@ -32,6 +33,12 @@ pub enum ReadinessIssue {
     ConfigsUnchecked { plugin_id: String },
     /// The contest has no problems.
     NoProblems,
+    /// The contest has no activation time, so it never opens to anyone but
+    /// staff.
+    NotActivated,
+    /// The contest is private and has no participants, so nobody can enter
+    /// it.
+    NoParticipants,
 }
 
 /// What a problem still lacks (`issues`), and what the plugins find wrong

@@ -32,7 +32,7 @@ use super::find_contest_for_update;
     tag = "Contests",
     operation_id = "copyContest",
     summary = "Copy a contest",
-    description = "Creates a contest with the settings, problems and plugin settings of another, starting at `start_time`: its end, activation and deactivation move by as much. The copy is private, whatever the contest it comes from, and has no contestants, submissions, questions or attachments. A plugin's secrets are never copied, and the settings of a plugin this server does not serve are left out; the response names both. Requires `contest:create` and `contest:manage`.",
+    description = "Creates a contest with the settings, problems and plugin settings of another, starting at `start_time`: its end, activation and deactivation move by as much. The copy and its results are private, whatever the contest it comes from, and the copy has no contestants, submissions, questions or attachments. A plugin's secrets are never copied, and the settings of a plugin this server does not serve are left out; the response names both. Requires `contest:create` and `contest:manage`.",
     params(("id" = i32, Path, description = "The contest to copy")),
     request_body = CopyContestRequest,
     responses(
@@ -74,7 +74,8 @@ pub async fn copy_contest(
         submissions_visible: Set(from.submissions_visible),
         show_compile_output: Set(from.show_compile_output),
         show_participants_list: Set(from.show_participants_list),
-        public_results: Set(from.public_results),
+        // Its results are for its own contestants until staff publish them.
+        public_results: Set(false),
         contest_type: Set(from.contest_type),
         created_at: Set(now),
         updated_at: Set(now),

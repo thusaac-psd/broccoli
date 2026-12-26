@@ -14,6 +14,7 @@ import {
   type ServerTableParams,
   useAsyncDialog,
   useAsyncSubmit,
+  useDebouncedValue,
   useIdempotentRequest,
   useQueryState,
   useRegistries,
@@ -60,8 +61,15 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import {
+  ArrowDown,
+  ArrowUp,
   CalendarClock,
   Check,
   Eye,
@@ -74,7 +82,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { ResourceConfigDialog } from '@/components/config';
@@ -325,21 +333,26 @@ export function CreateContestDialog({
 
 function ContestForm({
   contestId,
+  pausedMs = 0,
   initial,
   dialog,
 }: {
   /** The contest being edited; creates a new one when absent. */
   contestId?: number;
+  /** How long the contest's finished pauses push its end back. */
+  pausedMs?: number;
   initial: ContestFormValues;
   /** Runs the save; a dialog closes on success, a settings panel stays. */
   dialog: Pick<ReturnType<typeof useAsyncSubmit>, 'submitting' | 'submit'>;
 }) {
   const { t } = useTranslation();
+  const format = useFormat();
   const label = useIdentifierLabel();
   const errorMessage = useErrorMessage();
   const announceChange = useAnnounceChange();
   const apiClient = useApiClient();
   const sendIdempotent = useIdempotentRequest();
+  const navigate = useNavigate();
   const registriesQuery = useRegistries();
   // A stored contest type this server does not register stays chosen,
   // shown as unavailable, and nothing is cleared while the registries load.
@@ -415,6 +428,8 @@ function ContestForm({
       setSaved(sent);
     }
     refetch();
+    // Problems, contestants and activation are set inside the contest.
+    if (!isEdit && result.data) navigate(`/contests/${result.data.id}`);
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -517,6 +532,15 @@ function ContestForm({
               onChange={set('endTime')}
               placeholder={t('admin.field.endTime')}
             />
+            {pausedMs > 0 && values.endTime && (
+              <p className="text-xs text-muted-foreground">
+                {t('admin.contest.endsWithPauses', {
+                  time: format.dateTime(
+                    new Date(values.endTime.getTime() + pausedMs),
+                  ),
+                })}
+              </p>
+            )}
           </div>
         </div>
 
@@ -572,24 +596,28 @@ function ContestForm({
             <SwitchField
               id="contest-public"
               label={t('admin.field.isPublic')}
+              description={t('admin.field.isPublicDescription')}
               checked={values.isPublic}
               onCheckedChange={set('isPublic')}
             />
             <SwitchField
               id="contest-submissions"
               label={t('admin.field.submissionsVisible')}
+              description={t('admin.field.submissionsVisibleDescription')}
               checked={values.submissionsVisible}
               onCheckedChange={set('submissionsVisible')}
             />
             <SwitchField
               id="contest-compile"
               label={t('admin.field.showCompileOutput')}
+              description={t('admin.field.showCompileOutputDescription')}
               checked={values.showCompileOutput}
               onCheckedChange={set('showCompileOutput')}
             />
             <SwitchField
               id="contest-participants"
               label={t('admin.field.showParticipantsList')}
+              description={t('admin.field.showParticipantsListDescription')}
               checked={values.showParticipantsList}
               onCheckedChange={set('showParticipantsList')}
             />
@@ -636,6 +664,9 @@ export function ContestDetailsPanel({ contest }: { contest: ContestSummary }) {
       {(record) => (
         <ContestForm
           contestId={contest.id}
+          pausedMs={
+            Date.parse(record.timeline.ends_at) - Date.parse(record.end_time)
+          }
           initial={contestFormValues(record)}
           dialog={submitter}
         />
@@ -645,6 +676,60 @@ export function ContestDetailsPanel({ contest }: { contest: ContestSummary }) {
 }
 
 // -- Contest Problems Dialog --
+
+/** A problem's label in the contest, saved when the field is left or on Enter. */
+function ProblemLabelInput({
+  contestId,
+  problem,
+  onSaved,
+}: {
+  contestId: number;
+  problem: ContestProblem;
+  onSaved: () => void;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const [label, setLabel] = useState(problem.label);
+  const save = useMutation({
+    mutationFn: async (label: string) => {
+      const { error } = await apiClient.PATCH(
+        '/contests/{id}/problems/{problem_id}',
+        {
+          params: { path: { id: contestId, problem_id: problem.problem_id } },
+          body: { label },
+        },
+      );
+      if (error) throw error;
+    },
+    onSuccess: onSaved,
+    onError: (error: unknown) => {
+      setLabel(problem.label);
+      toast.error(errorMessage(error, t('admin.contestProblems.labelError')));
+    },
+  });
+  const commit = () => {
+    const next = label.trim();
+    if (!next || next === problem.label) setLabel(problem.label);
+    else save.mutate(next);
+  };
+  return (
+    <Input
+      aria-label={t('admin.contestProblems.labelOf', {
+        problem: problem.problem_title ?? problem.label,
+      })}
+      className="h-7 w-14 px-2 text-sm font-medium"
+      value={label}
+      maxLength={API_LIMITS.problemLabelMaxChars}
+      disabled={save.isPending}
+      onChange={(e) => setLabel(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+    />
+  );
+}
 
 export function ContestProblemsDialog({
   contest,
@@ -676,20 +761,32 @@ export function ContestProblemsDialog({
   });
   const contestProblems = contestProblemsQuery.data ?? NO_CONTEST_PROBLEMS;
 
+  const [search, setSearch] = useState('');
+  const term = useDebouncedValue(search.trim(), 250);
+  // The server searches the whole problem set; the list shows the first page
+  // of what matches and says when there is more.
   const allProblemsQuery = useQuery({
-    queryKey: ['all-problems-for-contest', contest.id],
+    queryKey: ['all-problems-for-contest', contest.id, term],
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/problems', {
-        params: { query: { page: 1, per_page: 200 } },
+        params: {
+          query: {
+            page: 1,
+            per_page: API_LIMITS.pageMax,
+            search: term || undefined,
+          },
+        },
       });
       if (error) throw error;
-      return data.data;
+      return data;
     },
+    placeholderData: keepPreviousData,
     enabled: open,
   });
-  const allProblems = allProblemsQuery.data ?? NO_PROBLEMS;
+  const allProblems = allProblemsQuery.data?.data ?? NO_PROBLEMS;
+  const moreProblems =
+    (allProblemsQuery.data?.pagination.total ?? 0) - allProblems.length;
 
-  const [search, setSearch] = useState('');
   const [addingId, setAddingId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [previewProblemId, setPreviewProblemId] = useState<number | null>(null);
@@ -718,19 +815,11 @@ export function ContestProblemsDialog({
     contestProblems.map((p: ContestProblem) => p.label),
   );
 
-  const filteredProblems = allProblems
-    .filter(
-      (p: ProblemSummary) =>
-        !search ||
-        p.title.toLowerCase().includes(search.toLowerCase()) ||
-        String(p.id).includes(search),
-    )
-    .sort((a: ProblemSummary, b: ProblemSummary) => {
-      const aAdded = addedProblemIds.has(a.id) ? 1 : 0;
-      const bAdded = addedProblemIds.has(b.id) ? 1 : 0;
-      if (aAdded !== bAdded) return aAdded - bAdded;
-      return a.id - b.id;
-    });
+  // Those still to add first, each group newest first as the server sends it.
+  const filteredProblems = [
+    ...allProblems.filter((p) => !addedProblemIds.has(p.id)),
+    ...allProblems.filter((p) => addedProblemIds.has(p.id)),
+  ];
 
   async function handleAdd(problemId: number) {
     const autoLabel = nextProblemLabel(usedLabels);
@@ -763,10 +852,49 @@ export function ContestProblemsDialog({
     }
   }
 
+  const reorder = useMutation({
+    mutationFn: async (body: { problem_ids: number[]; relabel: boolean }) => {
+      const { error } = await apiClient.PUT('/contests/{id}/problems/reorder', {
+        params: { path: { id: contest.id } },
+        body,
+      });
+      if (error) throw error;
+    },
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error, t('admin.contestProblems.orderError')));
+    },
+    onSettled: refetchContestProblems,
+  });
+  const order = contestProblems.map((p) => p.problem_id);
+  const move = (index: number, by: -1 | 1) => {
+    const next = [...order];
+    [next[index], next[index + by]] = [next[index + by], next[index]];
+    reorder.mutate({ problem_ids: next, relabel: false });
+  };
+  // Whether the labels read A, B, C… down the list, as a contestant expects.
+  const labelsInOrder = contestProblems.every(
+    (p, index) =>
+      p.label ===
+      nextProblemLabel(
+        new Set(contestProblems.slice(0, index).map((q) => q.label)),
+      ),
+  );
+  const relabel = () =>
+    confirm({
+      title: t('admin.contestProblems.relabelTitle'),
+      description: t('admin.contestProblems.relabelDesc'),
+      confirmLabel: t('admin.contestProblems.relabel'),
+      failureMessage: t('admin.contestProblems.orderError'),
+      onConfirm: () =>
+        reorder.mutateAsync({ problem_ids: order, relabel: true }),
+    });
+
   function handleRemove(problem: ContestProblem) {
     confirm({
-      title: t('admin.removeFromContestConfirm'),
-      description: problem.problem_title,
+      title: t('admin.removeFromContestTitle', {
+        problem: `${problem.label}. ${problem.problem_title}`,
+      }),
+      description: t('admin.removeFromContestConfirm'),
       confirmLabel: t('admin.removeFromContest'),
       destructive: true,
       failureMessage: t('toast.problem.removeError'),
@@ -819,15 +947,50 @@ export function ContestProblemsDialog({
                 </tr>
               </thead>
               <tbody>
-                {contestProblems.map((p: ContestProblem) => (
+                {contestProblems.map((p: ContestProblem, index) => (
                   <tr
                     key={p.problem_id}
                     className="border-b last:border-0 hover:bg-muted/30"
                   >
-                    <td className="px-3 py-2 font-medium">{p.label}</td>
+                    <td className="px-3 py-1.5">
+                      <ProblemLabelInput
+                        // Follows the server's label, a refused edit included.
+                        key={`${p.problem_id}:${p.label}`}
+                        contestId={contest.id}
+                        problem={p}
+                        onSaved={refetchContestProblems}
+                      />
+                    </td>
                     <td className="px-3 py-2">{p.problem_title}</td>
                     <td className="px-3 py-2 text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <Button
+                          aria-label={t('admin.contestProblems.moveUp', {
+                            problem: p.problem_title ?? p.label,
+                          })}
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          disabled={index === 0 || reorder.isPending}
+                          onClick={() => move(index, -1)}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          aria-label={t('admin.contestProblems.moveDown', {
+                            problem: p.problem_title ?? p.label,
+                          })}
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          disabled={
+                            index === contestProblems.length - 1 ||
+                            reorder.isPending
+                          }
+                          onClick={() => move(index, 1)}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </Button>
                         <Button
                           aria-label={t('markdown.preview')}
                           variant="ghost"
@@ -864,6 +1027,21 @@ export function ContestProblemsDialog({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {!isLoading && contestProblems.length > 0 && !labelsInOrder && (
+          <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+            {t('admin.contestProblems.outOfOrder')}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              disabled={reorder.isPending}
+              onClick={relabel}
+            >
+              {t('admin.contestProblems.relabel')}
+            </Button>
           </div>
         )}
 
@@ -956,6 +1134,11 @@ export function ContestProblemsDialog({
                 </tbody>
               </table>
             )}
+            {!failed && !isLoading && moreProblems > 0 && (
+              <p className="px-3 py-2 text-xs text-muted-foreground">
+                {t('admin.contestProblems.more', { count: moreProblems })}
+              </p>
+            )}
           </div>
         </div>
 
@@ -981,6 +1164,7 @@ export function ContestProblemsDialog({
               )?.problem_title ??
               t('admin.problemFallbackLabel', { id: configProblemId })
             }
+            contestType={contest.contest_type}
             open={configCPOpen}
             onOpenChange={(next) => {
               setConfigCPOpen(next);
@@ -1071,7 +1255,7 @@ function useContestColumns({
       size: 180,
       cell: ({ row }) => (
         <span className="text-muted-foreground">
-          <Timestamp value={row.original.end_time} />
+          <Timestamp value={row.original.timeline.ends_at} />
         </span>
       ),
     },
@@ -1145,8 +1329,8 @@ export function useDeleteContestConfirm(): [
     onDeleted?: () => void,
   ) =>
     confirm({
-      title: t('admin.deleteConfirm'),
-      description: contest.title,
+      title: t('admin.deleteContestTitle', { title: contest.title }),
+      description: t('admin.deleteContestDesc'),
       confirmLabel: t('admin.delete'),
       destructive: true,
       failureMessage: t('toast.contest.deleteError'),

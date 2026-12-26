@@ -246,6 +246,51 @@ async fn a_contest_lists_its_own_issues_and_each_problems() {
     assert_eq!(codes(&problems[1]), ["no_test_cases"], "{body}");
 }
 
+/// A contest nobody can enter is not ready to run, however ready its
+/// problems are.
+#[tokio::test]
+async fn a_contest_nobody_can_enter_is_not_ready() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ready_admin", "password123", "admin")
+        .await;
+    let contest_id = app.create_contest(&admin, "Round", true, false).await;
+    let problem = app.create_problem(&admin, "Ready").await;
+    app.create_test_case(problem, &admin).await;
+    app.add_problem_to_contest(contest_id, problem, &admin)
+        .await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE contest SET is_public = false, activate_time = NULL WHERE id = {contest_id}"
+        ),
+    )
+    .await;
+    let path = routes::contest_readiness(contest_id);
+    let res = app.get_with_token(&path, &admin).await;
+    assert_eq!(res.body["ready"], false, "{}", res.text);
+    assert_eq!(
+        codes(&res.body),
+        ["not_activated", "no_participants"],
+        "{}",
+        res.text
+    );
+
+    app.create_user_with_role("ready_team", "password123", "contestant")
+        .await;
+    for sql in [
+        format!("UPDATE contest SET activate_time = now() WHERE id = {contest_id}"),
+        format!(
+            "INSERT INTO contest_user (contest_id, user_id, registered_at) \
+             SELECT {contest_id}, id, now() FROM \"user\" WHERE username = 'ready_team'"
+        ),
+    ] {
+        exec(&app, &sql).await;
+    }
+    let res = app.get_with_token(&path, &admin).await;
+    assert_eq!(res.body["ready"], true, "{}", res.text);
+}
+
 #[tokio::test]
 async fn readiness_is_for_those_who_set_problems_and_run_contests() {
     let app = TestApp::spawn().await;

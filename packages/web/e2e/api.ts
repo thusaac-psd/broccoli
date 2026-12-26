@@ -263,7 +263,7 @@ export const problem = (id: number) => ({
   closed_languages: [],
 });
 
-const contestProblems = PROBLEM_TITLES.map((title, i) => ({
+export const contestProblems = PROBLEM_TITLES.map((title, i) => ({
   contest_id: 1,
   problem_id: i + 1,
   problem_title: title,

@@ -70,6 +70,7 @@ import {
   problemRequestBody,
 } from '@/features/admin/problem-form-values';
 import { fetchContestProblems } from '@/features/contest/api/fetch-contest-problems';
+import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { fetchProblems } from '@/features/problem/api/fetch-problems';
 import { usePackageFormats } from '@/features/problem-import/api';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
@@ -457,6 +458,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
     setSearchParams(params, { replace: true });
   };
   const registries = useRegistries();
+  const { contest } = useContestInfo(contestId ?? Number.NaN);
   const identifierLabel = useIdentifierLabel();
   const registryOptions = (
     ids: readonly string[] | undefined,
@@ -540,8 +542,10 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
   function handleDetachProblem(row: ContestProblem) {
     if (!contestId) return;
     confirm({
-      title: t('admin.removeFromContestConfirm'),
-      description: row.problem_title,
+      title: t('admin.removeFromContestTitle', {
+        problem: `${row.label}. ${row.problem_title}`,
+      }),
+      description: t('admin.removeFromContestConfirm'),
       confirmLabel: t('admin.removeFromContest'),
       destructive: true,
       failureMessage: t('toast.problem.removeError'),
@@ -719,6 +723,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
             problemId: configContestProblem.problem_id,
           }}
           resourceLabel={contestProblemTitle(configContestProblem, t)}
+          contestType={contest?.contest_type}
           open={configDialogOpen}
           onOpenChange={setConfigDialogOpen}
         />

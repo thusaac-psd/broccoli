@@ -362,7 +362,7 @@ pub async fn remove_contest_problem(
     tag = "Contest Problems",
     operation_id = "reorderContestProblems",
     summary = "Reorder problems in a contest",
-    description = "Replaces the ordering of all problems in a contest. Requires `contest:manage` permission. The ID array must contain exactly all problems currently in the contest. Positions are assigned by array index starting at 0.",
+    description = "Replaces the ordering of all problems in a contest. Requires `contest:manage` permission. The ID array must contain exactly all problems currently in the contest. Positions are assigned by array index starting at 0. With `relabel`, the labels become `A`..`Z`, `AA`, ... in the same order; without it each problem keeps its own.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = ReorderContestProblemsRequest,
     responses(
@@ -404,7 +404,7 @@ pub async fn reorder_contest_problems(
     }
 
     for (i, &problem_id) in payload.problem_ids.iter().enumerate() {
-        contest_problem::Entity::update_many()
+        let mut update = contest_problem::Entity::update_many()
             .filter(contest_problem::Column::ContestId.eq(contest_id))
             .filter(contest_problem::Column::ProblemId.eq(problem_id))
             .col_expr(
@@ -413,9 +413,11 @@ pub async fn reorder_contest_problems(
                     i32::try_from(i)
                         .map_err(|_| AppError::Validation("Too many problems to reorder".into()))?,
                 ),
-            )
-            .exec(&txn)
-            .await?;
+            );
+        if payload.relabel {
+            update = update.col_expr(contest_problem::Column::Label, Expr::value(nth_label(i)));
+        }
+        update.exec(&txn).await?;
     }
 
     txn.commit().await?;
@@ -508,20 +510,24 @@ async fn add_one_contest_problem(
 
 /// The first label in `A`..`Z`, `AA`, `AB`, ... that `used` does not hold.
 pub(crate) fn next_free_label(used: &std::collections::HashSet<String>) -> String {
-    (1u32..)
-        .map(|mut n| {
-            // Bijective base 26: 1 is A, 26 is Z, 27 is AA.
-            let mut label = Vec::new();
-            while n > 0 {
-                n -= 1;
-                label.push(b'A' + (n % 26) as u8);
-                n /= 26;
-            }
-            label.reverse();
-            String::from_utf8(label).expect("ASCII")
-        })
+    (0..)
+        .map(nth_label)
         .find(|label| !used.contains(label))
         .expect("the labels never run out")
+}
+
+/// The label of the problem at `index`: `A` at 0, `Z` at 25, `AA` at 26.
+fn nth_label(index: usize) -> String {
+    // Bijective base 26: 1 is A, 26 is Z, 27 is AA.
+    let mut n = index + 1;
+    let mut label = Vec::new();
+    while n > 0 {
+        n -= 1;
+        label.push(b'A' + (n % 26) as u8);
+        n /= 26;
+    }
+    label.reverse();
+    String::from_utf8(label).expect("ASCII")
 }
 
 #[cfg(test)]
