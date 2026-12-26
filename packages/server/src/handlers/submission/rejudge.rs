@@ -63,11 +63,11 @@ use super::response::{VisibilityContext, build_submission_response};
     ),
     responses(
         (status = 200, description = "Applied judgement", body = SubmissionResponseAfterMutation),
-        (status = 400, description = "Judgement is not finalized, or was superseded before it got a result (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Judgement was superseded before it got a result (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Submission or judgement not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS)", body = ErrorBody),
+        (status = 409, description = "The judgement is already the current one, or is still running, a system error the retry has yet to decide included (CONFLICT); or it was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS)", body = ErrorBody),
         (status = 503, description = "A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After", body = ErrorBody),
     ),
     security(("jwt" = [])),
@@ -94,8 +94,8 @@ pub async fn apply_submission_judgement(
             return Err(AppError::NotFound("Judgement not found".into()));
         }
         ApplyJudgement::NotFinalized => {
-            return Err(AppError::Validation(
-                "Cannot apply a judgement that is not finalized".into(),
+            return Err(AppError::Conflict(
+                "Cannot apply a judgement that is still running".into(),
             ));
         }
         ApplyJudgement::AlreadyCurrent => {
@@ -137,7 +137,7 @@ pub async fn apply_submission_judgement(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Submission or judgement not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Cannot discard current judgement (CONFLICT)", body = ErrorBody),
+        (status = 409, description = "The judgement is the current one, or is still running, a system error the retry has yet to decide included (CONFLICT)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -431,7 +431,7 @@ pub async fn bulk_rejudge_submissions(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Problem or contest not found (NOT_FOUND)", body = ErrorBody),
-        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED); or a plugin it needs could not answer in time (PLUGIN_UNAVAILABLE)", body = ErrorBody),
+        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -470,9 +470,9 @@ pub async fn admin_fan_out_submission(
         )));
     }
 
-    let txn = state.db.begin().await?;
-
-    let problem = find_problem(&txn, payload.problem_id).await?;
+    // Each check reads on the pool, before the write's transaction: a request
+    // holds one connection at a time.
+    let problem = find_problem(&state.db, payload.problem_id).await?;
     let known_languages = state.known_languages().await;
     validate_submission_contract(
         &payload.files,
@@ -486,8 +486,8 @@ pub async fn admin_fan_out_submission(
     // another.
     let contest_type = match payload.contest_id {
         Some(contest_id) => {
-            let contest_type = required_contest_type(&find_contest(&txn, contest_id).await?)?;
-            if !is_problem_in_contest(&txn, contest_id, payload.problem_id).await? {
+            let contest_type = required_contest_type(&find_contest(&state.db, contest_id).await?)?;
+            if !is_problem_in_contest(&state.db, contest_id, payload.problem_id).await? {
                 return Err(AppError::NotFound(
                     "Problem not found in this contest".into(),
                 ));
@@ -514,7 +514,19 @@ pub async fn admin_fan_out_submission(
 
     let language = payload.language.trim().to_string();
     let files_json = files_to_json(&payload.files);
+    let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
+    crate::plugin_lifecycle::accepting_handler(
+        &state,
+        state.plugin_lifecycle.needs_on(
+            &contest_type,
+            &problem,
+            Some(&language),
+            checker_language.as_deref(),
+        ),
+    )
+    .await?;
 
+    let txn = state.db.begin().await?;
     let mut models = Vec::with_capacity(payload.target_worker_ids.len());
     for worker_id in &payload.target_worker_ids {
         let new_submission = submission::ActiveModel {
@@ -534,6 +546,7 @@ pub async fn admin_fan_out_submission(
     }
 
     txn.commit().await?;
+    state.live.submissions_changed(payload.contest_id);
 
     info!(
         admin_user_id = auth_user.user_id,

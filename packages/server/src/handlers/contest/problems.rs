@@ -28,10 +28,10 @@ use crate::services::config_issues::ConfigChecker;
 use crate::services::plugin_config::{ConfigChange, Reads, delete_configs_of_contest_problems};
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, find_contest_problem, require_contest_started};
-use crate::utils::soft_delete::SoftDeletable;
 use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 use super::find_contest_for_update;
+use crate::handlers::problem::find_problem_for_update;
 
 #[utoipa::path(
     post,
@@ -65,10 +65,9 @@ pub async fn add_contest_problem(
     let txn = state.db.begin().await?;
     let _contest = find_contest_for_update(&txn, contest_id).await?;
 
-    let problem_model = problem::Entity::find_active_by_id(payload.problem_id)
-        .one(&txn)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Problem not found".into()))?;
+    // The problem's lock, which a deletion takes too: a deletion that commits
+    // first is seen, and one that comes after sees the problem in the contest.
+    let problem_model = find_problem_for_update(&txn, payload.problem_id).await?;
     let problem_title = problem_model.title;
 
     if contest_problem::Entity::find_by_id((contest_id, payload.problem_id))
@@ -461,7 +460,8 @@ pub async fn bulk_add_contest_problems(
 
 /// Adds problem `problem_id` to contest `contest_id` under the next label it
 /// does not use and after its last problem. The contest's row lock orders
-/// concurrent adds, so two never take the same label.
+/// concurrent adds, so two never take the same label, and the problem's one
+/// orders it against a deletion of the problem.
 async fn add_one_contest_problem(
     state: &AppState,
     contest_id: i32,
@@ -469,10 +469,7 @@ async fn add_one_contest_problem(
 ) -> Result<(), AppError> {
     let txn = state.db.begin().await?;
     find_contest_for_update(&txn, contest_id).await?;
-    problem::Entity::find_active_by_id(problem_id)
-        .one(&txn)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Problem not found".into()))?;
+    find_problem_for_update(&txn, problem_id).await?;
     if contest_problem::Entity::find_by_id((contest_id, problem_id))
         .one(&txn)
         .await?

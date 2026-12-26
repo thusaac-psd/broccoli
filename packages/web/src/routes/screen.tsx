@@ -8,7 +8,13 @@ import { screenLocale } from '@broccoli/web-sdk/screen';
 import { sleep } from '@broccoli/web-sdk/utils';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { matchPath, useLocation, useRouteError } from 'react-router';
+import {
+  matchPath,
+  Route,
+  Routes,
+  useLocation,
+  useRouteError,
+} from 'react-router';
 
 import { DocumentTitle } from '@/components/DocumentTitle';
 import { appConfig } from '@/config';
@@ -68,7 +74,18 @@ function ScreenPage() {
       console.warn(`No screen page is registered at ${pathname}`);
     }
   }, [missing, pathname]);
-  return Component ? <Component /> : null;
+  if (!route || !Component) return null;
+  // Under its own route, as any plugin page (`extension.tsx`), so `useParams`
+  // gives the page its parameters. The host's `screen/*` has matched the start
+  // of the address, and routes inside it match the rest.
+  return (
+    <Routes>
+      <Route
+        path={route.path.replace(/^\/screen\//i, '')}
+        element={<Component />}
+      />
+    </Routes>
+  );
 }
 
 function useScreenDocument() {

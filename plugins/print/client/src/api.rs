@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ureq::Agent;
 
 use crate::config::ServerCfg;
 use crate::health::PrinterHealth;
+use crate::pacing::Claim;
 
 const BASE_PATH: &str = "/api/v1/p/print/api/plugins/print";
 
@@ -48,15 +48,98 @@ struct JobsResponse {
     data: Vec<Job>,
 }
 
-#[derive(Debug, Deserialize)]
-struct HeartbeatResponse {
-    station: String,
+/// A claim as the heartbeat lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Holding {
+    pub job_id: i64,
+    pub claim_id: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The server's answer to a check-in.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Beat {
+    /// The name the server knows this station by.
+    pub station: String,
+    /// The held jobs whose claim is no longer current: canceled, sent again
+    /// by staff, or taken over. They must not print, and nothing is reported
+    /// about them.
+    pub void: Vec<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClaimResponse {
+    claim_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimOutcome {
-    Claimed,
+    /// The job is this station's, under this claim id.
+    Claimed(String),
     Taken,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Printing,
+    Done,
+    Failed,
+    /// Back in the queue unprinted, for another printer.
+    Returned,
+}
+
+/// What the station says about a job it claimed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub claim: Claim,
+    pub status: Status,
+    #[serde(default)]
+    pub pages: Option<u32>,
+    /// Why, for staff.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// A failed job may be on paper, or may still come.
+    #[serde(default)]
+    pub may_be_printed: bool,
+}
+
+/// Why a request failed, by what the station does about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The server was not reached, so asking it anything more is no use now.
+    Unreachable(String),
+    /// The server answered that the job is not this claim's: 409.
+    Conflict(String),
+    /// The server will not take this request however often it is sent.
+    Rejected(String),
+    /// The server failed, or does not accept the station's token now. The
+    /// same request may succeed later.
+    Refused(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(m) | Self::Conflict(m) | Self::Rejected(m) | Self::Refused(m) => {
+                f.write_str(m)
+            }
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, Failure>;
+
+/// The server as the station uses it.
+pub trait Upstream: Send + Sync {
+    /// Checks in with each printer's health and the claims the station holds.
+    fn heartbeat(&self, printers: &[PrinterHealth], holding: &[Holding]) -> Result<Beat>;
+    /// The jobs `printers` may take, oldest first: at most `limit` that any
+    /// printer may take and `limit` pinned to each.
+    fn fetch_jobs(&self, printers: &[&str], limit: usize) -> Result<Vec<Job>>;
+    fn claim(&self, job_id: i64, printer: &str) -> Result<ClaimOutcome>;
+    /// One attempt. The server takes the same report again under the same
+    /// claim, so one whose answer was lost is safe to send again.
+    fn report(&self, report: &Report) -> Result<()>;
 }
 
 #[derive(Clone)]
@@ -67,7 +150,6 @@ pub struct ServerClient {
     /// The contest whose station list holds the token, sent with every
     /// request so the server checks the token against that list.
     contest: Option<String>,
-    pub label: String,
 }
 
 impl ServerClient {
@@ -82,7 +164,6 @@ impl ServerClient {
             base,
             auth: format!("PrintStation {}", server.token),
             contest: server.contest.map(|id| id.to_string()),
-            label: server.url.clone(),
         }
     }
 
@@ -98,96 +179,73 @@ impl ServerClient {
             None => req,
         }
     }
+}
 
-    /// The server names this station after the credential in `auth`, and
-    /// answers with that name.
-    pub fn heartbeat(&self, printers: &[PrinterHealth], queue_seen: i64) -> Result<String> {
+impl Upstream for ServerClient {
+    fn heartbeat(&self, printers: &[PrinterHealth], holding: &[Holding]) -> Result<Beat> {
         let body = json!({
             "printers": printers,
             "version": env!("CARGO_PKG_VERSION"),
-            "queue_seen": queue_seen,
+            "holding": holding,
         });
-        let resp: HeartbeatResponse = self
-            .request("POST", "/stations/heartbeat")
+        self.request("POST", "/stations/heartbeat")
             .send_json(body)
-            .map_err(status_error)?
-            .into_json()?;
-        Ok(resp.station)
+            .map_err(failure)?
+            .into_json()
+            .map_err(lost_answer)
     }
 
-    pub fn fetch_jobs(&self, limit: usize) -> Result<Vec<Job>> {
+    fn fetch_jobs(&self, printers: &[&str], limit: usize) -> Result<Vec<Job>> {
         let resp = self
             .request("GET", "/stations/jobs")
+            .query("printers", &json!(printers).to_string())
             .query("limit", &limit.to_string())
             .call()
-            .map_err(status_error)?;
-        let parsed: JobsResponse = resp.into_json()?;
+            .map_err(failure)?;
+        let parsed: JobsResponse = resp.into_json().map_err(lost_answer)?;
         Ok(parsed.data)
     }
 
-    /// A 409 means another station won the claim.
-    pub fn claim(&self, id: i64, printer: &str) -> Result<ClaimOutcome> {
-        let body = json!({ "printer": printer });
-        match self
-            .request("POST", &format!("/stations/jobs/{id}/claim"))
-            .send_json(body)
-        {
-            Ok(_) => Ok(ClaimOutcome::Claimed),
-            Err(ureq::Error::Status(409, _)) => Ok(ClaimOutcome::Taken),
-            Err(e) => Err(status_error(e)),
-        }
-    }
-
-    /// Report on job `id`, sending again while the server cannot be reached
-    /// or answers that it is briefly unavailable. A lost report would leave
-    /// the job `printing` after it printed, or held for the claim lease
-    /// before it printed, and staff could then print it twice. The server
-    /// accepts the same report again from the station holding the job, so a
-    /// report that arrived but whose answer was lost is safe to send again.
-    pub fn report(
-        &self,
-        id: i64,
-        status: &str,
-        pages: Option<u32>,
-        error: Option<&str>,
-    ) -> Result<()> {
-        let body = json!({ "status": status, "pages": pages, "error": error });
-        let path = format!("/stations/jobs/{id}/status");
-        let mut attempt = 0;
-        loop {
-            match self.request("POST", &path).send_json(body.clone()) {
-                Ok(_) => return Ok(()),
-                Err(e) if attempt + 1 < REPORT_ATTEMPTS && retryable(&e) => {
-                    std::thread::sleep(report_backoff(attempt));
-                    attempt += 1;
-                }
-                Err(e) => return Err(status_error(e)),
+    fn claim(&self, job_id: i64, printer: &str) -> Result<ClaimOutcome> {
+        let answer = self
+            .request("POST", &format!("/stations/jobs/{job_id}/claim"))
+            .send_json(json!({ "printer": printer }))
+            .map_err(failure);
+        match answer {
+            Ok(resp) => {
+                let claimed: ClaimResponse = resp.into_json().map_err(lost_answer)?;
+                Ok(ClaimOutcome::Claimed(claimed.claim_id))
             }
+            Err(Failure::Conflict(_)) => Ok(ClaimOutcome::Taken),
+            Err(e) => Err(e),
         }
     }
-}
 
-/// How many times a report is sent before the station gives up on it.
-const REPORT_ATTEMPTS: u32 = 6;
-
-/// The wait before resending a report: 1, 2, 4, 8, 15 s, about half a minute
-/// in all, enough to ride out a server restart or a dropped Wi-Fi link.
-fn report_backoff(attempt: u32) -> Duration {
-    Duration::from_secs((1u64 << attempt.min(4)).min(15))
-}
-
-/// Whether a failed request may succeed if sent again: the server was not
-/// reached, or it (or a proxy in front of it) was briefly unavailable. A
-/// refusal (4xx) is the server's answer and stands.
-fn retryable(e: &ureq::Error) -> bool {
-    match e {
-        ureq::Error::Transport(_) => true,
-        ureq::Error::Status(code, _) => matches!(code, 502..=504),
+    fn report(&self, report: &Report) -> Result<()> {
+        let body = json!({
+            "claim_id": report.claim.claim_id,
+            "status": report.status,
+            "pages": report.pages,
+            "error": report.error,
+            "may_be_printed": report.may_be_printed,
+        });
+        self.request(
+            "POST",
+            &format!("/stations/jobs/{}/status", report.claim.job_id),
+        )
+        .send_json(body)
+        .map(drop)
+        .map_err(failure)
     }
 }
 
-/// Surface the server's error message when there is one.
-fn status_error(e: ureq::Error) -> anyhow::Error {
+/// An answer that broke off on its way: the server may have done as asked.
+fn lost_answer(e: std::io::Error) -> Failure {
+    Failure::Unreachable(format!("answer not read: {e}"))
+}
+
+/// What a failed request means, with the server's own message when it has one.
+fn failure(e: ureq::Error) -> Failure {
     match e {
         ureq::Error::Status(code, resp) => {
             let msg = resp
@@ -195,9 +253,16 @@ fn status_error(e: ureq::Error) -> anyhow::Error {
                 .ok()
                 .and_then(|v| v.get("message")?.as_str().map(String::from))
                 .unwrap_or_else(|| format!("HTTP {code}"));
-            anyhow!("server returned {code}: {msg}")
+            let msg = format!("server returned {code}: {msg}");
+            match code {
+                409 => Failure::Conflict(msg),
+                400 | 404 | 413 | 422 => Failure::Rejected(msg),
+                // A proxy in front of a server that is not running.
+                502..=504 => Failure::Unreachable(msg),
+                _ => Failure::Refused(msg),
+            }
         }
-        ureq::Error::Transport(t) => anyhow!("connection failed: {t}"),
+        ureq::Error::Transport(t) => Failure::Unreachable(format!("connection failed: {t}")),
     }
 }
 
@@ -206,21 +271,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reports_back_off_for_about_half_a_minute() {
-        let waits: Vec<u64> = (0..REPORT_ATTEMPTS - 1)
-            .map(|a| report_backoff(a).as_secs())
-            .collect();
-        assert_eq!(waits, [1, 2, 4, 8, 15]);
-    }
-
-    #[test]
-    fn only_an_unreachable_or_unavailable_server_is_retried() {
-        let status = |code| ureq::Error::Status(code, ureq::Response::new(code, "", "").unwrap());
-        assert!(retryable(&status(502)));
-        assert!(retryable(&status(503)));
-        assert!(retryable(&status(504)));
-        assert!(!retryable(&status(409)), "a refusal stands");
-        assert!(!retryable(&status(403)));
-        assert!(!retryable(&status(500)), "a server error is not transient");
+    fn only_the_servers_final_answers_end_a_request() {
+        let of = |code| {
+            failure(ureq::Error::Status(
+                code,
+                ureq::Response::new(code, "", "").unwrap(),
+            ))
+        };
+        assert!(matches!(of(502), Failure::Unreachable(_)));
+        assert!(matches!(of(504), Failure::Unreachable(_)));
+        assert!(matches!(of(409), Failure::Conflict(_)));
+        assert!(matches!(of(400), Failure::Rejected(_)));
+        assert!(matches!(of(403), Failure::Refused(_)), "a token can return");
+        assert!(matches!(of(500), Failure::Refused(_)));
     }
 }

@@ -19,9 +19,9 @@ have no Docker / no Docker Hub access (typical in mainland China).
 ## (A) Build the bundle — on a built x86_64 Ubuntu box (e.g. staging)
 
 The box must already have: compiled
-`target/release/{server,worker,broccoli-compare,broccoli-source-guard}`, installed
-`/usr/local/bin/{weed,isolate}`, built plugin `.wasm` under `plugins/*/`, and
-the server web build under `packages/web/build/client`.
+`target/release/{server,worker,broccoli-compare,broccoli-source-guard}`,
+installed `/usr/local/bin/{weed,isolate}`, built plugin `.wasm` under
+`plugins/*/`, and the server web build under `packages/web/build/client`.
 
 ```bash
 cd release/native
@@ -177,16 +177,19 @@ To preseed the server on every contestant machine instead, write
 
 The bundle ships `cli/print-client` — the print-station client. Run it on each
 machine that has a printer; it polls the server, renders syntax-highlighted PDFs
-(CJK font bundled), and runs the print command. Verified end-to-end: PDF
-generation + folder sink + `lp`-style command invocation + job status reporting.
+(CJK font bundled), prints them through CUPS, and reports each job once it has
+left the printer's queue.
 
 1. In the web UI (admin → print plugin config, **plugin** scope), add one or
    more **station tokens**.
 2. On each station: copy `cli/print-client` + `cli/print-client.toml.example` →
-   `print-client.toml`, set `[[server]].url`/`token` and `[[printer]].command`
-   (`lp -d <printer> {file}` for CUPS, or `folder:/path` to drop PDFs to a
-   folder).
-3. `print-client doctor` to check connectivity, then `print-client run`.
+   `print-client.toml`, set `[[server]].url`/`token` and `[[printer]].os_id` to
+   the queue's name (`lpstat -a` lists them). To write PDFs to a folder instead,
+   set `command = "folder:/path"`. Do not set `command = "lp ..."`: the station
+   then sees neither a jam nor when a job has printed.
+3. `print-client doctor` to check connectivity, then `print-client run`. Keep
+   the `print-client.state.json` it writes beside the config: a restart reads
+   from it which jobs are still in the printers.
 
 > Each rendered PDF is ~25 MB — the bundled CJK font is embedded un-subsetted.
 > Prints fine; just size temp/spool space accordingly.

@@ -7,6 +7,7 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import {
   unsettledMessageKey,
   useAsyncSubmit,
+  useIsMobile,
   useSelection,
 } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
@@ -35,7 +36,6 @@ import {
   Textarea,
   toast,
   useConfirmDialog,
-  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -50,21 +50,52 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
 
-import { PrinterBoard } from './components/PrinterBoard';
+import { JobActions, type JobHandlers } from './components/JobActions';
+import {
+  JobAuthor,
+  JobPrinter,
+  JobSeat,
+  JobStatus,
+  ProblemLabel,
+} from './components/JobCells';
+import { PrinterBoard, UnservedRooms } from './components/PrinterBoard';
+import { PrinterSelect } from './components/PrinterSelect';
 import { StationsPanel } from './components/StationsPanel';
-import { StatusPill } from './components/StatusPill';
+import { UnservedJobsList } from './components/UnservedJobsList';
 import { usePrintApi } from './hooks/usePrintApi';
+import { useRememberedRoom } from './hooks/useRememberedRoom';
 import { useStations } from './hooks/useStations';
 import { ALL_STATUSES, formatRelative } from './lib/format';
 import { JOBS_POLL } from './lib/live';
-import type { BoardPrinter } from './lib/printers';
-import type { PrintJob, PrintStatus, StaffMove } from './types';
+import {
+  type BoardPrinter,
+  type PrinterChoice,
+  printerChoices,
+  printerKey,
+} from './lib/printers';
+import type {
+  PrinterRef,
+  PrintJob,
+  PrintStatus,
+  StaffMove,
+  UnservedJobs,
+} from './types';
 
 const ANY = 'any';
 
 const PER_PAGE = 25;
+
+/** What a batch action needs to know of a picked job. */
+interface PickedJob {
+  moves: StaffMove[];
+  mayBePrinted: boolean;
+}
+
+function printerRef(choice: PrinterChoice | null): PrinterRef | null {
+  return choice && { station: choice.station, printer: choice.printer };
+}
 
 export function PrintQueuePage() {
   const { t } = useTranslation();
@@ -77,9 +108,15 @@ export function PrintQueuePage() {
   // organizers'.
   const canManage = user?.permissions.includes(CONTEST_MANAGE) ?? false;
 
-  const [statusFilter, setStatusFilter] = useState<PrintStatus | ''>('');
+  // A link may open the queue on the jobs of one status (`printQueuePath`).
+  const [searchParams] = useSearchParams();
+  const [statusFilter, setStatusFilter] = useState<PrintStatus | ''>(
+    () => ALL_STATUSES.find((s) => s === searchParams.get('status')) ?? '',
+  );
   const [stationFilter, setStationFilter] = useState('');
+  // A printer's key: two stations may have printers of one name.
   const [printerFilter, setPrinterFilter] = useState('');
+  const [roomChoice, setRoom] = useRememberedRoom(contestId);
   const [search, setSearch] = useState('');
   // Picked jobs, kept across pages and dropped when the filters or search
   // change, so a batch action never reaches a job the queue no longer shows.
@@ -87,6 +124,7 @@ export function PrintQueuePage() {
     statusFilter,
     stationFilter,
     printerFilter,
+    roomChoice,
     search,
   ]);
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -95,9 +133,12 @@ export function PrintQueuePage() {
   const [batchConfirm, setBatchConfirm] = useState<{
     type: 'reprint' | 'cancel' | 'pin';
     count: number;
-    fn: (printer?: string | null) => Promise<void>;
+    /** Of those, how many may have a copy on paper already. */
+    mayBePrinted: number;
+    fn: (target: PrinterRef | null) => Promise<void>;
   } | null>(null);
-  const [pinPrinter, setPinPrinter] = useState<string>('');
+  /** The printer the batch goes to: null for any, unset until picked. */
+  const [pinPrinter, setPinPrinter] = useState<PrinterChoice | null>();
   const [codeViewJob, setCodeViewJob] = useState<PrintJob | null>(null);
   const [codeSource, setCodeSource] = useState<string | null>(null);
 
@@ -107,18 +148,21 @@ export function PrintQueuePage() {
     useStations(contestId);
   const stations = stationsLoaded ? stationsResp.data : [];
   const stationNames = stations.map((s) => s.name);
-  const printerNames = [
-    ...new Set(
-      stations.flatMap((s) =>
-        (Array.isArray(s.printers) ? s.printers : []).map((p) => p.name),
-      ),
-    ),
-  ];
+  const printers = useMemo(
+    () => printerChoices(stationsResp?.data ?? []),
+    [stationsResp],
+  );
+  const printerPick = printers.find((p) => p.key === printerFilter);
+  // The room filter shows where the contest has rooms to tell apart. A room
+  // remembered from a seat plan that no longer has it filters nothing.
+  const rooms = stationsLoaded ? stationsResp.rooms : [];
+  const room = !stationsLoaded || rooms.includes(roomChoice) ? roomChoice : '';
 
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['print', 'jobs'] });
-    void queryClient.invalidateQueries({ queryKey: ['print', 'stations'] });
+    for (const read of ['jobs', 'stations', 'summary']) {
+      void queryClient.invalidateQueries({ queryKey: ['print', read] });
+    }
     setSelected(new Set());
   }, [queryClient]);
 
@@ -159,7 +203,9 @@ export function PrintQueuePage() {
   const [requeueing, setRequeueing] = useState<string | null>(null);
   const requeue = useCallback(
     async (printer: BoardPrinter) => {
-      setRequeueing(`${printer.station}/${printer.name}`);
+      setRequeueing(
+        printerKey({ station: printer.station, printer: printer.name }),
+      );
       try {
         const held = await Promise.all(
           (['claimed', 'printing'] as const).map((status) =>
@@ -192,6 +238,30 @@ export function PrintQueuePage() {
     [act, api, contestId, errorMessage, t],
   );
 
+  // Sends the jobs no station would take to a printer that works.
+  const [sending, setSending] = useState(false);
+  const sendUnserved = useCallback(
+    async (jobs: UnservedJobs, { station, printer, label }: PrinterChoice) => {
+      setSending(true);
+      try {
+        await act(
+          jobs.job_ids.map((id) => () => api.pinJob(id, { station, printer })),
+        );
+        toast.success(
+          t('print.unserved.sent', {
+            count: jobs.job_ids.length,
+            printer: label,
+          }),
+        );
+      } catch (error: unknown) {
+        toast.error(errorMessage(error, t('print.action.failed')));
+      } finally {
+        setSending(false);
+      }
+    },
+    [act, api, errorMessage, t],
+  );
+
   const handleViewCode = useCallback(
     async (job: PrintJob) => {
       setCodeViewJob(job);
@@ -209,13 +279,15 @@ export function PrintQueuePage() {
     [api, errorMessage, t],
   );
 
-  // The moves each listed job allowed when last fetched. A batch action goes
-  // only to the picked jobs that allow it, so a mixed pick never stops on a
-  // job in the wrong state.
-  const movesOf = useRef(new Map<number, StaffMove[]>());
+  // What each listed job allowed when last fetched. A batch action goes only
+  // to the picked jobs that allow it, so a mixed pick never stops on a job in
+  // the wrong state.
+  const listed = useRef(new Map<number, PickedJob>());
   const pickedFor = useCallback(
     (move: StaffMove) =>
-      [...selected].filter((id) => movesOf.current.get(id)?.includes(move)),
+      [...selected].filter((id) =>
+        listed.current.get(id)?.moves.includes(move),
+      ),
     [selected],
   );
   const batchAct = useCallback(
@@ -242,284 +314,198 @@ export function PrintQueuePage() {
           ...params,
           status: statusFilter || undefined,
           contest_id: String(contestId),
-          station: stationFilter || undefined,
-          printer: printerFilter || undefined,
+          station: printerPick?.station ?? (stationFilter || undefined),
+          printer: printerPick?.printer,
+          room: room || undefined,
         })
         .then((resp) => {
           for (const job of resp.data) {
-            movesOf.current.set(
-              job.id,
-              job.actions.filter((m) => canManage || m !== 'approve'),
-            );
+            listed.current.set(job.id, {
+              moves: job.actions.filter((m) => canManage || m !== 'approve'),
+              mayBePrinted: job.may_be_printed,
+            });
           }
           return resp;
         }),
-    [api, contestId, canManage, statusFilter, stationFilter, printerFilter],
+    [api, contestId, canManage, statusFilter, stationFilter, printerPick, room],
   );
 
-  const columns = useMemo<DataTableColumn<PrintJob>[]>(
-    () => [
-      {
-        id: 'id',
-        header: t('print.queue.col.id'),
-        cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            #{row.original.id}
-          </span>
+  const on = useMemo<JobHandlers>(() => {
+    const params = (job: PrintJob) => ({
+      id: String(job.id),
+      who: job.display_name || job.username,
+    });
+    /** Asks first when another copy may be a second one. */
+    const print = (
+      job: PrintJob,
+      title: string,
+      action: () => Promise<IdempotentResult<unknown>>,
+    ) =>
+      job.may_be_printed
+        ? confirm({
+            title,
+            description: t(
+              job.status === 'done'
+                ? 'print.queue.action.confirmReprint'
+                : 'print.queue.action.confirmReprintPrinting',
+              params(job),
+            ),
+            confirmLabel: title,
+            onConfirm: () => act([action]),
+          })
+        : void actNow(action);
+    return {
+      viewCode: (job) => void handleViewCode(job),
+      approve: (job) => void actNow(() => api.approveJob(job.id)),
+      reprint: (job) =>
+        print(job, t('print.queue.action.reprint'), () =>
+          api.reprintJob(job.id),
         ),
-      },
-      {
-        id: 'who',
-        header: t('print.queue.col.who'),
-        cell: ({ row }) => {
-          const { seat, room } = row.original;
-          return (
-            <div className="flex min-w-36 max-w-52 flex-col">
-              <span
-                className="truncate font-medium text-foreground"
-                title={row.original.display_name || row.original.username}
-              >
-                {row.original.display_name || row.original.username}
-              </span>
-              {(seat || room) && (
-                <span className="text-xs text-muted-foreground">
-                  {seat && (
-                    <span className="font-semibold tabular-nums text-foreground">
-                      {seat}
-                    </span>
-                  )}
-                  {seat && room && ' \u00b7 '}
-                  {room}
+      pin: (job, choice) =>
+        print(job, t('print.queue.action.pin'), () =>
+          api.pinJob(job.id, printerRef(choice)),
+        ),
+      cancel: (job) =>
+        confirm({
+          title: t('print.queue.action.cancel'),
+          description: t('print.queue.action.confirmCancel', params(job)),
+          confirmLabel: t('print.queue.action.cancel'),
+          destructive: true,
+          onConfirm: () => act([() => api.cancelJob(job.id)]),
+        }),
+    };
+  }, [act, actNow, api, confirm, handleViewCode, t]);
+
+  const isPhone = useIsMobile();
+  const columns = useMemo<DataTableColumn<PrintJob>[]>(() => {
+    const actions = (job: PrintJob) => (
+      <JobActions job={job} canManage={canManage} choices={printers} on={on} />
+    );
+    const pages = (job: PrintJob) =>
+      t('print.board.pages', { count: job.pages ?? job.pages_est ?? 0 });
+    // A phone shows each job as one block, what a runner reads first on top:
+    // columns would scroll the seat or the buttons off the screen.
+    if (isPhone) {
+      return [
+        {
+          id: 'job',
+          size: 300,
+          header: t('print.queue.tab.jobs'),
+          cell: ({ row: { original: job } }) => (
+            <div className="flex flex-col gap-1.5 py-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <JobSeat job={job} />
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {formatRelative(format, job.created_at)}
                 </span>
+              </div>
+              <JobAuthor job={job} />
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                {job.problem_label && (
+                  <ProblemLabel label={job.problem_label} />
+                )}
+                <code className="truncate font-mono text-foreground">
+                  {job.filename}
+                </code>
+                <span className="shrink-0 tabular-nums">{pages(job)}</span>
+              </div>
+              {(job.claimed_by || job.target_station) && (
+                <JobPrinter job={job} className="max-w-none flex-row gap-2" />
               )}
+              <div className="flex items-center justify-between gap-2">
+                <JobStatus job={job} className="min-w-0" />
+                <div className="-mr-3 shrink-0">{actions(job)}</div>
+              </div>
             </div>
-          );
+          ),
         },
-      },
-      {
-        id: 'problem',
-        header: t('print.queue.col.problem'),
-        cell: ({ row }) =>
-          row.original.problem_label ? (
-            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold text-foreground">
-              {row.original.problem_label}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          ),
-      },
-      {
-        id: 'file',
-        header: t('print.queue.col.file'),
-        cell: ({ row }) => (
-          <div className="flex flex-col">
-            <code
-              className="max-w-44 truncate font-mono text-xs text-foreground 2xl:max-w-xs"
-              title={row.original.filename}
-            >
-              {row.original.filename}
-            </code>
-            <span className="text-xs text-muted-foreground">
-              {row.original.language}
-            </span>
-          </div>
-        ),
-      },
-      {
-        id: 'pages',
-        header: t('print.queue.col.pages'),
-        cell: ({ row }) => (
-          <span className="tabular-nums text-xs text-muted-foreground">
-            {row.original.pages ?? row.original.pages_est ?? '—'}
-          </span>
-        ),
-      },
-      {
-        id: 'status',
-        header: t('print.queue.col.status'),
-        cell: ({ row }) => <StatusPill status={row.original.status} />,
-      },
-      {
-        id: 'station',
-        header: t('print.queue.col.station'),
-        cell: ({ row }) =>
-          row.original.claimed_by ? (
-            <div className="flex max-w-40 flex-col text-xs">
-              {row.original.claimed_printer && (
-                <span
-                  className="truncate text-foreground"
-                  title={row.original.claimed_printer}
-                >
-                  {row.original.claimed_printer}
-                </span>
-              )}
-              <span
-                className="truncate text-muted-foreground"
-                title={row.original.claimed_by}
-              >
-                {row.original.claimed_by}
-              </span>
-            </div>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          ),
-      },
+      ];
+    }
+    return [
       {
         id: 'created_at',
         accessorKey: 'created_at',
         sortKey: 'created_at',
         header: t('print.queue.col.created'),
         cell: ({ row }) => (
-          <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-            {formatRelative(format, row.original.created_at)}
-          </span>
+          <div className="flex flex-col whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+            <span>{formatRelative(format, row.original.created_at)}</span>
+            <span className="font-mono">#{row.original.id}</span>
+          </div>
         ),
+      },
+      {
+        id: 'who',
+        header: t('print.queue.col.who'),
+        cell: ({ row }) => (
+          <div className="flex min-w-36 max-w-52 flex-col">
+            <JobAuthor job={row.original} />
+            <JobSeat job={row.original} />
+          </div>
+        ),
+      },
+      {
+        id: 'file',
+        header: t('print.queue.col.file'),
+        cell: ({ row: { original: job } }) => (
+          <div className="flex items-center gap-2">
+            {job.problem_label && <ProblemLabel label={job.problem_label} />}
+            <div className="flex min-w-0 flex-col">
+              <code
+                className="max-w-36 truncate font-mono text-xs text-foreground 2xl:max-w-xs"
+                title={job.filename}
+              >
+                {job.filename}
+              </code>
+              <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                {job.language}
+                {' \u00b7 '}
+                {pages(job)}
+              </span>
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: 'status',
+        header: t('print.queue.col.status'),
+        cell: ({ row }) => (
+          <JobStatus job={row.original} className="max-w-56" />
+        ),
+      },
+      {
+        id: 'station',
+        header: t('print.queue.col.station'),
+        cell: ({ row }) => <JobPrinter job={row.original} />,
       },
       {
         id: 'actions',
         pinEnd: true,
         header: '',
-        cell: ({ row }) => {
-          const job = row.original;
-          return (
-            <div className="flex items-center justify-end gap-1">
-              {canManage && (
-                <WithTooltip content={t('print.queue.action.viewCode')}>
-                  <Button
-                    aria-label={t('print.queue.action.viewCode')}
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                    onClick={() => handleViewCode(job)}
-                    title={t('print.queue.action.viewCode')}
-                  >
-                    <Code2 className="h-4 w-4" />
-                  </Button>
-                </WithTooltip>
-              )}
-              {canManage && job.actions.includes('approve') && (
-                <WithTooltip content={t('print.queue.action.approve')}>
-                  <Button
-                    aria-label={t('print.queue.action.approve')}
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
-                    onClick={() => actNow(() => api.approveJob(job.id))}
-                    title={t('print.queue.action.approve')}
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                  </Button>
-                </WithTooltip>
-              )}
-              {job.actions.includes('reprint') && (
-                <WithTooltip content={t('print.queue.action.reprint')}>
-                  <Button
-                    aria-label={t('print.queue.action.reprint')}
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                    onClick={() =>
-                      // Nothing of a failed job is on paper, so it goes
-                      // straight back; any other may print a second copy.
-                      job.status === 'failed'
-                        ? void actNow(() => api.reprintJob(job.id))
-                        : confirm({
-                            title: t('print.queue.action.reprint'),
-                            description: t(
-                              job.status === 'printing'
-                                ? 'print.queue.action.confirmReprintPrinting'
-                                : 'print.queue.action.confirmReprint',
-                              {
-                                id: String(job.id),
-                                who: job.display_name || job.username,
-                              },
-                            ),
-                            confirmLabel: t('print.queue.action.reprint'),
-                            onConfirm: () =>
-                              act([() => api.reprintJob(job.id)]),
-                          })
-                    }
-                    title={t('print.queue.action.reprint')}
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                  </Button>
-                </WithTooltip>
-              )}
-              {job.actions.includes('cancel') && (
-                <WithTooltip content={t('print.queue.action.cancel')}>
-                  <Button
-                    aria-label={t('print.queue.action.cancel')}
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1 text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
-                    onClick={() =>
-                      confirm({
-                        title: t('print.queue.action.cancel'),
-                        description: t('print.queue.action.confirmCancel', {
-                          id: String(job.id),
-                          who: job.display_name || job.username,
-                        }),
-                        confirmLabel: t('print.queue.action.cancel'),
-                        destructive: true,
-                        onConfirm: () => act([() => api.cancelJob(job.id)]),
-                      })
-                    }
-                    title={t('print.queue.action.cancel')}
-                  >
-                    <Ban className="h-4 w-4" />
-                  </Button>
-                </WithTooltip>
-              )}
-              {printerNames.length > 0 && job.actions.includes('pin') && (
-                <Select
-                  value=""
-                  onValueChange={(v) =>
-                    actNow(() =>
-                      api.pinJob(job.id, v === '__clear__' ? null : v),
-                    )
-                  }
-                >
-                  <SelectTrigger
-                    className="h-7 w-7 px-0"
-                    aria-label={t('print.queue.action.pin')}
-                    title={t('print.queue.action.pin')}
-                  >
-                    <Crosshair className="h-3.5 w-3.5" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__clear__">
-                      {t('print.queue.action.clearPin')}
-                    </SelectItem>
-                    {printerNames.map((p) => (
-                      <SelectItem key={p} value={p}>
-                        {p}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
-          );
-        },
+        cell: ({ row }) => actions(row.original),
       },
-    ],
-    [
-      t,
-      format,
-      api,
-      act,
-      actNow,
-      confirm,
-      handleViewCode,
-      printerNames,
-      canManage,
-    ],
-  );
+    ];
+  }, [t, format, on, printers, canManage, isPhone]);
 
   const filterOptions = (
     all: string,
     options: { value: string; label: string }[],
   ) => [{ value: ANY, label: all }, ...options];
+
+  // A printer belongs to one station, so picking it drops another station.
+  const pickPrinter = (key: string) => {
+    setPrinterFilter(key);
+    setStationFilter('');
+  };
+
+  const mayBePrinted = (move: StaffMove) =>
+    pickedFor(move).filter((id) => listed.current.get(id)?.mayBePrinted).length;
+
+  const closeBatch = () => {
+    batchSubmit.reset();
+    setBatchConfirm(null);
+    setPinPrinter(undefined);
+  };
 
   const bulk = {
     approve: pickedFor('approve').length,
@@ -552,18 +538,21 @@ export function PrintQueuePage() {
             t('print.queue.filter.anyStation'),
             stationNames.map((s) => ({ value: s, label: s })),
           )}
-          onChange={(v) => setStationFilter(v === ANY ? '' : v)}
+          onChange={(v) => {
+            setStationFilter(v === ANY ? '' : v);
+            if (printerPick && printerPick.station !== v) setPrinterFilter('');
+          }}
         />
       )}
-      {printerNames.length > 0 && (
+      {printers.length > 0 && (
         <FilterDropdown
           icon={<Printer className="h-4 w-4" />}
           value={printerFilter || ANY}
           options={filterOptions(
             t('print.queue.filter.anyPrinter'),
-            printerNames.map((p) => ({ value: p, label: p })),
+            printers.map((p) => ({ value: p.key, label: p.label })),
           )}
-          onChange={(v) => setPrinterFilter(v === ANY ? '' : v)}
+          onChange={(v) => pickPrinter(v === ANY ? '' : v)}
         />
       )}
     </>
@@ -597,6 +586,7 @@ export function PrintQueuePage() {
             setBatchConfirm({
               type: 'reprint',
               count: bulk.reprint,
+              mayBePrinted: mayBePrinted('reprint'),
               fn: () => batchAct('reprint', (id) => api.reprintJob(id)),
             })
           }
@@ -605,7 +595,7 @@ export function PrintQueuePage() {
           {t('print.queue.action.reprint')}
         </Button>
       )}
-      {printerNames.length > 0 && bulk.pin > 0 && (
+      {printers.length > 0 && bulk.pin > 0 && (
         <Button
           variant="outline"
           size="sm"
@@ -613,8 +603,8 @@ export function PrintQueuePage() {
             setBatchConfirm({
               type: 'pin',
               count: bulk.pin,
-              fn: (printer) =>
-                batchAct('pin', (id) => api.pinJob(id, printer ?? null)),
+              mayBePrinted: mayBePrinted('pin'),
+              fn: (target) => batchAct('pin', (id) => api.pinJob(id, target)),
             })
           }
         >
@@ -630,6 +620,7 @@ export function PrintQueuePage() {
             setBatchConfirm({
               type: 'cancel',
               count: bulk.cancel,
+              mayBePrinted: 0,
               fn: () => batchAct('cancel', (id) => api.cancelJob(id)),
             })
           }
@@ -666,10 +657,46 @@ export function PrintQueuePage() {
             <PrinterBoard
               stations={stationsResp}
               activePrinter={printerFilter}
-              onPickPrinter={setPrinterFilter}
+              onPickPrinter={pickPrinter}
               onRequeue={(printer) => void requeue(printer)}
               requeueing={requeueing}
             />
+          )}
+          {stationsLoaded && (
+            <UnservedJobsList
+              rooms={stationsResp.unserved_jobs}
+              choices={printers}
+              busy={sending}
+              onSend={(jobs, choice) => void sendUnserved(jobs, choice)}
+            />
+          )}
+          {stationsLoaded && <UnservedRooms stations={stationsResp} />}
+          {/* Above the table, not among its filters: it outlasts the visit,
+              so a phone, which folds the filters away, must still show it. */}
+          {(rooms.length > 1 || room !== '') && (
+            <Select
+              value={room || ANY}
+              onValueChange={(v) => setRoom(v === ANY ? '' : v)}
+            >
+              <SelectTrigger
+                className="h-9 w-auto max-w-full gap-2 self-end"
+                aria-label={t('print.queue.room')}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANY}>
+                  {t('print.queue.filter.anyRoom')}
+                </SelectItem>
+                {[...new Set([...rooms, room])]
+                  .filter((r) => r !== '')
+                  .map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {r}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
           )}
           <DataTable<PrintJob>
             columns={columns}
@@ -680,7 +707,9 @@ export function PrintQueuePage() {
               statusFilter || 'all',
               stationFilter,
               printerFilter,
+              room,
             ]}
+            layout={isPhone ? 'fixed' : 'auto'}
             poll={JOBS_POLL}
             fetchFn={fetchJobs}
             searchable
@@ -716,11 +745,7 @@ export function PrintQueuePage() {
       <Dialog
         open={!!batchConfirm}
         onOpenChange={(o) => {
-          if (!o && !batchSubmit.submitting) {
-            batchSubmit.reset();
-            setBatchConfirm(null);
-            setPinPrinter('');
-          }
+          if (!o && !batchSubmit.submitting) closeBatch();
         }}
       >
         <DialogContent className="sm:max-w-sm">
@@ -753,27 +778,26 @@ export function PrintQueuePage() {
                     })}
             </DialogDescription>
           </DialogHeader>
-          {batchConfirm?.type === 'pin' && printerNames.length > 0 && (
-            <Select value={pinPrinter} onValueChange={setPinPrinter}>
-              <SelectTrigger
-                aria-label={t('print.queue.action.pinPlaceholder')}
-                className="h-8 text-sm"
-              >
-                <SelectValue
-                  placeholder={t('print.queue.action.pinPlaceholder')}
-                />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__clear__">
-                  {t('print.queue.action.clearPin')}
-                </SelectItem>
-                {printerNames.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {p}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          {!!batchConfirm?.mayBePrinted && (
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              {t('print.queue.action.batchMayBePrinted', {
+                count: batchConfirm.mayBePrinted,
+              })}
+            </p>
+          )}
+          {batchConfirm?.type === 'pin' && (
+            <PrinterSelect
+              choices={printers}
+              allowAny
+              label={t('print.queue.action.pinPlaceholder')}
+              value={pinPrinter?.key}
+              className="h-8 text-sm"
+              onPick={setPinPrinter}
+            >
+              {pinPrinter === undefined
+                ? t('print.queue.action.pinPlaceholder')
+                : (pinPrinter?.label ?? t('print.queue.action.clearPin'))}
+            </PrinterSelect>
           )}
           {batchSubmit.state.status === 'failed' && (
             <p role="alert" className="text-sm text-destructive">
@@ -784,11 +808,7 @@ export function PrintQueuePage() {
             <Button
               variant="ghost"
               disabled={batchSubmit.submitting}
-              onClick={() => {
-                batchSubmit.reset();
-                setBatchConfirm(null);
-                setPinPrinter('');
-              }}
+              onClick={closeBatch}
             >
               {t('print.dialog.cancel')}
             </Button>
@@ -798,19 +818,13 @@ export function PrintQueuePage() {
               }
               disabled={
                 batchSubmit.submitting ||
-                (batchConfirm?.type === 'pin' && !pinPrinter)
+                (batchConfirm?.type === 'pin' && pinPrinter === undefined)
               }
               onClick={async () => {
                 if (!batchConfirm) return;
-                const printer =
-                  batchConfirm.type === 'pin'
-                    ? pinPrinter === '__clear__'
-                      ? null
-                      : pinPrinter
-                    : undefined;
-                if (await batchSubmit.submit(() => batchConfirm.fn(printer))) {
-                  setBatchConfirm(null);
-                  setPinPrinter('');
+                const target = printerRef(pinPrinter ?? null);
+                if (await batchSubmit.submit(() => batchConfirm.fn(target))) {
+                  closeBatch();
                 }
               }}
             >

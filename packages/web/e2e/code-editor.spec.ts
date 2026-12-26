@@ -256,6 +256,20 @@ test('a run the judge failed to run says so', async ({ page }) => {
   await expect(page.getByText(/The judge failed to run this/)).toBeVisible();
 });
 
+test('a run that failed for a known cause names it over its finished cases', async ({
+  page,
+}) => {
+  await runTwoCases(page, () => {
+    const failed = codeRun('SystemError', 1);
+    return {
+      ...failed,
+      result: { ...failed.result, error_code: 'OPERATION_LOST' },
+    };
+  });
+  await expect(page.getByText(/judging step was lost/)).toBeVisible();
+  await expect(page.getByText('out 1')).toBeVisible();
+});
+
 test('fullscreen shows the latest result beside Submit', async ({ page }) => {
   await mockApi(page, 'contestant');
   await recordSubmits(page);

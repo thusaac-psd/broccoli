@@ -91,20 +91,34 @@ token = "PRINTSTATION-xxxxxxxx"
 [[printer]]
 name  = "main"
 os_id = "HP_LaserJet_Room_A"      # CUPS / Windows queue name
-# command = "lp -d {printer} {file}"   # optional override
-# command = "folder:/var/spool/contest" # or a folder sink (no real printer)
+# In place of os_id, a folder sink (no real printer) or another program:
+# command = "folder:/var/spool/contest"
+# command = "my-printer {file}"
 ```
+
+Name a CUPS or Windows printer by `os_id`. A `command` hides the printer from
+the station, which then sees neither a jam nor when a job has printed;
+`print-client doctor` warns when a command only calls `lp` or `lpr`.
+
+The station saves what it holds (jobs in the printers' queues, reports no server
+has taken yet) in `print-client.state.json` beside the config, so a restart
+neither loses a job nor prints it twice. Keep the file with the config. Ctrl-C
+or SIGTERM lets the jobs being sent finish. A station killed while it sends a
+job reports it `failed` with `may_be_printed` at the next start.
 
 ### Printing backends
 
 - **macOS / Linux:** CUPS via `lp` (printers enumerated with `lpstat`). CUPS
   prints silently to any installed printer, including USB and driverless queues.
+  `lp` is told the config's `paper` (`-o media=A4`).
 - **Windows:** a bundled copy of **SumatraPDF**, a silent command-line printer.
   It ships inside the client and is extracted to
   `%LOCALAPPDATA%\broccoli-print\` on first use, so there is no separate install
   and no print dialog to click. SumatraPDF is GPLv3; see
   `client/assets/windows/SumatraPDF-LICENSE.txt`.
 - **Configurable command template** (`{printer}`, `{file}`) for anything else.
+  Like SumatraPDF and `lp`, a command that runs for two minutes is stopped. A
+  command that exits non-zero counts as failed, and its pages may be out.
 - **Folder sink** (`folder:/path`) writes the PDF to a directory, a universal
   fallback, great for testing.
 
@@ -120,15 +134,32 @@ asked and are always used. The heartbeat sends each printer's `state` (`ready`,
   than two of the station's jobs wait in its queue, and the least busy printer
   picks first, so the work follows each printer's real speed and a slow or
   jammed printer never swallows the queue.
-- **Done means printed.** On CUPS a job is reported `printing` once sent and
-  `done` once it leaves the printer's queue. Elsewhere it is `done` once sent.
+- **Done means printed.** A job is reported `printing` before it is sent. On
+  CUPS it is `done` once it leaves the printer's queue, unless CUPS says
+  otherwise: a job canceled there is `failed`, and one CUPS gave up on is
+  `returned` the first time and `failed` the second. A job moved to a queue the
+  station does not follow is canceled and `returned`. The state comes from
+  `ipptool` (package `cups-ipp-utils`, installed with CUPS), else from
+  `lpstat`'s reasons. Elsewhere a job is `done` once sent.
+- **A printer that takes no job rests.** When nothing was sent (`lp` refuses,
+  the program is missing, a folder is full), the job is `returned` for another
+  printer. When SumatraPDF or a command fails after it started, or anything runs
+  out of time, pages may be out: the job is `failed` with `may_be_printed`.
+  Either way the printer reports `error` with the reason, then is tried again
+  after `cooldown_secs`, at least 30 seconds. A job that cannot be rendered is
+  `failed` at once.
+- **No job blocks the queue.** The server counts how often a job is `returned`
+  since it was last queued. From the second time it waits behind the other jobs.
 - **Back off only on trouble.** A printer the system reports jammed, out of
   paper, offline or stopped, or whose oldest job makes no progress for two
   minutes plus fifteen seconds a page, leaves rotation at once. After 30 seconds
   of trouble its waiting jobs are cancelled in CUPS and reported `returned`, so
   another printer takes them; a job that cannot be cancelled is reported
-  `failed` for staff to check. Once the printer is ready again it rests
-  `cooldown_secs` (60) before it takes work.
+  `failed` with `may_be_printed` for staff to check. Once the printer is ready
+  again it rests `cooldown_secs` (60) before it takes work. A jam or an open
+  cover is trouble even as a CUPS warning; running low is not. CUPS says
+  `connecting-to-device` at the start of every network print, so that counts as
+  trouble only once it has lasted 30 seconds.
 - The server refuses a claim onto a printer whose last heartbeat says `error`,
   and keeps when that error began (`error_since`).
 
@@ -169,35 +200,45 @@ emoji) print as a missing-glyph box rather than vanishing.
 | cancel   | staff                  | any state except `done` / `canceled`                 | `canceled` |
 | reprint  | staff                  | `done`, `failed`, or `printing` on a stalled printer | `pending`  |
 | pin      | staff                  | `pending`, `done`, `failed`                          | `pending`  |
-| claim    | any station            | `pending`, or `claimed` past the 10-min lease        | `claimed`  |
+| claim    | any station            | `pending`, or `claimed` with a lapsed claim          | `claimed`  |
 | printing | the station holding it | `claimed`                                            | `printing` |
 | done     | the station holding it | `claimed`, `printing`                                | `done`     |
 | failed   | the station holding it | `claimed`, `printing`                                | `failed`   |
 | returned | the station holding it | `claimed`, `printing`                                | `pending`  |
 
-A job pinned to a printer prints only on that printer: a station's job listing
-offers only unpinned jobs and jobs pinned to a printer its last heartbeat
-listed, filtered before the listing's limit, and a claim onto any other printer
-answers 409. A move from any other state answers 409 too. Concurrent stations
-are serialized by an atomic SQL claim, so a job is never printed twice. A
-station that crashes after claiming a job but before reporting `printing` loses
-it after the 10-minute claim lease: another station may then claim it, after
-which the first station's reports are refused. Until that happens, the holding
-station may still report however late. A job that reported `printing` has
-reached a printer and is never claimed again: if its station goes quiet, it
-waits for staff to cancel it or, once its printer is stalled, send it again. A
-printer is stalled when it reports an error, its station has not checked in for
-45 seconds, a job has been printing on it for 5 minutes, or the lease has
-passed. The staff queue offers each job only the moves it allows now. The client
-reports `printing` before it prints and does not print a job whose `printing`
-report is refused. Requeueing and claiming clear the previous run's claim, page
-count and error; a `returned` job keeps the station's reason in `error` until it
-is claimed again, and keeps its pin.
+A job pinned to a printer prints only on that printer. A station's listing names
+its printers that are free (`printers`, a JSON array) and offers only jobs one
+of them may take, a few unpinned and a few pinned to each; a claim onto any
+other printer answers 409. A move from any other state answers 409 too.
+
+Concurrent stations are serialized by an atomic SQL claim. Every claim gets a
+`claim_id`, which the station's reports carry: a report under any other claim
+than the current one answers 409, so what happened to an earlier copy never ends
+a later one. The heartbeat lists the claims the station holds (`holding`), and
+its answer names the ones that are no longer current (`void`): staff canceled
+the job or sent it again. The station cancels those in CUPS and says nothing
+more about them. SumatraPDF, folders and commands name no queued job, so a copy
+already sent there still prints.
+
+A claim that has not reported `printing` lapses when its station has not checked
+in for 45 seconds, after 10 minutes, or for that same station, which lost the
+answer to its claim: the job may then be claimed again. A job that reported
+`printing` has reached a printer and is never claimed again: if its station goes
+quiet, it waits for staff to cancel it or, once its printer is stalled, send it
+again. A printer is stalled when it reports an error, when its station has not
+checked in for 45 seconds, or when nothing has come out for 5 minutes plus 15
+seconds a page. The station's own limit (2 minutes plus the same per page) comes
+first and hands the job back, so the server's catches only a station that
+cannot. The staff queue offers each job only the moves it allows now.
+
+A station does not print a job whose `printing` report is refused. It keeps
+every other report until the server takes it, and the server accepts the same
+report again under the same claim. Requeueing and claiming clear the previous
+run's claim, page count and error; a `returned` job keeps the station's reason
+in `error` until it is claimed again, and keeps its pin.
 
 `GET admin/stations` lists each station with its `rooms` and each printer's
 health and work: `pages_printed`, `jobs_done`, `jobs_in_printer`,
-`last_printed_at`, and `stalled` with `stalled_since` (in error, holding a job
-printing for over five minutes, or on a station gone offline with jobs).
-`pending_jobs` counts the jobs waiting for a printer. With `contest_id` the
-counts are that contest's, and `unserved_rooms` names its rooms no station
-prints.
+`last_printed_at`, and `stalled` with `stalled_since` (as above). `pending_jobs`
+counts the jobs waiting for a printer. With `contest_id` the counts are that
+contest's, and `unserved_rooms` names its rooms no station prints.

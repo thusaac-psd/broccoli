@@ -38,7 +38,9 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
   const messageQuery = useDlqMessage(messageId);
   const { data } = messageQuery;
   const messageState = useQueryState(messageQuery);
-  const meta = data ? messageTypeMeta(data.message_type) : null;
+  const meta = data
+    ? messageTypeMeta(data.message_type, data.error_code)
+    : null;
 
   const [confirm, confirmDialog] = useConfirmDialog();
 

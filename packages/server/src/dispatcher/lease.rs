@@ -1,5 +1,5 @@
 //! Lease-refresh fiber: keeps the lease of every in-flight unit this server
-//! owns and still works on fresh, so the steal scanner leaves that work alone
+//! owns, still works on and makes progress with fresh, so the steal scanner leaves that work alone
 //! (see `judging::LiveDispatches`).
 
 use std::time::Duration;
@@ -15,6 +15,7 @@ pub async fn run(
     server_id: String,
     live: judging::LiveDispatches,
     interval_secs: u64,
+    max_idle: Option<Duration>,
     mut cancel: watch::Receiver<bool>,
 ) {
     let mut interval = tokio::time::interval(Duration::from_secs(interval_secs.max(1)));
@@ -23,7 +24,7 @@ pub async fn run(
     loop {
         tokio::select! {
             _ = interval.tick() => {
-                let refresh = judging::refresh_leases(&db, &server_id, &live);
+                let refresh = judging::refresh_leases(&db, &server_id, &live, max_idle);
                 match common::deadline::bounded("dispatcher.lease", common::deadline::BACKGROUND_STEP, refresh).await {
                     Some(Ok(counts)) => {
                         if counts.judgements > 0 || counts.code_runs > 0 {

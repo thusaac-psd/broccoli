@@ -48,10 +48,10 @@ time.
 | Setting                    | What it does                                                                                                                                       |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Enable printing**        | The master switch. Off by default.                                                                                                                |
-| **Require approval**       | When on, every request waits as _Awaiting approval_ until a volunteer approves it. Leave it off to send prints straight to the printers.           |
+| **Require approval**       | When on, every request waits as _Awaiting approval_ until an organizer (`contest:manage`) approves it. Runners cannot approve. Leave it off to send prints straight to the printers. |
 | **Max pages per job**      | A request whose estimated length is over this limit is rejected the moment a contestant submits it, with a clear message. 50 by default: it only guards against an accidental 900-page print. |
 | **Header banner**          | Optional text printed at the top of every page, usually the contest name.                                                                          |
-| **Print stations**         | One entry per print station, a name and a token. See [Print stations](#print-stations) below.                                                       |
+| **Print stations**         | One entry per print station: a name, a token and the rooms it prints for. See [Print stations](#print-stations) below.                                |
 
 ### Print stations
 
@@ -72,6 +72,23 @@ There are two kinds of entry.
 - A **global station**, listed in the plugin's deployment-wide settings, works
   for every contest on the server. This is convenient when one print desk serves
   a whole event. The queue shows it as `global/<name>`.
+
+#### Rooms
+
+**Rooms** decides which contestants' printouts a station prints, so that each
+hall's printouts come out in that hall. List the rooms as the seat plan spells
+them; spaces around a name and upper or lower case do not matter.
+
+- A station that **lists rooms** prints for the contestants seated in them, and
+  for nobody else.
+- A station that **lists none** prints for every room no other station lists,
+  and for contestants with no room. One such station is all a venue with a
+  single print desk needs. A global station with no rooms leaves a contest's
+  own stations the rooms they list, in that contest.
+
+If every station lists rooms, a contestant with no room has no printer. Keep one
+station without rooms, or give everyone a room. A job staff pin to a printer
+goes there whatever the contestant's room.
 
 :::warning[Treat tokens like passwords]
 
@@ -192,9 +209,11 @@ so volunteers do not install anything extra.
   the printer prints from the operating system, it prints from here.
 - On **Windows** it prints through a bundled copy of SumatraPDF that travels
   inside the station. There is no separate install and no print dialog to click.
-- For anything unusual, such as label printers or raw queues, you can supply your
-  own command with `{printer}` and `{file}` placeholders, for example
-  `command = "lp -d {printer} {file}"`.
+- For a printer the operating system does not list, you can supply your own
+  command with `{printer}` and `{file}` placeholders, for example
+  `command = "my-printer {file}"`. Name every printer the system does list by its
+  `os_id`: with a command the station sees neither a jam nor when a job has
+  printed.
 - Setting `command = "folder:/path"` writes the PDF to a folder instead of
   printing. This is useful for testing, archiving, or a fully manual workflow.
 
@@ -207,8 +226,10 @@ near the code editor, is off until you turn on **Allow printing pasted code**
 use it. Every print a contestant sends in the contest counts toward **Max
 jobs per contestant** (`max_jobs_per_user`, 100 by default, 0 for no limit);
 staff prints do not count, and a job that fails or that staff cancel is given back. After requesting a print they see its status, queued, printing,
-or printed, so they know whether to walk to the print desk. If approval is
-required, their request shows as awaiting approval until a volunteer releases it.
+or printed, so they know whether to walk to the print desk. A queued
+print says how many are ahead of it, and one that failed says to ask a staff
+member. If approval is required, their request shows as awaiting approval until
+an organizer releases it.
 
 ## Running the queue
 
@@ -216,16 +237,19 @@ Each contest has its own **Print Queue**, under **Staff** in the contest's
 sidebar. Runners (anyone with `contest:assist`, which the built-in runner, judge
 and admin roles have) work it, as they work balloons. It lists the contest's jobs with the
 contestant and their seat, problem, file, page count, and live status, and it
-updates on its own as jobs move. The search box also finds jobs by seat or room. From here a volunteer can do the following.
+updates on its own as jobs move. The search box also finds jobs by login, seat or room,
+and in a contest with several rooms the room filter keeps to one of them, which
+your browser remembers for that contest. From here a volunteer can do the following.
 
 - **Approve** a job that is awaiting approval (organizers with `contest:manage`
   only).
-- **Reprint** a job that came out wrong, which sends it back into the queue.
+- **Reprint** a job that came out wrong, which sends it back into the queue. When
+  a copy is or may be on paper already, you are asked first.
 - **Cancel** a job that should not print.
 - **Pin** a job, or several, to a specific printer. Only that printer prints
   it, and other stations never see it, so work keeps flowing while the
-  printer's station is offline. Pinning is how a room's prints reach the printer
-  in that room.
+  printer's station is offline. A room's prints reach the printer in that room by
+  the station's [Rooms](#rooms) setting; pin only for an exception.
 - **View** the code that will be printed before releasing it (organizers with
   `contest:manage` only).
 
@@ -236,9 +260,22 @@ and says since when and why. Its **Move jobs to another printer** button sends
 what it holds back to the queue, where the other printers take it. Select a
 printer's name to see only its jobs.
 
-The **Stations** tab lists your print stations, whether each is online, and the
-rooms it prints for. If the seat plan has a room no station prints for, both
-tabs say so.
+When jobs wait that no online station with a working printer would take, because
+a room's station died or its printer jammed, the page lists them by room. **Send
+to printer** sends a room's waiting jobs to another printer.
+
+A failed job shows what its station reported. _May be on paper_ means the
+station could not take the job off the printer's queue, or was cut off while
+sending it: look at the printer before you print it again.
+
+The **Stations** tab lists the contest's print stations and the global ones,
+whether each is online, and the rooms it prints for. If the seat plan has a room
+no station prints for, both tabs say so. A room a station lists in which no
+contestant sits, a misspelled name for example, is pointed out beside it.
+
+The contest's overview also brings up printing that needs a person: a stalled
+printer, jobs no working printer takes, failed prints, and, for organizers, jobs
+awaiting approval.
 
 When the contest has a seat plan, every printed page carries the contestant's
 seat and room in large type at the top right, so a runner can sort a stack of
@@ -253,14 +290,19 @@ printouts by desk without looking anyone up. See
 />
 
 A new job starts at `pending`, or at `pending_approval` if the contest requires
-approval, in which case a volunteer's approval moves it to `pending`. A print
-station then claims it, prints it, and marks it `done`. A render or printer
-problem sends it to `failed`. A volunteer can cancel a job before it finishes, and
+approval, in which case an organizer's approval moves it to `pending`. A print
+station then claims it, prints it, and marks it `done`. A job a
+printer does not take goes back to the queue for another, and waits behind the
+other jobs from the second time. One that cannot be rendered ends as `failed`. A volunteer can cancel a job before it finishes, and
 any finished job can be reprinted, which returns it to the queue.
 
 When several stations are running, the server hands each job to exactly one of
-them using an atomic claim, so the same job is never printed twice, even if two
-stations ask for work at the same instant.
+them using an atomic claim, so two stations that ask for work at the same instant
+never print the same job. Everything a station reports is about its own claim:
+once staff cancel a job or send it again, a late report about the earlier copy
+changes nothing, and that station takes the copy off its printer's queue if it
+has not come out. A job a station took and did not start printing goes to another
+station once the first has been offline for 45 seconds.
 
 ## Languages and fonts
 
@@ -277,6 +319,7 @@ placeholder box rather than vanishing.
 | `doctor` cannot reach the server     | Wrong server address, or the machine is not on the contest network. Check the `url` in `print-client.toml`.                |
 | `doctor` says the token was rejected | The token is not in the contest's (or the global) **Print stations** list, or it has a typo. Copy it again. A contest station also needs `contest = <id>` under its `[[server]]`, naming the contest that lists the token. |
 | A printer is not found               | The `os_id` does not match the operating system's printer name. Run `lpstat -p` (macOS, Linux) or check Printers & scanners (Windows). |
-| Jobs sit at _Awaiting approval_      | **Require approval** is on. Approve them from the Print Queue, or turn the setting off.                                     |
+| Jobs sit at _Awaiting approval_      | **Require approval** is on. An organizer (`contest:manage`) approves them from the Print Queue, or turns the setting off.   |
+| Jobs of one room stay _Queued_       | No online station prints for that room. The Print Queue names the room; start its station, or send the jobs to another printer. |
 | A request is rejected as too long    | It is over **Max pages per job**. Raise the limit, or ask the contestant to trim the file.                                 |
 | Non-Latin characters look wrong      | Usually fine thanks to the embedded font. A placeholder box means the font lacks that exact glyph, such as an emoji.       |

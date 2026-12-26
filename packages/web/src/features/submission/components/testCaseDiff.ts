@@ -40,13 +40,14 @@ export function diffNullableField<T>(
   return value === current ? 'same' : 'different';
 }
 
-/** The subset of `TestCaseResultResponse` the diff cares about. */
+/**
+ * The subset of `TestCaseResultResponse` that decides whether a case changed:
+ * its outcome. Time, memory and checker output differ from run to run whatever
+ * changed. The server counts a version's `case_changes` by the same rule.
+ */
 export interface DiffableTestCase {
   verdict?: string | null;
   score?: number | null;
-  time_used?: number | null;
-  memory_used?: number | null;
-  checker_output?: string | null;
 }
 
 export type CaseDiffStatus = 'changed' | 'unknown' | 'unchanged';
@@ -69,9 +70,6 @@ export function testCaseDiffStatus(
   const diffs: FieldDiff[] = [
     diffNullableField(testCase.verdict, currentTestCase.verdict),
     diffNullableField(testCase.score, currentTestCase.score),
-    diffNullableField(testCase.time_used, currentTestCase.time_used),
-    diffNullableField(testCase.memory_used, currentTestCase.memory_used),
-    diffNullableField(testCase.checker_output, currentTestCase.checker_output),
   ];
 
   if (diffs.includes('different')) return 'changed';

@@ -1,6 +1,11 @@
 // Written from the plugin's Rust types: change those, then run its tests with
 // WRITE_PLUGIN_CONTRACT=1. The tests fail while the two differ.
 
+/** What the plugin holds its callers to. */
+export const LIMITS = {
+  AHEAD_MAX: 100,
+} as const;
+
 export type ArbitraryJobRequest = {
   /**
    * Problem the code was written against, when printed from a contest
@@ -46,6 +51,9 @@ export type JobRow = {
   contest_id: number | null;
   user_id: number;
   username: string;
+  /**
+   * The contestant's name now, as their account has it.
+   */
   display_name: string | null;
   problem_label: string | null;
   submission_id: number | null;
@@ -53,11 +61,24 @@ export type JobRow = {
   filename: string;
   pages_est: number | null;
   pages: number | null;
+  /**
+   * The printer staff pinned the job to, with its station.
+   */
+  target_station: string | null;
   target_printer: string | null;
   status: JobStatus;
   claimed_by: string | null;
   claimed_printer: string | null;
   error: string | null;
+  /**
+   * Whether a copy is, or may be, on paper, so another one is a second.
+   */
+  may_be_printed: boolean;
+  /**
+   * How many jobs wait before this one for the same printers, counted up
+   * to [`AHEAD_MAX`]; only on the caller's own oldest queued job.
+   */
+  ahead: number | null;
   /**
    * Where the contestant sits in the job's contest, if staff set it.
    */
@@ -105,7 +126,15 @@ export type Pagination = {
  * The printer staff send a job to; none lets any printer take it.
  */
 export type PinRequest = {
-  printer: string | null;
+  target: PrinterRef | null;
+};
+
+/**
+ * One printer of one station: two stations may both have a "main".
+ */
+export type PrinterRef = {
+  station: string;
+  printer: string;
 };
 
 /**
@@ -126,8 +155,8 @@ export type PrinterView = {
   jobs_in_printer: number;
   last_printed_at: number | null;
   /**
-   * In error, on a station gone offline while holding jobs, or holding a
-   * job printing for longer than [`STALL_SECS`]: staff should look.
+   * In error, on a station gone offline while holding jobs, or holding an
+   * overdue job (`lifecycle::overdue_sql`): staff should look.
    */
   stalled: boolean;
   /**
@@ -164,6 +193,11 @@ export type StationView = {
    * station names.
    */
   rooms: Array<string>;
+  /**
+   * Those of its rooms no contestant of the contest sits in, a misspelling
+   * perhaps.
+   */
+  empty_rooms: Array<string>;
   printers: Array<PrinterView>;
 };
 
@@ -177,10 +211,53 @@ export type Stations = {
    */
   pending_jobs: number;
   /**
+   * Jobs awaiting approval.
+   */
+  approval_jobs: number;
+  /**
+   * Failed jobs nobody has sent again or canceled.
+   */
+  failed_jobs: number;
+  /**
+   * Of the pending jobs, those no online station with a working printer
+   * would take, by room; empty when no contest was asked about.
+   */
+  unserved_jobs: Array<UnservedJobs>;
+  /**
+   * The contest's rooms with contestants, as the seat plan spells them.
+   */
+  rooms: Array<string>;
+  /**
    * The contest's rooms no station prints for; none when no contest was
    * asked about.
    */
   unserved_rooms: Array<string> | null;
+};
+
+/**
+ * The contest's printing at a glance, for the staff's sidebar.
+ */
+export type Summary = {
+  enabled: boolean;
+  /**
+   * Jobs queued or awaiting approval.
+   */
+  waiting: number;
+};
+
+/**
+ * The waiting jobs of one room that no station would take.
+ */
+export type UnservedJobs = {
+  /**
+   * None for contestants with no room.
+   */
+  room: string | null;
+  jobs: number;
+  /**
+   * The oldest of them, at most [`UNSERVED_IDS`], to send elsewhere.
+   */
+  job_ids: Array<number>;
 };
 
 /** What each route answers with, and the body it reads. */
@@ -219,5 +296,8 @@ export interface Routes {
   };
   'GET /api/plugins/print/admin/stations': {
     answer: Stations;
+  };
+  'GET /api/plugins/print/contests/{contest_id}/summary': {
+    answer: Summary;
   };
 }

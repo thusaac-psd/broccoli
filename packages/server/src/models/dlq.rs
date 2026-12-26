@@ -326,8 +326,11 @@ pub struct BulkRetryDlqResponse {
 pub struct BulkRetryError {
     #[schema(example = 7)]
     pub id: i32,
-    #[schema(example = "Message not found")]
-    pub error: String,
+    /// Why it was refused, as an error body's `code`.
+    #[schema(example = "NOT_FOUND")]
+    pub code: String,
+    #[schema(example = "Submission 7 not found")]
+    pub message: String,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

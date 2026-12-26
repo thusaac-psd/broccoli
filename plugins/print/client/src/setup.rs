@@ -89,7 +89,7 @@ fn collect_printers() -> Result<Vec<PrinterCfg>> {
             .cloned()
             .collect();
         let custom_idx = options.len();
-        options.push("Custom command / folder sink…".to_string());
+        options.push("Folder sink / custom command…".to_string());
         let done_idx = options.len();
         options.push(if printers.is_empty() {
             "Done (no printers — use a folder sink later)".to_string()
@@ -110,7 +110,9 @@ fn collect_printers() -> Result<Vec<PrinterCfg>> {
                 .with_prompt("    Printer name")
                 .interact_text()?;
             let command: String = Input::new()
-                .with_prompt("    Command template or folder sink (e.g. `lp -d X {file}` or `folder:/tmp/prints`)")
+                .with_prompt(
+                    "    Folder sink or command (e.g. `folder:/tmp/prints` or `my-printer {file}`)",
+                )
                 .interact_text()?;
             printers.push(PrinterCfg {
                 name: name.trim().to_string(),

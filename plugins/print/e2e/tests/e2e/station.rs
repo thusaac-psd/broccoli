@@ -2,9 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use crate::common::E2eTestApp;
-
-const ROUTES: &str = "/api/v1/p/print/api/plugins/print";
+use crate::common::{E2eTestApp, ROUTES, desk};
 
 /// An admin, and a contest printing pasted code under `config`, whose
 /// deployment lists one station per token.
@@ -55,26 +53,6 @@ async fn print(app: &E2eTestApp, admin: &str, contest: i32, n: usize) {
     assert_eq!(res.status, 201, "{}", res.text);
 }
 
-/// A station's request with its token: the status and the JSON answer.
-async fn station(
-    app: &E2eTestApp,
-    token: &str,
-    method: reqwest::Method,
-    path: &str,
-    body: Option<Value>,
-) -> (u16, Value) {
-    let mut req = app
-        .client
-        .request(method, format!("{}{ROUTES}{path}", app.base_url))
-        .header("Authorization", format!("PrintStation {token}"));
-    if let Some(body) = body {
-        req = req.json(&body);
-    }
-    let res = req.send().await.expect("station request");
-    let status = res.status().as_u16();
-    (status, res.json().await.unwrap_or(Value::Null))
-}
-
 /// The contest's Printing > Header banner reaches the station with the job,
 /// and a station that resends a report whose answer it lost is told it still
 /// holds the job, so it prints it instead of leaving it stuck.
@@ -90,50 +68,29 @@ async fn a_station_prints_the_contests_banner_and_may_resend_a_report() {
     .await;
     print(&app, &admin, contest, 0).await;
 
-    let (status, body) = station(
-        &app,
-        "tok-a",
-        reqwest::Method::POST,
-        "/stations/heartbeat",
-        Some(json!({ "printers": [{ "name": "main", "state": "ready" }] })),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
-    let (status, body) = station(&app, "tok-a", reqwest::Method::GET, "/stations/jobs", None).await;
-    assert_eq!(status, 200, "{body}");
-    let job = &body["data"][0];
-    assert_eq!(job["banner"], "Regionals 2026", "{body}");
-    let id = job["id"].as_i64().expect("job id");
+    let station = desk(&app, "tok-a");
+    station.ready(&["main"]).await;
+    let jobs = station.offered(&["main"], 5).await;
+    assert_eq!(jobs[0]["banner"], "Regionals 2026", "{jobs:?}");
+    let id = jobs[0]["id"].as_i64().expect("job id");
 
-    let (status, body) = station(
-        &app,
-        "tok-a",
-        reqwest::Method::POST,
-        &format!("/stations/jobs/{id}/claim"),
-        Some(json!({ "printer": "main" })),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
+    let claim = station.claim(id, "main").await.expect("claimed");
     for report in ["printing", "printing", "done", "done"] {
-        let (status, body) = station(
-            &app,
-            "tok-a",
-            reqwest::Method::POST,
-            &format!("/stations/jobs/{id}/status"),
-            Some(json!({ "status": report, "pages": 1 })),
-        )
-        .await;
-        assert_eq!(status, 200, "a repeated '{report}' is accepted: {body}");
+        assert_eq!(
+            station
+                .report(id, &claim, json!({ "status": report, "pages": 1 }))
+                .await,
+            200,
+            "a repeated '{report}' is accepted"
+        );
     }
-    let (status, body) = station(
-        &app,
-        "tok-a",
-        reqwest::Method::POST,
-        &format!("/stations/jobs/{id}/status"),
-        Some(json!({ "status": "failed", "error": "late" })),
-    )
-    .await;
-    assert_eq!(status, 409, "a printed job never turns failed: {body}");
+    assert_eq!(
+        station
+            .report(id, &claim, json!({ "status": "failed", "error": "late" }))
+            .await,
+        409,
+        "a printed job never turns failed"
+    );
 
     let res = app
         .get_with_token(&format!("{ROUTES}/admin/jobs?contest_id={contest}"), &admin)
@@ -161,46 +118,26 @@ async fn four_stations_racing_for_two_hundred_jobs_print_each_exactly_once() {
 
     let app = &app;
     let runs = tokens.map(|token| async move {
+        let station = desk(app, token);
+        station.ready(&["main"]).await;
         let mut printed = Vec::new();
         loop {
-            let (status, body) = station(
-                app,
-                token,
-                reqwest::Method::GET,
-                "/stations/jobs?limit=12",
-                None,
-            )
-            .await;
-            assert_eq!(status, 200, "{body}");
-            let jobs = body["data"].as_array().cloned().unwrap_or_default();
+            let jobs = station.offered(&["main"], 12).await;
             if jobs.is_empty() {
                 return printed;
             }
             for job in jobs {
                 let id = job["id"].as_i64().expect("job id");
-                let (status, body) = station(
-                    app,
-                    token,
-                    reqwest::Method::POST,
-                    &format!("/stations/jobs/{id}/claim"),
-                    Some(json!({ "printer": "main" })),
-                )
-                .await;
-                match status {
-                    200 => {}
-                    409 => continue,
-                    _ => panic!("claim #{id}: {status} {body}"),
-                }
+                let claim = match station.claim(id, "main").await {
+                    Ok(claim) => claim,
+                    Err(409) => continue,
+                    Err(status) => panic!("claim #{id}: {status}"),
+                };
                 for report in ["printing", "done"] {
-                    let (status, body) = station(
-                        app,
-                        token,
-                        reqwest::Method::POST,
-                        &format!("/stations/jobs/{id}/status"),
-                        Some(json!({ "status": report, "pages": 1 })),
-                    )
-                    .await;
-                    assert_eq!(status, 200, "{token} '{report}' #{id}: {body}");
+                    let status = station
+                        .report(id, &claim, json!({ "status": report, "pages": 1 }))
+                        .await;
+                    assert_eq!(status, 200, "{token} '{report}' #{id}");
                 }
                 printed.push(id);
             }
@@ -224,6 +161,40 @@ async fn four_stations_racing_for_two_hundred_jobs_print_each_exactly_once() {
         )
         .await;
     assert_eq!(res.body["pagination"]["total"], JOBS as i64, "{}", res.text);
+}
+
+/// A job no printer takes is the oldest, so it would be offered first every
+/// time and hold up everyone's: handed back twice, it waits behind the others
+/// and is still printed. Sent again by staff, it is back in its turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_handed_back_twice_waits_behind_the_others() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let (admin, contest) = printing_contest(&app, "return_admin", json!({}), &["tok-r"]).await;
+    print(&app, &admin, contest, 0).await;
+    print(&app, &admin, contest, 1).await;
+    let station = desk(&app, "tok-r");
+    station.ready(&["main"]).await;
+    let [id, next] = station.offered_ids(&["main"]).await[..] else {
+        panic!("both jobs are offered");
+    };
+    let returned = json!({ "status": "returned", "error": "printer 'main' did not take it" });
+
+    for order in [[id, next], [next, id]] {
+        let claim = station.claim(id, "main").await.expect("claimed");
+        // Its answer may be lost, so it is sent twice and counts once.
+        for _ in 0..2 {
+            assert_eq!(station.report(id, &claim, returned.clone()).await, 200);
+        }
+        assert_eq!(station.offered_ids(&["main"]).await, order);
+    }
+
+    let claim = station.claim(id, "main").await.expect("still offered");
+    let failed = json!({ "status": "failed", "error": "no font" });
+    assert_eq!(station.report(id, &claim, failed).await, 200);
+    let path = format!("{ROUTES}/admin/jobs/{id}/reprint");
+    let res = app.post_with_token(&path, &json!({}), &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(station.offered_ids(&["main"]).await, [id, next]);
 }
 
 /// A print that fails at the printer, or that staff cancel, is given back to
@@ -283,25 +254,11 @@ async fn a_failed_or_canceled_print_is_given_back_once() {
 
     // The second fails at the printer, reported twice: one print comes back.
     let id = ids[1];
-    let (status, body) = station(
-        &app,
-        "tok-q",
-        reqwest::Method::POST,
-        &format!("/stations/jobs/{id}/claim"),
-        Some(json!({ "printer": "main" })),
-    )
-    .await;
-    assert_eq!(status, 200, "{body}");
+    let station = desk(&app, "tok-q");
+    let claim = station.claim(id, "main").await.expect("claimed");
     for _ in 0..2 {
-        let (status, body) = station(
-            &app,
-            "tok-q",
-            reqwest::Method::POST,
-            &format!("/stations/jobs/{id}/status"),
-            Some(json!({ "status": "failed", "error": "jam" })),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
+        let failed = json!({ "status": "failed", "error": "jam" });
+        assert_eq!(station.report(id, &claim, failed).await, 200);
     }
     // Canceling the failed job gives nothing more.
     let res = app

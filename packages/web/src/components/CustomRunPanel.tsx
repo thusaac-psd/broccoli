@@ -1,4 +1,8 @@
-import { API_LIMITS, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  API_LIMITS,
+  errorCodeText,
+  useErrorMessage,
+} from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { getVerdictLabel } from '@broccoli/web-sdk/submission';
 import { WithTooltip } from '@broccoli/web-sdk/ui';
@@ -149,10 +153,17 @@ function RunOutcome({
   view: RunView | null;
   latest: SubmissionEntry | null;
 }) {
-  const { t } = useTranslation();
+  const { t, lookup } = useTranslation();
   const errorMessage = useErrorMessage();
   if (!view) return null;
-  const compileOutput = latest?.codeRun?.result?.compile_output;
+  const result = latest?.codeRun?.result;
+  const compileOutput = result?.compile_output;
+  // Why the run failed, when the server names a cause for the viewer. Cases
+  // that finished before the failure show under it.
+  const cause =
+    latest?.status === 'done' && result?.error_code
+      ? errorCodeText(result.error_code, { lookup })
+      : undefined;
   return (
     <>
       {view.running && (
@@ -165,14 +176,16 @@ function RunOutcome({
             : t('editor.running')}
         </div>
       )}
-      {(view.failure === 'refused' || view.failure === 'systemError') && (
+      {(view.failure === 'refused' ||
+        view.failure === 'systemError' ||
+        cause) && (
         <div
           role="alert"
           className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
         >
           {view.failure === 'refused'
             ? errorMessage(latest?.error, t('toast.submission.runError'))
-            : t('editor.runSystemError')}
+            : (cause ?? t('editor.runSystemError'))}
         </div>
       )}
       {view.failure === 'compilationError' && (

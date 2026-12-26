@@ -70,6 +70,7 @@ mod entry {
     http_entry!(api_admin_reprint => handlers::handle_admin_reprint);
     http_entry!(api_admin_cancel => handlers::handle_admin_cancel);
     http_entry!(api_admin_pin(body) => handlers::handle_admin_pin);
+    http_entry!(api_contest_summary => handlers::handle_contest_summary);
     http_entry!(api_admin_stations => handlers::handle_admin_stations);
 
     // Station endpoints, token validated in-handler.

@@ -570,6 +570,99 @@ async fn a_replacement_ending_in_a_retryable_system_error_is_retried_before_it_a
     );
 }
 
+/// Until the retry decides a replacement's system error, an operator can
+/// neither make it the submission's result nor discard it; once the error
+/// stands, it is a result like any other.
+#[tokio::test]
+async fn an_undecided_replacement_is_neither_applied_nor_discarded_by_hand() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+    let j2 = rejudge(&db, s.id, true).await;
+    claim_one(&db, "srv-a").await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'SystemError', \
+             is_finalized = TRUE, finalized_at = NOW() WHERE id = {}",
+            j2.id
+        ),
+    )
+    .await;
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, j2.id, false).await.unwrap(),
+        ApplyJudgement::NotFinalized
+    ));
+    assert!(matches!(
+        super::discard_judgement(&txn, s.id, j2.id, 1)
+            .await
+            .unwrap(),
+        super::DiscardJudgement::NotFinalized
+    ));
+    txn.rollback().await.unwrap();
+
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET error_stands = TRUE WHERE id = {}",
+            j2.id
+        ),
+    )
+    .await;
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, j2.id, false).await.unwrap(),
+        ApplyJudgement::Applied { .. }
+    ));
+}
+
+/// A dispatch that fails while a rejudge supersedes its judgement leaves it
+/// superseded: handing it back waits for the rejudge, then finds nothing to
+/// hand back, and only the rejudge is judged.
+#[tokio::test]
+async fn a_judgement_superseded_while_it_is_handed_back_stays_superseded() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv-a").await.judgement;
+
+    let rejudging = lock_submission(&db, s.id).await;
+    let failing = tokio::spawn({
+        let (db, id, epoch) = (db.clone(), claimed.id, claimed.judge_epoch);
+        async move {
+            let lost = DispatchFailure::from(super::fault::Recorded {
+                fault: DispatchFault::DatabaseUnavailable,
+                message: "the database is lost".into(),
+            });
+            fail_dispatch(&db, Unit::Judgement, id, epoch, &lost)
+                .await
+                .unwrap()
+        }
+    });
+    until_blocked_on_a_lock(&db).await;
+    let (_, later) = open_judgement(
+        &rejudging,
+        s.id,
+        OpenJudgement::Rejudge {
+            triggered_by_user_id: 1,
+            target_worker_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    rejudging.commit().await.unwrap();
+
+    assert_eq!(failing.await.unwrap(), DispatchFailed::Stale);
+    let old = judgement(&db, claimed.id).await;
+    assert_eq!(old.status, SubmissionStatus::Superseded);
+    assert!(!old.is_current);
+    assert_eq!(claim_one(&db, "srv-a").await.judgement.id, later.id);
+}
+
 /// A rejudge of a submission still being judged has no result to keep: it
 /// becomes current at once and supersedes the attempt in flight.
 #[tokio::test]
@@ -1017,6 +1110,41 @@ async fn an_applied_replacement_resolves_its_dead_letter() {
     assert!(letter.resolved);
 }
 
+/// The letter of a rejudge that failed is settled by a later rejudge of the
+/// submission whose verdict stands and becomes its result; a letter of
+/// another kind about an earlier judgement is not.
+#[tokio::test]
+async fn a_later_result_resolves_the_letters_of_failed_rejudges() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1, replacement) = final_replacement(&db).await;
+    for (code, judgement_id) in [
+        (common::DlqErrorCode::RejudgeFailed, j1.id),
+        (common::DlqErrorCode::MaxRetriesExceeded, j1.id + 1000),
+    ] {
+        crate::dlq::DlqService::new(&db)
+            .dead_letter(
+                crate::dlq::DlqSubject::Judgement(judgement_id),
+                Some(s.id),
+                serde_json::json!({}),
+                code,
+                "failed",
+            )
+            .await
+            .unwrap();
+    }
+
+    apply_when_final(&db, replacement.id).await.unwrap();
+    let open: Vec<String> = dead_letter_message::Entity::find()
+        .filter(dead_letter_message::Column::Resolved.eq(false))
+        .all(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|letter| letter.error_code)
+        .collect();
+    assert_eq!(open, ["MAX_RETRIES_EXCEEDED"]);
+}
+
 #[tokio::test]
 async fn an_immediate_rejudge_queues_both_rows_with_no_owner() {
     let (_pg, db) = crate::test_support::postgres().await;
@@ -1071,7 +1199,7 @@ async fn lease_refresh_covers_a_current_judgement_beside_a_newer_deferred_one() 
     )
     .await;
 
-    let counts = refresh_leases(&db, "srv-a", &live).await.unwrap();
+    let counts = refresh_leases(&db, "srv-a", &live, None).await.unwrap();
     assert_eq!(counts.judgements, 1);
     let reclaimed = reclaim_abandoned(
         &db,
@@ -1112,7 +1240,7 @@ async fn lease_refresh_covers_only_live_dispatches() {
     )
     .await;
 
-    let counts = refresh_leases(&db, "srv", &live).await.unwrap();
+    let counts = refresh_leases(&db, "srv", &live, None).await.unwrap();
     assert_eq!(counts.judgements, 1, "only the live dispatch's lease");
     let reclaimed = reclaim_abandoned(
         &db,
@@ -1333,40 +1461,45 @@ async fn a_spent_dispatch_budget_finalizes_and_dead_letters_once_per_submission(
     );
 }
 
+/// Work claimed long ago whose dispatch makes progress or waits its turn is
+/// nobody's to take back; a wedged one, live but idle, loses its lease and is
+/// requeued with the retry its attempt cost.
 #[tokio::test]
-async fn a_dispatch_past_the_in_flight_cap_is_stuck_even_with_a_fresh_lease() {
+async fn only_idle_work_is_taken_back_however_long_ago_it_was_claimed() {
     let (_pg, db) = crate::test_support::postgres().await;
+    let live = LiveDispatches::default();
     new_submission(&db).await;
-    let claimed = claim_one(&db, "wedged").await;
+    let waiting = claim_one(&db, "srv").await.judgement;
+    let waiting_dispatch = dispatch_of(&live, &waiting);
+    let _turn = waiting_dispatch.progress().wait();
+    new_submission(&db).await;
+    let wedged = claim_one(&db, "srv").await.judgement;
+    let _wedged_dispatch = dispatch_of(&live, &wedged);
     exec(
         &db,
-        "UPDATE submission_judgement SET leased_at = NOW() - INTERVAL '2 hours'",
+        "UPDATE submission_judgement SET leased_at = NOW() - INTERVAL '2 hours', \
+         lease_heartbeat_at = NOW() - INTERVAL '1 minute'",
     )
     .await;
-    let stuck = |cap| Abandoned::Stuck {
-        timeout_secs: 21_600,
-        max_inflight_secs: cap,
-    };
 
-    let ignored = reclaim_abandoned(&db, Unit::Judgement, stuck(None), RetryBudget::new(5), 10)
+    let counts = refresh_leases(&db, "srv", &live, Some(std::time::Duration::ZERO))
         .await
         .unwrap();
-    assert_eq!(ignored, Reclaimed::default(), "no cap, fresh heartbeat");
-
-    let reclaimed = reclaim_abandoned(
-        &db,
-        Unit::Judgement,
-        stuck(Some(3600)),
-        RetryBudget::new(5),
-        10,
-    )
-    .await
-    .unwrap();
-    assert_eq!(reclaimed.requeued, 1);
-    assert_eq!(
-        judgement(&db, claimed.judgement.id).await.status,
-        SubmissionStatus::Queued
-    );
+    assert_eq!(counts.judgements, 1, "only the waiting one's lease");
+    for abandoned in [
+        Abandoned::Stuck { timeout_secs: 30 },
+        Abandoned::LeaseLapsed { lease_ttl_secs: 30 },
+    ] {
+        reclaim_abandoned(&db, Unit::Judgement, abandoned, RetryBudget::new(5), 10)
+            .await
+            .unwrap();
+    }
+    let taken_back = judgement(&db, wedged.id).await;
+    assert_eq!(taken_back.status, SubmissionStatus::Queued);
+    assert_eq!(taken_back.dispatch_retries, 1);
+    let kept = judgement(&db, waiting.id).await;
+    assert_eq!(kept.status, SubmissionStatus::Pending);
+    assert_eq!(kept.dispatch_retries, 0);
 }
 
 #[tokio::test]
@@ -1838,7 +1971,7 @@ async fn lease_refresh_skips_a_judgement_a_rejudge_holds() {
     .await
     .unwrap()
     .unwrap();
-    let counts = refresh_leases(&db, "srv", &live).await.unwrap();
+    let counts = refresh_leases(&db, "srv", &live, None).await.unwrap();
     assert_eq!(counts.judgements, 1, "the held judgement is skipped");
     txn.commit().await.unwrap();
 }

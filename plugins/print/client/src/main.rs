@@ -10,11 +10,15 @@ mod config;
 mod contract_tests;
 mod doctor;
 mod health;
+mod os;
 mod pacing;
 mod print;
 mod render;
 mod run;
+mod sending;
 mod setup;
+mod state;
+mod station;
 
 use std::path::PathBuf;
 
@@ -100,6 +104,7 @@ fn test_print(
             banner: cfg.banner.clone(),
             problem_label: None,
             who: String::new(),
+            username: String::new(),
             seat: String::new(),
             filename,
             when: chrono::Local::now().format("%m-%d %H:%M").to_string(),
@@ -126,7 +131,7 @@ fn test_print(
 
     let path = std::env::temp_dir().join("broccoli-print-test-local.pdf");
     std::fs::write(&path, &rendered.bytes)?;
-    print::print_pdf(chosen, &path)?;
+    print::print_pdf(chosen, &cfg.paper, &path)?;
     let _ = std::fs::remove_file(&path);
     println!("sent to printer '{}'", chosen.name);
     Ok(())
@@ -159,7 +164,7 @@ fn main() -> Result<()> {
 
     match cli.command {
         Commands::Setup => setup::run_setup(&path),
-        Commands::Run { once } => run::run(&Config::load(&path)?, once),
+        Commands::Run { once } => run::run(&path, Config::load(&path)?, once),
         Commands::Doctor => doctor::run_doctor(&Config::load(&path)?),
         Commands::TestPrint { file, printer, out } => {
             test_print(&Config::load(&path)?, &file, printer, out)

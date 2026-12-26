@@ -8,6 +8,7 @@ import {
   type BoardPrinter,
   boardPrinters,
   pageShares,
+  printerKey,
   type PrinterTone,
   printerTone,
 } from '../lib/printers';
@@ -20,11 +21,18 @@ const DOT: Record<PrinterTone, string> = {
   offline: 'bg-muted-foreground/50',
 };
 
-/** The rooms no station prints for, as one warning line. */
-export function UnservedRooms({ rooms }: { rooms: string[] | null }) {
+/**
+ * The rooms no station prints for, as one warning line. A room whose jobs
+ * already wait is named by those (`UnservedJobsList`).
+ */
+export function UnservedRooms({ stations }: { stations: StationsResponse }) {
   const { t } = useTranslation();
   const format = useFormat();
-  if (!rooms?.length) return null;
+  const waiting = stations.unserved_jobs.map((r) => r.room);
+  const rooms = (stations.unserved_rooms ?? []).filter(
+    (room) => !waiting.includes(room),
+  );
+  if (rooms.length === 0) return null;
   return (
     <p
       role="alert"
@@ -52,11 +60,11 @@ export function PrinterBoard({
   requeueing,
 }: {
   stations: StationsResponse;
-  /** The printer the job list is narrowed to, if any. */
+  /** The printer the job list is narrowed to, if any, by its key. */
   activePrinter: string;
-  onPickPrinter: (printer: string) => void;
+  onPickPrinter: (key: string) => void;
   onRequeue: (printer: BoardPrinter) => void;
-  /** The printer whose jobs are being sent back, as `station/printer`. */
+  /** The printer whose jobs are being sent back, by its key. */
   requeueing: string | null;
 }) {
   const { t } = useTranslation();
@@ -80,8 +88,8 @@ export function PrinterBoard({
       <ul className="divide-y rounded-md border">
         {printers.map((p, index) => {
           const tone = printerTone(p);
-          const key = `${p.station}/${p.name}`;
-          const active = activePrinter === p.name;
+          const key = printerKey({ station: p.station, printer: p.name });
+          const active = activePrinter === key;
           return (
             <li
               key={key}
@@ -99,7 +107,7 @@ export function PrinterBoard({
                   type="button"
                   aria-pressed={active}
                   title={t('print.board.showJobs', { printer: p.name })}
-                  onClick={() => onPickPrinter(active ? '' : p.name)}
+                  onClick={() => onPickPrinter(active ? '' : key)}
                   className={cn(
                     'max-w-[50%] shrink-0 truncate rounded-sm font-mono text-sm font-medium hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                     active && 'underline',
@@ -182,7 +190,6 @@ export function PrinterBoard({
           );
         })}
       </ul>
-      <UnservedRooms rooms={stations.unserved_rooms} />
     </section>
   );
 }

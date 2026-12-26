@@ -144,6 +144,7 @@ impl Dispatcher {
                 deps.server_id.clone(),
                 deps.state.registries.live_dispatches.clone(),
                 deps.config.lease_refresh_interval_secs,
+                deps.state.config.mq.dlq.max_idle(),
                 cancel_rx.clone(),
             )));
 

@@ -200,9 +200,14 @@ async fn a_claimed_judgement_keeps_its_lease_before_its_dispatch_starts() {
         .expect("claim pass");
     assert_eq!(pass.judgements.0, 1, "{pass:?}");
 
-    let refreshed = refresh_leases(&app.db, &me, &state.registries.live_dispatches)
-        .await
-        .unwrap();
+    let refreshed = refresh_leases(
+        &app.db,
+        &me,
+        &state.registries.live_dispatches,
+        Some(std::time::Duration::ZERO),
+    )
+    .await
+    .unwrap();
     assert_eq!(refreshed.judgements, 1, "the waiting dispatch's lease");
 }
 

@@ -11,6 +11,10 @@ broccoli_server_sdk::refusal_codes! {
         InvalidRequestBody = "INVALID_REQUEST_BODY",
         /// The status filter names no job status.
         InvalidStatusFilter = "INVALID_STATUS_FILTER",
+        /// The contest filter is not a contest's number.
+        InvalidContest = "INVALID_CONTEST",
+        /// A station's listing names no free printers.
+        InvalidPrinters = "INVALID_PRINTERS",
         /// The print job does not exist.
         JobNotFound = "JOB_NOT_FOUND",
         /// The state of the job does not allow the change.

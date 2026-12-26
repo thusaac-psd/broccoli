@@ -14,8 +14,9 @@ use broccoli_server_sdk::prelude::*;
 use print_plugin::handlers;
 use serde_json::{Value, json};
 
-use crate::api::{ClaimOutcome, ServerClient};
+use crate::api::{ClaimOutcome, Failure, Holding, Report, ServerClient, Status, Upstream};
 use crate::config::ServerCfg;
+use crate::pacing::Claim;
 
 const MANIFEST: &str = include_str!("../../plugin.toml");
 
@@ -229,11 +230,34 @@ fn queued_job(id: i64) -> Value {
     })
 }
 
+fn report(claim_id: &str, status: Status, error: Option<&str>) -> Report {
+    Report {
+        claim: Claim {
+            server: String::new(),
+            job_id: 1,
+            claim_id: claim_id.into(),
+        },
+        status,
+        pages: Some(1),
+        error: error.map(String::from),
+        may_be_printed: false,
+    }
+}
+
 /// A station runs one tick's worth of the protocol and returns the name the
-/// server knows it by.
-fn run_station(host: Host, server: ServerCfg) -> (String, Host) {
+/// server knows it by. `everywhere`: it prints for every contest, so the
+/// server also reads which contests have rooms of their own.
+fn run_station(host: Host, server: ServerCfg, everywhere: bool) -> (String, Host) {
     // the heartbeat's upsert, the listing, the claim and its two reports
+    if everywhere {
+        host.db.queue_query_result(json!([{ "contest_id": 7 }]));
+    }
     host.db.queue_query_result(json!([queued_job(1)]));
+    if everywhere {
+        host.db
+            .queue_query_result(json!([{ "user_id": 1, "contest_id": 7 }]));
+    }
+    host.db.queue_query_result(json!([{ "id": "claim-1" }]));
     for _ in 0..4 {
         host.db.queue_execute_result(1);
     }
@@ -249,12 +273,14 @@ fn run_station(host: Host, server: ServerCfg) -> (String, Host) {
         reason: None,
         os_queue: Some(0),
     };
-    let name = client.heartbeat(&[main], 0).unwrap();
-    let jobs = client.fetch_jobs(4).unwrap();
+    let name = client.heartbeat(&[main], &[]).unwrap().station;
+    let jobs = client.fetch_jobs(&["main"], 4).unwrap();
     assert_eq!(jobs.iter().map(|j| j.id).collect::<Vec<_>>(), [1]);
-    assert_eq!(client.claim(1, "main").unwrap(), ClaimOutcome::Claimed);
-    client.report(1, "printing", None, None).unwrap();
-    client.report(1, "done", Some(1), None).unwrap();
+    let claimed = ClaimOutcome::Claimed("claim-1".into());
+    assert_eq!(client.claim(1, "main").unwrap(), claimed);
+    for status in [Status::Printing, Status::Done] {
+        client.report(&report("claim-1", status, None)).unwrap();
+    }
     (name, plugin.finish())
 }
 
@@ -276,14 +302,10 @@ fn a_station_reports_printer_health_and_hands_a_job_back() {
         reason: Some("media-jam-error".into()),
         os_queue: Some(2),
     };
-    client.heartbeat(&[jammed], 0).unwrap();
+    client.heartbeat(&[jammed], &[]).unwrap();
+    let why = "printer 'main' in trouble: media-jam-error";
     client
-        .report(
-            1,
-            "returned",
-            None,
-            Some("printer 'main' in trouble: media-jam-error"),
-        )
+        .report(&report("claim-1", Status::Returned, Some(why)))
         .unwrap();
     let host = plugin.finish();
     let executions = host.db.executions();
@@ -297,10 +319,35 @@ fn a_station_reports_printer_health_and_hands_a_job_back() {
         executions[0].args
     );
     assert!(
-        executions[1].sql.contains("status = $"),
-        "{}",
-        executions[1].sql
+        executions
+            .iter()
+            .any(|e| e.sql.contains("returns = returns +")),
+        "{executions:?}"
     );
+}
+
+#[test]
+fn a_station_hears_which_of_its_claims_are_void_and_that_a_report_came_too_late() {
+    let host = host_with_stations(json!([{ "name": "hall", "token": "G" }]), json!([]));
+    host.db.queue_execute_result(1);
+    host.db.queue_query_result(json!([{ "job_id": 1 }]));
+    host.db.queue_execute_result(0);
+    host.db.queue_query_result(json!([{ "status": "pending" }]));
+    let plugin = Plugin::serve(host, 2);
+    let client = ServerClient::new(&ServerCfg {
+        url: plugin.url.clone(),
+        token: "G".into(),
+        contest: None,
+    });
+    let held = |job_id: i64| Holding {
+        job_id,
+        claim_id: format!("claim-{job_id}"),
+    };
+    let beat = client.heartbeat(&[], &[held(1), held(2)]).unwrap();
+    assert_eq!(beat.void, [1]);
+    let late = client.report(&report("claim-1", Status::Done, None));
+    assert!(matches!(late, Err(Failure::Conflict(_))), "{late:?}");
+    plugin.finish();
 }
 
 #[test]
@@ -311,7 +358,7 @@ fn a_global_station_runs_the_whole_protocol() {
         token: "G".into(),
         contest: None,
     };
-    let (name, _) = run_station(host, server);
+    let (name, _) = run_station(host, server, true);
     assert_eq!(name, "global/hall");
 }
 
@@ -323,10 +370,17 @@ fn a_contest_station_runs_the_whole_protocol_inside_its_contest() {
         token: "C7".into(),
         contest: Some(7),
     };
-    let (name, host) = run_station(host, server);
+    let (name, host) = run_station(host, server, false);
     assert_eq!(name, "contest-7/room-7");
     let confined = |sql: &str| sql.contains("contest_id = $");
-    assert!(host.db.queries().iter().all(|q| confined(&q.sql)));
+    let about_jobs = |sql: &str| sql.contains("print_job");
+    assert!(
+        host.db
+            .queries()
+            .iter()
+            .filter(|q| about_jobs(&q.sql))
+            .all(|q| confined(&q.sql))
+    );
     assert!(host.db.executions()[1..].iter().all(|e| confined(&e.sql)));
 }
 
@@ -339,7 +393,7 @@ fn a_contest_station_that_does_not_name_its_contest_is_refused() {
         token: "C7".into(),
         contest: None,
     });
-    let err = client.heartbeat(&[], 0).unwrap_err();
+    let err = client.heartbeat(&[], &[]).unwrap_err();
     assert!(err.to_string().contains("403"), "{err}");
     plugin.finish();
 }

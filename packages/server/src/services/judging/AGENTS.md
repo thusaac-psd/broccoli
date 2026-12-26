@@ -87,6 +87,14 @@ real sandbox (`broccoli-isolate-suites`).
   dispatch can wait) while its entry or any clone of the dispatch built from it
   exists, and the lease refresh keeps only live units' leases, so work a server
   owns but lost lapses and is stolen.
+- A live unit that makes no progress for `dlq.max_idle_secs` loses its lease
+  too. Its age says nothing. Report progress (`judging::Progress`) where an
+  operation starts or ends, and hold its `wait()` guard wherever work waits its
+  turn behind other work: waiting is never idle. It is kept in memory, so
+  progress costs no database write.
+- A transition that reads a judgement to decide on it first locks the submission
+  in a statement of its own (`lock_submission_of`): a statement that waits for a
+  lock reads again only the row it locked.
 
 ### Recording
 
@@ -108,7 +116,9 @@ real sandbox (`broccoli-isolate-suites`).
   `TestCaseVerdict::problem_failure`; the host never reads a plugin's verdict
   for it.
 - A system error the retry may still take back is not shown: the submission and
-  its judgement history show the attempt in flight until the retry decides.
+  its judgement history show the attempt in flight until the retry decides
+  (`retry_undecided`). Until then a replacement is neither applied nor
+  discarded.
 - A system error someone applies (`apply_judgement`) stands: they chose it as
   the result, so it shows at once and the retry leaves it alone.
 

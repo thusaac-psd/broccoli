@@ -210,6 +210,54 @@ mod code_run_validation {
 
 mod code_run_retrieval {
     use super::*;
+    use sea_orm::ConnectionTrait;
+
+    /// A run that failed for a cause in the contestant's own input names it
+    /// to them by code. Any other cause, and every diagnostic message, is for
+    /// staff.
+    #[tokio::test]
+    async fn a_failed_run_names_only_a_cause_in_its_own_input_to_its_owner() {
+        let app = TestApp::spawn_with_options(crate::common::SpawnOptions {
+            disable_claim_fiber: true,
+            ..Default::default()
+        })
+        .await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Test Problem").await;
+        let user = app.create_authenticated_user("user1", "pass1234").await;
+        let run = app
+            .post_with_token(
+                &routes::problem_code_runs(problem_id),
+                &valid_code_run_body(),
+                &user,
+            )
+            .await;
+        assert_eq!(run.status, 201, "{}", run.text);
+
+        for (code, shown_to_owner) in [
+            ("CUSTOM_INPUT_REJECTED", json!("CUSTOM_INPUT_REJECTED")),
+            ("PLUGIN_ERROR", json!(null)),
+        ] {
+            app.db
+                .execute_unprepared(&format!(
+                    "UPDATE code_run SET status = 'SystemError', verdict = 'SystemError', \
+                     error_code = '{code}', error_message = 'internal detail' WHERE id = {}",
+                    run.id()
+                ))
+                .await
+                .unwrap();
+            let own = app.get_with_token(&routes::code_run(run.id()), &user).await;
+            assert_eq!(own.status, 200, "{}", own.text);
+            assert_eq!(own.body["result"]["error_code"], shown_to_owner);
+            assert!(!own.text.contains("internal detail"), "{}", own.text);
+            let staff = app
+                .get_with_token(&routes::code_run(run.id()), &admin)
+                .await;
+            assert_eq!(staff.body["result"]["error_code"], code);
+        }
+    }
 
     #[tokio::test]
     async fn owner_can_get_their_code_run() {
@@ -459,6 +507,71 @@ mod contest_code_runs {
 
         assert_eq!(res.status, 403);
         assert_eq!(res.body["code"], "CONTEST_NOT_REGISTERED");
+    }
+
+    /// A problem a plugin hides in a contest is refused to a code run as it is
+    /// to a submission, so a run reveals nothing about it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_problem_hidden_in_a_contest_refuses_a_run_as_it_does_a_submission() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let shown = app.insert_public_problem("Shown").await;
+        let hidden = app.insert_public_problem("Hidden").await;
+        let contest = app
+            .create_contest(&admin, "Test Contest", true, false)
+            .await;
+        for (problem_id, label) in [(shown, "A"), (hidden, "B")] {
+            let added = app
+                .post_with_token(
+                    &routes::contest_problems(contest),
+                    &json!({"problem_id": problem_id, "label": label}),
+                    &admin,
+                )
+                .await;
+            assert_eq!(added.status, 201, "{}", added.text);
+        }
+        let user = app.create_authenticated_user("user1", "pass1234").await;
+        app.register_for_contest(contest, &user).await;
+        let seeded = app
+            .post_without_token(
+                &routes::plugin_proxy("server-plugin", "kv/deny_resource_keys"),
+                &json!({"value": format!("problem:{hidden}")}),
+            )
+            .await;
+        assert_eq!(seeded.status, 200, "{}", seeded.text);
+
+        let run = app
+            .post_with_token(
+                &routes::contest_problem_code_runs(contest, hidden),
+                &valid_code_run_body(),
+                &user,
+            )
+            .await;
+        let submit = app
+            .post_with_token(
+                &routes::contest_problem_submissions(contest, hidden),
+                &json!({
+                    "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+                    "language": "cpp",
+                }),
+                &user,
+            )
+            .await;
+        assert_eq!(run.status, 404, "{}", run.text);
+        assert_eq!(run.status, submit.status);
+        assert_eq!(run.body["code"], submit.body["code"]);
+        assert_eq!(run.body["message"], submit.body["message"]);
+
+        let other = app
+            .post_with_token(
+                &routes::contest_problem_code_runs(contest, shown),
+                &valid_code_run_body(),
+                &user,
+            )
+            .await;
+        assert_ne!(other.status, 404, "{}", other.text);
     }
 
     #[tokio::test]

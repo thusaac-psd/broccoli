@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use anyhow::Result;
 use dialoguer::Confirm;
 
-use crate::api::ServerClient;
+use crate::api::{ServerClient, Upstream};
 use crate::config::Config;
 use crate::print;
 use crate::render::{self, DocMeta, RenderConfig};
@@ -43,13 +43,13 @@ pub fn run_doctor(cfg: &Config) -> Result<()> {
         print!("    Checking {} ... ", server.url);
         io::stdout().flush().ok();
         let client = ServerClient::new(server);
-        let result = client.heartbeat(&health, 0);
+        let result = client.heartbeat(&health, &[]);
         // Wipe the loading line before printing the result.
         print!("\r\x1b[K");
         match result {
-            Ok(station) => println!(
-                "    ✓ {} — reachable, token accepted as station '{station}'",
-                server.url
+            Ok(beat) => println!(
+                "    ✓ {} — reachable, token accepted as station '{}'",
+                server.url, beat.station
             ),
             Err(e) => println!("    ✗ {} — {e}", server.url),
         }
@@ -77,6 +77,12 @@ pub fn run_doctor(cfg: &Config) -> Result<()> {
             "system default".to_string()
         };
         println!("    • {} → {how}", printer.name);
+        if print::command_hides_health(printer) {
+            println!(
+                "      ! a command hides the printer from the station: it cannot see a jam or \
+                 tell when a job has printed. Set os_id to the queue's name and remove command."
+            );
+        }
     }
     if let Some(status) = print::silent_helper_status() {
         println!("    • silent print helper: {status}");
@@ -96,6 +102,7 @@ pub fn run_doctor(cfg: &Config) -> Result<()> {
                 banner: cfg.banner.clone(),
                 problem_label: Some("TEST".into()),
                 who: String::new(),
+                username: String::new(),
                 seat: String::new(),
                 filename: "test-page.cpp".into(),
                 when: String::new(),
@@ -109,7 +116,7 @@ pub fn run_doctor(cfg: &Config) -> Result<()> {
         let path = std::env::temp_dir().join("broccoli-print-test.pdf");
         std::fs::write(&path, &rendered.bytes)?;
         for printer in &cfg.printers {
-            match print::print_pdf(printer, &path) {
+            match print::print_pdf(printer, &cfg.paper, &path) {
                 Ok(_) => println!("    ✓ test page sent to '{}'", printer.name),
                 Err(e) => println!("    ✗ '{}' — {e}", printer.name),
             }

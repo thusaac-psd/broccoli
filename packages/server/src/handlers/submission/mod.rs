@@ -564,6 +564,9 @@ async fn build_visible_judgement(
     );
     response.status = response::shown_status(response.status, response.parked_by.as_ref());
     if visibility.has_view_all && !response.is_current {
+        // A case changed when its verdict or score did, the rule of the web's
+        // `testCaseDiffStatus`: its time, memory and checker output differ
+        // from run to run whatever changed.
         let row = state
             .db
             .query_one_raw(Statement::from_sql_and_values(
@@ -584,9 +587,7 @@ async fn build_visible_judgement(
              FULL OUTER JOIN current_results c
              ON c.test_case_id = r.test_case_id
              WHERE r.id IS NULL OR c.id IS NULL OR
-               (r.verdict, r.score, r.time_used, r.memory_used, r.checker_output)
-               IS DISTINCT FROM
-               (c.verdict, c.score, c.time_used, c.memory_used, c.checker_output)",
+               (r.verdict, r.score) IS DISTINCT FROM (c.verdict, c.score)",
                 [sub.id.into(), response.id.into()],
             ))
             .await?;
@@ -734,30 +735,9 @@ pub async fn create_contest_submission(
     // this gate does not merge into them, and the submission cooldown and limit
     // plugins' own rejections are untouched by it either.
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
-    let decision = kernel
-        .decide(
-            Action::Submit,
-            Resource::Problem {
-                contest_id: Some(contest_id),
-                problem_id,
-            },
-        )
-        .await;
-    // A plugin the decision needs is disabled: for a submission that is the
-    // contest type being closed, and it is not an answer to retry.
-    if let Err(AppError::PluginDisabled(plugin_id)) = &decision
-        && let Some(contest_type) = contest_model.contest_type.as_deref()
-    {
-        return Err(AppError::ContestTypeDisabled {
-            contest_type: contest_type.to_string(),
-            plugin_id: plugin_id.clone(),
-        });
-    }
-    if decision?.is_denied() {
-        return Err(AppError::NotFound(
-            "Problem not found in this contest".into(),
-        ));
-    }
+    kernel
+        .require_contest_submit(&contest_model, problem_id)
+        .await?;
 
     let now = state.clock.now();
     require_contest_running(&auth_user, &contest_model, now)?;
