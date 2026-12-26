@@ -321,20 +321,39 @@ pub struct Tools<'a> {
 }
 
 impl LanguageMeta {
+    /// How `req`'s files compile and run, or why the problem's entry point
+    /// leaves every submission nothing to compile: it names a file that is
+    /// neither the problem's nor the submission's, and a compile that asks
+    /// for it would blame the contestant.
     pub fn resolve(
         &self,
         req: &ResolveLanguageInput,
         entry_point_config: Option<&EntryPointConfig>,
         tools: &Tools<'_>,
-    ) -> ResolveLanguageOutput {
-        let mut resolved = self.resolve_files(req, entry_point_config, tools);
+    ) -> Result<ResolveLanguageOutput, String> {
+        // An entry point is a file of the contestants' program: a checker or
+        // a manager the problem compiles has its own.
+        let entry_point = entry_point_config
+            .and_then(EntryPointConfig::entry_point)
+            .filter(|_| !req.trusted);
+        if let Some(entry_point) = entry_point
+            && !collect_files(req).contains(&entry_point)
+        {
+            return Err(format!(
+                "the problem's {} entry point '{entry_point}' is neither one of its files nor a \
+                 file of the submission: change the entry point, add the file to the problem or \
+                 require it in the submission format",
+                self.display_name
+            ));
+        }
+        let mut resolved = self.resolve_files(req, entry_point, tools);
         if let Some(compile) = &mut resolved.compile {
             compile.start_failure = self.kind.start_failure(tools.tool);
             if !compile.start_failure.signs.is_empty() {
                 compile.start_failure.probe = self.start_probe(req, tools);
             }
         }
-        resolved
+        Ok(resolved)
     }
 
     /// The probe compile: the language's probe source, compiled with the
@@ -367,11 +386,10 @@ impl LanguageMeta {
     fn resolve_files(
         &self,
         req: &ResolveLanguageInput,
-        entry_point_config: Option<&EntryPointConfig>,
+        entry_point: Option<&str>,
         tools: &Tools<'_>,
     ) -> ResolveLanguageOutput {
         let all_files = collect_files(req);
-        let entry_point = entry_point_config.and_then(|c| c.entry_point.as_deref());
         let (primary, basename) = resolve_primary(self, &all_files, entry_point);
         let others = || {
             all_files
@@ -715,32 +733,33 @@ const JAVA_THREAD_STACK: &str = "-Xss64m";
 
 /// The primary source file and the basename of what it compiles to.
 ///
-/// Priority: the entry_point config, then the default source filename, then
+/// Priority: the configured entry point, then the default source filename, then
 /// the first file with a matching extension, then the first file. The basename
 /// falls back to the default filename's stem (`Main` for Java).
 fn resolve_primary<'a>(
     language: &LanguageMeta,
     all_files: &[&'a str],
-    entry_point: Option<&'a str>,
+    entry_point: Option<&str>,
 ) -> (&'a str, String) {
-    let primary = if let Some(ep) = entry_point {
-        all_files.iter().find(|f| **f == ep).copied().unwrap_or(ep)
-    } else {
-        all_files
-            .iter()
-            .find(|file| **file == language.default_filename)
-            .or_else(|| {
-                all_files.iter().find(|file| {
-                    Path::new(file)
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| language.extensions.contains(&ext))
-                })
+    let primary = all_files
+        .iter()
+        .find(|file| entry_point == Some(**file))
+        .or_else(|| {
+            all_files
+                .iter()
+                .find(|file| **file == language.default_filename)
+        })
+        .or_else(|| {
+            all_files.iter().find(|file| {
+                Path::new(file)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| language.extensions.contains(&ext))
             })
-            .or(all_files.first())
-            .copied()
-            .unwrap_or_default()
-    };
+        })
+        .or(all_files.first())
+        .copied()
+        .unwrap_or_default();
 
     let stem = |file: &'a str| {
         Path::new(file)

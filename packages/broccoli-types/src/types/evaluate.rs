@@ -631,6 +631,21 @@ pub struct ResolveLanguageInput {
     pub memory_limit_kb: u32,
 }
 
+/// What a language resolver answers the host with. A caller of the resolver
+/// gets the output, or an error with the failure.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LanguageResolution {
+    Resolved(Box<ResolveLanguageOutput>),
+    /// The problem's own settings keep every submission from compiling, such
+    /// as an entry point that names a file nobody provides. The host records
+    /// it as the dispatch's fault, so the submission's system error stands
+    /// under `PROBLEM_FAILED`, as [`TestCaseVerdict::problem_failure`] does.
+    ProblemFailed {
+        problem_failure: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResolveLanguageOutput {
     pub compile: Option<CompileSpec>,

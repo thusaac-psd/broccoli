@@ -46,9 +46,10 @@ pub use evaluate::{
     DetachedEvaluateCallbackAction, DetachedEvaluateCallbackEvent, DetachedEvaluateCallbackInput,
     DetachedEvaluateCallbackOutput, DetachedEvaluateSession, DetachedSubmissionCompletion,
     EvaluateOperationResultInput, EvaluateOperationResultsInput, EvaluationTimeoutBudget, FileRef,
-    JudgeFile, OutputSpec, PreparedEvaluateCase, ResolveLanguageInput, ResolveLanguageOutput,
-    RunSpec, StartDetachedWindowedEvaluateInput, StartEvaluateBatchInput, StartEvaluateCaseInput,
-    TestCaseBodyRef, TestCaseVerdict, default_evaluation_result_timeout_ms, seconds_from_ms,
+    JudgeFile, LanguageResolution, OutputSpec, PreparedEvaluateCase, ResolveLanguageInput,
+    ResolveLanguageOutput, RunSpec, StartDetachedWindowedEvaluateInput, StartEvaluateBatchInput,
+    StartEvaluateCaseInput, TestCaseBodyRef, TestCaseVerdict, default_evaluation_result_timeout_ms,
+    seconds_from_ms,
 };
 pub use hook::HookResponse;
 pub use hook_events::{

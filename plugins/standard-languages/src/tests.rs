@@ -14,6 +14,7 @@ fn resolve_with(
     resolve::language(language)
         .unwrap_or_else(|| panic!("{language} is registered"))
         .resolve(req, entry_point, &tools)
+        .expect("resolves")
 }
 
 fn resolve_cpp(
@@ -147,6 +148,7 @@ fn resolve_default(language: &str, files: Vec<&str>) -> ResolveLanguageOutput {
         ..Tools::default()
     };
     meta.resolve(&req(language, files), None, &tools)
+        .expect("resolves")
 }
 
 fn req(lang: &str, files: Vec<&str>) -> ResolveLanguageInput {
@@ -576,6 +578,62 @@ fn entry_point_override_changes_primary() {
     assert_eq!(result.run.command, vec!["/usr/bin/python3", "grader.py"]);
     assert!(result.run.extra_files.contains(&"solution.py".to_string()));
     assert!(result.run.extra_files.contains(&"grader.py".to_string()));
+}
+
+fn entry_point(file: &str) -> EntryPointConfig {
+    EntryPointConfig {
+        entry_point: Some(file.into()),
+        extra_compile_flags: None,
+    }
+}
+
+/// The settings form stores a cleared entry point as an empty string.
+#[test]
+fn an_empty_entry_point_is_none() {
+    let input = req("cpp", vec!["grader.h", "main.cpp"]);
+    for cleared in ["", "  "] {
+        let result = resolve_cpp(&input, Some(&entry_point(cleared)), "g++", &[], &[]);
+        assert_eq!(result.run.command, ["./main"]);
+        assert_eq!(result.compile.unwrap().command[1], "./main.cpp");
+    }
+}
+
+/// An entry point nobody provides fails every submission alike, which the
+/// problem's setter has to fix: it is never the contestant's compile error.
+#[test]
+fn a_missing_entry_point_is_the_problems_failure() {
+    let tools = Tools {
+        tool: "g++",
+        ..Tools::default()
+    };
+    let cpp = resolve::language("cpp").unwrap();
+    let missing = entry_point("grader.cpp");
+    let failure = cpp
+        .resolve(&req("cpp", vec!["main.cpp"]), Some(&missing), &tools)
+        .unwrap_err();
+    assert!(failure.contains("'grader.cpp'"), "{failure}");
+
+    let mut with_file = req("cpp", vec!["main.cpp"]);
+    with_file.additional_files = vec![FileRef {
+        filename: "grader.cpp".into(),
+        content_type: None,
+        blob_hash: "h".into(),
+        read_token: None,
+    }];
+    let output = cpp.resolve(&with_file, Some(&missing), &tools).unwrap();
+    assert_eq!(output.run.command, ["./grader"]);
+}
+
+/// The problem's own programs (a manager) have no part in the contestants'
+/// entry point.
+#[test]
+fn an_entry_point_is_not_the_managers() {
+    let manager = ResolveLanguageInput {
+        trusted: true,
+        ..req("cpp", vec!["manager.cpp"])
+    };
+    let result = resolve_cpp(&manager, Some(&entry_point("grader.cpp")), "g++", &[], &[]);
+    assert_eq!(result.run.command, ["./manager"]);
 }
 
 #[test]
