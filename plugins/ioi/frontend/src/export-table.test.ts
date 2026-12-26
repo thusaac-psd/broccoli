@@ -5,6 +5,7 @@ import { scoreboardTable } from './export-table.ts';
 
 const HEADERS = {
   rank: 'Rank',
+  disqualified: 'DQ',
   username: 'Username',
   displayName: 'Display name',
   totalScore: 'Total score',

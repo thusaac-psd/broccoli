@@ -647,6 +647,8 @@
 'contest.countdown.start' = "Start"
 'contest.countdown.end' = "End"
 'contest.disqualification.short' = "DQ"
+'contest.disqualification.unranked' = "Disqualified: not ranked, and their results count for nothing"
+'contest.disqualification.withReason' = "Disqualified: {reason}"
 'contest.disqualification.disqualify' = "Disqualify"
 'contest.disqualification.reinstate' = "Reinstate"
 'contest.disqualification.disqualifyTitle' = "Disqualify {name}?"

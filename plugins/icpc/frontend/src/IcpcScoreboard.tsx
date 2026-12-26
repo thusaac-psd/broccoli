@@ -1,6 +1,7 @@
 import { serverNow } from '@broccoli/web-sdk/api';
 import {
   allScoreboardRows,
+  DisqualifiedRank,
   liveBoardPace,
   ScoreboardPager,
   type ScoreboardPaging,
@@ -100,26 +101,6 @@ function PhaseBar({ phase, frozen }: { phase: string; frozen?: boolean }) {
           ? t('icpc.scoreboard.phase.during')
           : t('icpc.scoreboard.phase.after')}
     </div>
-  );
-}
-
-/**
- * The rank cell of a disqualified team: "DQ", with why for organizers (the
- * board sends the reason to them only).
- */
-function DisqualifiedBadge({ reason }: { reason?: string }) {
-  const { t } = useTranslation();
-  const label = reason
-    ? t('icpc.scoreboard.disqualified.withReason', { reason })
-    : t('icpc.scoreboard.disqualified.label');
-  return (
-    <abbr
-      title={label}
-      aria-label={label}
-      className="inline-flex items-center justify-center rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-xs font-bold text-destructive no-underline"
-    >
-      {t('icpc.scoreboard.disqualified.short')}
-    </abbr>
   );
 }
 
@@ -319,7 +300,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
                 { problem_labels: body.problem_labels, rows },
                 {
                   rank: t('icpc.export.rank'),
-                  disqualified: t('icpc.scoreboard.disqualified.short'),
+                  disqualified: t('contest.disqualification.short'),
                   username: t('icpc.export.username'),
                   displayName: t('icpc.export.displayName'),
                   members: t('icpc.export.members'),
@@ -692,7 +673,7 @@ function RankRow({
         style={{ width: 50 }}
       >
         {disqualified ? (
-          <DisqualifiedBadge reason={entry.disqualified_reason} />
+          <DisqualifiedRank reason={entry.disqualified_reason} />
         ) : (
           <MedalBadge rank={entry.rank} />
         )}

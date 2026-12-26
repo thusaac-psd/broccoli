@@ -55,6 +55,15 @@ export type RankEntry = {
    * Absent when the viewer's feedback level shows no problem's score.
    */
   problems?: Array<ProblemScore>;
+  /**
+   * The contestant is disqualified: shown with their scores, last and
+   * unranked, so those below them move up.
+   */
+  disqualified?: boolean;
+  /**
+   * Why, for viewers who may read every submission.
+   */
+  disqualified_reason?: string;
 };
 
 export type ScoreboardTiebreaker = "equal_rank" | "sum_score_time" | "max_score_time";

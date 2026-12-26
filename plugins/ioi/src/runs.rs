@@ -48,6 +48,8 @@ pub(crate) struct LatestRun {
     pub(crate) landed: Sealed<Landed>,
     #[serde(flatten)]
     pub(crate) who: UserIdentity,
+    /// Its contestant is disqualified: the feed marks the run.
+    pub(crate) disqualified: bool,
     /// Its contestant's own time (`contest::participant_time_sql`), which
     /// the handler places the run on.
     pub(crate) participant_time: ParticipantTime,
@@ -231,7 +233,7 @@ pub(crate) fn run_feed(
                 verdict: None,
                 score: cell.map(|(score, _)| score),
                 first_solve: false,
-                disqualified: false,
+                disqualified: row.disqualified,
                 submitted_at_ms: row.created_ms,
                 judged_at_ms: landed.and_then(|landed| landed.judged_ms),
             }
@@ -286,6 +288,7 @@ fn load_latest_runs(
                 {created} AS created_ms, {judged} AS judged_ms, \
                 ({standing}) AS standing, \
                 u.username, u.display_name, \
+                cu.disqualified_at IS NOT NULL AS disqualified, \
                 {participant_time} AS participant_time \
          FROM submission s \
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
@@ -520,6 +523,7 @@ mod tests {
                 standing: true,
                 judged_ms: Some(i64::from(id) * 1_000 + 500),
             }),
+            disqualified: false,
             who: UserIdentity {
                 user_id,
                 username: format!("u{user_id}"),

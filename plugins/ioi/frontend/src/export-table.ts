@@ -5,6 +5,8 @@ import type { ScoreboardResponse } from './types';
 /** The export table's column names, in the viewer's language. */
 export interface ExportHeaders {
   rank: string;
+  /** The rank cell of a disqualified contestant ("DQ"). */
+  disqualified: string;
   username: string;
   displayName: string;
   totalScore: string;
@@ -17,7 +19,7 @@ export interface ExportHeaders {
  * apart, the total score and total time in seconds as numbers, then each
  * problem's score (0 with no score yet). What the viewer's feedback level
  * withholds (a total, the problem scores) and a rank the board withholds
- * are empty.
+ * are empty; a disqualified contestant's rank reads `disqualified`.
  */
 export function scoreboardTable(
   scoreboard: Pick<ScoreboardResponse, 'problems' | 'rankings'>,
@@ -38,7 +40,7 @@ export function scoreboardTable(
         ? new Map(entry.problems.map((cell) => [cell.problem_id, cell.score]))
         : null;
       return [
-        entry.rank,
+        entry.disqualified ? headers.disqualified : entry.rank,
         entry.username,
         entry.display_name ?? null,
         entry.total_score ?? null,

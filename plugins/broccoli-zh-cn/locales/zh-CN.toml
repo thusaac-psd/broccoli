@@ -648,6 +648,8 @@
 'contest.countdown.start' = "开始"
 'contest.countdown.end' = "结束"
 'contest.disqualification.short' = "DQ"
+'contest.disqualification.unranked' = "已取消资格：不参与排名，成绩不计入统计"
+'contest.disqualification.withReason' = "已取消资格：{reason}"
 'contest.disqualification.disqualify' = "取消资格"
 'contest.disqualification.reinstate' = "恢复资格"
 'contest.disqualification.disqualifyTitle' = "取消 {name} 的比赛资格？"

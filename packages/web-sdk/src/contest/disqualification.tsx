@@ -50,6 +50,26 @@ export function DisqualifiedBadge({
 }
 
 /**
+ * What a scoreboard shows in place of a disqualified contestant's rank: "DQ",
+ * with why for a viewer the board gives `reason`.
+ */
+export function DisqualifiedRank({ reason }: { reason?: string }) {
+  const { t } = useTranslation();
+  const label = reason
+    ? t('contest.disqualification.withReason', { reason })
+    : t('contest.disqualification.unranked');
+  return (
+    <abbr
+      title={label}
+      aria-label={label}
+      className="inline-flex items-center justify-center rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-xs font-bold text-destructive no-underline"
+    >
+      {t('contest.disqualification.short')}
+    </abbr>
+  );
+}
+
+/**
  * The organizer's control for one contestant: "Disqualify" while they are
  * not, the badge and "Reinstate" while they are. Each asks for a reason,
  * which the host logs with who made the change and when. Renders nothing for
@@ -107,14 +127,21 @@ export function DisqualifyButton({
   );
 }
 
-function DisqualifyDialog({
+/**
+ * Asks why one contestant is disqualified, or reinstated while `current` says
+ * they are, and makes the change. For a list that already holds each
+ * contestant's state; a page about one contestant places
+ * `DisqualifyButton`, which reads it. Give it a `key` that changes as it
+ * opens, so each time starts with an empty reason.
+ */
+export function DisqualifyDialog({
   open,
   onOpenChange,
   contestId,
   userId,
   name,
   current,
-  defaultReason,
+  defaultReason = '',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -122,7 +149,7 @@ function DisqualifyDialog({
   userId: number;
   name: string;
   current: ParticipantDisqualification | null;
-  defaultReason: string;
+  defaultReason?: string;
 }) {
   const { t, locale } = useTranslation();
   const errorMessage = useErrorMessage();

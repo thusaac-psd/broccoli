@@ -1,6 +1,7 @@
 import { serverNow } from '@broccoli/web-sdk/api';
 import {
   allScoreboardRows,
+  DisqualifiedRank,
   liveBoardPace,
   ScoreboardPager,
   type ScoreboardPaging,
@@ -259,6 +260,7 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
                 { problems: body.problems, rankings: rows },
                 {
                   rank: t('ioi.export.rank'),
+                  disqualified: t('contest.disqualification.short'),
                   username: t('ioi.export.username'),
                   displayName: t('ioi.export.displayName'),
                   totalScore: t('ioi.export.totalScore'),
@@ -541,15 +543,23 @@ function RankRow({
   return (
     <tr
       aria-describedby={viewer}
-      className={`transition-colors duration-150 ${viewer ? 'bg-primary/5' : ''} ${
-        pinned ? 'border-b-2 border-primary/30' : ''
-      }`}
+      className={cn(
+        'transition-colors duration-150',
+        viewer && 'bg-primary/5',
+        pinned && 'border-b-2 border-primary/30',
+        // Shown but set apart: their results count for nothing.
+        entry.disqualified && 'text-muted-foreground',
+      )}
     >
       <td
         className="py-1.5 px-3 border-b border-border text-sm text-center sticky z-[1] bg-inherit"
         style={{ left: 0, width: 50 }}
       >
-        <MedalBadge rank={entry.rank} />
+        {entry.disqualified ? (
+          <DisqualifiedRank reason={entry.disqualified_reason} />
+        ) : (
+          <MedalBadge rank={entry.rank} />
+        )}
       </td>
       <td
         className="py-1.5 px-3 border-b border-border text-sm font-medium sticky z-[1] bg-inherit"
@@ -558,7 +568,12 @@ function RankRow({
       >
         {/* One line per team: a long name is cut, and the cell's tooltip
             holds it whole with the username. */}
-        <span className="block max-w-[14rem] truncate sm:max-w-[18rem]">
+        <span
+          className={cn(
+            'block max-w-[14rem] truncate sm:max-w-[18rem]',
+            entry.disqualified && 'line-through',
+          )}
+        >
           {getUserDisplayName(entry)}
         </span>
       </td>
