@@ -1,7 +1,7 @@
 ---
 title: B站弹幕
 sidebar_label: B站弹幕
-sidebar_position: 5
+sidebar_position: 6
 ---
 
 # B站弹幕

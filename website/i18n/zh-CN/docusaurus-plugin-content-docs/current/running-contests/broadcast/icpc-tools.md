@@ -1,14 +1,14 @@
 ---
 title: 对接 ICPC 工具
 sidebar_label: ICPC 工具
-sidebar_position: 4
+sidebar_position: 5
 ---
 
 # 对接 ICPC 工具
 
 ICPC 工具（滚榜程序 resolver、CDS、展示客户端）通过 CLICS Contest API 读取比赛。CLICS 桥接服务按该 API（2026-01 版）把 Broccoli 的比赛提供给这些工具，数据来自叠加画面读取的同一份榜单数据源和提交数据源。凡是提供这两种数据源的赛制都能使用，所有排名、题数和时间都取自比赛自己的榜单。
 
-桥接服务是 `broccoli-feeds` 的一部分，也就是运行媒体中继的那个程序。请在比赛内网中的一台机器上运行它，例如推流机。
+桥接服务是 `broccoli-feeds` 的一部分，也就是运行媒体中继的那个程序。请在比赛内网中的一台机器上运行它，例如推流机。本页的命令都在发布包的 `tools/studio` 目录中运行。
 
 ## 两种视图
 
@@ -25,21 +25,21 @@ ICPC 工具（滚榜程序 resolver、CDS、展示客户端）通过 CLICS Conte
 2. 在这台机器上把桥接服务安装为系统服务：
 
    ```bash
-   sudo broccoli-feeds clics install --server http://10.0.0.2:3000 --contest 4 --bind 10.0.0.5:8090
+   sudo ./broccoli-feeds clics install --server http://10.0.0.2:3000 --contest 4 --bind 10.0.0.5:8090
    ```
 
    按提示粘贴密钥。服务开机自启，退出后会自动重启。安装完成后会打印两个账号及其密码。
 
 3. 让 ICPC 工具连接 `http://10.0.0.5:8090/api`，使用各自需要的账号。
 
-`broccoli-feeds clics accounts --contest 4` 可再次打印账号。`broccoli-feeds clics rotate --contest 4` 会为两个账号换新密码，桥接服务下次启动时生效。
+`sudo ./broccoli-feeds clics accounts --contest 4` 可再次打印账号。`sudo ./broccoli-feeds clics rotate --contest 4` 会为两个账号换新密码，桥接服务下次启动时生效。
 
 ## 为 full 视图登录
 
 full 视图以比赛工作人员的身份读取数据。在桥接服务所在的机器上登录一名工作人员：
 
 ```bash
-sudo broccoli-feeds clics login --server http://10.0.0.2:3000 --contest 4
+sudo ./broccoli-feeds clics login --server http://10.0.0.2:3000 --contest 4
 ```
 
 打开它给出的地址，登录后输入验证码。桥接服务把登录状态保存在自己的文件中，只有 root 可读，并会在整个比赛日内自行续期。正在运行的桥接服务在下一次读取时就会用上新的登录，无需重启。
@@ -54,7 +54,7 @@ sudo broccoli-feeds clics login --server http://10.0.0.2:3000 --contest 4
 - 登录的账号不是本场比赛的工作人员，看到的仍是封榜的榜单；
 - 登录已失效，请重新登录。
 
-`broccoli-feeds clics logout --server http://10.0.0.2:3000 --contest 4` 会让桥接服务退出登录，full 视图在下一次读取时停止应答。桥接服务的日志会记录 full 视图第一次被读取，之后最多每分钟记录一次期间的读取次数。
+`sudo ./broccoli-feeds clics logout --server http://10.0.0.2:3000 --contest 4` 会让桥接服务退出登录，full 视图在下一次读取时停止应答。桥接服务的日志会记录 full 视图第一次被读取，之后最多每分钟记录一次期间的读取次数。
 
 ## 查看桥接服务的状态
 

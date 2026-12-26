@@ -1,7 +1,7 @@
 ---
 title: Broadcast day checklist
 sidebar_label: Day checklist
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 # Broadcast day checklist
@@ -132,13 +132,17 @@ every feed at full rate.
 
 ### Broadcast machine
 
-- [ ] Make a key for OBS and import the scene collection. See
-      [Make a key for OBS](./setup.md#make-a-key-for-obs).
-- [ ] Look at the **Check card** scene on each OBS machine.
+- [ ] Make a key for OBS and import the scene collection on the main OBS and
+      the backup. See [Make a key for OBS](./setup.md#make-a-key-for-obs).
+- [ ] Add the dock to each OBS. See
+      [Add the OBS dock](./setup.md#add-the-obs-dock).
+- [ ] Look at the **Check** scene on each OBS machine.
 - [ ] On each OBS machine, **Settings → Video → Common FPS Values** is **60**.
       See [Make a key for OBS](./setup.md#make-a-key-for-obs).
 - [ ] Make the MC tablet's key and scan it on the tablet. See
       [Make a key for the MC tablet](./setup.md#make-a-key-for-the-mc-tablet).
+- [ ] Make the slates and set the logos and colours. See
+      [Slates and venue screens](./slates-and-screens.md).
 - [ ] Write desk notes for each problem.
 - [ ] If the stream goes to Bilibili with danmaku, set up the agent and its
       token. See [Bilibili danmaku](./danmaku.md).
@@ -149,7 +153,9 @@ every feed at full rate.
 
 Open the screen address from **Venue screens** on each projector or TV, full
 screen. Each screen shows a code. Enter it under **Pair a screen**, give the
-screen a name and a group, and check that the name appears on that screen.
+screen a name and a group, and check that the name appears on that screen. See
+[Slates and venue screens](./slates-and-screens.md) for groups and what each
+screen shows.
 
 A floor map on a venue screen shows the seats but no balloons. Balloons serves
 its deliveries only to overlay, desk and director keys and to the contest's
@@ -232,7 +238,7 @@ Run it with the teams at their machines, before the contest starts.
 | A venue screen shows **Lost its key**               | Forget it under **Venue screens** and pair it again.                                                                                                                                                                        |
 | The danmaku tab says the agent is silent            | Check the danmaku service on the streaming machine. The broadcast runs on without danmaku.                                                                                                                                  |
 | Bilibili refuses the 身份码                         | Ask the streamer for the current 身份码, then run `danmaku init` and `danmaku install` again. The agent reads it only when it starts, and the install restarts it.                                                                                                                                                       |
-| A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays go blank within seconds.                                                                                                                                      |
+| A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays stop at their last frame, so open them again with the new key.                                                                                                                                      |
 
 ## After the contest
 
