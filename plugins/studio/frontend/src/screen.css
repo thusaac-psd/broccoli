@@ -2116,8 +2116,8 @@
   font-feature-settings: var(--bc-figures);
 }
 
-/* A tile scoreboard: flat tiles on the slate's ground, the medal ranks in
-   solid boxes, and a strip of one flat cell per problem. */
+/* A tile scoreboard: flat tiles on the slate's ground, the top three
+   ranks in solid boxes, and a strip of one flat cell per problem. */
 .bc-screen .bc-tiles {
   display: flex;
   flex-direction: column;
@@ -2200,16 +2200,8 @@
   color: var(--bc-paper-2);
   font-feature-settings: var(--bc-figures);
 }
-.bc-screen .bc-tiles .tile[data-medal='1'] .rank {
-  background: var(--bc-gold);
-  color: #120b26;
-}
-.bc-screen .bc-tiles .tile[data-medal='2'] .rank {
-  background: var(--bc-silver);
-  color: #120b26;
-}
-.bc-screen .bc-tiles .tile[data-medal='3'] .rank {
-  background: var(--bc-bronze);
+.bc-screen .bc-tiles .tile[data-top] .rank {
+  background: var(--bc-slate-accent);
   color: #120b26;
 }
 .bc-screen .bc-tiles .name {
