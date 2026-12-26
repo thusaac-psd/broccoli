@@ -224,6 +224,7 @@
 'studio.screen.run.memoryLimit' = '内存超限'
 'studio.screen.run.runtimeError' = '运行错误'
 'studio.screen.run.compileError' = '编译错误'
+'studio.screen.run.systemError' = '系统错误'
 'studio.screen.run.rejected' = '未通过'
 'studio.screen.team.runs' = '最近提交'
 'studio.screen.team.working' = '忙碌中'

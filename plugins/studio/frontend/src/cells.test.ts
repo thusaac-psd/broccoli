@@ -93,3 +93,10 @@ test('a narrow cell cuts the decimals it has no room for', () => {
   assert.deepEqual([72, 56, 48, 24].map(cellDecimals), [2, 1, 0, 0]);
   assert.equal(boardCell({ status: 'partial', score: 99.97 }, 0)?.sign, '99');
 });
+
+test('a run the judge failed on reads as no verdict on the team', () => {
+  assert.deepEqual(
+    runLook(run({ accepted: false, verdict: 'SystemError' }), false),
+    { kind: 'judging', says: 'systemError' },
+  );
+});

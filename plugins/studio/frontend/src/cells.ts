@@ -116,6 +116,10 @@ export function runLook(run: FeedRun, heldBack: boolean): RunLook {
     };
   }
   if (run.accepted) return { kind: 'ok', says: 'accepted' };
+  // The judge failed, not the team: no colour of a verdict.
+  if (run.verdict === 'SystemError') {
+    return { kind: 'judging', says: 'systemError' };
+  }
   return {
     kind: 'no',
     says: (run.verdict && VERDICTS[run.verdict]) ?? 'rejected',

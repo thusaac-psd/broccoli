@@ -224,6 +224,7 @@
 'studio.screen.run.memoryLimit' = 'Memory limit'
 'studio.screen.run.runtimeError' = 'Runtime error'
 'studio.screen.run.compileError' = 'Compile error'
+'studio.screen.run.systemError' = 'System error'
 'studio.screen.run.rejected' = 'Rejected'
 'studio.screen.team.runs' = 'Latest runs'
 'studio.screen.team.working' = 'Working'
