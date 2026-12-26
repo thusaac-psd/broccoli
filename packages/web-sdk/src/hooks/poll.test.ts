@@ -210,18 +210,25 @@ test('a poll that has never loaded keeps asking whatever its pace says', () => {
     ),
     false,
   );
-  // With data on screen, the caller's `false` stops as before.
-  assert.equal(
-    stops(
-      polled({
-        data: { done: true },
-        error: serverError,
-        dataUpdateCount: 1,
-        errorUpdateCount: 1,
-      }),
-    ),
-    false,
-  );
+});
+
+test('data nothing polls is asked for again after a refresh that failed, until it succeeds', () => {
+  const stops = pollInterval<Data>(() => false, { random: () => 1 });
+  const query = polled({ data: { done: true }, dataUpdateCount: 1 });
+  assert.equal(stops(query), false);
+  for (const error of [serverError, RequestError.network()]) {
+    query.state.error = error;
+    query.state.errorUpdateCount += 1;
+    const wait = stops(query);
+    assert.ok(typeof wait === 'number' && wait > 0, String(wait));
+  }
+  query.state.error = null;
+  query.state.dataUpdateCount += 1;
+  assert.equal(stops(query), false);
+  // The server's answer to the question itself stands.
+  query.state.error = RequestError.fromBody(400, {});
+  query.state.errorUpdateCount += 1;
+  assert.equal(stops(query), false);
 });
 
 test("a failing poll waits at least the server's Retry-After, spread across seats", () => {

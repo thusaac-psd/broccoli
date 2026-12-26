@@ -121,7 +121,16 @@ export const READS = {
   // Problems
   problem: {
     scope: ['problem'],
-    changedBy: ['problems', 'test-cases', 'contest-problems', 'configs'],
+    changedBy: [
+      'problems',
+      'test-cases',
+      'attachments',
+      'contest-problems',
+      'configs',
+    ],
+    // A contest that holds a problem tells of its corrections. The samples
+    // and figures follow the problem's `updated_at`, which every one moves.
+    heardOn: ['contest'],
   },
   problems: { changedBy: ['problem-list', 'problems'] },
   'admin-problems': {

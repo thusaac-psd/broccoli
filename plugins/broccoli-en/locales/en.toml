@@ -212,7 +212,7 @@
 'problem.ownStartPending' = "Your contest time starts at"
 'problem.contestEnded' = "This contest has ended."
 'problem.contestTimeNotStarted' = "Your contest time hasn't started yet."
-'problem.loadError' = "Failed to load problem."
+'problem.updated' = "This problem was updated at"
 'problem.copy' = "Copy"
 'problem.copied' = "Copied {file}"
 'problem.copiedSimple' = "Copied"

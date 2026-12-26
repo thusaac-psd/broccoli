@@ -1,4 +1,4 @@
-import { errorKind, retryAfterOf } from '../api/errors.ts';
+import { errorKind, retryAfterOf, retryCanFix } from '../api/errors.ts';
 import { backoffDelay } from '../utils/backoff.ts';
 
 /** What `pollInterval` reads of a TanStack query (the `Query` itself). */
@@ -156,6 +156,9 @@ export function nextPollDelay(
  *   says, from `UNLOADED_POLL_MS` when it names no pace: a page opened while
  *   the server was down fills in once it is back. `useQueryState` keeps the
  *   error on screen while each poll asks again.
+ * - A refresh that failed for want of an answer (the server or the network
+ *   was down) is asked over the same way, even at a pace of `false`: data
+ *   nothing polls (a problem's statement) catches up once the server is back.
  * - A failure asking again cannot change (no permission, gone) stops, but
  *   for a not found that may turn with time (`opensLater`).
  * - The answer is a function of the query's state and the pace alone:
@@ -190,9 +193,12 @@ export function pollInterval<T>(
       return Math.round(UNOPENED_POLL_MS * (1 - spread * chance()));
     }
     if (kind === 'forbidden' || kind === 'notFound') return false;
-    // With nothing on screen, a pace of `false` ("no data yet") never stops.
+    // With nothing on screen, a pace of `false` ("no data yet") never stops;
+    // with data, a failure that passes by itself is asked over again.
     const base =
-      pace === false && state.data === undefined ? UNLOADED_POLL_MS : pace;
+      pace === false && (state.data === undefined || retryCanFix(kind))
+        ? UNLOADED_POLL_MS
+        : pace;
     if (base === false) return false;
     return nextPollDelay(base, failures, {
       random: chancesOf(query, `error ${state.errorUpdateCount}`, random),

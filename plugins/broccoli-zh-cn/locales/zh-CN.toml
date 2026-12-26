@@ -213,7 +213,7 @@
 'problem.ownStartPending' = "你的比赛开始时间："
 'problem.contestEnded' = "比赛已结束。"
 'problem.contestTimeNotStarted' = "你的比赛时间尚未开始。"
-'problem.loadError' = "加载题目失败。"
+'problem.updated' = "题目已更新："
 'problem.copy' = "复制"
 'problem.copied' = "已复制 {file}"
 'problem.copiedSimple' = "已复制"

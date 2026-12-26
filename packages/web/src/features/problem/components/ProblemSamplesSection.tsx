@@ -37,11 +37,14 @@ interface ProblemSamplesSectionProps {
   onDownloadSample: DownloadSampleHandler;
   /** Rewrites attachment URLs in sample descriptions (see `Markdown`). */
   resolveUrl?: (url: string | undefined) => string | undefined;
+  /** Asks for the figures again when it changes (see `Markdown`). */
+  revision?: string;
 }
 
 export function ProblemSamplesSection({
   samples,
   resolveUrl,
+  revision,
   sampleContents,
   copiedKey,
   onCopySample,
@@ -91,7 +94,10 @@ export function ProblemSamplesSection({
                 </div>
                 <div className="overflow-hidden rounded-lg border">
                   {sampleContent.input?.state === 'text' ? (
-                    <pre className="mb-0 overflow-x-auto p-4 font-mono text-sm">
+                    <pre
+                      tabIndex={0}
+                      className="mb-0 max-h-80 overflow-auto p-4 font-mono text-sm"
+                    >
                       {sampleContent.input.text}
                     </pre>
                   ) : sampleContent.input !== undefined ? (
@@ -146,7 +152,10 @@ export function ProblemSamplesSection({
                 </div>
                 <div className="overflow-hidden rounded-lg border">
                   {sampleContent.output?.state === 'text' ? (
-                    <pre className="mb-0 overflow-x-auto p-4 font-mono text-sm">
+                    <pre
+                      tabIndex={0}
+                      className="mb-0 max-h-80 overflow-auto p-4 font-mono text-sm"
+                    >
                       {sampleContent.output.text}
                     </pre>
                   ) : sampleContent.output !== undefined ? (
@@ -174,7 +183,7 @@ export function ProblemSamplesSection({
             </div>
             {sample.description && (
               <div className="rounded-md border bg-muted/20 px-4 py-3">
-                <Markdown resolveUrl={resolveUrl}>
+                <Markdown resolveUrl={resolveUrl} revision={revision}>
                   {sample.description}
                 </Markdown>
               </div>
