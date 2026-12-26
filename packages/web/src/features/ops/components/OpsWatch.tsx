@@ -1,10 +1,10 @@
-import { type ApiSchemas, useApiClient } from '@broccoli/web-sdk/api';
+import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE, SYSTEM_VIEW } from '@broccoli/web-sdk/permissions';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import {
@@ -22,17 +22,16 @@ import {
 } from '../alerts';
 import { activeAlertCount, notifyPrefs } from '../browser-store';
 import { playAlertTone, showDesktopNotification } from '../notify';
+import { type StaffAlerts, staffAlertsQuery } from '../staff-alerts';
 import { useDuration } from '../use-duration';
 import { HoldBanners } from './HoldBanner';
 
 export const OPS_PATH = '/admin/system';
 
-type StaffAlerts = ApiSchemas['StaffAlertsResponse'];
-
 /**
  * The alerts that need the viewer, as the server decides them for their
- * permissions: an operator's from the overview (which also carries the
- * holds), a judge's from `GET /alerts`. `undefined` until the first answer,
+ * permissions, and the judging holds in force: an operator's from the
+ * overview, a judge's from `GET /alerts`. `undefined` until the first answer,
  * and for a viewer no alert is for.
  */
 function useStaffAlerts(
@@ -56,7 +55,7 @@ function useStaffAlerts(
   const own = loadedData(
     useQueryState(
       useLiveQuery<StaffAlerts>({
-        queryKey: ['staff-alerts'],
+        ...staffAlertsQuery(apiClient),
         enabled: judge,
         pace: OPS_WATCH_POLL_MS,
         live: {
@@ -64,28 +63,19 @@ function useStaffAlerts(
             "a question's alert turns on how long it has waited, which grows with time",
         },
         refetchIntervalInBackground: notifying,
-        queryFn: async () => {
-          const { data, error } = await apiClient.GET('/alerts');
-          if (error) throw error;
-          return data;
-        },
       }),
     ),
   );
-  const judged = useMemo(
-    () => (own ? { alerts: own.alerts, holds: [] } : undefined),
-    [own],
-  );
   if (operator) return overview;
-  return judge ? judged : undefined;
+  return judge ? own : undefined;
 }
 
 /**
  * What a staff member keeps in sight on every page: the alerts their
  * permissions cover (an operator's on the platform, a judge's questions
  * waiting) in the tab title and the sidebar, a tone or desktop
- * notification for each piece of news when they asked for it, and, for an
- * operator, the judging holds in force. Renders the hold banners; nothing
+ * notification for each piece of news when they asked for it, and, for who
+ * may release them, the judging holds in force. Renders the hold banners; nothing
  * for anyone else.
  */
 export function OpsWatch() {

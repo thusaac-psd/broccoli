@@ -1,7 +1,7 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { CONTEST_CREATE } from '@broccoli/web-sdk/permissions';
+import { CONTEST_CREATE, CONTEST_DELETE } from '@broccoli/web-sdk/permissions';
 import { Copy, Flame, List, Settings, Trash2, Users } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
@@ -49,6 +49,12 @@ export const CONTEST_ACTIONS: {
   { id: 'delete', label: 'admin.delete', icon: Trash2 },
 ];
 
+/** What an action needs beyond `contest:manage`, which every one does. */
+const ACTION_PERMISSION: Partial<Record<ContestActionId, string>> = {
+  copy: CONTEST_CREATE,
+  delete: CONTEST_DELETE,
+};
+
 /** Where in its dialog an action opens. */
 export interface ContestActionAt {
   /** The participants dialog's tab. */
@@ -85,7 +91,6 @@ export function useContestActions({
 } {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const canCreate = user?.permissions?.includes(CONTEST_CREATE) ?? false;
   const [confirmDelete, deleteDialog] = useDeleteContestConfirm();
   const [opened, setOpened] = useState<Open>(null);
   // A dialog keeps its contest while it animates closed.
@@ -117,7 +122,10 @@ export function useContestActions({
 
   return {
     actionsFor: (c) =>
-      CONTEST_ACTIONS.filter((a) => a.id !== 'copy' || canCreate).map((a) => ({
+      CONTEST_ACTIONS.filter((a) => {
+        const needs = ACTION_PERMISSION[a.id];
+        return !needs || user?.permissions.includes(needs);
+      }).map((a) => ({
         id: a.id,
         label: t(a.label),
         icon: a.icon,

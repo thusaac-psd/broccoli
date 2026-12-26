@@ -82,13 +82,13 @@ async function fetchAccounts(
   const accounts: KnownAccount[] = [];
   for (let at = 0; at < usernames.length; at += LOOKUP_PAGE) {
     const names = usernames.slice(at, at + LOOKUP_PAGE);
-    const { data, error } = await apiClient.GET('/users', {
+    const { data, error } = await apiClient.GET('/users/lookup', {
       params: {
         query: { usernames: names.join(','), per_page: names.length },
       },
     });
     if (error) throw error;
-    accounts.push(...data.data);
+    accounts.push(...data);
   }
   return accounts;
 }
@@ -416,16 +416,18 @@ export function ImportTeams({
       const accounts = await fetchAccounts(
         apiClient,
         roster.entries.map((entry) => entry.username),
-      ).catch(() => {
-        throw new BulkUsersError('admin.bulkParticipantsError');
-      });
+      );
       setFileName(name);
       setStage({
         at: 'preview',
         plan: planTeamImport(roster, accounts, participants),
       });
     } catch (error) {
-      setErrorMsg(t(bulkUsersProblem(error)));
+      setErrorMsg(
+        error instanceof BulkUsersError
+          ? t(bulkUsersProblem(error))
+          : errorMessage(error, t('admin.importTeams.lookupFailed')),
+      );
     } finally {
       setReading(false);
     }

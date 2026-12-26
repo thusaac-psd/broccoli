@@ -101,35 +101,67 @@ mod list_users {
             .get_with_token(&format!("{}?sort_by=password", routes::USERS), &admin)
             .await;
         assert_eq!(res.status, 400, "{}", res.text);
+    }
+
+    /// A judge runs a contest's roster without managing users: the lookup
+    /// finds the accounts a team sheet names, and the ones left to add.
+    #[tokio::test]
+    async fn a_judge_finds_whom_to_enroll() {
+        let app = TestApp::spawn().await;
+        let judge = app
+            .create_user_with_role("lookup_judge", "securepass", "judge")
+            .await;
+        for name in ["member_00", "member_01", "member_02"] {
+            app.create_authenticated_user(name, "securepass").await;
+        }
+        let found = |query: String| {
+            let (app, judge) = (&app, &judge);
+            async move {
+                let res = app
+                    .get_with_token(&format!("{}/lookup?{query}", routes::USERS), judge)
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                let users = res.body.as_array().unwrap().clone();
+                users
+                    .iter()
+                    .map(|u| {
+                        (
+                            u["username"].as_str().unwrap().to_string(),
+                            u["id"].as_i64().unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }
+        };
 
         // Named in any case, as a list of users to import names them.
-        let mut named = names(
-            &page("usernames=Member_03,MEMBER_07,nobody&sort_by=username&sort_order=asc").await,
-        );
-        named.sort();
-        assert_eq!(named, ["member_03", "member_07"]);
+        let named = found("usernames=Member_00,MEMBER_02,nobody".into()).await;
+        let names: Vec<&str> = named.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["member_00", "member_02"]);
         let many = vec!["x"; 101].join(",");
         let res = app
-            .get_with_token(&format!("{}?usernames={many}", routes::USERS), &admin)
+            .get_with_token(
+                &format!("{}/lookup?usernames={many}", routes::USERS),
+                &judge,
+            )
             .await;
         assert_eq!(res.status, 400, "{}", res.text);
 
-        // Those a contest does not yet have, to add.
+        let admin = app
+            .create_user_with_role("lookup_admin", "securepass", "admin")
+            .await;
         let contest = app.create_contest(&admin, "Cup", true, true).await;
-        let member = page("search=member_00").await["data"][0]["id"]
-            .as_i64()
-            .unwrap();
         let res = app
             .post_with_token(
                 &format!("/api/v1/contests/{contest}/participants"),
-                &json!({ "user_id": member }),
-                &admin,
+                &json!({ "user_id": named[0].1 }),
+                &judge,
             )
             .await;
         assert!(res.status < 300, "{}", res.text);
-        let left = page(&format!("search=member_&not_in_contest={contest}")).await;
-        assert_eq!(left["pagination"]["total"], 11);
-        assert!(!names(&left).contains(&"member_00".to_string()));
+        let left = found(format!("search=member_&not_in_contest={contest}")).await;
+        let left: Vec<&str> = left.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(left, ["member_01", "member_02"]);
     }
 
     /// A submission viewer names users in a filter without managing them:
@@ -494,6 +526,19 @@ mod role_management {
         let roles = res.body.as_array().unwrap();
         assert!(roles.contains(&json!("admin")));
         assert!(roles.contains(&json!("contestant")));
+
+        // Who manages accounts picks their roles from it, without managing
+        // roles.
+        let accounts = app
+            .create_user_with_permissions("accounts", "securepass", &["user:manage"])
+            .await;
+        let res = app.get_with_token(routes::ROLES, &accounts).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let judge = app
+            .create_user_with_role("roles_judge", "securepass", "judge")
+            .await;
+        let res = app.get_with_token(routes::ROLES, &judge).await;
+        assert_eq!(res.status, 403, "{}", res.text);
     }
 
     /// The venue roles ship built in, since roles are not created through

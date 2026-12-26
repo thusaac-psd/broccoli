@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::plugin::IncompatibleConfig;
 use crate::visibility::{ClosedBy, Provided};
 
-/// One thing that keeps a problem or contest from being judged as set up.
+/// One thing that keeps a problem or contest from running as set up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum ReadinessIssue {
@@ -32,6 +32,9 @@ pub enum ReadinessIssue {
     ConfigsUnchecked { plugin_id: String },
     /// The contest has no problems.
     NoProblems,
+    /// The contest has no activate time: it stays a draft that no contestant
+    /// sees, its start notwithstanding.
+    NotActivated,
 }
 
 /// What a problem still lacks (`issues`), and what the plugins find wrong

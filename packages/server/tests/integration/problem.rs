@@ -544,6 +544,20 @@ mod problem_listing {
         assert_eq!(data[1]["title"], "Zebra");
     }
 
+    /// Who runs a contest picks its problems from the list without being
+    /// allowed to change them.
+    #[tokio::test]
+    async fn a_judge_lists_the_problems_to_pick_from() {
+        let app = TestApp::spawn().await;
+        let judge = app
+            .create_user_with_role("list_judge", "password123", "judge")
+            .await;
+
+        let res = app.get_with_token(routes::PROBLEMS, &judge).await;
+
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+
     #[tokio::test]
     async fn contestant_cannot_list_problems() {
         let app = TestApp::spawn().await;

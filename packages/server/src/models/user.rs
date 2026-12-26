@@ -17,13 +17,6 @@ pub struct UserListQuery {
     /// Only users who hold this role.
     #[param(example = "contestant")]
     pub role: Option<String>,
-    /// Only users not taking part in this contest.
-    #[param(example = 3)]
-    pub not_in_contest: Option<i32>,
-    /// Only users with these usernames, comma-separated and matched in any
-    /// case: at most 100, as a page holds.
-    #[param(example = "alice,bob")]
-    pub usernames: Option<String>,
     /// `created_at` (the default), `id`, `username` or `display_name`.
     #[param(example = "username")]
     pub sort_by: Option<String>,
@@ -44,6 +37,13 @@ pub struct UserListResponse {
 pub struct UserLookupQuery {
     #[param(example = "ali")]
     pub search: Option<String>,
+    /// Only users not taking part in this contest.
+    #[param(example = 3)]
+    pub not_in_contest: Option<i32>,
+    /// Only users with these usernames, comma-separated and matched in any
+    /// case: at most 100, as an answer holds.
+    #[param(example = "alice,bob")]
+    pub usernames: Option<String>,
     /// How many to answer: 20 by default, at most 100.
     #[param(example = 20)]
     pub per_page: Option<u64>,

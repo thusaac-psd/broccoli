@@ -24,6 +24,7 @@
 'ioi.scoreboard.lastUpdatedNow' = 'Updated just now'
 'ioi.scoreboard.hidden' = 'The standings are not visible to you yet.'
 'ioi.scoreboard.ownScoresOnly' = 'Only your scores are visible during the contest.'
+'ioi.scoreboard.contestantsSeeOwn' = 'Contestants see only their own scores during the contest.'
 'ioi.scoreboard.fullLiveVisible' = 'Full live standings are visible during this contest.'
 'ioi.scoreboard.header.rank' = '#'
 'ioi.scoreboard.header.user' = 'User'

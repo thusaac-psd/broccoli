@@ -1,4 +1,5 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
 import {
@@ -43,8 +44,10 @@ export function ManageUserRolesDialog({
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
+  const { user: signedInUser } = useAuth();
 
   const userId = user?.id;
+  const isOwn = userId !== undefined && userId === signedInUser?.id;
   const [selectedRole, setSelectedRole] = useState('');
   const [manualRole, setManualRole] = useState('');
   const [isAssigning, setIsAssigning] = useState(false);
@@ -139,6 +142,7 @@ export function ManageUserRolesDialog({
     if (!userId) return;
     confirm({
       title: t('users.users.revokeRoleConfirm', { role: roleName }),
+      description: isOwn ? t('users.users.ownRolesHint') : undefined,
       confirmLabel: t('users.revoke'),
       destructive: true,
       failureMessage: t('users.users.revokeRoleError'),
@@ -172,6 +176,11 @@ export function ManageUserRolesDialog({
         </DialogHeader>
 
         <div className="space-y-4">
+          {isOwn && (
+            <p className="text-sm text-muted-foreground">
+              {t('users.users.ownRolesHint')}
+            </p>
+          )}
           <div className="rounded-md border max-h-64 overflow-y-auto">
             {isLoadingUser ? (
               <div className="p-4 text-sm text-muted-foreground">

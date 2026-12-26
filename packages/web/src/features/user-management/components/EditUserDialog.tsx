@@ -42,6 +42,7 @@ export function EditUserDialog({
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const dialog = useAsyncDialog({ open, onOpenChange });
+  const isOwn = user !== undefined && user.id === signedInUser?.id;
 
   useEffect(() => {
     if (!open || !user) return;
@@ -55,7 +56,6 @@ export function EditUserDialog({
     if (!user) return;
 
     const nextUsername = username.trim();
-    const nextPassword = password.trim();
     const body: {
       username?: string;
       display_name?: string;
@@ -70,8 +70,9 @@ export function EditUserDialog({
       body.username = nextUsername;
     }
 
-    if (nextPassword) {
-      body.password = nextPassword;
+    // Sent as typed: signing in and creating an account keep every space.
+    if (password) {
+      body.password = password;
     }
 
     if (Object.keys(body).length === 0) {
@@ -141,8 +142,17 @@ export function EditUserDialog({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t('users.users.passwordPlaceholder')}
+              aria-describedby={isOwn ? 'edit-user-password-hint' : undefined}
               disabled={dialog.submitting}
             />
+            {isOwn && (
+              <p
+                id="edit-user-password-hint"
+                className="text-xs text-muted-foreground"
+              >
+                {t('users.users.ownPasswordHint')}
+              </p>
+            )}
           </div>
 
           <DialogFooter>
