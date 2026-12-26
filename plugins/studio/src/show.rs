@@ -534,7 +534,7 @@ pub fn replays(shot: &Shot, offer: &Offer) -> bool {
 pub struct Settled {
     /// Auto went unheard for [`UNHEARD_MS`] and turned off.
     pub lapsed: bool,
-    /// A replay ran past its deadline ([`replay_deadline_ms`]) and ended.
+    /// A replay ran past its deadline (`replay_deadline_ms`) and ended.
     pub replay_ended: bool,
 }
 
@@ -746,7 +746,7 @@ fn same_shot(one: &Shot, other: &Shot) -> bool {
 
 /// `show` as it stands at `now_ms`, with suggestions last posted at
 /// `heard_at_ms`, and what the clock did to it: a replay on air past
-/// its deadline ([`replay_deadline_ms`]) ends, as its overlay would have ended it, and Auto
+/// its deadline (`replay_deadline_ms`) ends, as its overlay would have ended it, and Auto
 /// turns off once no suggestions came for [`UNHEARD_MS`] since it turned on
 /// (the shot on air stays). The time comes from the clock on every read, so
 /// no timer is needed.
@@ -855,7 +855,7 @@ pub fn auto_waits(show: &Show, now_ms: i64) -> Result<(), (Refusal, String)> {
 /// `show` after `mv` by `by`, made at `now_ms` on the show read at
 /// `expected`: a compare-and-set, so a move decided on an older show is
 /// refused, unless it sets a state whatever the show was
-/// ([`Move::sets_state`]).
+/// (`Move::sets_state`).
 pub fn apply(
     show: &Show,
     expected: i64,
