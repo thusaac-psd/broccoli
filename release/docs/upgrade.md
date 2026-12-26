@@ -20,25 +20,59 @@ A server refuses to start, and changes nothing, when the database:
   log names the unknown migration and the newest one this build has.
 - holds tables but no migration record, so it is not a Broccoli database.
 
-## Back Up Before Upgrading
+## Backups
 
-Take a database dump right before upgrading a server. A migration has no undo:
-the dump is how you return to the previous version (see "Rollback").
+`backup.sh` saves everything a deployment needs to come back: the database, the
+uploaded files (test data, attachments, archives) and the env files with their
+passwords. Run it on the infra node, or the single host, from the bundle
+directory:
 
 ```bash
-docker compose -p broccoli-infra --env-file .env.infra -f docker-compose.infra.yaml \
-  exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > broccoli-$(date -u +%Y%m%dT%H%M%SZ).dump
+./backup.sh                  # everything, into ./broccoli-backup-<time>/
+./backup.sh --database-only  # the database and the env files
 ```
 
-Run it on the infra node, with the Compose project, env file and compose file
-that node was installed with:
-`-p broccoli-single-host --env-file .env.single-host -f docker-compose.single-host.yaml`
-on a single-host install, and
-`-p compose --env-file .env.infra -f docker-compose.infra.yaml.template` from
-`compose/` in an air-gapped bundle. With `storage.backend = "database"` the dump
-holds the uploaded files too. With SeaweedFS they live in its volume; blobs are
-named by their content and never change, so a restored database finds every file
-it references. For a full backup, also copy the SeaweedFS volume.
+`--database-only` is safe during a contest. A full backup pauses the object
+store while its files are copied, so uploads and judging wait: take it outside
+contest hours. Copy the backup to another machine, and keep it as safe as the
+servers: it holds every password. With `storage.backend = "database"` the
+database dump holds the uploaded files too.
+
+`restore.sh` puts a backup back, with every server and worker stopped:
+
+```bash
+./restore.sh broccoli-backup-<time>          # the database
+./restore.sh --files broccoli-backup-<time>  # the uploaded files too
+```
+
+It keeps the database it replaces under another name until you drop it, and puts
+it back by itself when the restore fails. Do not restore with `pg_restore`
+alone: a dump does not carry the database roles that own the plugins' tables,
+and restoring over a migrated database leaves a mix of both.
+
+To move to a new infra machine:
+
+1. Extract the same bundle there and run `./install.sh infra`. It makes its own
+   passwords.
+2. Stop every server and worker, take a full backup on the old machine and copy
+   it over.
+3. Run `./restore.sh --files <backup>` on the new machine.
+4. Copy the new `connection.env` (and `server-secrets.env` to servers) to every
+   node and run `./install.sh <role>` there again. Sign-in sessions end, since
+   the new machine signs them with its own key; to keep them, set the old
+   `BROCCOLI__AUTH__JWT_SECRET` on every server.
+
+These scripts are for the Docker installs. On a native (no Docker) install, back
+up with `sudo -u postgres pg_dump -Fc broccoli` and a copy of the SeaweedFS data
+directory.
+
+## Back Up Before Upgrading
+
+Run `./backup.sh --database-only` on the infra node right before upgrading a
+server; the new bundle's copy works on the running deployment too. A migration
+has no undo: the backup is how you return to the previous version (see
+"Rollback"). Stored files are named by their content and never change, so the
+restored database finds the ones it refers to.
 
 ## Which Upgrades Can Roll
 
@@ -147,16 +181,11 @@ docker compose --env-file .env.worker -f docker-compose.worker.yaml up -d --no-d
 docker compose --env-file .env.worker -f docker-compose.worker.yaml ps worker
 ```
 
-2. Upgrade server nodes one at a time by editing `BROCCOLI_SERVER_IMAGE` (for a
-   release whose migrations are not all additive, stop every server node first;
-   see "Which Upgrades Can Roll"), then:
-
-```bash
-docker compose --env-file .env.server -f docker-compose.server.yaml up -d --no-deps server
-docker compose --env-file .env.server -f docker-compose.server.yaml ps server
-set -a; . ./.env.server; set +a
-curl -fsS http://127.0.0.1:${BROCCOLI_HTTP_BIND##*:}/healthz
-```
+2. Upgrade server nodes with `hotfix.sh` (see "Hotfixes"), with `--stop-all` for
+   a release whose migrations are not all additive (see "Which Upgrades Can
+   Roll"). Do not edit `BROCCOLI_SERVER_IMAGE` alone: the node's `./plugins`
+   directory is mounted over the image's own, so the new server would run the
+   previous release's plugins. `hotfix.sh` changes both.
 
 3. If a gateway is present, keep it running while server nodes roll. Restart it
    only after all upstream server health checks pass.
@@ -262,15 +291,10 @@ docker compose --env-file .env.worker -f docker-compose.worker.yaml ps worker
 ```
 
 Run correctness through a server or gateway URL. Then update server nodes one at
-a time:
+a time, from a machine that can SSH to them:
 
 ```bash
-sed -i.bak \
-  "s#^BROCCOLI_SERVER_IMAGE=.*#BROCCOLI_SERVER_IMAGE=ghcr.io/thusaac-psd/broccoli/broccoli-server:${NEW_VERSION}#" \
-  .env.server
-docker compose --env-file .env.server -f docker-compose.server.yaml up -d --no-deps server
-set -a; . ./.env.server; set +a
-curl -fsS http://127.0.0.1:${BROCCOLI_HTTP_BIND##*:}/healthz
+./hotfix.sh "ghcr.io/thusaac-psd/broccoli/broccoli-server:${NEW_VERSION}"
 ```
 
 During the window, submissions should complete successfully.
@@ -285,7 +309,12 @@ To move a node to a newly extracted bundle without a registry:
    (`images/*.tar.gz`), keeps the env file's secrets, takes any changed settings
    from `connection.env` and `server-secrets.env`, and points
    `BROCCOLI_SERVER_IMAGE`, `BROCCOLI_WORKER_IMAGE` (same variant) or
-   `CADDY_IMAGE` at the images it just loaded. It leaves infra image tags alone.
+   `CADDY_IMAGE` at the images it just loaded. It leaves infra image tags alone,
+   and enables the optional plugins the env file remembers.
+3. Once every server runs the new release, select **Reload All** on the admin
+   Plugins page. The fleet runs the plugin version it last published, so until
+   then a plugin the release changed can show "Different files": it keeps
+   working, but its settings cannot be read or saved.
 
 To load the images by hand instead, then edit the image tag in the env file:
 
@@ -314,37 +343,30 @@ gzip -dc "$IMAGE.tar.gz" | docker load
 
 The loaded image keeps its GHCR name, for example
 `ghcr.io/thusaac-psd/broccoli/broccoli-server:v0.3.0-rc.8`, so set that in
-`BROCCOLI_SERVER_IMAGE` (or `BROCCOLI_WORKER_IMAGE`) and follow "Standard
-Upgrade" above; compose finds the image locally and pulls nothing. Download once
-and copy the file to the other nodes with `scp` if they share no region with the
-bucket.
+`BROCCOLI_WORKER_IMAGE` for a worker, or pass it to `hotfix.sh` for the servers,
+as in "Standard Upgrade" above; compose finds the image locally and pulls
+nothing. Download once and copy the file to the other nodes with `scp` if they
+share no region with the bucket.
 
 ## Rollback
 
-Workers, and servers of a release that added no migration, roll back by image:
+After a hotfix, `./hotfix.sh --rollback` returns every server node to the image
+and plugins it ran before.
 
-1. Restore the previous image tag in the affected node's `.env.<role>`.
-2. Run
-   `docker compose --env-file .env.<role> -f docker-compose.<role>.yaml up -d`.
-3. Confirm the role health check.
-4. Check logs for failed submissions.
-
-Roll back server nodes one at a time when a gateway is present. Roll back
-workers before servers when both roles were upgraded.
+After an upgrade to a new bundle, go back to the previous one: run
+`./install.sh <role>` in the previous bundle's directory on each node. Its env
+file still names the previous image, and its `./plugins` are that release's. Do
+one server at a time when a gateway is present, workers before servers when both
+were upgraded, then check each role's health and the logs for failed
+submissions.
 
 Once the new release has applied a migration, the previous servers refuse the
-database, so a server rollback restores the dump taken before the upgrade.
-Submissions made since that dump are lost.
+database, so a server rollback also restores the backup taken before the
+upgrade. Submissions made since then are lost.
 
 1. Stop every server and worker.
-2. Restore the dump into the database, as the database superuser:
-
-   ```bash
-   docker compose -p broccoli-infra --env-file .env.infra -f docker-compose.infra.yaml \
-     exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < broccoli-<time>.dump
-   ```
-
-3. Restore the previous image tags and start the servers, then the workers.
+2. On the infra node, `./restore.sh broccoli-backup-<time>`.
+3. Start the previous release's servers as above, then its workers.
 
 ## Worker Image Variants
 

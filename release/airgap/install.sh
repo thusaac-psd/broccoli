@@ -147,7 +147,7 @@ require_role_env() {
     ok=0
     for role in "$@"; do env_require_role "$role" || ok=1; done
     exit "$ok"
-  ) || { echo "fix ${files[*]} in $BUNDLE/compose (setup.sh writes them; see release/docs/airgap-deployment.md)" >&2; exit 2; }
+  ) || { echo "fix ${files[*]} in $BUNDLE/compose (setup.sh writes them; see docs/airgap-deployment.md)" >&2; exit 2; }
 }
 
 case "$ROLE" in
@@ -166,7 +166,7 @@ case "$ROLE" in
     env_files=(.env.infra .env.server)
     [ -z "$INFRA_HOST" ] || env_files=(.env.server)
     for f in "${env_files[@]}"; do
-      [ -f "$BUNDLE/compose/$f" ] || { echo "missing $BUNDLE/compose/$f — run setup.sh --role server, or copy $f.example to $f and fill in secrets (see release/docs/airgap-deployment.md)" >&2; exit 2; }
+      [ -f "$BUNDLE/compose/$f" ] || { echo "missing $BUNDLE/compose/$f — run setup.sh --role server, or copy $f.example to $f and fill in secrets (see docs/airgap-deployment.md)" >&2; exit 2; }
     done
     require_role_env "${env_files[@]}" -- $([ -n "$INFRA_HOST" ] || echo infra) server
     # The server stack keeps the project name it has always had (Compose's
@@ -223,7 +223,7 @@ case "$ROLE" in
     # SELinux denies the container read access and the plugin registry loads empty
     # — infra HEALTHY but nothing judges. Runs before compose up so labels are set
     # before the containers mount them.
-    enable_requested_plugins "$BUNDLE/compose"
+    enable_requested_plugins "$BUNDLE/compose" "$server_env"
     if [ -z "$GATEWAY_HOSTS" ]; then
       runtime_relabel "$ENGINE" "$abs_secret" "$here/caddy/Caddyfile.airgap" "$BUNDLE/compose/plugins" 2>/dev/null || true
     else

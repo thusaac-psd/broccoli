@@ -126,10 +126,9 @@ services:
       S3_ACCESS_KEY: "${BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY}"
       S3_SECRET_KEY: "${BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY}"
     # Tuned for testcase-blob workloads. Defaults assume 50 MB-class testcase
-    # inputs/outputs and a single-volume node; raise -volume.max if you observe
-    # frequent volume rotation in the master logs.
+    # inputs/outputs and a single-volume node.
     #
-    #   -volume.max=8                   # allow up to 8 concurrent volumes
+    #   -volume.max=0                   # as many volumes as the disk has room for
     #   -master.volumeSizeLimitMB=2048  # rotate sooner under heavy small-write traffic
     #   -volume.compactionMBps=50       # cap compaction I/O so it can't starve reads
     command:
@@ -155,7 +154,7 @@ services:
           -s3 \
           -s3.config=/tmp/seaweedfs-s3.json \
           -ip=seaweedfs \
-          -volume.max=${SEAWEEDFS_VOLUME_MAX:-8} \
+          -volume.max=${SEAWEEDFS_VOLUME_MAX:-0} \
           -master.volumeSizeLimitMB=${SEAWEEDFS_VOLUME_SIZE_LIMIT_MB:-2048} \
           -volume.compactionMBps=${SEAWEEDFS_COMPACTION_MBPS:-50}
     ports:

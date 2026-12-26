@@ -2,6 +2,10 @@ services:
   server:
     image: ${BROCCOLI_SERVER_IMAGE}
     restart: unless-stopped
+    # Room for the server's shutdown: open requests finish, then it hands its
+    # work to the other servers before Docker kills the process. A test in
+    # packages/server/src/serve.rs holds this to the server's own bound.
+    stop_grace_period: 60s
     ports:
       - "${BROCCOLI_HTTP_BIND:-0.0.0.0:3000}:3000"
     # Every setting in the role's env file reaches the binary, so an advanced

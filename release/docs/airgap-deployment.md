@@ -127,6 +127,12 @@ everything an install needs:
 - `lib/` — the installer's shared shell libraries (`runtime.sh`, `answers.sh`,
   `envgen.sh`, `preflight.sh`, `manifest.sh`), sourced by `setup.sh` and
   `install.sh`.
+- `docs/`: this guide, the operator runbook, the upgrade guide and the
+  configuration reference.
+- `backup.sh`, `restore.sh`: back up a deployment and put it back
+  ([upgrade.md](upgrade.md), "Backups"). `hotfix.sh` rolls a server image over
+  SSH (`examples/hotfix.env.example`), and `contest/` holds the offline problem
+  export and import helpers.
 - `bundle.json` — provenance (version, source git SHA, build time, role list).
 - `manifest.sha256` — a `sha256sum` of every other file in the tree, sorted by
   relative path, used to detect transfer corruption or tampering.
@@ -197,9 +203,9 @@ cd <bundle-dir>
 The worker role additionally requires the cluster-secret sidecar delivered
 alongside the bundle (see "Worker host (one-click)" below for the full flow);
 `--worker-id` and `--lan-host` are both optional there — `--worker-id` defaults
-to the host's short name, and `--lan-host` is only needed if the bundle wasn't
-assembled with it already baked in. Without `--cluster-secret`, the worker
-preflight fails.
+to an id derived from the machine's own, and `--lan-host` is only needed if the
+bundle wasn't assembled with it already baked in. Without `--cluster-secret`,
+the worker preflight fails.
 
 The LAN hostname and admin username are also prompted for unless passed as flags
 (`--lan-host`, `--admin-user`, default `admin`) — pass both, as in the example
@@ -485,9 +491,9 @@ replaces the whole list, so to add a server, install it, then re-run the
 gateway's `setup.sh --reconfigure` with every `--upstream`.
 
 If the infra node's secrets change, copy its new `server-join.env` to every
-server node and re-run `setup.sh --role server --reconfigure` there. After any
-plugin change, restart every server: **Reload All** reloads only the server that
-handled the click. When upgrading (§9), carry each node's env files into the new
+server node and re-run `setup.sh --role server --reconfigure` there. After
+changing plugin files on every server, select **Reload All** once: it reaches
+all of them. When upgrading (§9), carry each node's env files into the new
 bundle as §9 describes, plus `compose/server-join.env` on the server nodes and
 `compose/.env.gateway` on the gateway, and deliver the server-secret sidecar to
 the gateway.
@@ -596,17 +602,15 @@ Database Schema Upgrades").
 
 On the **server** host:
 
-1. Back up the database first: a migration has no undo, and the dump is the way
-   back ([upgrade.md](upgrade.md), "Back Up Before Upgrading"). From the old
-   bundle's `compose/`:
+1. Transfer and unpack the new bundle beside the old one (step 3). Loading its
+   images does not disturb the running stack.
+2. Back up the database from it: a migration has no undo, and the backup is the
+   way back ([upgrade.md](upgrade.md), "Back Up Before Upgrading").
 
    ```bash
-   docker compose -p compose --env-file .env.infra -f docker-compose.infra.yaml.template \
-     exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > broccoli-before-<V+1>.dump
+   ./backup.sh --database-only ../broccoli-before-<V+1>
    ```
 
-2. Transfer and unpack the new bundle beside the old one (step 3). Loading its
-   images does not disturb the running stack.
 3. Carry your **existing** on-host config into the new bundle so secrets are
    never regenerated: copy `compose/.env.infra` and `compose/.env.server` from
    the old bundle into the new bundle's `compose/`, and deliver the same
@@ -630,8 +634,13 @@ server first ([upgrade.md](upgrade.md), "Which Upgrades Can Roll"). Once one
 runs the new version, do not restart a server still on the old one, which
 refuses a database a newer build migrated.
 
-To roll back a server after its migrations ran, stop the stack, restore the dump
-and re-run the old bundle's `install.sh` ([upgrade.md](upgrade.md), "Rollback").
+Once every server runs the new version, select **Reload All** once on the admin
+Plugins page. Until then a plugin the release changed can show "Different
+files", and its settings cannot be read or saved.
+
+To roll back a server after its migrations ran, stop every server and worker,
+run `./restore.sh ../broccoli-before-<V+1>`, and re-run the old bundle's
+`install.sh` ([upgrade.md](upgrade.md), "Rollback").
 
 Confirm the swap took effect. The image carries its version, source commit and
 build time in OCI labels — the only offline provenance signal, since there is no

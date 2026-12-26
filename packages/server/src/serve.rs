@@ -128,3 +128,31 @@ async fn shutdown_signal() {
 pub fn pending_shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
     std::future::pending()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The released server container is given time to finish its open
+    /// requests and hand its work over before Docker kills it.
+    #[test]
+    fn the_server_container_waits_out_the_drain_before_it_is_killed() {
+        let template = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../release/docker-compose.server.yaml.template"
+        ))
+        .unwrap();
+        let grace = template
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("stop_grace_period:"))
+            .and_then(|grace| grace.trim().strip_suffix('s'))
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(Duration::from_secs)
+            .expect("the server service sets stop_grace_period, in whole seconds");
+        let margin = Duration::from_secs(20);
+        assert!(
+            grace >= GRACEFUL_SHUTDOWN_DRAIN_TIMEOUT + margin,
+            "stop_grace_period {grace:?} cuts the drain short"
+        );
+    }
+}

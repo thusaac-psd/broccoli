@@ -109,9 +109,9 @@ is on its own machine.
 - A new release: extract the new bundle, copy each role's env file (and
   `connection.env`, plus `server-secrets.env` on servers) into it, and run
   `./install.sh <role>` there. It loads the new images and points the env file
-  at them. Read [docs/upgrade.md](docs/upgrade.md) first: back up the database,
-  and check whether the release rolls server by server or needs every server
-  stopped.
+  at them. Read [docs/upgrade.md](docs/upgrade.md) first: back up with
+  `./backup.sh`, and check whether the release rolls server by server or needs
+  every server stopped.
 - A fix to the server between releases: `./hotfix.sh` rolls one image onto every
   server node over SSH, one node at a time
   ([docs/upgrade.md](docs/upgrade.md#hotfixes)).
@@ -132,6 +132,9 @@ or on a running install:
 ```bash
 ./enable-plugin.sh codelink-qualifier codelink-bracket
 ```
+
+The node's env file remembers them (`BROCCOLI_PLUGINS`), so an upgrade to a
+newer bundle enables them again.
 
 Run `./enable-plugin.sh` with no arguments to list the optional plugins. Enable
 a plugin on every server node first, then select **Reload All** once: it reaches
@@ -169,8 +172,9 @@ uploaded version, so only bundled plugin code runs. See
 - `hotfix.sh`: rolls a server image onto the server nodes over SSH
   (`examples/hotfix.env.example` describes the nodes).
 - `enable-plugin.sh`: enables optional plugins on a server node.
-- `setup-fairness.sh`: pins a worker host's sandbox to fixed CPUs and sets the
-  CPU governor (see `docs/operator-runbook.md`).
+- `backup.sh`, `restore.sh`: back up the infra node's database, uploaded files
+  and settings, and put them back, on the same machine or a new one
+  ([docs/upgrade.md](docs/upgrade.md#backups)).
 - `contest/`: offline contest helpers: problem export/import and worker bring-up
   (see `contest/README.md`).
 - `images/`: the server, worker, PostgreSQL, Redis, SeaweedFS and Caddy images.

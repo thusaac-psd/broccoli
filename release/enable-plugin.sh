@@ -8,6 +8,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/plugins.sh
 . "$here/lib/plugins.sh"
+# shellcheck source=lib/env.sh
+. "$here/lib/env.sh"
 
 dir="$here"
 [ -d "$dir/plugins-available" ] || dir="$here/compose"
@@ -19,3 +21,10 @@ if [ $# -eq 0 ]; then
   exit 0
 fi
 enable_bundle_plugins "$dir" "$@"
+# The node's env file remembers them for the next bundle.
+for env_file in "$dir/.env.server" "$dir/.env.single-host"; do
+  [ ! -f "$env_file" ] || remember_plugins "$env_file" "$@"
+done
+if [ -f "$here/install-native.sh" ]; then
+  echo "run ./install-native.sh infra-server to install them, then select Reload All"
+fi

@@ -6,7 +6,9 @@ sidebar_position: 2
 
 # 下载
 
-每个打了标签的发布版本都会发布服务器镜像和一份你自行安装的捆绑包、压力测试程序、参赛者命令行工具，以及打印站客户端。它们都位于[发布页面](https://github.com/THUSAAC-PSD/broccoli/releases)，旁边的 `manifest.json` 列出了每个文件及其大小和 SHA256 校验和。
+先在[发布页面](https://github.com/THUSAAC-PSD/broccoli/releases)选择一个版本，并将其标签用作下文的 `VERSION`。
+
+每个打了标签的发布版本都会发布服务器镜像和一份你自行安装的捆绑包、压力测试程序、参赛者命令行工具，以及打印站客户端。它们都位于发布页面，旁边的 `manifest.json` 列出了每个文件及其大小和 SHA256 校验和。
 
 ## 运行服务器
 
@@ -17,7 +19,7 @@ sidebar_position: 2
 捆绑包包含 compose 文件、按角色划分的安装程序，以及内嵌的压力测试程序。设置你想要的版本，下载归档文件，校验后解压。
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.3.0-rc.18
 curl -LO "https://github.com/THUSAAC-PSD/broccoli/releases/download/$VERSION/broccoli-platform-$VERSION.tar.gz"
 curl -LO "https://github.com/THUSAAC-PSD/broccoli/releases/download/$VERSION/broccoli-platform-$VERSION.tar.gz.sha256"
 sha256sum -c "broccoli-platform-$VERSION.tar.gz.sha256"
@@ -38,7 +40,7 @@ cd "broccoli-platform-$VERSION"
 
 ### 容器镜像
 
-如果你使用自己的编排系统，可以直接拉取镜像。每个镜像都为 x86_64 和 arm64 Linux 构建，因此 Docker 会为你运行它的机器拉取正确的那一个。
+如果你使用自己的编排系统，可以直接拉取镜像。镜像为 x86_64 Linux 构建。
 
 | 镜像          | 引用                                                          |
 | ------------- | ------------------------------------------------------------ |
@@ -50,19 +52,19 @@ cd "broccoli-platform-$VERSION"
 设置版本，然后拉取服务器以及你需要的评测机变体。
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.3.0-rc.18
 docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-server:$VERSION"
 docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-worker:$VERSION-base"
 docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-worker:$VERSION-icpc"
 docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-worker:$VERSION-full"
 ```
 
-评测机有三种规格。`base` 镜像不包含任何语言环境。`icpc` 镜像增加了 C 和 C++。`full` 镜像增加了其余语言，包括 Java、Kotlin 和 Python。
+评测机有三种规格。`base` 镜像不包含任何语言环境。`icpc` 镜像增加了 C、C++、Java 和 Python。`full` 镜像增加了其余语言，包括 Node.js、Rust、Go、Pascal 和 Kotlin。
 
 中国大陆的主机通常无法访问 GHCR 或 GitHub 下载。每个版本都会原样镜像到腾讯云 COS，请从那里下载平台安装包再安装，安装包已包含全部镜像：
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.3.0-rc.18
 BASE="https://broccoli-releases-1256691515.cos.ap-beijing.myqcloud.com/releases/$VERSION"
 curl -fLO "$BASE/broccoli-platform-$VERSION.tar.gz" -fLO "$BASE/broccoli-platform-$VERSION.tar.gz.sha256"
 sha256sum -c "broccoli-platform-$VERSION.tar.gz.sha256"
@@ -76,10 +78,10 @@ sha256sum -c "broccoli-platform-$VERSION.tar.gz.sha256"
 
 | 系统          | 文件                                                                                                                                                |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x86_64  | [broccoli-stress-test-linux-x86_64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-linux-x86_64)             |
-| Linux aarch64 | [broccoli-stress-test-linux-aarch64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-linux-aarch64)           |
-| Windows       | [broccoli-stress-test-windows-x86_64.exe](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-windows-x86_64.exe) |
-| macOS         | [broccoli-stress-test-macos-universal](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-macos-universal)       |
+| Linux x86_64  | `broccoli-stress-test-linux-x86_64`             |
+| Linux aarch64 | `broccoli-stress-test-linux-aarch64`           |
+| Windows       | `broccoli-stress-test-windows-x86_64.exe` |
+| macOS         | `broccoli-stress-test-macos-universal`       |
 
 ```bash
 chmod +x broccoli-stress-test-linux-x86_64
@@ -92,10 +94,10 @@ chmod +x broccoli-stress-test-linux-x86_64
 
 | 系统          | 文件                                                                                                                                |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x86_64  | [broccoli-cli-linux-x86_64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-linux-x86_64)             |
-| Linux aarch64 | [broccoli-cli-linux-aarch64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-linux-aarch64)           |
-| Windows       | [broccoli-cli-windows-x86_64.exe](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-windows-x86_64.exe) |
-| macOS         | [broccoli-cli-macos-universal](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-macos-universal)       |
+| Linux x86_64  | `broccoli-cli-linux-x86_64`             |
+| Linux aarch64 | `broccoli-cli-linux-aarch64`           |
+| Windows       | `broccoli-cli-windows-x86_64.exe` |
+| macOS         | `broccoli-cli-macos-universal`       |
 
 ## 打印站
 
@@ -103,7 +105,7 @@ chmod +x broccoli-stress-test-linux-x86_64
 
 | 系统          | 文件                                                                                                                                                  |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x86_64  | [broccoli-print-client-linux-x86_64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-linux-x86_64)             |
-| Linux aarch64 | [broccoli-print-client-linux-aarch64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-linux-aarch64)           |
-| Windows       | [broccoli-print-client-windows-x86_64.exe](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-windows-x86_64.exe) |
-| macOS         | [broccoli-print-client-macos-universal](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-macos-universal)       |
+| Linux x86_64  | `broccoli-print-client-linux-x86_64`             |
+| Linux aarch64 | `broccoli-print-client-linux-aarch64`           |
+| Windows       | `broccoli-print-client-windows-x86_64.exe` |
+| macOS         | `broccoli-print-client-macos-universal`       |
