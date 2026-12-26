@@ -18,7 +18,7 @@ use crate::dlq::{DlqService, ResolveResult, dlq_service};
 // dead letter queue, never a per-row Contest/Problem/Submission view the
 // kernel governs.
 use crate::entity::{dead_letter_message, submission};
-use crate::error::{AppError, ErrorBody};
+use crate::error::{AppError, ErrorBody, HostCode};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
@@ -394,7 +394,7 @@ pub async fn delete_dlq_message(
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
-        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED)", body = ErrorBody),
+        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or a dependency went down midway, the messages retried before it staying retried (DATABASE_UNAVAILABLE)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -466,16 +466,21 @@ pub async fn bulk_retry_dlq(
             Ok(StuckRetryOutcome::Skipped(StuckRetrySkip::SubmissionMissing { submission_id })) => {
                 errors.push(BulkRetryError {
                     id: *id,
-                    error: format!("Submission {} not found", submission_id),
+                    code: HostCode::NotFound.to_string(),
+                    message: format!("Submission {submission_id} not found"),
                 });
             }
             Ok(StuckRetryOutcome::Skipped(_)) => {
                 skipped += 1;
             }
+            // An outage or another failure of the server's own refuses no
+            // message: it fails the action, whose retries so far stand.
             Err(e) => {
+                let (code, message) = e.into_refusal()?;
                 errors.push(BulkRetryError {
                     id: *id,
-                    error: format!("{e:?}"),
+                    code,
+                    message,
                 });
             }
         }

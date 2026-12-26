@@ -746,6 +746,30 @@ mod bulk_retry_dlq {
         assert_eq!(m2.retry_count, 4);
     }
 
+    /// A message the bulk retry refuses is named with the code and message
+    /// retrying it alone answers.
+    #[tokio::test]
+    async fn a_refused_message_carries_a_code_and_a_message() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin_br_err", "password123", "admin")
+            .await;
+        let gone = create_dlq_entry(&app, 4242, "stuck_submission", false).await;
+
+        let res = app
+            .post_with_token(
+                routes::DLQ_BULK_RETRY,
+                &json!({"message_ids": [gone]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(
+            res.body["errors"],
+            json!([{"id": gone, "code": "NOT_FOUND", "message": "Submission 4242 not found"}])
+        );
+    }
+
     #[tokio::test]
     async fn bulk_retry_skips_operation_task_messages() {
         let app = TestApp::spawn().await;

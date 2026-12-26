@@ -5015,13 +5015,18 @@ export interface components {
       skipped: number;
     };
     BulkRetryError: {
-      /** @example Message not found */
-      error: string;
+      /**
+       * @description Why it was refused, as an error body's `code`.
+       * @example NOT_FOUND
+       */
+      code: string;
       /**
        * Format: int32
        * @example 7
        */
       id: number;
+      /** @example Submission 7 not found */
+      message: string;
     };
     /** @description One role given to, or taken from, several users. */
     BulkRoleChangeRequest: {
@@ -20641,7 +20646,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED) */
+      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or a dependency went down midway, the messages retried before it staying retried (DATABASE_UNAVAILABLE) */
       503: {
         headers: {
           [name: string]: unknown;

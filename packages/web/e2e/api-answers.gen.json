@@ -249,7 +249,7 @@
 "BulkRefusal":{"type":"object","required":["id","code","message"],"properties":{"code":{"type":"string"},"id":{"type":"integer","format":"int32"},"message":{"type":"string"}}},
 "BulkRejudgeResponse":{"type":"object","required":["queued"],"properties":{"queued":{"type":"integer","minimum":0}}},
 "BulkRetryDlqResponse":{"type":"object","required":["retried","skipped","errors"],"properties":{"errors":{"type":"array","items":{"$ref":"#/components/schemas/BulkRetryError"}},"retried":{"type":"integer","minimum":0},"skipped":{"type":"integer","minimum":0}}},
-"BulkRetryError":{"type":"object","required":["id","error"],"properties":{"error":{"type":"string"},"id":{"type":"integer","format":"int32"}}},
+"BulkRetryError":{"type":"object","required":["id","code","message"],"properties":{"code":{"type":"string"},"id":{"type":"integer","format":"int32"},"message":{"type":"string"}}},
 "BulkUpdateTestCasesResponse":{"type":"object","required":["updated"],"properties":{"updated":{"type":"integer","minimum":0}}},
 "CascadeLevel":{"type":"object","required":["config","is_default"],"properties":{"config":{},"enabled":{"type":["boolean","null"]},"is_default":{"type":"boolean"},"stored":{}}},
 "CascadeLevelsView":{"type":"object","properties":{"contest":{"oneOf":[{"$ref":"#/components/schemas/CascadeLevel"},{"type":"null"}]},"contest_problem":{"oneOf":[{"$ref":"#/components/schemas/CascadeLevel"},{"type":"null"}]},"plugin":{"oneOf":[{"$ref":"#/components/schemas/CascadeLevel"},{"type":"null"}]},"problem":{"oneOf":[{"$ref":"#/components/schemas/CascadeLevel"},{"type":"null"}]}}},
