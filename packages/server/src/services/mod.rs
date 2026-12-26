@@ -33,6 +33,7 @@ pub mod plugin_output;
 pub mod plugin_route_access;
 pub mod plugin_storage;
 pub mod privileges;
+pub(crate) mod problem_changes;
 pub mod problem_package;
 pub mod read_snapshot;
 pub(crate) mod readiness;

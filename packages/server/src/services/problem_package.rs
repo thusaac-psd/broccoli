@@ -1363,8 +1363,7 @@ pub(crate) async fn import(
         // The problem's own recheck below covers every problem-scope write.
         drop(change);
     }
-    edit.commit(&ConfigChecker::of(state), OnConfigBreak::Refuse)
-        .await?;
+    edit.commit(state, OnConfigBreak::Refuse).await?;
     ConfigChange::of_problem(model.id)
         .recheck(&state.db, &ConfigChecker::of(state), Reads::Committed)
         .await;
