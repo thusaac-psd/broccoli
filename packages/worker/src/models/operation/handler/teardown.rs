@@ -1,4 +1,4 @@
-//! Removing an operation's sandboxes and shared channels directory.
+//! Removing an operation's sandboxes and channels directory.
 //!
 //! The handler returns an operation's result before its sandboxes are removed,
 //! so the removal overlaps publishing that result and receiving the next
@@ -46,7 +46,7 @@ impl Leftovers {
         if let Some(dir) = &self.channels_dir
             && let Err(e) = tokio::fs::remove_dir_all(dir).await
         {
-            error!(error = %e, "Failed to clean up shared channels directory");
+            error!(error = %e, "Failed to clean up the channels directory");
         }
         join_all(self.environments.values().map(|env| async move {
             if let Err(e) = sandbox_manager.remove_sandbox(env.box_id.as_str()).await {

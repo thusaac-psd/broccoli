@@ -2,7 +2,7 @@ use super::super::models::{Step, StepCacheConfig, TaskExecutionResult};
 use super::super::sandbox::ExecutionResult;
 use super::super::task_cache::{TaskCachePutOutcome, compute_cache_key};
 use super::metrics::{cached_output_materialization_path_kind, step_kind};
-use super::paths::{BoxFile, box_files, safe_join};
+use super::paths::{BoxFile, box_files, make_way, safe_join};
 use super::{EnvironmentList, OperationHandler};
 use anyhow::{Context, Result};
 use opentelemetry::KeyValue;
@@ -49,19 +49,13 @@ impl OperationHandler {
         cache_key: &str,
     ) -> Option<TaskExecutionResult> {
         for (filename, content_hash) in &cached_outputs {
-            let dest = match safe_join(&env.working_dir, filename) {
+            let dest = match make_way(&env.working_dir, filename).await {
                 Ok(p) => p,
                 Err(e) => {
-                    warn!(step_id = %step.id, error = %e, "Unsafe cached output path");
+                    warn!(step_id = %step.id, error = %e, "No path for a cached output");
                     return None;
                 }
             };
-            if let Some(parent) = dest.parent()
-                && let Err(e) = tokio::fs::create_dir_all(parent).await
-            {
-                warn!(step_id = %step.id, error = %e, "Failed to create parent dir for cached output");
-                return None;
-            }
             let materialization_start = std::time::Instant::now();
             if let Err(e) = self.file_cacher.fetch_to_path(content_hash, &dest).await {
                 warn!(

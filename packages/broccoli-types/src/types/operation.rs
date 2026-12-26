@@ -18,6 +18,8 @@ pub enum SessionFile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Environment {
     pub id: String,
+    /// The files the environment's steps find in the box, by path. A cached
+    /// step finds only those it declares (see [`StepCacheConfig`]).
     pub files_in: Vec<(String, SessionFile)>,
 }
 
@@ -123,8 +125,20 @@ impl Default for RunOptions {
     }
 }
 
+/// How a step's outputs are reused: an operation whose step has the same
+/// command, toolchain and `key_inputs` content takes them from the cache.
+///
+/// A cached step sees only the files it declares. The worker places the
+/// environment's files named in `key_inputs` before it, and the others (a
+/// test's input, say) only after the environment's last cached step, before
+/// its first other one. So a compile names every file it reads, headers
+/// included, and one that needs a file it does not name fails for want of it.
+/// Of several files an environment lists for one path, the cached step sees
+/// the first and later steps the last. An environment's cached steps run
+/// before all its others.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepCacheConfig {
+    /// The files, by their paths in the box, the step reads.
     pub key_inputs: Vec<String>,
     /// The step's outputs a cache entry holds. The worker resolves each one,
     /// a glob to every file it matches, when it stores the entry.
@@ -197,25 +211,28 @@ pub struct Step {
     pub start_failure: Option<super::StartFailureSigns>,
 }
 
+/// A FIFO joining two steps that run at once in different boxes, at
+/// `/channels/<name>` in the boxes of the steps that use it.
+///
+/// A step sees only its own channels: those its standard streams name
+/// ([`IOTarget::Pipe`]) and those whose `producer_step` or `consumer_step` it
+/// is. `/channels` is read-only, so a step can leave nothing there for
+/// another, and a step that uses no channel has no `/channels`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Channel {
     pub name: String,
-    /// Step id that WRITES this channel FIFO when the writer opens it via a raw
-    /// argv path instead of an `IOTarget::Pipe` on its stdio. The worker's
-    /// keep-alive machinery infers a channel's producer/consumer from
-    /// `IOTarget::Pipe` targets (see `step_produced_channels`); a step that hands
-    /// the FIFO path to its program as an argument -- an arbiter
-    /// step opening 2 FIFOs per contestant does this -- is invisible to that scan,
-    /// so it MUST name itself here or the channel gets no keep-alive and a peer
-    /// that never opens its end wedges until the wall-time. `None` keeps the
-    /// pure `IOTarget::Pipe` detection (e.g. an evaluator's fused-checker
-    /// pipe, where both ends are stdio pipes).
+    /// The id of the step that writes this channel, when its program opens the
+    /// FIFO by its path (an argument) rather than on its standard output or
+    /// error. The worker sees only the standard streams for itself, so naming
+    /// the step here is what gives it the FIFO, and what keeps a peer from
+    /// waiting until its wall time for a writer that never opens its end. A
+    /// step whose standard stream already names the channel comes first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub producer_step: Option<String>,
-    /// Step id that READS this channel FIFO via a raw argv path. The reading
-    /// counterpart of `producer_step`: lets the keep-alive release routine wait for this
-    /// consumer's open before delivering EOF (preserving buffered bytes) even
-    /// though the read end is argv-opened, not an `IOTarget::Pipe` on stdin.
+    /// The id of the step that reads this channel, when its program opens the
+    /// FIFO by its path rather than on its standard input. Naming it gives the
+    /// step the FIFO, and lets the worker hold the writer's bytes until this
+    /// reader has opened its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consumer_step: Option<String>,
 }

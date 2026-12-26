@@ -634,6 +634,9 @@ pub struct ResolveLanguageOutput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CompileSpec {
     pub command: Vec<String>,
+    /// Every file the compile reads, headers included. It keys the cached
+    /// outputs, and the compile sees no other file of its environment (see
+    /// [`super::StepCacheConfig`]).
     pub cache_inputs: Vec<String>,
     pub outputs: Vec<OutputSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
