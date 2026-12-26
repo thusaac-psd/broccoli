@@ -29,6 +29,7 @@ use crate::models::shared::PageWindow;
 use crate::models::shared::validate_bulk_ids;
 use crate::services::config_issues::ConfigChecker;
 use crate::services::plugin_config::{ConfigChange, Reads, delete_configs_of_problem};
+use crate::services::problem_changes::problem_changed;
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, require_contest_started};
 use crate::utils::problem::find_problem;
@@ -501,6 +502,7 @@ pub async fn update_problem(
 
     let model = active.update(&txn).await?;
     txn.commit().await?;
+    problem_changed(&state, id).await;
     if types_change {
         ConfigChange::of_problem(id)
             .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)

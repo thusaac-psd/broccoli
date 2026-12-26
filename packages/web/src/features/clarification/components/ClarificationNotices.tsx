@@ -12,20 +12,24 @@ import {
   DialogTitle,
 } from '@broccoli/web-sdk/ui';
 import { Megaphone } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
+import { useLastShownInBackground } from '@/hooks/use-page-hidden';
+import { useUnpromptedDialog } from '@/hooks/use-unprompted-dialog';
+
 import {
+  BACKGROUND_POLL_MS,
   CONTEST_PAGE_POLL_MS,
   QA_PAGE_POLL_MS,
   useClarifications,
 } from '../hooks/use-clarifications';
 import { useProblemChoices } from '../hooks/use-problem-choices';
 import {
-  loadNoticeRecord,
+  addToNoticeRecord,
   publishUnseenCount,
-  saveNoticeRecord,
+  useNoticeRecord,
 } from '../notice-store';
 import {
   type ClarificationNotice,
@@ -58,10 +62,12 @@ const NOTICE_TITLE = {
  * contest layout so it runs on every page of the contest.
  *
  * For a contestant, what is new and addressed to them is surfaced once: an
- * announcement pops up and stays until they dismiss it, since it can change
- * what they are solving; a message, an answer to their question or an
- * answer published to everyone is toasted. The Q&A badge counts what the
- * Q&A page has not shown them yet.
+ * announcement pops up and stays until they dismiss it (in any tab, and
+ * across a reload), since it can change what they are solving; a message, an
+ * answer to their question or an answer published to everyone is toasted,
+ * except on the Q&A page, which lists it. The Q&A badge counts what the Q&A
+ * page has not shown them yet, and so does the tab's title, which one tab
+ * keeps up to date while the browser is in the background.
  *
  * For a judge, the badge counts the questions waiting on a judge instead.
  *
@@ -79,13 +85,26 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
   const isStaff = !!user?.permissions?.includes(CONTEST_MANAGE);
   const assistsOnly = !isStaff && !!user?.permissions?.includes(CONTEST_ASSIST);
   const onQaPage = isQaPage(pathname, contestId);
+  const inBackground = useLastShownInBackground() && !isStaff;
   const query = useClarifications(
     contestId,
     viewerId !== null,
-    onQaPage ? QA_PAGE_POLL_MS : CONTEST_PAGE_POLL_MS,
+    inBackground
+      ? BACKGROUND_POLL_MS
+      : onQaPage
+        ? QA_PAGE_POLL_MS
+        : CONTEST_PAGE_POLL_MS,
+    inBackground,
   );
   const clarifications = query.data;
-  const [popup, setPopup] = useState<number[]>([]);
+  const record = useNoticeRecord(contestId, viewerId);
+  const surfaced = useMemo(
+    () =>
+      clarifications && !isStaff
+        ? surfaceNotices(noticesFor(clarifications, viewerId), record, onQaPage)
+        : null,
+    [clarifications, isStaff, viewerId, record, onQaPage],
+  );
 
   useEffect(() => {
     if (!clarifications) return;
@@ -93,24 +112,15 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
       publishUnseenCount(contestId, clarifications.filter(needsAnswer).length);
       return;
     }
-    const {
-      unseen,
-      toast: fresh,
-      record,
-    } = surfaceNotices(
-      noticesFor(clarifications, viewerId),
-      loadNoticeRecord(contestId, viewerId),
-      onQaPage,
-    );
-    saveNoticeRecord(contestId, viewerId, record);
-    publishUnseenCount(contestId, unseen.length);
-    const popsUp = (n: ClarificationNotice) =>
-      n.kind === 'announcement' && !assistsOnly;
-    const announced = fresh.filter(popsUp).map((n) => n.clarificationId);
-    if (announced.length > 0) {
-      setPopup((open) => [...new Set([...open, ...announced])]);
-    }
-    const others = fresh.filter((n) => !popsUp(n));
+    if (!surfaced) return;
+    publishUnseenCount(contestId, surfaced.unseen.length);
+    const others = assistsOnly
+      ? [...surfaced.popup, ...surfaced.toast]
+      : surfaced.toast;
+    addToNoticeRecord(contestId, viewerId, {
+      seen: surfaced.update.seen,
+      told: [...(surfaced.update.told ?? []), ...others.map((n) => n.key)],
+    });
     // A contestant's toast waits to be dismissed; an assistant's fades.
     const duration = assistsOnly ? undefined : Infinity;
     const openQa = {
@@ -137,27 +147,30 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
     }
   }, [
     clarifications,
+    surfaced,
     contestId,
     viewerId,
     isStaff,
     assistsOnly,
-    onQaPage,
     navigate,
     t,
   ]);
 
   useEffect(() => () => publishUnseenCount(contestId, 0), [contestId]);
 
-  if (!clarifications) return null;
-  const shown = clarifications.filter((c) => popup.includes(c.id));
-  if (shown.length === 0) return null;
+  if (!clarifications || !surfaced || assistsOnly) return null;
+  const { popup } = surfaced;
+  if (popup.length === 0) return null;
+  const ids = new Set(popup.map((n) => n.clarificationId));
+  const dismiss = () =>
+    addToNoticeRecord(contestId, viewerId, { told: popup.map((n) => n.key) });
   return (
     <AnnouncementPopup
       contestId={contestId}
-      announcements={shown}
-      onDismiss={() => setPopup([])}
+      announcements={clarifications.filter((c) => ids.has(c.id))}
+      onDismiss={dismiss}
       onOpenQa={() => {
-        setPopup([]);
+        dismiss();
         navigate(`/contests/${contestId}/qa`);
       }}
     />
@@ -183,12 +196,13 @@ function AnnouncementPopup({
 }) {
   const { t } = useTranslation();
   const { byId } = useProblemChoices(contestId);
+  const unprompted = useUnpromptedDialog();
   const sorted = [...announcements].sort((a, b) => byPin(a, b) || b.id - a.id);
   const newest = sorted.slice(0, POPUP_MAX);
   const older = sorted.length - newest.length;
   return (
     <Dialog open onOpenChange={(open) => !open && onDismiss()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg" {...unprompted}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Megaphone className="h-5 w-5 text-blue-600" />

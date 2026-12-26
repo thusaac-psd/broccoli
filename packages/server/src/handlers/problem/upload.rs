@@ -17,7 +17,6 @@ use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::{Authorized, ProblemEdit};
 use crate::extractors::path::AppPath;
 use crate::models::problem::*;
-use crate::services::config_issues::ConfigChecker;
 use crate::services::import_job::{self, Progress};
 use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
@@ -230,7 +229,7 @@ pub(crate) async fn upload(
     }
 
     edit.commit(
-        &ConfigChecker::of(state),
+        state,
         crate::services::test_data::OnConfigBreak::forced(choices.force),
     )
     .await?;

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use common::db::{DatabaseConnection, DatabaseTransaction};
 use sea_orm::sea_query::LockType;
-use sea_orm::{QuerySelect, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbBackend, QuerySelect, Statement, TransactionTrait};
 
 use crate::entity::problem;
 use crate::error::AppError;
@@ -28,6 +28,8 @@ use crate::services::config_issues::{
     ConfigChecker, ConfigIssue, Subject, issues_of, record_outcome,
 };
 use crate::services::plugin_config::{Reads, labelled};
+use crate::services::problem_changes::{problem_changed, touch};
+use crate::state::AppState;
 use crate::utils::soft_delete::SoftDeletable;
 
 /// A change to one problem's test data, open in a transaction that holds the
@@ -36,6 +38,24 @@ use crate::utils::soft_delete::SoftDeletable;
 pub(crate) struct TestDataEdit {
     txn: Arc<DatabaseTransaction>,
     problem: problem::Model,
+    /// The samples before the change ([`samples_digest`]); `None` for a new
+    /// problem, which no page shows yet.
+    samples_before: Option<String>,
+}
+
+/// Everything stored of the problem's samples, as one digest: whether a
+/// change reaches what contestants read, or hidden test data alone.
+async fn samples_digest(txn: &DatabaseTransaction, problem_id: i32) -> Result<String, AppError> {
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT COALESCE(md5(string_agg(md5(t::text), ',' ORDER BY t.position, t.id)), '') \
+             FROM public.test_case t WHERE t.problem_id = $1 AND t.is_sample",
+            [problem_id.into()],
+        ))
+        .await?
+        .ok_or_else(|| AppError::Internal("the samples digest answered no row".into()))?;
+    Ok(row.try_get_by_index(0)?)
 }
 
 /// Whether a test-data change goes through when it would leave stored configs
@@ -65,9 +85,11 @@ impl TestDataEdit {
             .one(&txn)
             .await?
             .ok_or_else(|| AppError::NotFound("Problem not found".into()))?;
+        let samples_before = Some(samples_digest(&txn, problem_id).await?);
         Ok(Self {
             txn: Arc::new(txn),
             problem,
+            samples_before,
         })
     }
 
@@ -78,6 +100,7 @@ impl TestDataEdit {
         Self {
             txn: Arc::new(txn),
             problem,
+            samples_before: None,
         }
     }
 
@@ -100,12 +123,14 @@ impl TestDataEdit {
     /// refused with what it gives. What the config already had never refuses
     /// a change, nor does what a namespace's defaults find where nothing is
     /// stored, nor what a plugin not loaded here would say: the flag records
-    /// all of it ([`crate::services::config_issues::Outcome`]).
+    /// all of it ([`crate::services::config_issues::Outcome`]). A change to
+    /// a sample is told to the contests that show it ([`problem_changed`]).
     pub(crate) async fn commit(
         self,
-        checker: &ConfigChecker<'_>,
+        state: &AppState,
         on_break: OnConfigBreak,
     ) -> Result<(), AppError> {
+        let checker = &ConfigChecker::of(state);
         let problem_id = self.problem.id;
         let subject = Subject::flag_of(problem_id);
         let after = issues_of(self.db(), checker, subject, Reads::Through(&self.txn)).await?;
@@ -132,10 +157,20 @@ impl TestDataEdit {
             }
         }
         record_outcome(self.db(), problem_id, &after).await?;
+        let samples_changed = match &self.samples_before {
+            Some(before) => *before != samples_digest(self.db(), problem_id).await?,
+            None => false,
+        };
+        if samples_changed {
+            touch(self.db(), problem_id, state.clock.now()).await?;
+        }
         let txn = Arc::try_unwrap(self.txn).map_err(|_| {
             AppError::Internal("a config check still holds the test data change".into())
         })?;
         txn.commit().await?;
+        if samples_changed {
+            problem_changed(state, problem_id).await;
+        }
         Ok(())
     }
 }

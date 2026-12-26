@@ -501,6 +501,7 @@ async fn add_one_contest_problem(
     .insert(&txn)
     .await?;
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     // The contest type's checks now reach the problem.
     ConfigChange::of_problem(problem_id)
         .recheck(&state.db, &ConfigChecker::of(state), Reads::Committed)

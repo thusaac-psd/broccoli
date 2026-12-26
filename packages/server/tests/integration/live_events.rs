@@ -1055,3 +1055,87 @@ async fn a_plugin_change_is_heard_by_whoever_manages_plugins_and_what_it_judges_
         "{alice_heard:?}"
     );
 }
+
+#[tokio::test]
+async fn a_correction_to_a_problem_is_heard_by_the_running_contests_that_hold_it() {
+    let c = live_contest().await;
+    let problem = c.app.create_problem(&c.admin, "Sum").await;
+    let sample = c.app.create_test_case(problem, &c.admin).await;
+    let updated_at = async || {
+        let res = c
+            .app
+            .get_with_token(&routes::problem(problem), &c.admin)
+            .await;
+        res.body["updated_at"].as_str().unwrap().to_string()
+    };
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    c.app.add_problem_to_contest(c.id, problem, &c.admin).await;
+    alice.expect("change").await;
+
+    let mut last = updated_at().await;
+    for (what, path, body) in [
+        (
+            "the statement",
+            routes::problem(problem),
+            json!({ "content": "n is at most 100." }),
+        ),
+        (
+            "a sample",
+            routes::test_case(problem, sample),
+            json!({ "expected_output": "16" }),
+        ),
+    ] {
+        let res = c.app.patch_with_token(&path, &body, &c.admin).await;
+        assert_eq!(res.status, 200, "{what}: {}", res.text);
+        assert_eq!(
+            alice.expect("change").await.data,
+            json!({ "topic": "contest", "contest": c.id }),
+            "{what}"
+        );
+        let now = updated_at().await;
+        assert_ne!(now, last, "{what} moves the problem's updated_at");
+        last = now;
+    }
+
+    let figure = c
+        .app
+        .upload_attachment(problem, "figure.png", b"png".to_vec(), None, &c.admin)
+        .await;
+    assert_eq!(figure.status, 201, "{}", figure.text);
+    assert_eq!(alice.expect("change").await.data["topic"], "contest");
+    let now = updated_at().await;
+    assert_ne!(now, last, "a figure moves the problem's updated_at");
+
+    // Hidden test data is not on the page: nothing is told of it.
+    let hidden = c
+        .app
+        .post_with_token(
+            &routes::test_cases(problem),
+            &json!({ "input": "1", "expected_output": "1", "score": 1, "is_sample": false }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(hidden.status, 201, "{}", hidden.text);
+    announce(&c, "Problem A is fixed").await;
+    assert_eq!(alice.expect("change").await.data["topic"], "clarifications");
+    assert_eq!(updated_at().await, now);
+}
+
+#[tokio::test]
+async fn problems_added_together_are_heard_by_the_contests_pages() {
+    let c = live_contest().await;
+    let problem = c.app.create_problem(&c.admin, "Late addition").await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    let res = c
+        .app
+        .post_with_token(
+            &routes::contest_problems_bulk(c.id),
+            &json!({ "problem_ids": [problem] }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(alice.expect("change").await.data["topic"], "contest");
+}

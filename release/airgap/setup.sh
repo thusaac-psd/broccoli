@@ -85,7 +85,7 @@ if [ -z "$FLAG_RECONFIGURE" ]; then
 fi
 
 # Default server-secret sidecar convention (documented in
-# release/docs/airgap-deployment.md, auto-resolved by install.sh): compute it
+# docs/airgap-deployment.md, auto-resolved by install.sh): compute it
 # once here so preflight and install.sh agree on the same directory.
 secret_dir="${FLAG_SERVER_SECRET:-${BUNDLE%/}.server-secret}"
 cluster_dir="${FLAG_CLUSTER_SECRET:-${BUNDLE%/}.cluster-secret}"
@@ -93,7 +93,7 @@ infra="$BUNDLE/compose/.env.infra"; server="$BUNDLE/compose/.env.server"
 gateway="$BUNDLE/compose/.env.gateway"; join="$BUNDLE/compose/server-join.env"
 
 # A server's place in a multi-server deployment (see "Multi-server topology" in
-# release/docs/airgap-deployment.md): --infra-host joins that infra node
+# docs/airgap-deployment.md): --infra-host joins that infra node
 # instead of running infra here, --gateway-host names the gateway-only node(s)
 # in front of it. Neither is prompted for; a re-run keeps what .env.server has.
 JOIN="" REMOTE_GW=""

@@ -18,6 +18,7 @@ import {
   useResolveClarification,
   useSetReplyPublic,
 } from '../../hooks/use-clarifications';
+import { useDefaultThread } from '../../hooks/use-default-thread';
 import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
 import { useParticipantPlaces } from '../../hooks/use-participants';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
@@ -111,7 +112,9 @@ export function JudgeDesk({
 
   // On a wide screen the first thread opens with the list; on a phone the
   // list shows until the judge picks one.
-  const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
+  const listKey = `${view}|${String(problem)}|${search}`;
+  const defaultId = useDefaultThread(items, listKey);
+  const selectedId = requestedId ?? (isMobile ? null : defaultId);
   const selected = clarifications.find((c) => c.id === selectedId) ?? null;
   const walkedTo = useRef<number | null>(null);
   useEffect(() => {
@@ -343,7 +346,7 @@ export function JudgeDesk({
             viewerId={viewerId}
             search={search}
             onSearchChange={setSearch}
-            listKey={`${view}|${String(problem)}|${search}`}
+            listKey={listKey}
             filters={
               <ProblemFilterSelect
                 choices={choices}

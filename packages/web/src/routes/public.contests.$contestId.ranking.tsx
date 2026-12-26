@@ -48,6 +48,8 @@ export default function PublicRankingPage() {
       channel: contestChannel(contestId),
       livePace: null,
     },
+    // Opened before the contest is activated, it fills in once it is.
+    opensLater: true,
   });
   const contest = query.data ?? null;
   const slot = useMemo(

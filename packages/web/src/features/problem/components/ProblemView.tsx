@@ -38,17 +38,23 @@ import {
   SubmitGatingProvider,
   useSubmitGate,
 } from '@broccoli/web-sdk/submission';
-import { QueryErrorState, Timestamp } from '@broccoli/web-sdk/ui';
+import {
+  QueryErrorState,
+  RefreshFailedNotice,
+  Timestamp,
+} from '@broccoli/web-sdk/ui';
 import { copyText, saveBlob } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import type { EditorFile } from '@/components/CodeEditor';
 import { ProblemClarifications } from '@/features/clarification/components/ProblemClarifications';
+import { ContestCountdownMini } from '@/features/contest/components/ContestCountdown';
 import { ContestRegisterGate } from '@/features/contest/components/ContestRegisterGate';
 import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageNotice';
+import { useContestContentGate } from '@/features/contest/hooks/use-contest-content-gate';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useMyContestWindow } from '@/features/contest/hooks/use-my-contest-window';
@@ -58,18 +64,17 @@ import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-subm
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
-import type { SampleContentMap } from '../utils/sample-contents';
+import { useSampleContents } from '../hooks/use-sample-contents';
 import { problemClosed, submitClosure } from '../utils/submit-closure';
 import { ProblemCodingTab } from './ProblemCodingTab';
 import { ProblemContentTabs, type ProblemViewTab } from './ProblemContentTabs';
 import { ProblemDescriptionTab } from './ProblemDescriptionTab';
 import { ProblemEditTab } from './ProblemEditTab';
+import { ProblemUpdatedNotice } from './ProblemUpdatedNotice';
 import { ProblemViewHeader } from './ProblemViewHeader';
 
-const INLINE_SAMPLE_MAX_SIZE = 1024;
 const RECENT_SUBMISSION_OVERVIEW_COUNT = 3;
 
-const NO_SAMPLE_CONTENTS: SampleContentMap = {};
 type CopiedNotice = { text: string; top: number; left: number } | null;
 type ProblemRouteTab = ProblemViewTab | 'edit';
 
@@ -106,14 +111,13 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
     contestId ?? Number.NaN,
   );
   const myWindow = useMyContestWindow(contest);
-  // A contestant who starts late reads no problem before their own start:
-  // the page counts down to it instead, and loads the problem then.
+  // A contestant reads no problem before the contest's start, or their own
+  // when they start late: the page counts down to it, and loads it then.
+  const { awaitingStart } = useContestContentGate(contestId);
   const ownStartMs =
     myWindow && !user?.permissions.includes(CONTEST_MANAGE)
       ? Date.parse(myWindow.starts_at)
       : null;
-  const ownStarted = useServerTimeReached(ownStartMs);
-  const awaitingOwnStart = ownStartMs !== null && !ownStarted;
   const allowed =
     presentation.allowedProblemIds === null ||
     presentation.allowedProblemIds.includes(problemId);
@@ -172,10 +176,10 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
       authReady &&
       allowed &&
       // A contest problem waits for the contest and the viewer's own
-      // window, which say whether their own start has come.
+      // window, which say whether it has started for them.
       !contestLoading &&
       myWindow !== undefined &&
-      !awaitingOwnStart &&
+      !awaitingStart &&
       Number.isFinite(problemId),
     queryFn: ({ signal }) =>
       fetchProblem(apiClient, problemId, contestId, signal),
@@ -184,9 +188,14 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
     // outage is polled by `useContestInfo`).
     pace: (problem: Awaited<ReturnType<typeof fetchProblem>> | undefined) =>
       problemClosed(scope, problem) ? PLUGIN_OUTAGE_POLL_MS : false,
-    live: { pollOnly: 'a plugin coming back says nothing on the stream' },
+    // A correction is heard at once; a plugin coming back says nothing on
+    // the stream, so the pace that waits for one stands.
+    live: {
+      channel: contestId ? contestChannel(contestId) : null,
+      livePace: null,
+    },
   });
-  const { data: problem, error } = problemQuery;
+  const { data: problem } = problemQuery;
   // A first load that failed shows its failure while it is asked again.
   const problemState = useQueryState(problemQuery);
   const isLoading = problemState.status === 'loading';
@@ -279,56 +288,15 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
   const submissionHistoryError =
     historyState.status === 'error' ? historyState : null;
 
-  const samplesQuery = useQuery<SampleContentMap>({
-    queryKey: [
-      'problem-sample-contents',
-      problemId,
-      contestId ?? null,
-      viewerKey,
-      problem?.samples.map((sample) => [
-        sample.id,
-        sample.input_size,
-        sample.output_size,
-      ]),
-    ],
-    enabled: allowed && !error && Number.isFinite(problemId) && !!problem,
-    queryFn: async ({ signal }) => {
-      if (!problem) return {} as SampleContentMap;
-
-      const entries = await Promise.all(
-        problem.samples.map(async (sample) => {
-          const shouldLoadInput = sample.input_size <= INLINE_SAMPLE_MAX_SIZE;
-          const shouldLoadOutput = sample.output_size <= INLINE_SAMPLE_MAX_SIZE;
-
-          if (!shouldLoadInput && !shouldLoadOutput) {
-            return [sample.id, {}] as const;
-          }
-
-          const data = await fetchSampleCase(
-            apiClient,
-            problemId,
-            contestId,
-            sample.id,
-            signal,
-          );
-          return [
-            sample.id,
-            {
-              input: shouldLoadInput ? data.input : undefined,
-              output: shouldLoadOutput ? data.expected_output : undefined,
-            },
-          ] as const;
-        }),
-      );
-
-      return Object.fromEntries(entries) as SampleContentMap;
-    },
-  });
   // A sample without inline content offers a download instead, so samples
   // still work when their content could not be loaded here.
-  const sampleContents = samplesQuery.isSuccess
-    ? samplesQuery.data
-    : NO_SAMPLE_CONTENTS;
+  const sampleContents = useSampleContents(
+    problem,
+    problemId,
+    contestId,
+    viewerKey,
+    allowed,
+  );
 
   const submissions = useSubmissions({ problemId, contestId });
 
@@ -504,10 +472,18 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
     );
   }
 
-  if (awaitingOwnStart && myWindow) {
+  if (awaitingStart) {
     return (
-      <div className="p-6 text-sm text-muted-foreground">
-        {t('problem.ownStartPending')} <Timestamp value={myWindow.starts_at} />
+      <div className="flex flex-col items-start gap-3 p-6 text-sm text-muted-foreground">
+        {myWindow ? (
+          <p>
+            {t('problem.ownStartPending')}{' '}
+            <Timestamp value={myWindow.starts_at} />
+          </p>
+        ) : (
+          <p>{t('contests.problemsAvailableAfterStart')}</p>
+        )}
+        <ContestCountdownMini />
       </div>
     );
   }
@@ -540,7 +516,7 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
 
   const header = (
     <ProblemViewHeader
-      problem={error ? undefined : problem}
+      problem={problem}
       registries={loadedData(registries)}
       headerId={headerId}
       contestId={contestId}
@@ -581,6 +557,7 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
 
         {header}
         <SubmitClosureNotice closure={closure} className="mx-4 mb-4 md:mx-6" />
+        {problem && <ProblemUpdatedNotice updatedAt={problem.updated_at} />}
         {contestId && problem && (
           <ProblemClarifications
             contestId={contestId}
@@ -597,11 +574,17 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
           descriptionContent={
             <div className="flex-1 overflow-y-auto p-6">
               <div className="mx-auto max-w-4xl">
+                {problemState.status === 'data' &&
+                  problemState.refreshError != null && (
+                    <RefreshFailedNotice
+                      retry={problemState.retry}
+                      className="mb-4"
+                    />
+                  )}
                 <ProblemDescriptionTab
                   problem={problem}
                   contestId={contestId}
                   isLoading={isLoading}
-                  hasError={!!error}
                   sampleContents={sampleContents}
                   copiedKey={copiedKey}
                   onCopySample={onCopySample}

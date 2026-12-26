@@ -16,12 +16,35 @@ export interface ClarificationNotice {
   content: string;
 }
 
-/** What the viewer has been shown, per contest. */
+/**
+ * What the viewer has been shown, per contest. Both lists only grow, so the
+ * records of two tabs merge into one that holds what either showed.
+ */
 export interface NoticeRecord {
-  /** Keys the Q&A page has shown. */
+  /** Keys the Q&A page has listed or opened. */
   seen: string[];
-  /** Keys a toast has announced. */
-  toasted: string[];
+  /** Keys they were told of: toasted, or in a popup they dismissed. */
+  told: string[];
+}
+
+/** Keys to add to a record. */
+export type NoticeUpdate = Partial<NoticeRecord>;
+
+/** `record` with `update`'s keys; `record` itself when it has them all. */
+export function mergeNoticeRecord(
+  record: NoticeRecord | null,
+  { seen = [], told = [] }: NoticeUpdate,
+): NoticeRecord {
+  const base = record ?? { seen: [], told: [] };
+  const next = {
+    seen: [...new Set([...base.seen, ...seen])],
+    told: [...new Set([...base.told, ...told])],
+  };
+  return record &&
+    next.seen.length === record.seen.length &&
+    next.told.length === record.told.length
+    ? record
+    : next;
 }
 
 /**
@@ -102,13 +125,18 @@ export function noticesFor(
 }
 
 /**
- * What to show of `notices` given what `record` says was shown: the ones the
- * Q&A page has not shown (the badge), and the ones no toast has announced
- * yet (each is toasted once). On the Q&A page everything is shown there, so
- * it is all seen and nothing is toasted. A `null` record is a first visit
- * in this browser: what is already there is counted on the badge but not
- * toasted, so only what arrives afterwards is. `record` comes back updated,
- * and keeps only keys still in `notices`.
+ * What to show of `notices` given what `record` says was shown:
+ *
+ * - `unseen`: the ones the Q&A page has not shown (the badge).
+ * - `popup`: the announcements to pop up, on any page, until dismissed.
+ * - `toast`: the others not told yet. The Q&A page puts a dot on each
+ *   thread it lists, so there they wait, and are toasted on leaving it only
+ *   if it never showed them.
+ *
+ * A `null` record is a first visit in this browser: what is already there is
+ * counted on the badge (or, on the Q&A page, taken as shown there) but not
+ * told, so only what arrives afterwards is. `update` is what the record
+ * gains at once; a popup's keys join it when it is dismissed.
  */
 export function surfaceNotices(
   notices: readonly ClarificationNotice[],
@@ -116,29 +144,50 @@ export function surfaceNotices(
   onQaPage: boolean,
 ): {
   unseen: ClarificationNotice[];
+  popup: ClarificationNotice[];
   toast: ClarificationNotice[];
-  record: NoticeRecord;
+  update: NoticeUpdate;
 } {
-  const keys = notices.map((n) => n.key);
-  if (onQaPage) {
+  if (record === null) {
+    const told = notices.map((n) => n.key);
     return {
-      unseen: [],
+      unseen: onQaPage ? [] : [...notices],
+      popup: [],
       toast: [],
-      record: { seen: keys, toasted: keys },
+      update: { told, seen: onQaPage ? told : [] },
     };
   }
-  const seen = new Set(record?.seen);
-  const toasted = new Set(record?.toasted);
+  const seen = new Set(record.seen);
+  const told = new Set(record.told);
   const unseen = notices.filter((n) => !seen.has(n.key));
-  const toast =
-    record === null ? [] : unseen.filter((n) => !toasted.has(n.key));
+  const untold = unseen.filter((n) => !told.has(n.key));
+  const toast = onQaPage ? [] : untold.filter((n) => n.kind !== 'announcement');
   return {
     unseen,
+    popup: untold.filter((n) => n.kind === 'announcement'),
     toast,
-    record: {
-      seen: keys.filter((k) => seen.has(k)),
-      // Every unseen notice has been toasted once this answer is shown.
-      toasted: keys.filter((k) => !seen.has(k)),
-    },
+    update: { told: toast.map((n) => n.key) },
   };
+}
+
+/**
+ * The keys of `notices` the Q&A page shows by having the threads `shown` on
+ * screen, listed or open, that `record` does not have as seen yet. An
+ * announcement still in its popup is not one: it is seen once dismissed.
+ */
+export function newlySeen(
+  notices: readonly ClarificationNotice[],
+  record: NoticeRecord,
+  shown: ReadonlySet<number>,
+): string[] {
+  const seen = new Set(record.seen);
+  const told = new Set(record.told);
+  return notices
+    .filter(
+      (n) =>
+        shown.has(n.clarificationId) &&
+        !seen.has(n.key) &&
+        (n.kind !== 'announcement' || told.has(n.key)),
+    )
+    .map((n) => n.key);
 }

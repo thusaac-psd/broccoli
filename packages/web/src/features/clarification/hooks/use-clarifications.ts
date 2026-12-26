@@ -56,6 +56,12 @@ export const QA_PAGE_POLL_MS = 5_000;
 export const CONTEST_PAGE_POLL_MS = 30_000;
 
 /**
+ * How often a contestant's last shown tab asks while the browser is in the
+ * background, where no stream is open: for the count in its title.
+ */
+export const BACKGROUND_POLL_MS = 60_000;
+
+/**
  * How long a live change waits before the list is read again: longer than
  * the server keeps a contest's public threads for every viewer
  * (`PUBLIC_THREADS_MAX_AGE`, 2 s), so a change made on another server shows
@@ -68,12 +74,14 @@ const PUBLIC_THREADS_TURNOVER_MS = 2_500;
  * contest layout's (`ClarificationNotices`), on every page of the contest.
  * Every other reader passes `false`, so it shares that poll instead of
  * starting one of its own. That observer also hears of each change live,
- * and while it does, polls `LIVE_POLL_FACTOR` times as seldom.
+ * and while it does, polls `LIVE_POLL_FACTOR` times as seldom. A page in the
+ * background does not poll unless `inBackground`.
  */
 export function useClarifications(
   contestId: number,
   enabled: boolean,
   pace: number | false,
+  inBackground = false,
 ) {
   const apiClient = useApiClient();
   return useLiveQuery({
@@ -81,6 +89,10 @@ export function useClarifications(
     queryFn: () => fetchClarifications(apiClient, contestId),
     enabled,
     pace,
+    refetchIntervalInBackground: inBackground,
+    // A retry waits for the page to be shown, and the poll with it: in the
+    // background the next poll is the retry.
+    ...(inBackground && { retry: false }),
     live: {
       channel: pace === false ? null : contestChannel(contestId),
       minDelayMs: PUBLIC_THREADS_TURNOVER_MS,

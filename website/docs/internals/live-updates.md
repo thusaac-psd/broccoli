@@ -46,7 +46,7 @@ audience, and nothing else:
 | Topic | Published when | Audience |
 | --- | --- | --- |
 | `clarifications` | a question, reply, announcement, visibility toggle or resolve | the contest if the thread is public, else staff, its author and its recipient |
-| `contest` | the contest or its problem list is edited, or the contest is paused or resumed | the contest |
+| `contest` | the contest or its problem list is edited, the contest is paused or resumed, or, while it runs, the statement, limits, samples or attachments of one of its problems change | the contest |
 | `submission` | a submission's result is in (`subject` is its id), in its contest or, outside one, on the site | its author |
 | `submissions` | a submission is made or its result is in: in its contest, and on the site whichever contest it is in | viewers holding `submission:view_all` |
 | `dlq` | a dead letter arrives, is retried or is resolved, on the site | viewers holding `dlq:manage` |

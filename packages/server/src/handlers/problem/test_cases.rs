@@ -22,7 +22,6 @@ use crate::extractors::auth::{AuthUser, Authorized, ProblemEdit};
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::models::problem::*;
-use crate::services::config_issues::ConfigChecker;
 use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::problem::find_problem;
@@ -99,8 +98,7 @@ pub async fn create_test_case(
     new_tc.is_sample = Set(payload.is_sample);
 
     let model = new_tc.insert(txn).await?;
-    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
-        .await?;
+    edit.commit(&state, write.on_config_break()).await?;
 
     Ok((
         StatusCode::CREATED,
@@ -414,8 +412,7 @@ pub async fn update_test_case(
     }
 
     let model = active.update(txn).await?;
-    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
-        .await?;
+    edit.commit(&state, write.on_config_break()).await?;
 
     Ok(Json(
         test_case_response_from_model(model, &*state.blob_store).await?,
@@ -455,8 +452,7 @@ pub async fn delete_test_case(
     let edit = TestDataEdit::begin(&state.db, problem_id).await?;
     let tc = find_test_case_for_problem(edit.db(), problem_id, tc_id).await?;
     delete_test_cases(edit.db(), test_case::Column::Id.eq(tc.id)).await?;
-    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
-        .await?;
+    edit.commit(&state, write.on_config_break()).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -525,8 +521,7 @@ pub async fn reorder_test_cases(
             .await?;
     }
 
-    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
-        .await?;
+    edit.commit(&state, write.on_config_break()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -587,8 +582,7 @@ pub async fn bulk_delete_test_cases(
     let deleted =
         delete_test_cases(txn, test_case::Column::Id.is_in(payload.test_case_ids)).await?;
 
-    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
-        .await?;
+    edit.commit(&state, write.on_config_break()).await?;
 
     tracing::info!(
         problem_id,
@@ -667,8 +661,7 @@ pub async fn bulk_update_test_cases(
     }
     let updated = update.exec(txn).await?.rows_affected;
 
-    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
-        .await?;
+    edit.commit(&state, write.on_config_break()).await?;
 
     tracing::info!(
         problem_id,

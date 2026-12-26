@@ -6,14 +6,15 @@ import React, {
   useMemo,
   useSyncExternalStore,
 } from 'react';
+import { toast } from 'sonner';
 
 import { useApiClient } from '@/api/use-api-client';
 import { AuthContext } from '@/auth/auth-context';
 import {
+  followHint,
   hintsSignedIn,
   nextRefreshInMs,
   sessionEffects,
-  sessionHint,
 } from '@/auth/session';
 import { useSession } from '@/auth/session-context';
 import type { LoginRequest } from '@/auth/types';
@@ -26,11 +27,11 @@ interface AuthProviderProps {
 /**
  * AuthProvider drives the dual-token session the API client owns (see
  * `session.ts`): it bootstraps it on load, renews it in the background, and
- * carries its effects (the cross-tab session hint, cached data) out.
+ * carries its effects (the cross-tab session hint, cached data, toasts) out.
  * Access Token (JWT) lives only in memory, in the session.
  * Refresh Token is stored in an HttpOnly cookie (handled by the browser).
  * Session Hint is stored in localStorage to persist login intent across
- * reloads and to sign every tab out together.
+ * reloads and to sign every tab in and out together.
  */
 export function AuthProvider({
   children,
@@ -50,7 +51,7 @@ export function AuthProvider({
   useEffect(
     () =>
       session.subscribe((next, prev) => {
-        const { hint, queries } = sessionEffects(prev, next);
+        const { hint, queries, toasts } = sessionEffects(prev, next);
         if (hint !== null) {
           try {
             localStorage.setItem(sessionStatusKey, hint);
@@ -59,24 +60,15 @@ export function AuthProvider({
           }
         }
         if (queries === 'clear') queryClient.clear();
+        if (toasts === 'dismiss') toast.dismiss();
         if (queries === 'refetch') void queryClient.invalidateQueries();
       }),
     [session, sessionStatusKey, queryClient],
   );
 
   useEffect(() => {
-    // Another tab signed out (a removed hint counts as one), or signed in as
-    // another user: the shared cookie is theirs now, so renew to switch.
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== sessionStatusKey) return;
-      if (!hintsSignedIn(event.newValue)) {
-        session.dispatch({ type: 'signed-out' });
-        return;
-      }
-      const state = session.getState();
-      if (state.status === 'active' && event.newValue !== sessionHint(state)) {
-        void session.refresh();
-      }
+      if (event.key === sessionStatusKey) followHint(session, event.newValue);
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);

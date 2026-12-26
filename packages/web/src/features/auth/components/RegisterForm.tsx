@@ -73,10 +73,10 @@ export default function RegisterForm() {
         // The account exists now, so sending the form again would only say
         // the name is taken: the sign-in page takes it from here.
         toast.success(t('auth.accountCreatedSignIn'));
-        navigate(signInPath(next));
+        navigate(signInPath(next), { replace: true });
         return;
       }
-      navigate(next);
+      navigate(next, { replace: true });
     } catch (err) {
       setError(errorMessage(err, t('auth.validationError')));
     } finally {
@@ -116,11 +116,16 @@ export default function RegisterForm() {
       </CardHeader>
       <form onSubmit={handleSubmit}>
         <CardContent className="space-y-4">
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <div className="space-y-2">
             <Label htmlFor="username">{t('auth.username')}</Label>
             <Input
               id="username"
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
@@ -137,6 +142,7 @@ export default function RegisterForm() {
             <Input
               id="password"
               type="password"
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -147,6 +153,7 @@ export default function RegisterForm() {
             <Input
               id="confirmPassword"
               type="password"
+              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               required

@@ -139,20 +139,18 @@ $step
 EOS
 }
 
-# The image's config digest (its image ID), which every node must end up with.
-expected_id() {
+# The digests of the image's layers, joined by commas, which every node must
+# end up with. They name an image's content the same way everywhere. An image
+# ID does not: it is the config's digest in one of Docker's image stores and
+# the manifest's in the other (containerd's, the default of a fresh install).
+expected_layers() {
   if [ "$HOTFIX_DELIVERY" = copy ]; then
-    docker image inspect -f '{{.Id}}' "$image"
+    docker image inspect -f '{{join .RootFS.Layers ","}}' "$image"
     return
   fi
-  local raw
-  raw="$(docker buildx imagetools inspect --raw "$image")"
-  if jq -e '.manifests' >/dev/null <<<"$raw"; then
-    local digest
-    digest="$(jq -r '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")][0].digest' <<<"$raw")"
-    raw="$(docker buildx imagetools inspect --raw "${image%%[:@]*}@$digest")"
-  fi
-  jq -r '.config.digest' <<<"$raw"
+  # A multi-platform image answers with one config for each platform.
+  docker buildx imagetools inspect "$image" --format '{{json .Image}}' |
+    jq -er '(.["linux/amd64"] // .).rootfs.diff_ids | join(",")'
 }
 
 # --- remote steps (defined here, sent to each node) -------------------------
@@ -169,8 +167,8 @@ remote_pull() {
   [ "$from" = "$IMAGE" ] || docker tag "$from" "$IMAGE"
 }
 
-remote_image_id() {
-  docker image inspect -f '{{.Id}}' "$IMAGE"
+remote_image_layers() {
+  docker image inspect -f '{{join .RootFS.Layers ","}}' "$IMAGE"
 }
 
 # Fills plugins.next from the image: every plugin ./plugins has, in the
@@ -205,10 +203,14 @@ remote_stage_plugins() {
   rm -rf plugins.image
 }
 
-# The image the env file names, unquoted: install.sh writes
-# BROCCOLI_SERVER_IMAGE='...', a roll writes it bare.
+# KEY's value in the env file, unquoted: install.sh writes KEY='...', a roll
+# writes the image bare.
+remote_env() {
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | sed "s/^'\\(.*\\)'\$/\\1/"
+}
+
 remote_current_image() {
-  sed -n 's/^BROCCOLI_SERVER_IMAGE=//p' "$ENV_FILE" | tail -1 | sed "s/^'\\(.*\\)'\$/\\1/"
+  remote_env BROCCOLI_SERVER_IMAGE
 }
 
 remote_wait_healthy() {
@@ -262,7 +264,7 @@ remote_on_image() {
 # The node's own HTTP address, from the env file's BROCCOLI_HTTP_BIND.
 remote_url() {
   local port
-  port="$(sed -n 's/^BROCCOLI_HTTP_BIND=//p' "$ENV_FILE" | tail -1)"
+  port="$(remote_env BROCCOLI_HTTP_BIND)"
   port="${port##*:}"
   echo "http://127.0.0.1:${port:-3000}"
 }
@@ -283,10 +285,7 @@ remote_wait_ready() {
 
 # Publishes this node's plugin files to the fleet (see the header).
 remote_reload_plugins() {
-  local url
-  url="$(remote_url)/api/v1/admin/plugins/reload-all"
-  curl -fsS -X POST -H "Authorization: Bearer $TOKEN" "$url" | # offline-ok: the node's own server
-    jq -r '"reloaded \(.reloaded | length) plugin(s); failed: \([.failed[].id] | join(", ") | if . == "" then "none" else . end)"'
+  curl -fsS -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" "$(remote_url)/api/v1/admin/plugins/reload-all"  # offline-ok: the node's own server
 }
 
 remote_stop() {
@@ -327,8 +326,9 @@ if $rollback; then
   exit 0
 fi
 
-want="$(expected_id)"
-log "image $image ($want)"
+want="$(expected_layers)"
+[ -n "$want" ] || { echo "cannot read the layers of $image" >&2; exit 1; }
+log "image $image"
 
 # 1. Every node gets the image and its plugins before anything restarts.
 pids=()
@@ -345,9 +345,9 @@ for host in "${hosts[@]}"; do
       remote "$host" remote_pull
     fi
     if ! $dry_run; then
-      got="$(remote "$host" remote_image_id)"
+      got="$(remote "$host" remote_image_layers)"
       if [ "$got" != "$want" ]; then
-        log "[$host] has $got, not $want: refusing to roll"
+        log "[$host] has another image under the name $image: refusing to roll"
         exit 1
       fi
     fi
@@ -368,8 +368,14 @@ if $stop_all; then
   done
 fi
 for host in "${hosts[@]}"; do
-  if ! $dry_run && ! $stop_all && remote "$host" remote_on_image; then
+  if ! $dry_run && remote "$host" remote_on_image; then
     log "[$host] already on this image"
+    # Only started again after --stop-all, never switched: what it ran before
+    # this image stays what --rollback goes back to.
+    if $stop_all && ! { remote "$host" remote_start && remote "$host" remote_wait_ready; }; then
+      log "[$host] did not come back; stopping here"
+      exit 1
+    fi
     continue
   fi
   log "[$host] restarting on the new image"
@@ -390,7 +396,12 @@ for host in "${hosts[@]}"; do
       log "Plugins page, then run this again to roll the other nodes"
       exit 1
     fi
-    log "[$host] publishing its plugins: $(remote "$host" remote_reload_plugins)"
+    log "[$host] publishing its plugins"
+    if ! remote "$host" remote_reload_plugins; then
+      log "[$host] its plugins were not published: press Reload All on this node's admin"
+      log "Plugins page, then run this again to roll the other nodes"
+      exit 1
+    fi
   fi
   # A node serving a mismatched copy is not ready, so this comes after the
   # publish above.

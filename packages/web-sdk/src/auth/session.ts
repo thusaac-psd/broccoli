@@ -14,10 +14,11 @@ import type { User } from '@/auth/types';
 //   request is sent: each fails at once, as the network would. The bootstrap
 //   asks again in `retryInMs` (with backoff), and once it gets an answer
 //   whatever failed meanwhile is fetched again.
-// - `signedOut`: no session. Only a login leaves it; a refresh never does.
-//   `expired` is set when the server ended a session this tab had (the
-//   refresh cookie was refused), as opposed to a sign-out or nobody having
-//   signed in: the user is asked to sign in again, and comes back.
+// - `signedOut`: no session. Only a login leaves it, in this tab or in
+//   another (which takes this one back to `bootstrapping`); a refresh never
+//   does. `expired` is set when the server ended the session this browser had
+//   (the refresh cookie was refused), as opposed to a sign-out or nobody
+//   having signed in: the user is asked to sign in again, and comes back.
 // - `active`: signed in. `refreshInMs` is when the token is renewed next: at
 //   nine tenths of the lifetime the server gave it, sooner (with backoff)
 //   while the server is unreachable.
@@ -30,8 +31,10 @@ import type { User } from '@/auth/types';
 // login cannot replace its session.
 //
 // The session hint, shared by every tab through localStorage, holds the
-// signed-in user's id, or `SIGNED_OUT_HINT`. A tab that sees another id
-// renews its own session to pick up the account the cookie now belongs to.
+// signed-in user's id, `EXPIRED_HINT` when the server ended the session, or
+// `SIGNED_OUT_HINT`. A tab that sees another id renews its own session to pick
+// up the account the cookie now belongs to; a signed-out one starts over from
+// `bootstrapping` for it.
 
 /**
  * When to renew an access token the server said lives `expiresInSecs`: at
@@ -64,8 +67,10 @@ export type SessionEvent =
   /** The bootstrap found no session hint: nobody signed in on this browser. */
   | { type: 'no-session' }
   | { type: 'signed-in'; session: RefreshedSession }
-  /** Logout, a sign-out in another tab, or a definitive auth rejection. */
-  | { type: 'signed-out' }
+  /** Logout, or another tab's session ending (`expired`: by the server). */
+  | { type: 'signed-out'; expired?: boolean }
+  /** Another tab signed in: ask for the session its cookie now holds. */
+  | { type: 'signed-in-elsewhere' }
   | { type: 'refresh-settled'; epoch: number; outcome: RefreshOutcome };
 
 export const INITIAL_SESSION: SessionState = {
@@ -99,7 +104,15 @@ export function transition(
     case 'signed-out':
       return state.status === 'signedOut'
         ? state
-        : { status: 'signedOut', epoch: state.epoch + 1, expired: false };
+        : {
+            status: 'signedOut',
+            epoch: state.epoch + 1,
+            expired: event.expired ?? false,
+          };
+    case 'signed-in-elsewhere':
+      return state.status === 'signedOut'
+        ? { status: 'bootstrapping', epoch: state.epoch + 1 }
+        : state;
     case 'refresh-settled': {
       if (event.epoch !== state.epoch || state.status === 'signedOut') {
         return state;
@@ -143,24 +156,51 @@ export function nextRefreshInMs(state: SessionState): number | null {
 
 export const SIGNED_OUT_HINT = 'signed-out';
 
-/** The session hint `state` stores for every tab. */
-export function sessionHint(state: SessionState): string {
-  return state.status === 'active' ? String(state.user.id) : SIGNED_OUT_HINT;
+/** The server ended the session: every tab asks the user to sign in again. */
+export const EXPIRED_HINT = 'expired';
+
+/** The session hint `state` stores for every tab, or null for no word yet. */
+export function sessionHint(state: SessionState): string | null {
+  switch (state.status) {
+    case 'active':
+      return String(state.user.id);
+    case 'signedOut':
+      return state.expired ? EXPIRED_HINT : SIGNED_OUT_HINT;
+    case 'bootstrapping':
+    case 'unreachable':
+      return null;
+  }
 }
 
 /** Whether a stored session hint says someone is signed in. */
 export function hintsSignedIn(hint: string | null): boolean {
-  return hint !== null && hint !== SIGNED_OUT_HINT;
+  return hint !== null && hint !== SIGNED_OUT_HINT && hint !== EXPIRED_HINT;
+}
+
+/** Follow the session hint another tab stored (a removed one counts as a sign-out). */
+export function followHint(session: Session, hint: string | null): void {
+  if (!hintsSignedIn(hint)) {
+    session.dispatch({ type: 'signed-out', expired: hint === EXPIRED_HINT });
+    return;
+  }
+  const state = session.getState();
+  if (state.status === 'signedOut') {
+    session.dispatch({ type: 'signed-in-elsewhere' });
+  } else if (state.status !== 'active' || hint === sessionHint(state)) {
+    return;
+  }
+  void session.refresh();
 }
 
 /**
  * What a transition means outside the store. `hint` is the session hint to
  * store (shared with every tab through localStorage), `queries` what happens
- * to cached server data.
+ * to cached server data, `toasts` to the messages on screen.
  */
 export interface SessionEffects {
   hint: string | null;
   queries: 'clear' | 'refetch' | null;
+  toasts: 'dismiss' | null;
 }
 
 export function sessionEffects(
@@ -168,19 +208,20 @@ export function sessionEffects(
   next: SessionState,
 ): SessionEffects {
   if (next.epoch !== prev.epoch) {
-    // Another account's data, or none: nothing cached may be shown again.
-    return { hint: sessionHint(next), queries: 'clear' };
+    // Another account's data, or none: nothing cached may be shown again, and
+    // a toast may quote what only the last account may read.
+    return { hint: sessionHint(next), queries: 'clear', toasts: 'dismiss' };
   }
   if (prev.status === 'bootstrapping' && next.status === 'active') {
     // Nothing ran without the token: requests wait for the bootstrap (see
     // `Session.sendAs`).
-    return { hint: sessionHint(next), queries: null };
+    return { hint: sessionHint(next), queries: null, toasts: null };
   }
   if (prev.status === 'unreachable' && next.status === 'active') {
     // Every request failed unsent meanwhile: ask again, with the token.
-    return { hint: sessionHint(next), queries: 'refetch' };
+    return { hint: sessionHint(next), queries: 'refetch', toasts: null };
   }
-  return { hint: null, queries: null };
+  return { hint: null, queries: null, toasts: null };
 }
 
 export type SessionListener = (next: SessionState, prev: SessionState) => void;

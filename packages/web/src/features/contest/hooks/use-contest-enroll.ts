@@ -115,13 +115,9 @@ export function useContestEnroll({
   // standings are built from registrations.
   const hasStarted = contest ? phaseHasStarted(contest.phase) : true;
 
-  const canShowEnrollCard =
-    !!contest &&
-    hasMyInfo &&
-    !isStaff &&
-    contest.is_public &&
-    !isRegistered &&
-    !hasEnded;
+  /** Reads the contest without taking part in it. */
+  const isSpectator = !!contest && hasMyInfo && !isStaff && !isRegistered;
+  const canShowEnrollCard = isSpectator && contest.is_public && !hasEnded;
 
   const canShowUnregisterButton =
     !!contest &&
@@ -132,6 +128,7 @@ export function useContestEnroll({
     !hasStarted;
 
   return {
+    isSpectator,
     canShowEnrollCard,
     canShowUnregisterButton,
     enroll: () => enrollMutation.mutate(),

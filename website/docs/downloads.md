@@ -6,11 +6,12 @@ sidebar_position: 2
 
 # Downloads
 
-Every tagged release publishes the server images and a bundle you install
+Pick a release on the
+[Releases page](https://github.com/THUSAAC-PSD/broccoli/releases) and use its tag
+as `VERSION` below. Every tagged release publishes the server images and a bundle you install
 yourself, the stress test, the contestant CLI, and the print station client. They
-all live on the
-[Releases page](https://github.com/THUSAAC-PSD/broccoli/releases), and a
-`manifest.json` beside them lists every file with its size and SHA256 checksum.
+all live on the Releases page, and a `manifest.json` beside them lists every file
+with its size and SHA256 checksum.
 
 ## Run a server
 
@@ -24,7 +25,7 @@ copy of the stress test. Set the version you want, download the archive, verify
 it, and extract.
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.3.0-rc.18
 curl -LO "https://github.com/THUSAAC-PSD/broccoli/releases/download/$VERSION/broccoli-platform-$VERSION.tar.gz"
 curl -LO "https://github.com/THUSAAC-PSD/broccoli/releases/download/$VERSION/broccoli-platform-$VERSION.tar.gz.sha256"
 sha256sum -c "broccoli-platform-$VERSION.tar.gz.sha256"
@@ -49,9 +50,8 @@ the day to day commands.
 
 ### The container images
 
-If you run your own orchestration, pull the images directly. Every image is built
-for x86_64 and arm64 Linux, so Docker fetches the right one for the machine you
-run it on.
+If you run your own orchestration, pull the images directly. The images
+are built for x86_64 Linux.
 
 | Image        | Reference                                                       |
 | ------------ | -------------------------------------------------------------- |
@@ -63,7 +63,7 @@ run it on.
 Set the version, then pull the server and the worker variant you want.
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.3.0-rc.18
 docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-server:$VERSION"
 docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-worker:$VERSION-base"
 docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-worker:$VERSION-icpc"
@@ -71,15 +71,15 @@ docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-worker:$VERSION-full"
 ```
 
 The worker comes in three sizes. The `base` image ships the worker with no
-bundled languages. The `icpc` image adds C and C++. The `full` image adds the
-rest, including Java, Kotlin, and Python.
+bundled languages. The `icpc` image adds C, C++, Java and Python. The `full`
+image adds the rest, including Node.js, Rust, Go, Pascal and Kotlin.
 
 Hosts inside mainland China usually can't reach GHCR or GitHub downloads. Every
 release is mirrored byte for byte to Tencent COS, so download the platform
 bundle from there instead and install from it; it carries every image:
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.3.0-rc.18
 BASE="https://broccoli-releases-1256691515.cos.ap-beijing.myqcloud.com/releases/$VERSION"
 curl -fLO "$BASE/broccoli-platform-$VERSION.tar.gz" -fLO "$BASE/broccoli-platform-$VERSION.tar.gz.sha256"
 sha256sum -c "broccoli-platform-$VERSION.tar.gz.sha256"
@@ -95,10 +95,10 @@ already contains it. Download it on its own when you test from another machine.
 
 | System        | File                                                                                                                                                |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x86_64  | [broccoli-stress-test-linux-x86_64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-linux-x86_64)             |
-| Linux aarch64 | [broccoli-stress-test-linux-aarch64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-linux-aarch64)           |
-| Windows       | [broccoli-stress-test-windows-x86_64.exe](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-windows-x86_64.exe) |
-| macOS         | [broccoli-stress-test-macos-universal](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-stress-test-macos-universal)       |
+| Linux x86_64  | `broccoli-stress-test-linux-x86_64`             |
+| Linux aarch64 | `broccoli-stress-test-linux-aarch64`           |
+| Windows       | `broccoli-stress-test-windows-x86_64.exe` |
+| macOS         | `broccoli-stress-test-macos-universal`       |
 
 ```bash
 chmod +x broccoli-stress-test-linux-x86_64
@@ -113,10 +113,10 @@ and the full set of commands.
 
 | System        | File                                                                                                                                |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x86_64  | [broccoli-cli-linux-x86_64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-linux-x86_64)             |
-| Linux aarch64 | [broccoli-cli-linux-aarch64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-linux-aarch64)           |
-| Windows       | [broccoli-cli-windows-x86_64.exe](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-windows-x86_64.exe) |
-| macOS         | [broccoli-cli-macos-universal](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-cli-macos-universal)       |
+| Linux x86_64  | `broccoli-cli-linux-x86_64`             |
+| Linux aarch64 | `broccoli-cli-linux-aarch64`           |
+| Windows       | `broccoli-cli-windows-x86_64.exe` |
+| macOS         | `broccoli-cli-macos-universal`       |
 
 ## Print stations
 
@@ -126,7 +126,7 @@ follow [Printing](./plugins/printing.md) to set it up.
 
 | System        | File                                                                                                                                                  |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x86_64  | [broccoli-print-client-linux-x86_64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-linux-x86_64)             |
-| Linux aarch64 | [broccoli-print-client-linux-aarch64](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-linux-aarch64)           |
-| Windows       | [broccoli-print-client-windows-x86_64.exe](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-windows-x86_64.exe) |
-| macOS         | [broccoli-print-client-macos-universal](https://github.com/THUSAAC-PSD/broccoli/releases/latest/download/broccoli-print-client-macos-universal)       |
+| Linux x86_64  | `broccoli-print-client-linux-x86_64`             |
+| Linux aarch64 | `broccoli-print-client-linux-aarch64`           |
+| Windows       | `broccoli-print-client-windows-x86_64.exe` |
+| macOS         | `broccoli-print-client-macos-universal`       |

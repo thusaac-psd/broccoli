@@ -104,7 +104,9 @@ not page for it. A server that stays busy needs a larger pool, which comes from
 Postgres `max_connections` and the CPU count (see Database connections below),
 or more servers; a database that is down needs Postgres looked at.
 `"plugins": "degraded"` means a plugin enabled for the fleet is not loaded on
-this server; it does not change the status code.
+this server, or runs there in other files than the published version (after an
+upgrade, select Reload All on the admin Plugins page); it does not change the
+status code.
 
 `/metrics` and the API documentation (`/swagger-ui`, `/scalar`,
 `/api-docs/openapi.json`) answer without authentication, so they are for the
