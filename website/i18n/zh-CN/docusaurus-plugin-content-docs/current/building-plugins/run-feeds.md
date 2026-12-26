@@ -22,6 +22,7 @@ sidebar_position: 3
       "problem_id": 12,
       "label": "B",
       "contest_seconds": 13800,
+      "at_seconds": 13800,
       "status": "judged",
       "accepted": true,
       "verdict": "Accepted",
@@ -42,6 +43,7 @@ sidebar_position: 3
 | `problem_id`、`label` | number、string | 题目及其在比赛中的编号。 |
 | `language` | string，可选 | 提交所用的语言，按比赛中的名称。 |
 | `contest_seconds` | number | 提交时间，按选手自己的比赛时钟计的整秒数，因此选手的延迟开始或单独暂停会影响它。 |
+| `at_seconds` | number | 提交时间，按比赛本身的时钟计的整秒数，只扣除全场暂停。判断一次提交过去了多久时使用它。 |
 | `status` | `"pending"` 或 `"judged"` | 评测中为 `pending`，结果对该查看者隐藏时也是 `pending`。 |
 | `accepted` | bool，可选 | 该提交通过了这道题。只出现在已评测的提交上。 |
 | `verdict` | string，可选 | 评测结果，出现在显示评测结果的比赛的已评测提交上。 |
@@ -69,6 +71,7 @@ let feed = RunFeed {
         problem_id: 12,
         label: "B".into(),
         contest_seconds: 13_800,
+        at_seconds: 13_800,
         status: RunStatus::Judged,
         accepted: Some(true),
         verdict: Some(Verdict::Accepted),

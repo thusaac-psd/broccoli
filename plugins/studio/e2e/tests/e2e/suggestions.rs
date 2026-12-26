@@ -191,17 +191,38 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         json!({ "version": 1, "changed": false, "auto": null })
     );
 
-    // Nothing in a post is trusted: a team or problem not in the contest
-    // and free text are refused, and leave the list as it was; so is a post past the
-    // route's size, by the host.
-    let refused = [
-        post(json!([first_solve(999_999)])),
-        post(json!([{
-            "id": "first-solve:x:Z",
+    // A story of a team or problem no longer in the contest goes alone: the
+    // list stands as it was.
+    let list_with_strays = post(json!([
+        first_solve(999_999),
+        first_solve(t1),
+        {
+            "id": "waiting:Z",
             "shot": { "scene": "board", "params": {} },
             "reason": { "key": "waiting", "team": t1, "problem": "Z" },
             "stakes": "normal", "expires_at_seconds": 14_400,
+        },
+        freeze_soon(),
+    ]));
+    let res = send(&app, "POST", &route, &director, &list_with_strays).await;
+    assert_eq!(
+        res.body,
+        json!({ "version": 1, "changed": false, "auto": null }),
+        "{}",
+        res.text
+    );
+
+    // Nothing in a post is trusted: free text and a malformed list are
+    // refused, and leave the list as it was; so is a post past the route's
+    // size, by the host.
+    let refused = [
+        post(json!([{
+            "id": "two words",
+            "shot": { "scene": "board", "params": {} },
+            "reason": { "key": "waiting", "team": t1, "problem": "C" },
+            "stakes": "normal", "expires_at_seconds": 14_400,
         }])),
+        post(json!([first_solve(t1), first_solve(t1)])),
         post(json!([{
             "id": "x", "shot": { "scene": "board" },
             "reason": { "key": "anything", "text": "<b>hi</b>" },

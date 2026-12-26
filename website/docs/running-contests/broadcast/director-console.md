@@ -116,13 +116,15 @@ keeps going with every console closed.
 | Minor stories: a team at work, a solve outside the top ten                                  | Once the standings have been on air 30 s, the team shown longest ago first.                         |
 
 Auto goes back to the standings after a minute on a story, or 30 seconds on a
-minor one. With nothing to show, it turns a page of the standings each minute.
+minor one. With nothing to show, it turns a page of the standings each minute, unless you
+centred them on a team.
 It shows a team again only 90 seconds later for one of the biggest stories, and
 4 minutes later for any other.
 
 - **A move by hand** keeps Auto quiet for 20 seconds. After that, Auto may move
   on from **Board**, **Team card** or **First solve**, whoever put it on air.
-- **Pin this shot** keeps the shot on air until you unpin it.
+- **Pin this shot** keeps the shot on air until you unpin it or put another shot
+  on air yourself. A replay over it returns to it, still pinned.
 - Auto never leaves any other scene, such as **Hold card**, **Paused**, a slate
   or the ceremony, and never moves while the frame is held.
 - When the suggestions stop, the switch says **Waiting for suggestions** and

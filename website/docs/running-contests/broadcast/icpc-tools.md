@@ -103,6 +103,10 @@ event feed, which resumes after a `since_token`. It leaves out what Broccoli's
 feeds do not carry: submission files, the start of judging, test data counts
 and limits, clarifications and per-test runs.
 
+A disqualified team is left out with its submissions: CLICS 2026-01 has no mark
+for a team that does not rank, and a tool that works out ranks by itself would
+rank it.
+
 CLICS has no pause, so the bridge shows one by moving the contest's start.
 Paused for ten minutes, the contest starts ten minutes later as the tools see
 it, and its start plus its duration is still when it ends. While a pause goes

@@ -19,6 +19,7 @@ export const LIMITS = {
   REPLAY_BEFORE_MS: 3000,
   REPLAY_AFTER_MS: 7000,
   REPLAY_READY_MS: 8000,
+  REPLAY_SLACK_MS: 15000,
   SUGGESTIONS_SERVED: 5,
   SUGGESTIONS_STALE_MS: 6000,
   SCREEN_NAME_MAX: 40,
@@ -615,6 +616,10 @@ export type HelloRequest = {
 export type Hold = "always" | "until_end" | "until_reveal" | "late" | "never" | "unknown";
 
 export type HoldRequest = {
+  /**
+   * The show version the console read. The hold is made whatever moves
+   * came since.
+   */
   version: number;
   held: boolean;
 };
@@ -1277,7 +1282,8 @@ export type Show = {
    */
   changed_at_ms: number | null;
   /**
-   * Who made the last move. Staff only.
+   * Who made the last move: `auto:` and who turned Auto on for one of
+   * Auto's. Staff only.
    */
   changed_by?: string;
   /**

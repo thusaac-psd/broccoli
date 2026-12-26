@@ -135,8 +135,10 @@ pub fn step(show: &Show, served: &[Suggestion], pages: u32, now_ms: i64) -> Opti
             }
         }
     }
-    // R10: with nothing served, the standings turn a page a minute.
-    if on_board && served.is_empty() && pages > 1 {
+    // R10: with nothing served, the standings turn a page a minute, unless
+    // the director centred them on a team, which no page shows.
+    let centred = program.params.contains_key(show::AROUND);
+    if on_board && !centred && served.is_empty() && pages > 1 {
         let since = show
             .auto
             .paged_at_ms
@@ -144,7 +146,7 @@ pub fn step(show: &Show, served: &[Suggestion], pages: u32, now_ms: i64) -> Opti
         if since >= PAGE_MS {
             let page = program
                 .params
-                .get("page")
+                .get(show::PAGE)
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|page| u32::try_from(page).ok())
                 .unwrap_or(0);
@@ -564,6 +566,10 @@ mod tests {
         assert_eq!(show.program, standings(0));
         // A filler is served: no page, and the filler goes up.
         assert_eq!(on_team(&run(&show, &[filler(7)], 300 * S).0), Some(7));
+        // A board centred on a team stays there.
+        let mut centred = on();
+        centred.program.params.insert(show::AROUND.into(), json!(7));
+        assert_eq!(step(&centred, &[], 4, 600 * S), None);
         // A contest of one page has nothing to turn.
         assert_eq!(step(&on(), &[], 1, 600 * S), None);
         assert_eq!(pages(13), 1);

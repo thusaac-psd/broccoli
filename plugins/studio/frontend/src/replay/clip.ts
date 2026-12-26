@@ -16,6 +16,15 @@ export const REPLAY_LENGTH_MS =
     and a second for the relay to write it. */
 export const { REPLAY_READY_MS } = LIMITS;
 
+/** How long the server has to issue the token and the relay to list the
+    recording, and how long the relay has to serve the clip: one that hangs
+    makes the replay unavailable at once, and the server puts back what it
+    replaced, rather than the photo standing until the server's own clock
+    ends the replay. All of them fit in the time that clock leaves an overlay
+    (`REPLAY_SLACK_MS` in `show.rs`), so it never cuts a clip short. */
+export const ASK_TIMEOUT_MS = 3_000;
+export const CLIP_TIMEOUT_MS = 6_000;
+
 /** One stretch of recording, as MediaMTX's playback `/list` answers it. */
 export interface Recorded {
   /** RFC 3339, on the relay's clock. */

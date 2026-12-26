@@ -625,6 +625,7 @@
 'studio.console.release' = '取消定格'
 'studio.console.keys.space' = '空格'
 'studio.console.lastMove' = '最近操作：{name}'
+'studio.console.lastMoveAuto' = '最近操作：自动切换'
 'studio.console.next' = '下一个画面'
 'studio.console.scene' = '画面'
 'studio.console.moveFailed' = '操作未成功。'

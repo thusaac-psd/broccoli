@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
 use broccoli_server_sdk::sealed::Sealed;
-use broccoli_server_sdk::types::{ParticipantTime, TestCaseRow, UserIdentity};
+use broccoli_server_sdk::types::{ContestClock, ParticipantTime, TestCaseRow, UserIdentity};
 use serde::Deserialize;
 
 use crate::case_ratios::CaseRatios;
@@ -171,11 +171,14 @@ pub(crate) struct FeedView<'a> {
 /// `counted`, the runs the cells of `latest` read. A run is pending while it
 /// is judged and wherever the viewer's board holds problem scores back
 /// (`held_back`): a feedback level that shows a total alone or nothing.
+/// `contest_seconds` places a run on its contestant's clock, `clock` on the
+/// contest's own.
 pub(crate) fn run_feed(
     latest: &[LatestRun],
     counted: &[CountedRun],
     feed: &FeedView,
     contest_seconds: impl Fn(&LatestRun) -> i64,
+    clock: &ContestClock,
 ) -> RunFeed {
     let held_back = !feed.view.shows_problem_scores();
     let mut cells: HashMap<(i32, i32), Vec<&CountedRun>> = HashMap::new();
@@ -224,6 +227,7 @@ pub(crate) fn run_feed(
                     .unwrap_or_default(),
                 language: Some(row.language.clone()),
                 contest_seconds: contest_seconds(row),
+                at_seconds: clock.elapsed_ms(row.created_ms).max(0).div_euclid(1_000),
                 status: if landed.is_some() {
                     RunStatus::Judged
                 } else {
@@ -489,7 +493,7 @@ pub fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<Answer<RunFee
         .iter()
         .map(|row| (row.who.user_id, row.participant_time.clone()))
         .collect();
-    let clocks = OwnClocks::new(clock, &times);
+    let clocks = OwnClocks::new(clock.clone(), &times);
     let feed = run_feed(
         &latest,
         counted,
@@ -501,6 +505,7 @@ pub fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<Answer<RunFee
             labels: &labels,
         },
         |row| elapsed_seconds(&clocks, row.who.user_id, row.created_ms),
+        &clock,
     );
     Ok(Answer(match after {
         Some(after) => feed.page_after(after),
@@ -608,6 +613,7 @@ mod tests {
                 labels: &labels,
             },
             |row| row.created_ms / 1_000,
+            &ContestClock::new(0, 3_600_000, Vec::new()),
         )
     }
 
