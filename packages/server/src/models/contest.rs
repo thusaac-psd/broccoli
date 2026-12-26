@@ -242,14 +242,18 @@ pub struct SeatingEntry {
     pub machine: Option<String>,
 }
 
-/// The seating of a contest whose participants are `entries`, in any order.
-pub fn seating_of(mut entries: Vec<SeatingEntry>) -> ContestSeatingResponse {
+/// The order staff walk a venue in, over `(room, seat, username)`: rooms,
+/// then the seats of a room, then usernames, each in natural order (`A2`
+/// before `A10`, `Hall 2` before `Hall 10`) and case apart, as a person reads
+/// a label (`a2` beside `A2`). Those with no room come after every room, and
+/// those with no seat after their room's seats.
+pub fn walking_order(
+    a: (Option<&str>, Option<&str>, &str),
+    b: (Option<&str>, Option<&str>, &str),
+) -> std::cmp::Ordering {
     use crate::utils::text::natural_cmp;
     use std::cmp::Ordering;
-    use std::collections::HashMap;
 
-    // Case apart, as a person reads a seat label (`a2` beside `A2`), then
-    // `None` (no room, no seat) after every value.
     fn last_none(a: Option<&str>, b: Option<&str>) -> Ordering {
         match (a, b) {
             (Some(a), Some(b)) => {
@@ -260,11 +264,59 @@ pub fn seating_of(mut entries: Vec<SeatingEntry>) -> ContestSeatingResponse {
             (None, None) => Ordering::Equal,
         }
     }
+    last_none(a.0, b.0)
+        .then_with(|| last_none(a.1, b.1))
+        .then_with(|| natural_cmp(a.2, b.2))
+}
+
+/// The key every spelling of one room or seat label shares, so `A1`, `A01`,
+/// `A-1` and full-width `Ａ１` are one desk: NFKC and lower case; white space
+/// and `- _ . /` dropped, except that a run of them between two digits stays
+/// as one `-` (`1-11` and `11-1` are two desks); and no leading zeros in a run
+/// of digits.
+///
+/// The browser reads a seat plan by the same rule before it is imported:
+/// `deskKey` in `packages/web/src/features/admin/seat-plan.ts` is its copy,
+/// pinned by `two_spellings_of_one_desk_share_a_key` and the web test
+/// `two spellings of one desk share a key`.
+pub fn desk_key(label: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+
+    let folded = label.nfkc().collect::<String>().to_lowercase();
+    let mut key = String::with_capacity(folded.len());
+    let mut rest = folded.as_str();
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_digit() {
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            // Two runs of digits meet only across separators.
+            if key.ends_with(|c: char| c.is_ascii_digit()) {
+                key.push('-');
+            }
+            let number = rest[..end].trim_start_matches('0');
+            key.push_str(if number.is_empty() { "0" } else { number });
+            rest = &rest[end..];
+        } else {
+            if !c.is_whitespace() && !matches!(c, '-' | '_' | '.' | '/') {
+                key.push(c);
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    key
+}
+
+/// The seating of a contest whose participants are `entries`, in any order.
+pub fn seating_of(mut entries: Vec<SeatingEntry>) -> ContestSeatingResponse {
+    use std::collections::HashMap;
+
     entries.sort_by(|a, b| {
-        last_none(a.room.as_deref(), b.room.as_deref())
-            .then_with(|| last_none(a.seat.as_deref(), b.seat.as_deref()))
-            .then_with(|| natural_cmp(&a.username, &b.username))
-            .then_with(|| a.user_id.cmp(&b.user_id))
+        walking_order(
+            (a.room.as_deref(), a.seat.as_deref(), &a.username),
+            (b.room.as_deref(), b.seat.as_deref(), &b.username),
+        )
+        .then_with(|| a.user_id.cmp(&b.user_id))
     });
 
     let mut rooms: Vec<SeatingRoom> = Vec::new();
@@ -282,13 +334,15 @@ pub fn seating_of(mut entries: Vec<SeatingEntry>) -> ContestSeatingResponse {
         }
     }
 
+    // A hostname is compared as a name, not as a desk's label: `lab-1` and
+    // `lab-01` are two machines.
     let fold = |text: &str| text.trim().to_lowercase();
     let mut by_seat: HashMap<(Option<String>, String), Vec<usize>> = HashMap::new();
     let mut by_machine: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
         if let Some(seat) = &entry.seat {
             by_seat
-                .entry((entry.room.as_deref().map(fold), fold(seat)))
+                .entry((entry.room.as_deref().map(desk_key), desk_key(seat)))
                 .or_default()
                 .push(index);
         }
@@ -342,8 +396,8 @@ pub struct ContestRosterQuery {
     pub page: Option<u64>,
     #[param(example = 20)]
     pub per_page: Option<u64>,
-    /// Matches the username, the display name, the room, the seat or a member's
-    /// name.
+    /// Matches the username, the display name, the room, the seat, the
+    /// organization or a member's name.
     #[param(example = "alice")]
     pub search: Option<String>,
     /// `registered_at` (the default), `username`, `start_offset_seconds` or
@@ -407,6 +461,29 @@ pub struct RosterFilters {
     #[schema(example = "Hall A")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
+}
+
+/// The roster search as an SQL condition over `contest_user` as
+/// `participant` and `"user"` as `user`: the username, the display name, the
+/// short name, the room, the seat, the machine's hostname, the organization
+/// or a member's name contains the lower-cased `LIKE` pattern bound at
+/// `pattern` (its wildcards escaped by `escape_like`). The roster page and a batch by search both use it, so a
+/// batch reaches exactly who the page lists.
+pub fn roster_search_condition(participant: &str, user: &str, pattern: &str) -> String {
+    let matches: Vec<String> = [
+        format!("{user}.username"),
+        format!("{user}.display_name"),
+        format!("{participant}.short_name"),
+        format!("{participant}.room"),
+        format!("{participant}.seat"),
+        format!("{participant}.machine"),
+        format!("{participant}.organization"),
+        format!("{participant}.members::text"),
+    ]
+    .iter()
+    .map(|text| format!("lower({text}) LIKE {pattern}"))
+    .collect();
+    format!("({})", matches.join(" OR "))
 }
 
 impl RosterFilters {
@@ -766,17 +843,20 @@ pub const SEAT_FIELD_MAX_CHARS: usize = 64;
 /// The most participants one seat plan names: a whole roster.
 pub const SEAT_PLAN_MAX: usize = BULK_ENROLL_USERNAMES_MAX;
 
-/// Where one contestant sits. A blank field clears it.
+/// Where one contestant sits. A field left out keeps what is stored; a null
+/// or blank one clears it.
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct SetParticipantSeatRequest {
+    #[serde(default, deserialize_with = "double_option")]
     #[schema(example = "Hall B")]
-    pub room: Option<String>,
+    pub room: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
     #[schema(example = "B12")]
-    pub seat: Option<String>,
+    pub seat: Option<Option<String>>,
     /// The hostname of the machine the contestant uses.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "double_option")]
     #[schema(example = "lab-b-12")]
-    pub machine: Option<String>,
+    pub machine: Option<Option<String>>,
 }
 
 /// Which of a team's pictures.
@@ -813,28 +893,23 @@ pub const SHORT_NAME_MAX_CHARS: usize = 32;
 pub const PRONUNCIATION_MAX_CHARS: usize = 128;
 
 /// A team's profile: where it comes from and how it is named and said. A
-/// blank or missing field clears it.
+/// field left out keeps what is stored; a null or blank one clears it.
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct SetParticipantProfileRequest {
     /// The school or organisation the team comes from, at most 128
     /// characters.
+    #[serde(default, deserialize_with = "double_option")]
     #[schema(example = "Tsinghua University")]
-    pub organization: Option<String>,
+    pub organization: Option<Option<String>>,
     /// The team's name where its full one does not fit, at most 32
     /// characters.
+    #[serde(default, deserialize_with = "double_option")]
     #[schema(example = "THU-1")]
-    pub short_name: Option<String>,
+    pub short_name: Option<Option<String>>,
     /// How to say the team's name, at most 128 characters.
+    #[serde(default, deserialize_with = "double_option")]
     #[schema(example = "ching-hwa one")]
-    pub pronunciation: Option<String>,
-}
-
-/// A team's profile as stored: each field trimmed, `None` when blank.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ParticipantProfile {
-    pub organization: Option<String>,
-    pub short_name: Option<String>,
-    pub pronunciation: Option<String>,
+    pub pronunciation: Option<Option<String>>,
 }
 
 /// A profile field as stored: trimmed, `None` when blank, at most `max`
@@ -858,23 +933,6 @@ fn normalize_text_field(
         )));
     }
     Ok(Some(trimmed.to_string()))
-}
-
-/// A profile as stored, from its three fields as given.
-pub fn normalize_profile(
-    organization: Option<&str>,
-    short_name: Option<&str>,
-    pronunciation: Option<&str>,
-) -> Result<ParticipantProfile, AppError> {
-    Ok(ParticipantProfile {
-        organization: normalize_text_field(organization, "organization", ORGANIZATION_MAX_CHARS)?,
-        short_name: normalize_text_field(short_name, "short_name", SHORT_NAME_MAX_CHARS)?,
-        pronunciation: normalize_text_field(
-            pronunciation,
-            "pronunciation",
-            PRONUNCIATION_MAX_CHARS,
-        )?,
-    })
 }
 
 /// The longest member name a participant may list.
@@ -926,16 +984,44 @@ pub fn normalize_seat_field(value: Option<&str>, field: &str) -> Result<Option<S
     normalize_text_field(value, field, SEAT_FIELD_MAX_CHARS)
 }
 
-/// One seat plan row as stored: the username trimmed, room, seat and machine
-/// normalized by [`normalize_seat_field`], members by [`normalize_members`],
-/// the profile by [`normalize_profile`].
+/// A text field a request may leave out, as stored: `None` when it is left
+/// out, which keeps the stored value, `Some(None)` when it is null or blank,
+/// which clears it.
+pub fn normalize_given_field(
+    value: &Option<Option<String>>,
+    field: &str,
+    max: usize,
+) -> Result<Option<Option<String>>, AppError> {
+    value
+        .as_ref()
+        .map(|value| normalize_text_field(value.as_deref(), field, max))
+        .transpose()
+}
+
+/// One seat plan row as the seating statement reads it: the username trimmed,
+/// each field it gives normalized as stored. A field left out is absent from
+/// the JSON, which is how the statement knows to keep the stored value.
+#[derive(Serialize)]
 pub struct SeatRow {
+    #[serde(skip)]
     pub username: String,
-    pub room: Option<String>,
-    pub seat: Option<String>,
-    pub machine: Option<String>,
-    pub members: Vec<String>,
-    pub profile: ParticipantProfile,
+    /// The username's key (`user::username_key`).
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seat: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Option<String>>,
+    /// Empty clears them: the column is never null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub members: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub short_name: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pronunciation: Option<Option<String>>,
 }
 
 /// A seat plan's rows, normalized, each username once.
@@ -955,7 +1041,7 @@ pub fn validate_assign_seats(req: &AssignSeatsRequest) -> Result<Vec<SeatRow>, A
         if key.is_empty() {
             return Err(AppError::Validation("Username must not be empty".into()));
         }
-        if !seen.insert(key) {
+        if !seen.insert(key.clone()) {
             return Err(AppError::Validation(format!(
                 "Duplicate username: '{}'",
                 entry.username.trim()
@@ -963,14 +1049,29 @@ pub fn validate_assign_seats(req: &AssignSeatsRequest) -> Result<Vec<SeatRow>, A
         }
         rows.push(SeatRow {
             username: entry.username.trim().to_string(),
-            room: normalize_seat_field(entry.room.as_deref(), "room")?,
-            seat: normalize_seat_field(entry.seat.as_deref(), "seat")?,
-            machine: normalize_seat_field(entry.machine.as_deref(), "machine")?,
-            members: normalize_members(&entry.members)?,
-            profile: normalize_profile(
-                entry.organization.as_deref(),
-                entry.short_name.as_deref(),
-                entry.pronunciation.as_deref(),
+            key,
+            room: normalize_given_field(&entry.room, "room", SEAT_FIELD_MAX_CHARS)?,
+            seat: normalize_given_field(&entry.seat, "seat", SEAT_FIELD_MAX_CHARS)?,
+            machine: normalize_given_field(&entry.machine, "machine", SEAT_FIELD_MAX_CHARS)?,
+            members: entry
+                .members
+                .as_ref()
+                .map(|members| normalize_members(members.as_deref().unwrap_or_default()))
+                .transpose()?,
+            organization: normalize_given_field(
+                &entry.organization,
+                "organization",
+                ORGANIZATION_MAX_CHARS,
+            )?,
+            short_name: normalize_given_field(
+                &entry.short_name,
+                "short_name",
+                SHORT_NAME_MAX_CHARS,
+            )?,
+            pronunciation: normalize_given_field(
+                &entry.pronunciation,
+                "pronunciation",
+                PRONUNCIATION_MAX_CHARS,
             )?,
         });
     }
@@ -1410,9 +1511,8 @@ pub enum ParticipantBatchTargets {
     UserIds { user_ids: Vec<i32> },
     /// Everyone the roster search finds: for an enrolment, every active
     /// account whose username or display name contains `search` (which must
-    /// not be blank); for any other action, every participant whose
-    /// username, display name, room or seat contains it (blank: everyone)
-    /// and whom the roster's filters keep.
+    /// not be blank); for any other action, every participant the roster page
+    /// lists for the same search (blank: everyone) and filters.
     Search {
         search: String,
         #[serde(flatten)]
@@ -1431,11 +1531,14 @@ pub enum ParticipantBatchAction {
     /// would erase their results and their time log.
     Unenroll,
     /// Set where they sit, room and seat alike. A blank field clears it.
+    /// Clearing both clears their machine too: it stays at the desk they
+    /// leave, for the next team there. Otherwise they keep it.
     SetSeat {
         room: Option<String>,
         seat: Option<String>,
     },
-    /// Move them to a room, keeping their seats. A blank room clears it.
+    /// Move them to a room, keeping their seats and machines. A blank room
+    /// clears it.
     MoveRoom { room: Option<String> },
 }
 
@@ -1456,13 +1559,16 @@ pub struct UndoParticipantBatchRequest {
     pub dry_run: bool,
 }
 
-/// Where an enrolled participant sits.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+/// Where an enrolled participant sits, and at which machine.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ParticipantPlacement {
     #[schema(example = "Hall B")]
     pub room: Option<String>,
     #[schema(example = "B12")]
     pub seat: Option<String>,
+    /// The hostname of the machine they use.
+    #[schema(example = "lab-b-12")]
+    pub machine: Option<String>,
 }
 
 /// A user a batch change reached.
@@ -1497,6 +1603,9 @@ pub enum ParticipantBatchKeptReason {
     AccountDeleted,
     /// An undone unenrolment of someone enrolled again since.
     AlreadyEnrolled,
+    /// An undone seat or room change of someone whose room, seat or machine
+    /// was changed again since.
+    MovedSince,
 }
 
 /// A participant a batch change reached but leaves as they are, and why.
@@ -1569,4 +1678,38 @@ pub fn normalize_batch_action(
         },
         other => other,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::desk_key;
+
+    /// The browser's copy (`deskKey` in
+    /// `packages/web/src/features/admin/seat-plan.ts`) is held to the same
+    /// vectors by the web test `two spellings of one desk share a key`.
+    #[test]
+    fn two_spellings_of_one_desk_share_a_key() {
+        for (label, key) in [
+            ("A1", "a1"),
+            ("A01", "a1"),
+            ("A-1", "a1"),
+            (" a_001 ", "a1"),
+            ("Ａ１", "a1"),
+            ("Ａ－０１", "a1"),
+            ("A10", "a10"),
+            ("A0", "a0"),
+            ("A00", "a0"),
+            ("1A", "1a"),
+            ("1-11", "1-11"),
+            ("01 / 11", "1-11"),
+            ("11-1", "11-1"),
+            ("111", "111"),
+            ("Hall A", "halla"),
+            ("hall-a", "halla"),
+            ("Hall 2.3-B", "hall2-3b"),
+            ("三楼 02", "三楼2"),
+        ] {
+            assert_eq!(desk_key(label), key, "{label:?}");
+        }
+    }
 }

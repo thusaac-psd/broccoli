@@ -243,3 +243,176 @@ test('one sheet creates the missing accounts, enrols and seats the teams, and ha
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 });
+
+test('an import cannot be closed while it runs, so its passwords are never lost', async ({
+  page,
+}) => {
+  await mockContest(page, []);
+  await page.route('**/api/v1/users/lookup?**', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/v1/contests/1/participants/bulk', async (route) => {
+    await held;
+    return route.fulfill({
+      json: {
+        added: [],
+        created: [
+          {
+            user_id: 201,
+            username: 'new_1',
+            display_name: 'new_1',
+            password: 'aB3$kLm9xQ2z',
+          },
+        ],
+        already_enrolled: [],
+        not_found: [],
+      },
+    });
+  });
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Import teams' }).click();
+  await dialog.getByRole('button', { name: 'Paste instead' }).click();
+  await dialog
+    .getByRole('textbox', { name: 'Paste instead' })
+    .fill('username\nnew_1');
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await dialog.getByRole('button', { name: 'Import 1 team' }).click();
+  await expect(
+    dialog.getByRole('button', { name: 'Importing…' }),
+  ).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByText('Wait for the import to finish', { exact: false }),
+  ).toBeVisible();
+  await page.mouse.click(2, 2);
+  await expect(dialog).toBeVisible();
+  answer();
+  await expect(
+    dialog.getByRole('button', { name: 'Download credentials' }),
+  ).toBeVisible();
+});
+
+test('a pasted sheet with Chinese headers says what it clears and sends only its columns', async ({
+  page,
+}) => {
+  const teams = people.slice(0, 2).map((p, i) => ({
+    ...p,
+    machine: `lab-${i}`,
+    organization: 'Tsinghua University',
+    members: ['Ann', 'Bo'],
+  }));
+  await mockContest(page, teams);
+  await page.route('**/api/v1/users/lookup?**', (route) =>
+    route.fulfill({
+      json: teams.map((p) => ({
+        id: p.user_id,
+        username: p.username,
+        display_name: p.display_name,
+      })),
+    }),
+  );
+  let seats: unknown = null;
+  await page.route('**/api/v1/contests/1/participants/seats', (route) => {
+    seats = route.request().postDataJSON().seats;
+    return route.fulfill({ json: { updated: 2, not_enrolled: [] } });
+  });
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Import teams' }).click();
+  await dialog.getByRole('button', { name: 'Paste instead' }).click();
+  const sheet = dialog.getByRole('textbox', { name: 'Paste instead' });
+  const preview = dialog.getByRole('button', { name: 'Preview' });
+  await sheet.fill('队名\t机房\tCoach\n清华一队\tHall A\tDr. Li');
+  await preview.click();
+  await expect(dialog.getByRole('alert')).toContainText('username');
+
+  await sheet.fill(
+    '用户名\t主机名\t队员\nteam_0\tlab-9\t\nteam_1\tlab-1\tCy, D\n',
+  );
+  await preview.click();
+  await expect(dialog.getByText('Clears members for 1 team.')).toBeVisible();
+  await expect(dialog.getByText('Changes members for 1 team.')).toBeVisible();
+  await expect(dialog.getByText('Changes hostname for 1 team.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Import 2 teams' }).click();
+  await expect(dialog.getByText('Teams imported')).toBeVisible();
+  expect(seats).toEqual([
+    { username: 'team_0', machine: 'lab-9', members: [] },
+    { username: 'team_1', machine: 'lab-1', members: ['Cy, D'] },
+  ]);
+});
+
+test('the browser’s Back does not leave an import with its passwords', async ({
+  page,
+}) => {
+  await mockContest(page, []);
+  await page.route('**/api/v1/users/lookup?**', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/v1/contests/1/participants/bulk', async (route) => {
+    await held;
+    return route.fulfill({
+      json: {
+        added: [],
+        created: [
+          {
+            user_id: 201,
+            username: 'new_1',
+            display_name: 'new_1',
+            password: 'aB3$kLm9xQ2z',
+          },
+        ],
+        already_enrolled: [],
+        not_found: [],
+      },
+    });
+  });
+  // Two pages of the app, so Back is a move within it.
+  await page.goto('/contests/1/problems');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.evaluate(() => {
+    window.history.pushState({ idx: 1 }, '', '/contests/1?manage=participants');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: { idx: 1 } }));
+  });
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Import teams' }).click();
+  await dialog.getByRole('button', { name: 'Paste instead' }).click();
+  await dialog
+    .getByRole('textbox', { name: 'Paste instead' })
+    .fill('username\nnew_1');
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await dialog.getByRole('button', { name: 'Import 1 team' }).click();
+  await expect(
+    dialog.getByRole('button', { name: 'Importing…' }),
+  ).toBeVisible();
+  const back = () => page.evaluate(() => window.history.back());
+
+  await back();
+  await expect(page.getByText('Wait for the import to finish')).toBeVisible();
+  await expect(
+    dialog.getByRole('button', { name: 'Importing…' }),
+  ).toBeVisible();
+  answer();
+  await expect(
+    dialog.getByRole('button', { name: 'Download credentials' }),
+  ).toBeVisible();
+
+  await back();
+  const ask = page.getByRole('dialog', {
+    name: 'Close without downloading the passwords?',
+  });
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toBeHidden();
+  await expect(
+    dialog.getByRole('button', { name: 'Download credentials' }),
+  ).toBeVisible();
+
+  await back();
+  await ask.getByRole('button', { name: 'Close anyway' }).click();
+  await expect(page).toHaveURL(/\/contests\/1\/problems/);
+});

@@ -66,11 +66,33 @@ Columns the import does not know, such as a coach or an email, are skipped
 and named in the preview. A JSON array of usernames or of objects with the
 same keys works as well.
 
+A block copied from Excel or WPS can be pasted as it is, and a file separated
+by semicolons or tabs reads like one with commas. Headers may also be in
+Chinese or in a venue's own words:
+
+| Column         | Also read as                                    |
+| -------------- | ----------------------------------------------- |
+| `username`     | `用户名`, `账号`, `帐号`                        |
+| `display_name` | `队名`, `队伍名称`, and `team`, `team_name`, `name`, `队伍`, `名称` or `姓名` when it is the only name column |
+| `password`     | `密码`                                          |
+| `room`         | `教室`, `赛场`, `机房`, `考场`, `房间`          |
+| `seat`         | `座位`, `座位号`                                |
+| `hostname`     | `主机名`, `机器`, `机器名`                      |
+| `members`      | `队员`, `成员`                                  |
+| `organization` | `school`, `学校`, `单位`                        |
+| `short_name`   | `简称`                                          |
+
+A sheet with no header row is read as `username`, `display_name` and
+`password`, in that order. Any other sheet without a username header is
+refused, so a room never becomes a password.
+
 Nothing changes until you confirm the preview. It counts the accounts it will
 create and enrol, lists every team with what happens to it and where it will
-sit, and has a **Seat chart** tab that draws each room as the sheet leaves it.
-Rows it cannot import, such as an invalid username or a repeated one, are
-listed under **Skipped** and the other rows still go in.
+sit, says what blank cells would clear for teams already in the contest, and
+has a **Seat chart** tab that draws each room as the sheet leaves it.
+Rows it cannot import, such as an invalid username, a repeated one or a row
+with more cells than the header, are listed under **Skipped** and the other
+rows still go in.
 
 After the import, **Download credentials** saves the sign-ins of the accounts
 it created, each with its room and seat, ready to print and put on desks.
@@ -91,7 +113,8 @@ seats; contestants do not.
 Seats come from the `room` and `seat` columns of the team sheet. A sheet of
 only `username`, `room` and `seat` moves teams without touching anything
 else. To fix a single seat, click it in the **Seat** column of the
-participant list. The same editor holds the team's machine hostname. With
+participant list. The same editor holds the team's machine hostname, and warns
+when another team already has that seat or machine. With
 more than one room, the list's room filter shows one room's teams, or those
 with no room yet.
 
@@ -100,14 +123,18 @@ a row and a number, so `A12` is seat 12 of row A, `3-14` is seat 14 of row 3,
 and plain numbers make one row. Name seats that way and the chart matches the
 room. The view also warns about what would send a runner to the wrong desk.
 
-- Two teams on one seat.
+- Two teams on one seat, however it is written. `A1`, `a01` and `A-1` are the
+  same seat.
 - One hostname given to two teams.
 - A room spelled two ways, such as `Hall A` and `hall a`, which everything
   else treats as two rooms.
 
-Type in **Find a team or seat** to light up one team. **Print** makes a page
-for one room or for every room, with each seat's team and school, for the
-balloon desk and the room's volunteers. **Download seat plan** gives you the
+Type in **Find a team or seat** to light up one team. Each room shows how many
+teams match, and the first room with a match opens. Click a seat to see the
+team's username, school, members and machine. **Print** makes a chart of one
+room or of every room, with each seat's team and school, for the balloon desk
+and the room's volunteers. A room more than 12 seats wide goes on in a second
+block of rows, and teams without a seat are listed under their room. **Download seat plan** gives you the
 seats as a sheet to edit and import again.
 
 ## Changing many contestants at once
@@ -121,12 +148,15 @@ seats** and **Remove from contest**, and **Change time** as described in
 Moving, clearing and removing open a preview first. It lists who **Will change**, who is
 **Already done**, and who is **Kept** as they are and why. Nothing changes
 until you choose **Apply**. Removing a contestant keeps anyone who has
-submitted, run code or had their time changed, so no work is lost.
+submitted, run code or had their time changed, so no work is lost. The remove
+button on a contestant's own row works the same way. A move or an undo that puts
+two teams on one seat says so in its preview. Clearing seats clears the machine hostnames
+too.
 
 **Batch changes**, beside the participant list, records every batch with who
 made it and when. **Undo** puts each contestant back as they were before it.
-A contestant changed again since, such as one enrolled again after a removal,
-is kept as they are and listed in the result.
+A contestant changed again since, such as one moved again or enrolled again
+after a removal, is kept as they are and listed in the result.
 
 ## Team details
 
@@ -135,7 +165,7 @@ broadcast overlays show:
 
 | Column          | What it is                                                     |
 | --------------- | -------------------------------------------------------------- |
-| `members`       | The team's members, separated by `;` or `、`.                  |
+| `members`       | The team's members, separated by `;`, `、` or `，`.            |
 | `organization`  | The school or organisation the team comes from.                |
 | `short_name`    | The team's name where its full one does not fit, at most 32 characters. |
 | `pronunciation` | How to say the team's name, for whoever announces it.          |

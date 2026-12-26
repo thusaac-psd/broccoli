@@ -1330,7 +1330,7 @@ export interface paths {
     };
     /**
      * Who has not signed in to a contest
-     * @description Participants with no session in use since an hour before the contest starts, ordered by room and seat, at most 200 of them named. A disqualified participant is not counted. Requires `contest:manage` or `contest:assist`.
+     * @description Participants with no session in use since an hour before the contest starts, ordered by room and seat in natural order (`A2` before `A10`), at most 200 of them named. A disqualified participant is not counted. Requires `contest:manage` or `contest:assist`.
      */
     get: operations['getContestAttendance'];
     put?: never;
@@ -1973,7 +1973,7 @@ export interface paths {
     put?: never;
     /**
      * Change many participants at once
-     * @description Enrols, unenrols, seats or moves to a room every user `targets` names: usernames (a pasted list), user ids (picked in the roster) or the roster search, up to 10,000. With `dry_run` it only answers what it would do, changing nothing. Otherwise it makes the change and records it as a batch that can be undone. An unenrolment keeps every participant who has submitted or run code in the contest or whose own time was changed. Requires `contest:manage`.
+     * @description Enrols, unenrols, seats or moves to a room every user `targets` names: usernames (a pasted list), user ids (picked in the roster) or the roster search, up to 10,000. With `dry_run` it only answers what it would do, changing nothing. Otherwise it makes the change and records it as a batch that can be undone. An unenrolment keeps every participant who has submitted or run code in the contest or whose own time was changed. Clearing both the room and the seat clears the machine too, which stays at the desk for the next team; a move to a room keeps the seat and the machine. Requires `contest:manage`.
      */
     post: operations['runParticipantBatch'];
     delete?: never;
@@ -2013,7 +2013,7 @@ export interface paths {
     put?: never;
     /**
      * Undo a batch change to participants
-     * @description Reverses a batch: enrolled participants are removed, removed ones are put back with their registration time and seat, and moved ones go back where they sat. It is checked like any batch, so with `dry_run` it only answers what it would do, and a participant who has since submitted is kept enrolled. A batch is undone once. Requires `contest:manage`.
+     * @description Reverses a batch: enrolled participants are removed, removed ones are put back with their registration time and seat, and moved ones go back where they sat, with the machine they had. It is checked like any batch, so with `dry_run` it only answers what it would do, a participant who has since submitted is kept enrolled, and one whose room, seat or machine was changed again since stays there (`moved_since`). A batch is undone once. Requires `contest:manage`.
      */
     post: operations['undoParticipantBatch'];
     delete?: never;
@@ -2111,7 +2111,7 @@ export interface paths {
     };
     /**
      * List a page of a contest's participants
-     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members, and `room` keeps one room's participants (empty: those with no room); sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
+     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the short name, the room, the seat, the machine, the organization and the members, and `room` keeps one room's participants (empty: those with no room); sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
      */
     get: operations['listContestRoster'];
     put?: never;
@@ -2131,7 +2131,7 @@ export interface paths {
     };
     /**
      * Where every participant of a contest sits
-     * @description The whole contest's seating in one read, for a seat plan's preview and a printed seat chart: how many participants each room holds and how many of them have a seat, the seats and the machines two or more participants share (compared trimmed and case-folded), and every participant with their team's name, school, members, room, seat and machine, by room then seat in natural order (`A2` before `A10`). Participants whose account is deleted are left out. Requires `contest:manage`.
+     * @description The whole contest's seating in one read, for a seat plan's preview and a printed seat chart: how many participants each room holds and how many of them have a seat, the seats two or more participants share (`A1`, `A01`, `a-1` and full-width `Ａ１` are one seat) and the machines (compared trimmed and case-folded), and every participant with their team's name, school, members, room, seat and machine, by room then seat in natural order (`A2` before `A10`). Participants whose account is deleted are left out. Requires `contest:manage`.
      */
     get: operations['getContestSeating'];
     put?: never;
@@ -2152,7 +2152,7 @@ export interface paths {
     get?: never;
     /**
      * Seat a contest's participants from a seat plan
-     * @description Sets the room, seat, machine (the hostname of the computer the contestant uses), members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
+     * @description Sets the room, seat, machine (the hostname of the computer the contestant uses), members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A field a row leaves out keeps what is stored; a null or blank one (or an empty `members`) clears it. Participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
      */
     put: operations['assignSeats'];
     post?: never;
@@ -2292,7 +2292,7 @@ export interface paths {
     get?: never;
     /**
      * Set a participant's team profile
-     * @description Sets an enrolled participant's team profile: the school or organisation it comes from (at most 128 characters), its short name for tight board columns and broadcasts (at most 32), and how to say its name (at most 128). Each is trimmed; a blank or missing one clears it. Contest types may show the organization and short name on their boards. Requires `contest:manage` permission.
+     * @description Sets an enrolled participant's team profile: the school or organisation it comes from (at most 128 characters), its short name for tight board columns and broadcasts (at most 32), and how to say its name (at most 128). Each is trimmed; a field left out keeps what is stored, and a null or blank one clears it. Contest types may show the organization and short name on their boards. Requires `contest:manage` permission.
      */
     put: operations['setParticipantProfile'];
     post?: never;
@@ -2312,7 +2312,7 @@ export interface paths {
     get?: never;
     /**
      * Set where a participant sits
-     * @description Sets an enrolled participant's room, seat and machine (the hostname of the computer they use) at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.
+     * @description Sets an enrolled participant's room, seat and machine (the hostname of the computer they use) at an onsite contest. A field left out keeps what is stored; a null or blank one clears it. Requires `contest:manage` permission.
      */
     put: operations['setParticipantSeat'];
     post?: never;
@@ -4566,7 +4566,7 @@ export interface components {
        */
       not_enrolled: string[];
       /**
-       * @description How many enrolled contestants the plan seated.
+       * @description How many enrolled contestants the plan names.
        * @example 118
        */
       updated: number;
@@ -8007,7 +8007,8 @@ export interface components {
       | 'not_enrolled'
       | 'has_activity'
       | 'account_deleted'
-      | 'already_enrolled';
+      | 'already_enrolled'
+      | 'moved_since';
     ParticipantBatchListResponse: {
       data: components['schemas']['ParticipantBatchSummary'][];
       pagination: components['schemas']['Pagination'];
@@ -8097,8 +8098,13 @@ export interface components {
        */
       reason: string;
     };
-    /** @description Where an enrolled participant sits. */
+    /** @description Where an enrolled participant sits, and at which machine. */
     ParticipantPlacement: {
+      /**
+       * @description The hostname of the machine they use.
+       * @example lab-b-12
+       */
+      machine?: string | null;
       /** @example Hall B */
       room?: string | null;
       /** @example B12 */
@@ -9231,7 +9237,8 @@ export interface components {
     };
     /**
      * @description One row of a seat plan: an enrolled contestant, by username, where they
-     *     sit and who they are. A blank or missing field clears it.
+     *     sit and who they are. A field left out keeps what is stored; a null or
+     *     blank one clears it.
      */
     SeatAssignment: {
       /**
@@ -9240,13 +9247,13 @@ export interface components {
        */
       machine?: string | null;
       /**
-       * @description The team's members, in order.
+       * @description The team's members, in order; an empty list clears them too.
        * @example [
        *       "Alice Wang",
        *       "Bob Li"
        *     ]
        */
-      members?: string[];
+      members?: string[] | null;
       /**
        * @description The school or organisation the team comes from.
        * @example Tsinghua University
@@ -9425,7 +9432,7 @@ export interface components {
     };
     /**
      * @description A team's profile: where it comes from and how it is named and said. A
-     *     blank or missing field clears it.
+     *     field left out keeps what is stored; a null or blank one clears it.
      */
     SetParticipantProfileRequest: {
       /**
@@ -9446,7 +9453,10 @@ export interface components {
        */
       short_name?: string | null;
     };
-    /** @description Where one contestant sits. A blank field clears it. */
+    /**
+     * @description Where one contestant sits. A field left out keeps what is stored; a null
+     *     or blank one clears it.
+     */
     SetParticipantSeatRequest: {
       /**
        * @description The hostname of the machine the contestant uses.
@@ -17377,7 +17387,7 @@ export interface operations {
           'application/json': components['schemas']['ParticipantBatchResponse'];
         };
       };
-      /** @description The batch changed nothing (VALIDATION_ERROR) */
+      /** @description The batch cannot be undone (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -17700,8 +17710,8 @@ export interface operations {
         /** @example 20 */
         per_page?: number;
         /**
-         * @description Matches the username, the display name, the room, the seat or a member's
-         *     name.
+         * @description Matches the username, the display name, the room, the seat, the
+         *     organization or a member's name.
          * @example alice
          */
         search?: string;

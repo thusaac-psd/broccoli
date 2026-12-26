@@ -3629,8 +3629,8 @@ mod participant_seats {
     }
 
     /// The seating reads the whole contest in walking order, counts each
-    /// room, and names the seats and machines two teams share, compared
-    /// trimmed and case-folded.
+    /// room, and names the seats two teams share however each is spelled, and
+    /// the machines, compared trimmed and case-folded.
     #[tokio::test]
     async fn seating_counts_rooms_orders_seats_and_names_shared_ones() {
         let app = TestApp::spawn().await;
@@ -3638,7 +3638,7 @@ mod participant_seats {
             .create_user_with_role("seating_admin", "pass1234", "admin")
             .await;
         let contest_id = create_contest_as_admin(&app, &admin, "Seating", true).await;
-        for name in ["st_a10", "st_a2", "st_dup", "st_b1", "st_none"] {
+        for name in ["st_a10", "st_a2", "st_dup", "st_b1", "st_b01", "st_none"] {
             enroll(&app, &admin, contest_id, name).await;
         }
         let res = app
@@ -3649,6 +3649,7 @@ mod participant_seats {
                     {"username": "st_a2", "room": "Hall A", "seat": "A2", "members": ["Ann"]},
                     {"username": "st_dup", "room": "Hall A", "seat": "a2", "machine": "pc-1"},
                     {"username": "st_b1", "room": "Hall B", "seat": "B1"},
+                    {"username": "st_b01", "room": "hall-b", "seat": "Ｂ-01"},
                 ]}),
                 &admin,
             )
@@ -3657,13 +3658,14 @@ mod participant_seats {
 
         let res = app.get_with_token(&seating_route(contest_id), &admin).await;
         assert_eq!(res.status, 200, "{}", res.text);
-        assert_eq!(res.body["total"], 5);
-        assert_eq!(res.body["seated"], 4);
+        assert_eq!(res.body["total"], 6);
+        assert_eq!(res.body["seated"], 5);
         assert_eq!(
             res.body["rooms"],
             json!([
                 {"room": "Hall A", "teams": 3, "seated": 3},
                 {"room": "Hall B", "teams": 1, "seated": 1},
+                {"room": "hall-b", "teams": 1, "seated": 1},
                 {"room": null, "teams": 1, "seated": 0},
             ])
         );
@@ -3673,11 +3675,17 @@ mod participant_seats {
             .iter()
             .map(|s| s["username"].as_str().unwrap())
             .collect();
-        assert_eq!(order, ["st_a2", "st_dup", "st_a10", "st_b1", "st_none"]);
+        assert_eq!(
+            order,
+            ["st_a2", "st_dup", "st_a10", "st_b1", "st_b01", "st_none"]
+        );
         assert_eq!(res.body["seats"][0]["members"], json!(["Ann"]));
         assert_eq!(
             res.body["conflicts"],
-            json!([{"room": "Hall A", "seat": "A2", "usernames": ["st_a2", "st_dup"]}])
+            json!([
+                {"room": "Hall A", "seat": "A2", "usernames": ["st_a2", "st_dup"]},
+                {"room": "Hall B", "seat": "B1", "usernames": ["st_b1", "st_b01"]},
+            ])
         );
         assert_eq!(
             res.body["machine_conflicts"],
@@ -3785,10 +3793,107 @@ mod participant_seats {
         assert_eq!(res.body["members"], json!([]));
     }
 
-    /// A seat plan row carries the team's members with its seat, and a row
-    /// without them clears them, as a blank room or seat clears that.
+    /// A room-only sheet or a dialog opened before a colleague's change
+    /// leaves every field it does not give alone; null, blank and an empty
+    /// list clear.
     #[tokio::test]
-    async fn seat_plan_sets_members_and_a_row_without_them_clears_them() {
+    async fn a_field_left_out_keeps_its_value_and_null_clears_it() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("keep_admin", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Keep", true).await;
+        let uid = enroll(&app, &admin, contest_id, "keep_a").await;
+        let put_row = async |row: serde_json::Value| {
+            let res = app
+                .put_with_token(&seats_route(contest_id), &json!({"seats": [row]}), &admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            assert_eq!(res.body["updated"], 1, "{}", res.text);
+        };
+        let stored = async || {
+            let list = app
+                .get_with_token(&routes::contest_participants(contest_id), &admin)
+                .await;
+            let row = &list.body[0];
+            json!([
+                row["room"],
+                row["seat"],
+                row["machine"],
+                row["members"],
+                row["organization"],
+                row["short_name"],
+                row["pronunciation"],
+            ])
+        };
+        put_row(json!({
+            "username": "keep_a", "room": "Hall A", "seat": "A1", "machine": "lab-01",
+            "members": ["Ann", "Bo"], "organization": "PKU", "short_name": "P1",
+            "pronunciation": "pee one",
+        }))
+        .await;
+
+        put_row(json!({"username": "keep_a", "room": "Hall B"})).await;
+        assert_eq!(
+            stored().await,
+            json!([
+                "Hall B",
+                "A1",
+                "lab-01",
+                ["Ann", "Bo"],
+                "PKU",
+                "P1",
+                "pee one"
+            ])
+        );
+
+        let res = app
+            .put_with_token(&seat_route(contest_id, uid), &json!({"seat": "B2"}), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(
+            stored().await,
+            json!([
+                "Hall B",
+                "B2",
+                "lab-01",
+                ["Ann", "Bo"],
+                "PKU",
+                "P1",
+                "pee one"
+            ])
+        );
+        let res = app
+            .put_with_token(&seat_route(contest_id, uid), &json!({}), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["machine"], "lab-01");
+        let res = app
+            .put_with_token(
+                &seat_route(contest_id, uid),
+                &json!({"machine": null}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["machine"], json!(null));
+        assert_eq!(res.body["seat"], "B2");
+
+        put_row(json!({
+            "username": "keep_a", "room": null, "seat": " ", "members": null,
+            "organization": null, "short_name": "",
+        }))
+        .await;
+        assert_eq!(
+            stored().await,
+            json!([null, null, null, [], null, null, "pee one"])
+        );
+    }
+
+    /// A seat plan row carries the team's members with its seat; a row that
+    /// leaves them out keeps them, and an empty list clears them.
+    #[tokio::test]
+    async fn seat_plan_sets_keeps_and_clears_members() {
         let app = TestApp::spawn().await;
         let admin = app
             .create_user_with_role("members_admin2", "pass1234", "admin")
@@ -3813,7 +3918,10 @@ mod participant_seats {
         let res = app
             .put_with_token(
                 &seats_route(contest_id),
-                &json!({"seats": [{"username": "mplan_b", "room": null, "seat": "B2"}]}),
+                &json!({"seats": [
+                    {"username": "mplan_a", "seat": "A2"},
+                    {"username": "mplan_b", "seat": "B2", "members": []},
+                ]}),
                 &admin,
             )
             .await;
@@ -3872,10 +3980,11 @@ mod participant_seats {
         format!("{}/profile", routes::contest_participant(contest_id, uid))
     }
 
-    /// A team's profile is trimmed, cleared by a blank or missing field, and
-    /// refused past its limits.
+    /// A team's profile is trimmed, and refused past its limits. A blank or
+    /// null field is cleared and one left out keeps what is stored, so an
+    /// editor that sends what it changed leaves a colleague's change alone.
     #[tokio::test]
-    async fn manager_sets_a_teams_profile_and_a_blank_field_clears_it() {
+    async fn a_profile_field_left_out_stays_and_a_blank_one_clears() {
         let app = TestApp::spawn().await;
         let admin = app
             .create_user_with_role("profile_admin", "pass1234", "admin")
@@ -3916,6 +4025,17 @@ mod participant_seats {
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(res.body["organization"], json!(null));
+        assert_eq!(res.body["short_name"], "THU-1");
+        assert_eq!(res.body["pronunciation"], "ching-hwa one");
+
+        let res = app
+            .put_with_token(
+                &profile_route(contest_id, uid),
+                &json!({"pronunciation": null}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(res.body["short_name"], "THU-1");
         assert_eq!(res.body["pronunciation"], json!(null));
     }

@@ -25,19 +25,22 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { ArrowRight, Undo2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { SeatingIssues } from '@/features/admin/components/SeatChart';
 import {
+  type BatchAction,
   batchAction,
-  type BatchActionKind,
   type BatchKeptReason,
   type BatchResult,
   type BatchSummary,
   type BatchTargets,
+  clashesMade,
   parseUsernameList,
   type Placement,
 } from '@/features/admin/participant-batch';
+import type { SeatedTeam } from '@/features/admin/seat-plan';
 
 const PAGE = 50;
 
@@ -45,18 +48,12 @@ async function runBatch(
   apiClient: ApiClient,
   contestId: number,
   targets: BatchTargets,
-  kind: BatchActionKind,
-  room: string,
-  seat: string,
+  action: BatchAction,
   dryRun: boolean,
 ) {
   return apiClient.POST('/contests/{id}/participants/batch', {
     params: { path: { id: contestId } },
-    body: {
-      targets,
-      action: batchAction(kind, room, seat),
-      dry_run: dryRun,
-    },
+    body: { targets, action, dry_run: dryRun },
   });
 }
 
@@ -79,14 +76,19 @@ function useRefreshRoster(contestId: number) {
   };
 }
 
-/** "Hall B · B12", or what to say when they sit nowhere or are not enrolled. */
+/**
+ * "Hall B · B12", or what to say when they sit nowhere or are not enrolled;
+ * with the machine's hostname too when `other`, the other side of the
+ * change, has a different one.
+ */
 function placementLabel(
   p: Placement | null | undefined,
+  other: Placement | null | undefined,
   labels: { notEnrolled: string; noSeat: string },
 ) {
   if (!p) return labels.notEnrolled;
-  if (p.room && p.seat) return `${p.room} · ${p.seat}`;
-  return p.room || p.seat || labels.noSeat;
+  const machine = other && p.machine !== other.machine ? p.machine : null;
+  return [p.room, p.seat, machine].filter(Boolean).join(' · ') || labels.noSeat;
 }
 
 function useKeptReason() {
@@ -101,6 +103,8 @@ function useKeptReason() {
         return t('admin.batch.kept.account_deleted');
       case 'already_enrolled':
         return t('admin.batch.kept.already_enrolled');
+      case 'moved_since':
+        return t('admin.batch.kept.moved_since');
     }
   };
 }
@@ -184,13 +188,15 @@ export function BatchOutcome({ result }: { result: BatchResult }) {
                         <td className="px-3 py-2">
                           <span className="inline-flex flex-wrap items-center gap-1.5">
                             <span className="text-muted-foreground">
-                              {placementLabel(c.before, labels)}
+                              {placementLabel(c.before, c.after, labels)}
                             </span>
                             <ArrowRight
                               aria-hidden
                               className="h-3.5 w-3.5 text-muted-foreground"
                             />
-                            <span>{placementLabel(c.after, labels)}</span>
+                            <span>
+                              {placementLabel(c.after, c.before, labels)}
+                            </span>
                           </span>
                         </td>
                       </tr>
@@ -241,11 +247,14 @@ export function BatchOutcome({ result }: { result: BatchResult }) {
  */
 export function UndoBatchDialog({
   contestId,
+  participants,
   batchId,
   onClose,
   onUndone,
 }: {
   contestId: number;
+  /** Everyone enrolled, to see where the undo puts its teams among them. */
+  participants: readonly SeatedTeam[];
   /** The batch to undo; `null` keeps the dialog closed. */
   batchId: number | null;
   onClose: () => void;
@@ -311,8 +320,13 @@ export function UndoBatchDialog({
         <DialogHeader>
           <DialogTitle>{t('admin.batch.undoTitle')}</DialogTitle>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {preview && <BatchOutcome result={preview} />}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+          {preview && (
+            <>
+              <SeatingIssues seating={clashesMade(participants, preview)} />
+              <BatchOutcome result={preview} />
+            </>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -335,9 +349,11 @@ export function UndoBatchDialog({
 /** The history's Undo for one batch. */
 function UndoBatchButton({
   contestId,
+  participants,
   batchId,
 }: {
   contestId: number;
+  participants: readonly SeatedTeam[];
   batchId: number;
 }) {
   const { t } = useTranslation();
@@ -350,6 +366,7 @@ function UndoBatchButton({
       </Button>
       <UndoBatchDialog
         contestId={contestId}
+        participants={participants}
         batchId={open ? batchId : null}
         onClose={() => setOpen(false)}
       />
@@ -360,6 +377,17 @@ function UndoBatchButton({
 /** What the roster's bulk bar does to the contestants picked. */
 export type BulkKind = 'move_room' | 'clear_seats' | 'unenroll';
 
+function bulkAction(kind: BulkKind, room: string): BatchAction {
+  switch (kind) {
+    case 'move_room':
+      return batchAction('move_room', room, '');
+    case 'clear_seats':
+      return batchAction('set_seat', '', '');
+    case 'unenroll':
+      return batchAction('unenroll', '', '');
+  }
+}
+
 /**
  * One bulk action on the contestants picked in the roster: a room move asks
  * for the room first; every action shows what it changes before it is
@@ -367,12 +395,15 @@ export type BulkKind = 'move_room' | 'clear_seats' | 'unenroll';
  */
 export function BulkActionDialog({
   contestId,
+  participants,
   targets,
   kind,
   onClose,
   onApplied,
 }: {
   contestId: number;
+  /** Everyone enrolled, to see where a move puts its teams among them. */
+  participants: readonly SeatedTeam[];
   targets: BatchTargets;
   /** The action; `null` keeps the dialog closed. */
   kind: BulkKind | null;
@@ -385,57 +416,61 @@ export function BulkActionDialog({
   const errorMessage = useErrorMessage();
   const refresh = useRefreshRoster(contestId);
   const [room, setRoom] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'previewing' | 'applying' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
-  const [preview, setPreview] = useState<BatchResult | null>(null);
+  // The change that was previewed with what it does, so that applying makes
+  // that change and no other.
+  const [previewed, setPreviewed] = useState<{
+    targets: BatchTargets;
+    action: BatchAction;
+    result: BatchResult;
+  } | null>(null);
+  // Counts what the dialog has asked for: an answer to anything but the
+  // latest is for a room or an action no longer shown, and is dropped.
+  const latest = useRef(0);
 
-  const action = (dryRun: boolean) => {
-    switch (kind) {
-      case 'move_room':
-        return runBatch(
-          apiClient,
-          contestId,
-          targets,
-          'move_room',
-          room,
-          '',
-          dryRun,
-        );
-      case 'clear_seats':
-        return runBatch(
-          apiClient,
-          contestId,
-          targets,
-          'set_seat',
-          '',
-          '',
-          dryRun,
-        );
-      case 'unenroll':
-      case null:
-        return runBatch(
-          apiClient,
-          contestId,
-          targets,
-          'unenroll',
-          '',
-          '',
-          dryRun,
-        );
-    }
-  };
-
-  async function send(dryRun: boolean) {
-    setBusy(true);
+  /** Drops the preview, and the answer to one still being read. */
+  function reset() {
+    latest.current += 1;
+    setBusy(null);
     setErrorMsg('');
-    const { data, error } = await action(dryRun);
-    setBusy(false);
+    setPreviewed(null);
+  }
+
+  async function showPreview(action: BatchAction) {
+    reset();
+    const asked = latest.current;
+    setBusy('previewing');
+    const { data, error } = await runBatch(
+      apiClient,
+      contestId,
+      targets,
+      action,
+      true,
+    );
+    if (asked !== latest.current) return;
+    setBusy(null);
     if (error || !data) {
       setErrorMsg(errorMessage(error, t('admin.batch.error')));
       return;
     }
-    if (dryRun) {
-      setPreview(data);
+    setPreviewed({ targets, action, result: data });
+  }
+
+  async function apply() {
+    if (!previewed) return;
+    setBusy('applying');
+    setErrorMsg('');
+    const { data, error } = await runBatch(
+      apiClient,
+      contestId,
+      previewed.targets,
+      previewed.action,
+      false,
+    );
+    setBusy(null);
+    if (error || !data) {
+      setErrorMsg(errorMessage(error, t('admin.batch.error')));
       return;
     }
     refresh();
@@ -445,10 +480,10 @@ export function BulkActionDialog({
 
   useEffect(() => {
     setRoom('');
-    setErrorMsg('');
-    setPreview(null);
     // Nothing to ask first: what it changes shows straight away.
-    if (kind === 'clear_seats' || kind === 'unenroll') void send(true);
+    if (kind === 'clear_seats' || kind === 'unenroll') {
+      void showPreview(bulkAction(kind, ''));
+    } else reset();
     // A new action reads its own preview.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
@@ -459,7 +494,10 @@ export function BulkActionDialog({
     clear_seats: t('admin.batch.action.clear_seats'),
     unenroll: t('admin.batch.action.unenroll'),
   }[kind];
+  const preview = previewed?.result ?? null;
   const count = preview?.changes.length ?? 0;
+  const clashes =
+    kind === 'move_room' && preview ? clashesMade(participants, preview) : null;
 
   return (
     <Dialog
@@ -478,7 +516,7 @@ export function BulkActionDialog({
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                void send(true);
+                void showPreview(bulkAction(kind, room));
               }}
             >
               <div className="min-w-48 flex-1 space-y-1.5">
@@ -489,17 +527,18 @@ export function BulkActionDialog({
                   id="batch-room"
                   autoFocus
                   value={room}
+                  disabled={busy === 'applying'}
                   maxLength={API_LIMITS.seatFieldMaxChars}
                   onChange={(e) => {
                     setRoom(e.target.value);
-                    setPreview(null);
+                    reset();
                   }}
                 />
               </div>
               <Button
                 type="submit"
                 variant="outline"
-                disabled={busy || !room.trim()}
+                disabled={busy !== null || !room.trim()}
               >
                 {t('admin.batch.preview')}
               </Button>
@@ -507,6 +546,11 @@ export function BulkActionDialog({
                 {t('admin.batch.hint.move_room')}
               </p>
             </form>
+          )}
+          {kind === 'clear_seats' && (
+            <p className="text-sm text-muted-foreground">
+              {t('admin.batch.hint.clear_seats')}
+            </p>
           )}
           {kind === 'unenroll' && (
             <p className="text-sm text-muted-foreground">
@@ -518,6 +562,7 @@ export function BulkActionDialog({
               {errorMsg}
             </div>
           )}
+          {clashes && <SeatingIssues seating={clashes} />}
           {preview && <BatchOutcome result={preview} />}
         </div>
         <DialogFooter>
@@ -525,9 +570,9 @@ export function BulkActionDialog({
             {t('common.cancel')}
           </Button>
           <Button
-            disabled={busy || count === 0}
+            disabled={busy !== null || count === 0}
             variant={kind === 'unenroll' ? 'destructive' : 'default'}
-            onClick={() => void send(false)}
+            onClick={() => void apply()}
           >
             {kind === 'unenroll'
               ? t('admin.batch.applyRemove', { count })
@@ -665,7 +710,14 @@ function useDescribeBatch() {
 }
 
 /** Every batch change made to the contest's contestants, newest first. */
-export function BatchHistoryTab({ contestId }: { contestId: number }) {
+export function BatchHistoryTab({
+  contestId,
+  participants,
+}: {
+  contestId: number;
+  /** Everyone enrolled, to see where an undo puts its teams among them. */
+  participants: readonly SeatedTeam[];
+}) {
   const { t } = useTranslation();
   const describe = useDescribeBatch();
   const columns: DataTableColumn<BatchSummary>[] = [
@@ -709,7 +761,11 @@ export function BatchHistoryTab({ contestId }: { contestId: number }) {
             {t('admin.batch.log.undoneBy', { id: row.original.undone_by })}
           </span>
         ) : row.original.can_undo ? (
-          <UndoBatchButton contestId={contestId} batchId={row.original.id} />
+          <UndoBatchButton
+            contestId={contestId}
+            participants={participants}
+            batchId={row.original.id}
+          />
         ) : null,
     },
   ];

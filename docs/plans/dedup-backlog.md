@@ -85,3 +85,15 @@ pinned by `news_is_a_new_kind_an_escalation_or_something_sent_since` and the web
 test `another question or report is news while its alert stands`. Extract it if
 the server starts marking news itself (a per-alert sequence number the browser
 compares).
+
+## The key two spellings of one desk share
+
+The server (`desk_key` in `packages/server/src/models/contest.rs`, for the
+conflicts the seating read names) and the browser (`deskKey` in
+`packages/web/src/features/admin/seat-plan.ts`, for a sheet not yet imported and
+the seat chart) fold a room or seat label by one rule, so `A1`, `A01`, `A-1` and
+full-width `Ａ１` are one desk to both. The rule crosses the Rust and TypeScript
+boundary, so each side has its copy, pinned to the same vectors by
+`two_spellings_of_one_desk_share_a_key` and the web test
+`two spellings of one desk share a key`. Extract it if the browser starts
+sending a sheet to the server for its preview.

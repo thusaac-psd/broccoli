@@ -443,8 +443,10 @@ function ReplyItem({
         )}
         {!fromAsker && (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <WithTooltip content={t('admin.actions')}>
+            {/* The tooltip goes outside: as the trigger's own child it would
+                drop the click and state the trigger hands the button. */}
+            <WithTooltip content={t('admin.actions')}>
+              <DropdownMenuTrigger asChild>
                 <button
                   aria-label={t('admin.actions')}
                   type="button"
@@ -452,8 +454,8 @@ function ReplyItem({
                 >
                   <MoreHorizontal className="h-4 w-4" />
                 </button>
-              </WithTooltip>
-            </DropdownMenuTrigger>
+              </DropdownMenuTrigger>
+            </WithTooltip>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={onTogglePublic}>
                 {reply.is_public ? (

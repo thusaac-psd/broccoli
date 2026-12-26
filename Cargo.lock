@@ -6268,6 +6268,7 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "unicode-normalization",
  "utoipa",
  "utoipa-axum",
  "utoipa-scalar",

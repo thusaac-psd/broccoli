@@ -625,6 +625,78 @@ async fn a_database_the_released_build_ran_upgrades_to_this_build() {
     boot.release().await.expect("release");
 }
 
+/// A seat change recorded without where it put each participant cannot be
+/// undone, since a team moved again since could not be told from one still
+/// there: the upgrade clears its undo and keeps every other batch's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_seat_change_recorded_without_where_it_led_loses_its_undo() {
+    use crate::entity::participant_batch;
+    use sea_orm::{EntityTrait, QueryOrder};
+    use sea_orm_migration::MigratorTrait;
+
+    let (_pg, port) = postgres().await;
+    let db_url = url(port, "postgres");
+    let db = connect(&db_url).await;
+    released_database(&db).await;
+    let before = super::Migrator::migrations()
+        .iter()
+        .position(|m| m.name() == "m0071_participant_batch_undo_shape")
+        .expect("the migration is known");
+    let applied = super::Migrator::get_applied_migrations(db.as_sea_orm())
+        .await
+        .expect("applied migrations")
+        .len();
+    super::Migrator::up(db.as_sea_orm(), Some((before - applied) as u32))
+        .await
+        .expect("migrate up to the one before it");
+    db.execute_unprepared(
+        "INSERT INTO participant_batch (contest_id, actor_id, action, changed, undo, created_at) \
+         VALUES \
+             (1, 1, '{\"kind\": \"set_seat\", \"room\": \"Hall A\", \"seat\": \"A1\"}', 1, \
+                 '{\"op\": \"reseat\", \"rows\": \
+                     [{\"user_id\": 2, \"room\": \"Hall B\", \"seat\": null}]}', NOW()), \
+             (1, 1, '{\"kind\": \"enroll\"}', 1, \
+                 '{\"op\": \"unenroll\", \"user_ids\": [2]}', NOW()), \
+             (1, 1, '{\"kind\": \"unenroll\"}', 1, \
+                 '{\"op\": \"restore\", \"rows\": [{\"user_id\": 2, \
+                     \"registered_at\": \"2026-01-01T00:00:00Z\", \"room\": null, \
+                     \"seat\": \"A1\", \"members\": [\"Ann\"]}]}', NOW()), \
+             (1, 1, '{\"kind\": \"move_room\", \"room\": \"Hall A\"}', 1, \
+                 '{\"op\": \"reseat\", \"rows\": [{\"user_id\": 2, \
+                     \"before\": {\"room\": null, \"seat\": null, \"machine\": null}, \
+                     \"after\": {\"room\": \"Hall A\", \"seat\": null, \"machine\": null}}]}', \
+                 NOW());",
+    )
+    .await
+    .expect("batches in the released shapes");
+
+    let boot = BootSession::acquire(
+        &db_url,
+        &crate::database::app_session(&crate::config::DatabaseConfig::default()),
+    )
+    .await
+    .expect("boot session");
+    boot.migrate().await.expect("migrate");
+    let batches = participant_batch::Entity::find()
+        .order_by_asc(participant_batch::Column::Id)
+        .all(boot.conn().as_sea_orm())
+        .await
+        .expect("batches");
+    let ops: Vec<Option<&str>> = batches
+        .iter()
+        .map(|b| b.undo.as_ref().map(|u| u["op"].as_str().expect("an op")))
+        .collect();
+    assert_eq!(
+        ops,
+        [None, Some("unenroll"), Some("restore"), Some("reseat")]
+    );
+    for undo in batches.into_iter().filter_map(|b| b.undo) {
+        serde_json::from_value::<crate::services::participant_batch::Stored>(undo)
+            .expect("an undo kept reads as this build's shape");
+    }
+    boot.release().await.expect("release");
+}
+
 /// A plugin whose config keeps a list of stations, each with a secret token.
 const STATIONS_MANIFEST: &str = r#"
 name = "epsilon"

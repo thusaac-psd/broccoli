@@ -470,3 +470,258 @@ async fn a_batch_by_search_reaches_only_the_room_it_names() {
         );
     }
 }
+
+/// Seats the participants `rows` names, through the seat plan.
+async fn seat(app: &TestApp, admin: &str, cid: i32, rows: Value) {
+    let res = app
+        .put_with_token(
+            &format!("{}/seats", routes::contest_participants(cid)),
+            &json!({ "seats": rows }),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}
+
+/// Where each participant of `cid` sits, in user id order: room, seat and
+/// machine.
+async fn places(app: &TestApp, cid: i32) -> Vec<Value> {
+    enrolled(app, cid)
+        .await
+        .into_iter()
+        .map(|r| json!([r.room, r.seat, r.machine]))
+        .collect()
+}
+
+/// The roster page and a batch by search find the same participants: what
+/// staff see listed is what "select all matching" changes.
+#[tokio::test]
+async fn a_batch_by_search_reaches_everyone_the_roster_search_lists() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbq", 8).await;
+    app.post_with_token(
+        &routes::contest_participants_bulk(cid),
+        &json!({"usernames": users}),
+        &admin,
+    )
+    .await;
+    seat(
+        &app,
+        &admin,
+        cid,
+        json!([
+            {"username": &users[0], "organization": "Needle_ University"},
+            {"username": &users[1], "room": "needle_ hall"},
+            {"username": &users[2], "seat": "NEEDLE_1"},
+            {"username": &users[3], "members": ["Ann Needle_"]},
+            {"username": &users[4], "machine": "needle_-01"},
+            {"username": &users[5], "short_name": "NEEDLE_-1"},
+            {"username": &users[6], "organization": "Needle University"},
+        ]),
+    )
+    .await;
+
+    let listed = app
+        .get_with_token(
+            &format!(
+                "{}/roster?search=needle_",
+                routes::contest_participants(cid)
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    assert_eq!(names(&listed.body["data"]), users[..6]);
+    let preview = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "search", "search": "needle_"},
+                "action": {"kind": "move_room", "room": "Hall Z"},
+                "dry_run": true,
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(preview.status, 200, "{}", preview.text);
+    assert_eq!(names(&preview.body["changes"]), users[..6]);
+}
+
+/// Clearing a seat gives the desk's machine up with it, so the next team
+/// there does not share a hostname; moving rooms keeps the machine. Both go
+/// back on undo.
+#[tokio::test]
+async fn clearing_a_seat_clears_its_machine_and_undo_gives_it_back() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbm", 2).await;
+    app.post_with_token(
+        &routes::contest_participants_bulk(cid),
+        &json!({"usernames": users}),
+        &admin,
+    )
+    .await;
+    // The second has a machine and no seat: clearing changes them too.
+    seat(
+        &app,
+        &admin,
+        cid,
+        json!([
+            {"username": &users[0], "room": "Hall A", "seat": "A1", "machine": "lab-01"},
+            {"username": &users[1], "machine": "lab-02"},
+        ]),
+    )
+    .await;
+    let run = async |action: Value| {
+        let res = app
+            .post_with_token(
+                &batch_path(cid),
+                &json!({
+                    "targets": {"by": "usernames", "usernames": users},
+                    "action": action,
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        res.body
+    };
+
+    run(json!({"kind": "move_room", "room": "Hall B"})).await;
+    assert_eq!(
+        places(&app, cid).await,
+        [
+            json!(["Hall B", "A1", "lab-01"]),
+            json!(["Hall B", null, "lab-02"])
+        ]
+    );
+
+    let cleared = run(json!({"kind": "set_seat", "room": null, "seat": null})).await;
+    assert_eq!(
+        cleared["changes"][0]["before"],
+        json!({"room": "Hall B", "seat": "A1", "machine": "lab-01"})
+    );
+    assert_eq!(
+        cleared["changes"][0]["after"],
+        json!({"room": null, "seat": null, "machine": null})
+    );
+    assert_eq!(
+        places(&app, cid).await,
+        [json!([null, null, null]), json!([null, null, null])]
+    );
+
+    let undone = app
+        .post_with_token(
+            &undo_path(cid, cleared["batch_id"].as_i64().unwrap()),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(undone.status, 200, "{}", undone.text);
+    assert_eq!(
+        places(&app, cid).await,
+        [
+            json!(["Hall B", "A1", "lab-01"]),
+            json!(["Hall B", null, "lab-02"])
+        ]
+    );
+}
+
+/// An undo puts back only whoever still sits where the batch put them: a
+/// team staff moved again since stays, reported as `moved_since`, and one
+/// already back is unchanged.
+#[tokio::test]
+async fn an_undo_keeps_a_team_moved_again_since() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbu", 3).await;
+    app.post_with_token(
+        &routes::contest_participants_bulk(cid),
+        &json!({"usernames": users}),
+        &admin,
+    )
+    .await;
+    let rows: Vec<Value> = (0..3)
+        .map(|i| json!({"username": &users[i], "room": "Hall A", "seat": format!("A{i}")}))
+        .collect();
+    seat(&app, &admin, cid, json!(rows)).await;
+    let moved = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "usernames", "usernames": users},
+                "action": {"kind": "move_room", "room": "Hall B"},
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    seat(
+        &app,
+        &admin,
+        cid,
+        json!([
+            {"username": &users[1], "seat": "C9"},
+            {"username": &users[2], "room": "Hall A"},
+        ]),
+    )
+    .await;
+
+    let undo = undo_path(cid, moved.body["batch_id"].as_i64().unwrap());
+    for dry_run in [true, false] {
+        let res = app
+            .post_with_token(&undo, &json!({ "dry_run": dry_run }), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(names(&res.body["changes"]), users[..1]);
+        assert_eq!(names(&res.body["kept"]), users[1..2]);
+        assert_eq!(res.body["kept"][0]["reason"], "moved_since");
+        assert_eq!(names(&res.body["unchanged"]), users[2..]);
+    }
+    assert_eq!(
+        places(&app, cid).await,
+        [
+            json!(["Hall A", "A0", null]),
+            json!(["Hall B", "C9", null]),
+            json!(["Hall A", "A2", null]),
+        ]
+    );
+}
+
+/// A batch whose stored undo this build cannot read is refused as one that
+/// cannot be undone, not as a fault of the server.
+#[tokio::test]
+async fn a_batch_whose_undo_cannot_be_read_says_it_cannot_be_undone() {
+    use sea_orm::{ActiveModelTrait, Set};
+    use server::entity::participant_batch;
+
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbu", 1).await;
+    let uid = user_id(&app, &users[0]).await;
+    let batch = |undo: Option<Value>| participant_batch::ActiveModel {
+        contest_id: Set(cid),
+        action: Set(Some(
+            json!({"kind": "set_seat", "room": "Hall A", "seat": "A1"}),
+        )),
+        changed: Set(1),
+        undo: Set(undo),
+        created_at: Set(chrono::Utc::now()),
+        ..Default::default()
+    };
+    for undo in [
+        Some(json!({"op": "reseat", "rows": [{"user_id": uid, "room": null, "seat": "B1"}]})),
+        None,
+    ] {
+        let stored = batch(undo).insert(&app.db).await.unwrap();
+        for dry_run in [true, false] {
+            let res = app
+                .post_with_token(
+                    &undo_path(cid, stored.id),
+                    &json!({"dry_run": dry_run}),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 400, "{}", res.text);
+            assert_eq!(res.body["code"], "VALIDATION_ERROR");
+            assert_eq!(res.body["message"], "This batch cannot be undone");
+        }
+    }
+}

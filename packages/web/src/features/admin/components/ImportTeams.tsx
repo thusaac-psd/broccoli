@@ -41,10 +41,12 @@ import {
   type TeamAction,
   type TeamCredential,
   teamCredentials,
+  type TeamField,
   type TeamImportPlan,
   teamImportRequests,
   type TeamRow,
 } from '@/features/admin/team-import';
+import type { ImportHold } from '@/features/user-management/components/PasswordsLeaveGuard';
 import {
   BulkUsersError,
   bulkUsersProblem,
@@ -379,13 +381,13 @@ type Stage =
 export function ImportTeams({
   contest,
   participants,
-  onUnsavedCredentials,
+  onHold,
   onShowSeating,
 }: {
   contest: { id: number; title: string };
   participants: readonly ImportParticipant[];
-  /** Told whether created accounts' passwords are shown but not downloaded. */
-  onUnsavedCredentials: (unsaved: boolean) => void;
+  /** Told what closing the dialog would lose, whenever that changes. */
+  onHold: (hold: ImportHold) => void;
   onShowSeating: () => void;
 }) {
   const { t } = useTranslation();
@@ -445,6 +447,9 @@ export function ImportTeams({
   }
 
   async function run(plan: TeamImportPlan) {
+    // Told here and at the end, not from an effect: the dialog must know
+    // before the next key press whether closing loses passwords.
+    onHold('running');
     setStage({ at: 'running', plan });
     setErrorMsg('');
     const result: ImportResult = {
@@ -471,7 +476,9 @@ export function ImportTeams({
             params: { path: { id: contest.id } },
             body,
           }),
-      );
+        // A request the network drops ends the import where it is, with the
+        // accounts made before it.
+      ).catch((error: unknown) => ({ data: undefined, error }));
       if (isAlreadyDone(error)) {
         // An earlier attempt made this request's accounts; its answer, with
         // their passwords, cannot be read again.
@@ -524,10 +531,8 @@ export function ImportTeams({
       }
     }
     result.failed.sort((a, b) => a.row - b.row);
-    // Told here, not from an effect: the dialog must know before the next
-    // key press whether closing loses passwords.
     setDownloaded(false);
-    onUnsavedCredentials(result.credentials.length > 0);
+    onHold(result.credentials.length > 0 ? 'unsaved' : null);
     setStage({ at: 'done', plan, result });
     refetchAffected();
     if (result.stopped) toast.error(result.stopped);
@@ -536,13 +541,12 @@ export function ImportTeams({
 
   /** Seats `entries`, and answers how many it seated, or null on failure. */
   async function setSeats(entries: RosterEntry[]): Promise<number | null> {
-    const { data, error } = await apiClient.PUT(
-      '/contests/{id}/participants/seats',
-      {
+    const { data, error } = await apiClient
+      .PUT('/contests/{id}/participants/seats', {
         params: { path: { id: contest.id } },
-        body: { seats: seatsToAssign(entries, participants) },
-      },
-    );
+        body: { seats: seatsToAssign(entries) },
+      })
+      .catch((error: unknown) => ({ data: undefined, error }));
     if (error || !data) {
       setErrorMsg(errorMessage(error, t('admin.seats.error')));
       return null;
@@ -551,6 +555,7 @@ export function ImportTeams({
   }
 
   const reasonNote: Record<SkippedRosterRow['reason'], string> = {
+    extraCells: t('admin.importTeams.skip.extraCells'),
     invalid: t('admin.csvEnroll.invalid'),
     invalidName: t('admin.csvEnroll.invalidName'),
     invalidPassword: t('admin.bulkParticipantsInvalidPassword'),
@@ -733,7 +738,7 @@ export function ImportTeams({
               onClick={() => {
                 downloadCredentials(contest.id, result.credentials);
                 setDownloaded(true);
-                onUnsavedCredentials(false);
+                onHold(null);
               }}
             >
               <Download className="mr-1.5 h-4 w-4" />
@@ -768,7 +773,22 @@ export function ImportTeams({
   const changes =
     counts.create + counts.enroll + plan.renames.length > 0 ||
     (roster.hasSeats && roster.entries.length > 0);
+  const fieldName: Record<TeamField, string> = {
+    seat: t('admin.importTeams.field.seat'),
+    machine: t('admin.importTeams.field.machine'),
+    members: t('admin.importTeams.field.members'),
+    organization: t('admin.importTeams.field.organization'),
+    short_name: t('admin.importTeams.field.short_name'),
+    pronunciation: t('admin.importTeams.field.pronunciation'),
+  };
+  // What the sheet erases leads, since nothing brings it back.
+  const erases = plan.cleared.map(({ field, count }) =>
+    t('admin.importTeams.note.clears', { field: fieldName[field], count }),
+  );
   const notes = [
+    roster.headerless &&
+      roster.entries.some((entry) => entry.password !== undefined) &&
+      t('admin.importTeams.note.headerless'),
     roster.ignoredColumns.length > 0 &&
       t('admin.importTeams.note.ignored', {
         columns: format.list(roster.ignoredColumns),
@@ -782,6 +802,9 @@ export function ImportTeams({
     plan.renames.length > 0 &&
       t('admin.importTeams.note.renamed', { count: plan.renames.length }),
     plan.moved > 0 && t('admin.importTeams.note.moved', { count: plan.moved }),
+    ...plan.changed.map(({ field, count }) =>
+      t('admin.importTeams.note.changes', { field: fieldName[field], count }),
+    ),
     !roster.hasSeats && t('admin.importTeams.note.noSeats'),
   ].filter((note): note is string => Boolean(note));
 
@@ -822,8 +845,16 @@ export function ImportTeams({
           },
         ]}
       />
-      {notes.length > 0 && (
+      {erases.length + notes.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
+          {erases.map((note) => (
+            <li
+              key={note}
+              className="font-medium text-amber-800 dark:text-amber-300"
+            >
+              {note}
+            </li>
+          ))}
           {notes.map((note) => (
             <li key={note}>{note}</li>
           ))}

@@ -6,20 +6,12 @@ import {
 import { useAsyncSubmit } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@broccoli/web-sdk/ui';
+import { Button } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
-import { useBlocker } from 'react-router';
 import { toast } from 'sonner';
 
+import { LeaveDialog } from '@/components/LeaveDialog';
 import { RecordLoader } from '@/components/RecordLoader';
 import { AdditionalFilesSection } from '@/features/admin/components/AdditionalFilesSection';
 import { AttachmentsSection } from '@/features/admin/components/AttachmentsSection';
@@ -43,6 +35,7 @@ import {
   editorSectionElementId,
 } from '@/features/problem/editor-sections';
 import { useEditorSectionTitles } from '@/features/problem/hooks/use-editor-section-titles';
+import { useLeaveGuard } from '@/hooks/use-leave-guard';
 import { changedFields } from '@/lib/changed-fields';
 
 /** Offered to the content editor until the attachments load. */
@@ -222,19 +215,7 @@ function StatementForm({
   const dirty =
     JSON.stringify(problemRequestBody(saved)) !==
     JSON.stringify(problemRequestBody(formData));
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      dirty &&
-      !saving.submitting &&
-      (currentLocation.pathname !== nextLocation.pathname ||
-        currentLocation.search !== nextLocation.search),
-  );
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  const blocker = useLeaveGuard(dirty, saving.submitting);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -261,29 +242,13 @@ function StatementForm({
       >
         {saving.submitting ? t('admin.saving') : t('admin.save')}
       </Button>
-      <Dialog
-        open={blocker.state === 'blocked'}
-        onOpenChange={(open) => {
-          if (!open && blocker.state === 'blocked') blocker.reset();
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('admin.editor.unsaved.title')}</DialogTitle>
-            <DialogDescription>
-              {t('admin.editor.unsaved.description')}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => blocker.reset?.()}>
-              {t('admin.editor.unsaved.stay')}
-            </Button>
-            <Button variant="destructive" onClick={() => blocker.proceed?.()}>
-              {t('admin.editor.unsaved.leave')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LeaveDialog
+        blocker={blocker}
+        title={t('admin.editor.unsaved.title')}
+        description={t('admin.editor.unsaved.description')}
+        stay={t('admin.editor.unsaved.stay')}
+        leave={t('admin.editor.unsaved.leave')}
+      />
     </form>
   );
 }

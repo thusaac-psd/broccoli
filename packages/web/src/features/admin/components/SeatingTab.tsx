@@ -23,6 +23,7 @@ import {
   type RoomChart,
   type SeatedTeam,
   seatingProblemCount,
+  teamMatches,
 } from '@/features/admin/seat-plan';
 
 /**
@@ -57,6 +58,22 @@ export function SeatingRooms({
     seating.rooms.some((room) => room.room !== null) || seating.seated > 0;
   const room = seating.rooms.find((r) => r.room === picked) ?? seating.rooms[0];
   const problems = seatingProblemCount(seating);
+  /** How many of a room's teams a search finds. */
+  const matches = (r: RoomChart, text: string) =>
+    r.rows
+      .flatMap((row) => row.cells.flatMap((cell) => cell.teams))
+      .concat(r.unseated)
+      .filter((team) => teamMatches(team, text)).length;
+  const searching = query.trim() !== '';
+
+  /** Searches every room, and opens the first with a match when the open one
+      has none. A room picked afterwards stays open. */
+  const search = (text: string) => {
+    setQuery(text);
+    if (!room || matches(room, text) > 0) return;
+    const first = seating.rooms.find((r) => matches(r, text) > 0);
+    if (first) setPicked(first.room);
+  };
 
   return (
     <div className="space-y-3">
@@ -103,10 +120,13 @@ export function SeatingRooms({
                     r === room
                       ? 'border-primary bg-primary/10 font-semibold text-foreground'
                       : 'text-muted-foreground hover:bg-muted',
+                    searching && matches(r, query) === 0 && 'opacity-50',
                   )}
                 >
                   <span className="max-w-40 truncate">{roomName(r.room)}</span>
-                  <span className="tabular-nums text-xs">{r.teams}</span>
+                  <span className="tabular-nums text-xs">
+                    {searching ? `${matches(r, query)}/${r.teams}` : r.teams}
+                  </span>
                 </button>
               ))}
             </div>
@@ -114,7 +134,7 @@ export function SeatingRooms({
               <SearchInput
                 type="search"
                 value={query}
-                onChange={setQuery}
+                onChange={search}
                 placeholder={t('admin.seating.find')}
                 className="w-52"
               />
@@ -135,7 +155,13 @@ export function SeatingRooms({
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() =>
-                      setPrinting(seating.rooms.filter((r) => r.seated > 0))
+                      // A room whose seats are not numbered yet still needs
+                      // its list on the door; teams with no room have none.
+                      setPrinting(
+                        seating.rooms.filter(
+                          (r) => r.room !== null || r.seated > 0,
+                        ),
+                      )
                     }
                   >
                     {t('admin.seating.printAll')}

@@ -6,6 +6,9 @@
 import {
   type EnrollmentRoster,
   IMPORT_BATCH_SIZE,
+  joinMembers,
+  PROFILE_FIELDS,
+  type ProfileField,
   type RosterEntry,
   type RosterRename,
   rosterRenames,
@@ -22,7 +25,6 @@ export interface KnownAccount {
 
 /** A contestant already in the contest, as the plan needs them. */
 export interface KnownParticipant extends SeatedTeam {
-  is_deleted?: boolean;
   pronunciation?: string | null;
 }
 
@@ -55,8 +57,56 @@ export interface TeamImportPlan {
   passwordsGenerated: number;
   /** How many enrolled teams the roster moves to another room or seat. */
   moved: number;
+  /** What the roster's blank cells erase, and for how many enrolled teams. */
+  cleared: FieldCount[];
+  /** What it replaces with something else, moves aside. */
+  changed: FieldCount[];
   /** Everyone in the contest once the roster is in, to draw and check. */
   seating: SeatedTeam[];
+}
+
+/** Something a team has that a roster may erase or change; `seat` is where
+    it sits, room and seat together. */
+export type TeamField = 'seat' | 'machine' | 'members' | ProfileField;
+
+export interface FieldCount {
+  field: TeamField;
+  count: number;
+}
+
+const TEAM_FIELDS: readonly TeamField[] = [
+  'seat',
+  'machine',
+  'members',
+  ...PROFILE_FIELDS,
+];
+
+/** `team`'s `field` as text to compare, '' when it has none. */
+function fieldText(
+  team: Omit<KnownParticipant, 'username' | 'display_name'>,
+  field: TeamField,
+): string {
+  switch (field) {
+    case 'seat':
+      return team.room || team.seat
+        ? JSON.stringify([team.room || null, team.seat || null])
+        : '';
+    case 'members':
+      return joinMembers(team.members ?? []);
+    case 'machine':
+    case 'organization':
+    case 'short_name':
+    case 'pronunciation':
+      return team[field] ?? '';
+  }
+}
+
+/** Counts of teams by field, in the order a sheet's columns come. */
+function fieldCounts(counts: ReadonlyMap<TeamField, number>): FieldCount[] {
+  return TEAM_FIELDS.flatMap((field) => {
+    const count = counts.get(field);
+    return count === undefined ? [] : [{ field, count }];
+  });
 }
 
 const key = (username: string) => username.toLowerCase();
@@ -75,10 +125,7 @@ export function planTeamImport(
   const renames = rosterRenames(roster.entries, accounts);
   const renamed = new Map(renames.map((r) => [key(r.username), r]));
   const seats = new Map(
-    seatsToAssign(roster.entries, participants).map((s) => [
-      key(s.username),
-      s,
-    ]),
+    seatsToAssign(roster.entries).map((s) => [key(s.username), s]),
   );
   const counts: Record<TeamAction, number> = {
     create: 0,
@@ -88,6 +135,8 @@ export function planTeamImport(
   const passwordsIgnored: RosterEntry[] = [];
   let passwordsGenerated = 0;
   let moved = 0;
+  const cleared = new Map<TeamField, number>();
+  const changed = new Map<TeamField, number>();
   const after = new Map<string, SeatedTeam>(enrolled);
   const rows = roster.entries.map((entry): TeamRow => {
     const k = key(entry.username);
@@ -98,24 +147,27 @@ export function planTeamImport(
     counts[action] += 1;
     if (has && entry.password !== undefined) passwordsIgnored.push(entry);
     if (!has && entry.password === undefined) passwordsGenerated += 1;
-    const seat = seats.get(k)!;
+    const placed = { ...now, ...seats.get(k)! };
     const display_name =
       entry.display_name ?? has?.display_name ?? entry.username;
     const before = now
       ? { room: now.room ?? null, seat: now.seat ?? null }
       : null;
-    if (before && (before.room !== seat.room || before.seat !== seat.seat)) {
-      moved += 1;
+    if (now) {
+      for (const field of TEAM_FIELDS) {
+        const had = fieldText(now, field);
+        const gets = fieldText(placed, field);
+        if (had === gets) continue;
+        if (gets === '') cleared.set(field, (cleared.get(field) ?? 0) + 1);
+        else if (had === '') continue;
+        else if (field === 'seat') moved += 1;
+        else changed.set(field, (changed.get(field) ?? 0) + 1);
+      }
     }
     after.set(k, {
+      ...placed,
       username: has?.username ?? entry.username,
       display_name,
-      short_name: seat.short_name,
-      organization: seat.organization,
-      room: seat.room,
-      seat: seat.seat,
-      machine: seat.machine,
-      members: seat.members,
     });
     return {
       entry,
@@ -123,7 +175,7 @@ export function planTeamImport(
       display_name,
       renamedFrom: renamed.get(k)?.from,
       before,
-      after: { room: seat.room, seat: seat.seat },
+      after: { room: placed.room ?? null, seat: placed.seat ?? null },
     };
   });
   return {
@@ -134,6 +186,8 @@ export function planTeamImport(
     passwordsIgnored,
     passwordsGenerated,
     moved,
+    cleared: fieldCounts(cleared),
+    changed: fieldCounts(changed),
     seating: [...after.values()],
   };
 }

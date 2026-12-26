@@ -111,3 +111,68 @@ test('the credentials file lists each created account with its seat', () => {
     ],
   );
 });
+
+test('the plan says what the sheet erases and changes for teams already in', () => {
+  const now = {
+    room: 'Hall A',
+    seat: 'A1',
+    machine: 'lab-1',
+    members: ['Ann', 'Bo'],
+    organization: 'THU',
+  };
+  const plan = planTeamImport(
+    parseTeamRoster(
+      [
+        'username,room,seat,hostname,members,organization,short_name',
+        't1,,,lab-9,,THU,',
+        't2,Hall A,A2,lab-1,Ann; Cy,,T2',
+        't3,Hall A,A1,,Ann; Bo,THU,',
+        'new,Hall A,A9,,,,',
+      ].join('\n'),
+    ),
+    [],
+    ['t1', 't2', 't3'].map((username) => ({
+      username,
+      display_name: username,
+      ...now,
+    })),
+  );
+  assert.deepEqual(plan.cleared, [
+    { field: 'seat', count: 1 },
+    { field: 'machine', count: 1 },
+    { field: 'members', count: 1 },
+    { field: 'organization', count: 1 },
+  ]);
+  // A field a team did not have is filled in, not changed.
+  assert.deepEqual(plan.changed, [
+    { field: 'machine', count: 1 },
+    { field: 'members', count: 1 },
+  ]);
+  // A team that loses its seat is not one that moves to another.
+  assert.equal(plan.moved, 1);
+});
+
+test('a team given its first seat does not move to another', () => {
+  const seatless = { ...participants[0]!, room: null, seat: null };
+  const plan = planTeamImport(
+    parseTeamRoster('username,room,seat\nin1,Hall A,A1\n'),
+    accounts,
+    [seatless],
+  );
+  assert.equal(plan.moved, 0);
+  assert.deepEqual(plan.changed, []);
+});
+
+test('a column the sheet leaves out stays as it is in the plan', () => {
+  const plan = planTeamImport(
+    parseTeamRoster('username,seat\nIN1,B7\n'),
+    accounts,
+    [{ ...participants[0]!, machine: 'lab-1', members: ['Ann'] }],
+  );
+  assert.deepEqual(plan.cleared, []);
+  const [team] = plan.seating;
+  assert.deepEqual(
+    [team!.room, team!.seat, team!.machine, team!.members],
+    ['Hall A', 'B7', 'lab-1', ['Ann']],
+  );
+});

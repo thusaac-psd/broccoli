@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 
-use serde::{Deserialize, Deserializer};
-
 use crate::error::AppError;
-pub use broccoli_api_types::shared::{ListPagination, Pagination};
+pub use broccoli_api_types::shared::{ListPagination, Pagination, double_option};
 
 /// A validated page request: the only place an SQL `OFFSET` is derived from
 /// caller-supplied `page`/`per_page`.
@@ -105,14 +103,6 @@ pub fn escape_like(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
-}
-
-pub fn double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Ok(Some(Option::deserialize(deserializer)?))
 }
 
 /// The longest title a problem or a contest may have, in characters.

@@ -4,7 +4,6 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use broccoli_server_sdk::permissions as perm;
 use sea_orm::prelude::Expr;
-use sea_orm::sea_query::{Func, LikeExpr};
 use sea_orm::*;
 use tracing::instrument;
 
@@ -539,7 +538,7 @@ pub async fn bulk_add_participants(
     tag = "Contest Participants",
     operation_id = "setParticipantSeat",
     summary = "Set where a participant sits",
-    description = "Sets an enrolled participant's room, seat and machine (the hostname of the computer they use) at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.",
+    description = "Sets an enrolled participant's room, seat and machine (the hostname of the computer they use) at an onsite contest. A field left out keeps what is stored; a null or blank one clears it. Requires `contest:manage` permission.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("user_id" = i32, Path, description = "User ID"),
@@ -562,9 +561,9 @@ pub async fn set_participant_seat(
     AppJson(payload): AppJson<SetParticipantSeatRequest>,
 ) -> Result<Json<ContestParticipantResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
-    let room = normalize_seat_field(payload.room.as_deref(), "room")?;
-    let seat = normalize_seat_field(payload.seat.as_deref(), "seat")?;
-    let machine = normalize_seat_field(payload.machine.as_deref(), "machine")?;
+    let room = normalize_given_field(&payload.room, "room", SEAT_FIELD_MAX_CHARS)?;
+    let seat = normalize_given_field(&payload.seat, "seat", SEAT_FIELD_MAX_CHARS)?;
+    let machine = normalize_given_field(&payload.machine, "machine", SEAT_FIELD_MAX_CHARS)?;
     find_contest(&state.db, contest_id).await?;
 
     let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
@@ -573,9 +572,17 @@ pub async fn set_participant_seat(
         .await?
         .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
     let mut active: contest_user::ActiveModel = cu.into();
-    active.room = Set(room);
-    active.seat = Set(seat);
-    active.machine = Set(machine);
+    // Only the columns the request gives are written, so a colleague's change
+    // to another one, made since this page loaded, stands.
+    if let Some(room) = room {
+        active.room = Set(room);
+    }
+    if let Some(seat) = seat {
+        active.seat = Set(seat);
+    }
+    if let Some(machine) = machine {
+        active.machine = Set(machine);
+    }
     let cu = active.update(&state.db).await?;
     let actors = actors_of(&state.db, [&cu]).await?;
 
@@ -633,7 +640,7 @@ pub async fn set_participant_members(
     tag = "Contest Participants",
     operation_id = "setParticipantProfile",
     summary = "Set a participant's team profile",
-    description = "Sets an enrolled participant's team profile: the school or organisation it comes from (at most 128 characters), its short name for tight board columns and broadcasts (at most 32), and how to say its name (at most 128). Each is trimmed; a blank or missing one clears it. Contest types may show the organization and short name on their boards. Requires `contest:manage` permission.",
+    description = "Sets an enrolled participant's team profile: the school or organisation it comes from (at most 128 characters), its short name for tight board columns and broadcasts (at most 32), and how to say its name (at most 128). Each is trimmed; a field left out keeps what is stored, and a null or blank one clears it. Contest types may show the organization and short name on their boards. Requires `contest:manage` permission.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("user_id" = i32, Path, description = "User ID"),
@@ -656,10 +663,17 @@ pub async fn set_participant_profile(
     AppJson(payload): AppJson<SetParticipantProfileRequest>,
 ) -> Result<Json<ContestParticipantResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
-    let profile = normalize_profile(
-        payload.organization.as_deref(),
-        payload.short_name.as_deref(),
-        payload.pronunciation.as_deref(),
+    let organization = normalize_given_field(
+        &payload.organization,
+        "organization",
+        ORGANIZATION_MAX_CHARS,
+    )?;
+    let short_name =
+        normalize_given_field(&payload.short_name, "short_name", SHORT_NAME_MAX_CHARS)?;
+    let pronunciation = normalize_given_field(
+        &payload.pronunciation,
+        "pronunciation",
+        PRONUNCIATION_MAX_CHARS,
     )?;
     find_contest(&state.db, contest_id).await?;
 
@@ -669,9 +683,16 @@ pub async fn set_participant_profile(
         .await?
         .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
     let mut active: contest_user::ActiveModel = cu.into();
-    active.organization = Set(profile.organization);
-    active.short_name = Set(profile.short_name);
-    active.pronunciation = Set(profile.pronunciation);
+    // As for the seat, only the columns the request gives are written.
+    if let Some(organization) = organization {
+        active.organization = Set(organization);
+    }
+    if let Some(short_name) = short_name {
+        active.short_name = Set(short_name);
+    }
+    if let Some(pronunciation) = pronunciation {
+        active.pronunciation = Set(pronunciation);
+    }
     let cu = active.update(&state.db).await?;
     let actors = actors_of(&state.db, [&cu]).await?;
 
@@ -684,7 +705,7 @@ pub async fn set_participant_profile(
     tag = "Contest Participants",
     operation_id = "assignSeats",
     summary = "Seat a contest's participants from a seat plan",
-    description = "Sets the room, seat, machine (the hostname of the computer the contestant uses), members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
+    description = "Sets the room, seat, machine (the hostname of the computer the contestant uses), members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A field a row leaves out keeps what is stored; a null or blank one (or an empty `members`) clears it. Participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = AssignSeatsRequest,
     responses(
@@ -707,22 +728,26 @@ pub async fn assign_seats(
     let rows = validate_assign_seats(&payload)?;
     find_contest(&state.db, contest_id).await?;
 
-    let plan = serde_json::Value::Array(
-        rows.iter()
-            .map(|row| {
-                serde_json::json!({
-                    "key": user::username_key(&row.username),
-                    "room": row.room,
-                    "seat": row.seat,
-                    "machine": row.machine,
-                    "members": row.members,
-                    "organization": row.profile.organization,
-                    "short_name": row.profile.short_name,
-                    "pronunciation": row.profile.pronunciation,
-                })
-            })
-            .collect(),
-    );
+    let plan = serde_json::to_value(&rows)
+        .map_err(|e| AppError::Internal(format!("seat plan rows: {e}")))?;
+    // A row holds only the fields its plan gives, so `?` tells one to clear
+    // (null) from one to keep (absent).
+    let given: String = [
+        "room",
+        "seat",
+        "machine",
+        "organization",
+        "short_name",
+        "pronunciation",
+    ]
+    .iter()
+    .map(|column| {
+        format!(
+            "{column} = CASE WHEN p.entry ? '{column}' THEN p.entry->>'{column}' \
+             ELSE cu.{column} END, "
+        )
+    })
+    .collect();
     // One statement seats the whole plan: each row's username resolves to an
     // active account enrolled in this contest, and what it names is returned.
     let seated: std::collections::HashSet<String> = state
@@ -730,16 +755,12 @@ pub async fn assign_seats(
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "UPDATE contest_user cu SET room = p.room, seat = p.seat, machine = p.machine, \
-                   members = p.members, \
-                   organization = p.organization, short_name = p.short_name, \
-                   pronunciation = p.pronunciation \
-                 FROM jsonb_to_recordset($2::jsonb) \
-                   AS p(key text, room text, seat text, machine text, members jsonb, \
-                        organization text, short_name text, pronunciation text) \
-                 JOIN \"user\" u ON {} = p.key AND u.deleted_at IS NULL \
+                "UPDATE contest_user cu SET {given}\
+                   members = COALESCE(p.entry->'members', cu.members) \
+                 FROM jsonb_array_elements($2::jsonb) AS p(entry) \
+                 JOIN \"user\" u ON {} = p.entry->>'key' AND u.deleted_at IS NULL \
                  WHERE cu.contest_id = $1 AND cu.user_id = u.id \
-                 RETURNING p.key",
+                 RETURNING p.entry->>'key' AS key",
                 user::username_key_sql("u.username"),
             ),
             [contest_id.into(), plan.into()],
@@ -751,7 +772,7 @@ pub async fn assign_seats(
 
     let not_enrolled: Vec<String> = rows
         .iter()
-        .filter(|row| !seated.contains(&user::username_key(&row.username)))
+        .filter(|row| !seated.contains(&row.key))
         .map(|row| row.username.clone())
         .collect();
 
@@ -775,7 +796,7 @@ pub async fn assign_seats(
     tag = "Contest Participants",
     operation_id = "getContestSeating",
     summary = "Where every participant of a contest sits",
-    description = "The whole contest's seating in one read, for a seat plan's preview and a printed seat chart: how many participants each room holds and how many of them have a seat, the seats and the machines two or more participants share (compared trimmed and case-folded), and every participant with their team's name, school, members, room, seat and machine, by room then seat in natural order (`A2` before `A10`). Participants whose account is deleted are left out. Requires `contest:manage`.",
+    description = "The whole contest's seating in one read, for a seat plan's preview and a printed seat chart: how many participants each room holds and how many of them have a seat, the seats two or more participants share (`A1`, `A01`, `a-1` and full-width `Ａ１` are one seat) and the machines (compared trimmed and case-folded), and every participant with their team's name, school, members, room, seat and machine, by room then seat in natural order (`A2` before `A10`). Participants whose account is deleted are left out. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "The contest's seating", body = ContestSeatingResponse),
@@ -904,7 +925,7 @@ pub(super) fn disqualification_of(
     tag = "Contest Participants",
     operation_id = "listContestRoster",
     summary = "List a page of a contest's participants",
-    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members, and `room` keeps one room's participants (empty: those with no room); sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
+    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the short name, the room, the seat, the machine, the organization and the members, and `room` keeps one room's participants (empty: those with no room); sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID"), ContestRosterQuery),
     responses(
         (status = 200, description = "A page of participants", body = ContestRosterResponse),
@@ -933,50 +954,10 @@ pub async fn list_roster(
         let term = escape_like(search.trim()).to_lowercase();
         if !term.is_empty() {
             let pattern = format!("%{term}%");
-            select = select.filter(
-                Condition::any()
-                    .add(
-                        Expr::expr(Func::lower(Expr::col((
-                            user::Entity,
-                            user::Column::Username,
-                        ))))
-                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
-                    )
-                    .add(
-                        Expr::expr(Func::lower(Expr::col((
-                            user::Entity,
-                            user::Column::DisplayName,
-                        ))))
-                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
-                    )
-                    .add(
-                        Expr::expr(Func::lower(Expr::col((
-                            contest_user::Entity,
-                            contest_user::Column::Room,
-                        ))))
-                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
-                    )
-                    .add(
-                        Expr::expr(Func::lower(Expr::col((
-                            contest_user::Entity,
-                            contest_user::Column::Seat,
-                        ))))
-                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
-                    )
-                    // A team is found by its school too.
-                    .add(
-                        Expr::expr(Func::lower(Expr::col((
-                            contest_user::Entity,
-                            contest_user::Column::Organization,
-                        ))))
-                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
-                    )
-                    // A team is found by any of its members' names.
-                    .add(
-                        Expr::cust("lower(contest_user.members::text)")
-                            .like(LikeExpr::new(pattern).escape('\\')),
-                    ),
-            );
+            select = select.filter(Expr::cust_with_values(
+                roster_search_condition("contest_user", "\"user\"", "$1"),
+                [pattern],
+            ));
         }
     }
     let filters = query.filters();

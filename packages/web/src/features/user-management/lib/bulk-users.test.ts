@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { tableCsv } from '@broccoli/web-sdk/utils';
+
 import {
   bulkUsersProblem,
   IMPORT_BATCH_SIZE,
@@ -127,7 +129,11 @@ test('a JSON roster is read as before', () => {
 
 test('a CSV roster that cannot be read says why', () => {
   for (const [csv, key] of [
-    ['alice,Alice,secret_pass1,extra\n', 'users.create.csvTooManyFields'],
+    ['alice,Alice,secret_pass1,extra\n', 'users.create.csvNeedsHeader'],
+    [
+      'username,password\nalice,secret_pass1,extra\n',
+      'users.create.csvTooManyFields',
+    ],
     ['alice,"Alice\n', 'users.create.csvUnclosedQuote'],
     ['username\n', 'admin.bulkParticipantsEmpty'],
   ] as const) {
@@ -179,6 +185,7 @@ test('enrolment reads the username and display name columns of the user-import C
     ],
     skipped: [],
     hasSeats: false,
+    headerless: false,
     ignoredColumns: [],
   });
   assert.deepEqual(parseTeamRoster('alice,Alice\nbob\n').entries, [
@@ -226,7 +233,7 @@ test('a roster renames only the accounts whose display name it changes', () => {
 
 test('enrolment skips a bad or repeated row and names it, keeping the rest', () => {
   const roster = parseTeamRoster(
-    'username\nalice\nnot valid!\n,No name\nALICE\nbob\n',
+    'username,display_name\nalice\nnot valid!\n,No name\nALICE\nbob\n',
   );
   assert.deepEqual(roster.entries, [
     { row: 2, username: 'alice' },
@@ -297,52 +304,33 @@ test('a sheet of only seats reads by its header', () => {
   ]);
 });
 
-test('a column the plan leaves out keeps what each contestant has', () => {
-  const plan = parseTeamRoster('username,seat\nAlice,7\nbob,\ncara,9\n');
+test('the seats sent carry only the columns the sheet has, a blank cell as null', () => {
+  const send = (sheet: string) => seatsToAssign(parseTeamRoster(sheet).entries);
+  assert.deepEqual(send('username,seat\nAlice,7\nbob,\n'), [
+    { username: 'Alice', seat: '7' },
+    { username: 'bob', seat: null },
+  ]);
   assert.deepEqual(
-    seatsToAssign(plan.entries, [
-      { username: 'alice', room: 'Hall A', seat: 'A1' },
-      { username: 'bob', room: 'Hall B', seat: 'B2' },
-    ]),
+    send(
+      'username,display_name,password,room,hostname,members,short_name\n' +
+        'alice,Alice,long_pass1,,lab-1,,A\n',
+    ),
     [
       {
-        username: 'Alice',
-        room: 'Hall A',
-        seat: '7',
-        machine: null,
-        members: [],
-        organization: null,
-        short_name: null,
-        pronunciation: null,
-      },
-      {
-        username: 'bob',
-        room: 'Hall B',
-        seat: null,
-        machine: null,
-        members: [],
-        organization: null,
-        short_name: null,
-        pronunciation: null,
-      },
-      {
-        username: 'cara',
+        username: 'alice',
         room: null,
-        seat: '9',
-        machine: null,
+        machine: 'lab-1',
         members: [],
-        organization: null,
-        short_name: null,
-        pronunciation: null,
+        short_name: 'A',
       },
     ],
   );
 });
 
-test('a roster may list each team’s members, split on ; 、 or |', () => {
+test('a roster may list each team’s members, split on ; 、 ， or |', () => {
   const roster = parseTeamRoster(
     'username,display_name,members\n' +
-      'alice,Team A,"张三、李四; Wang, Wu | "\n' +
+      'alice,Team A,"张三、李四，王五; Wang, Wu | "\n' +
       'bob,Team B,\n',
   );
   assert.equal(roster.hasSeats, true);
@@ -351,7 +339,7 @@ test('a roster may list each team’s members, split on ; 、 or |', () => {
       row: 2,
       username: 'alice',
       display_name: 'Team A',
-      members: ['张三', '李四', 'Wang, Wu'],
+      members: ['张三', '李四', '王五', 'Wang, Wu'],
     },
     { row: 3, username: 'bob', display_name: 'Team B', members: [] },
   ]);
@@ -367,27 +355,6 @@ test('a roster row with more members than a team may list is skipped', () => {
     [['alice', 'invalidMembers']],
   );
   assert.deepEqual(roster.entries[0]!.members, ['Bob']);
-});
-
-test('members the plan leaves out keep what each team has', () => {
-  const plan = parseTeamRoster('username,seat\nalice,7\n');
-  assert.deepEqual(
-    seatsToAssign(plan.entries, [
-      { username: 'alice', room: null, seat: 'A1', members: ['Ann', 'Bo'] },
-    ]),
-    [
-      {
-        username: 'alice',
-        room: null,
-        seat: '7',
-        machine: null,
-        members: ['Ann', 'Bo'],
-        organization: null,
-        short_name: null,
-        pronunciation: null,
-      },
-    ],
-  );
 });
 
 test('a roster may give each team its school, short name and pronunciation', () => {
@@ -411,24 +378,6 @@ test('a roster may give each team its school, short name and pronunciation', () 
     roster.skipped.map((s) => [s.username, s.reason]),
     [['cara', 'invalidProfile']],
   );
-  // A column the roster leaves out keeps what the team has.
-  assert.deepEqual(
-    seatsToAssign(roster.entries.slice(0, 1), [
-      { username: 'alice', room: 'A', seat: '1', pronunciation: 'ching-hwa' },
-    ]),
-    [
-      {
-        username: 'alice',
-        room: 'A',
-        seat: '1',
-        machine: null,
-        members: [],
-        organization: '清华大学',
-        short_name: 'THU-1',
-        pronunciation: 'ching-hwa',
-      },
-    ],
-  );
 });
 
 test("the user import leaves out the columns that are not an account's and names them", () => {
@@ -449,7 +398,7 @@ test("the user import leaves out the columns that are not an account's and names
 test('a team roster reads accounts, seats, machines and members from one sheet', () => {
   const roster = parseTeamRoster(
     [
-      'username,display_name,password,room,seat,hostname,members,school',
+      'username,display_name,password,room,seat,hostname,members,coach',
       'team1,Team One, pass word 1 ,Hall A,A1,lab-a-01,Ann; Bo,THU',
       'team2,Team Two,,Hall A,,,,',
       'team3,,short,Hall A,A3,,,',
@@ -486,7 +435,7 @@ test('a team roster reads accounts, seats, machines and members from one sheet',
       [6, 'invalidSeat'],
     ],
   );
-  assert.deepEqual(roster.ignoredColumns, ['school']);
+  assert.deepEqual(roster.ignoredColumns, ['coach']);
   assert.equal(roster.hasSeats, true);
 });
 
@@ -511,4 +460,227 @@ test('a team roster may be JSON, of usernames or of rows', () => {
     () => parseTeamRoster('[{'),
     (error) => bulkUsersProblem(error) === 'admin.bulkParticipantsInvalidJson',
   );
+});
+
+test('a roster is split on the separator it uses: comma, tab or semicolon', () => {
+  const rows = [
+    { row: 2, username: 'team1', display_name: 'A, B', room: 'Hall; A' },
+    { row: 3, username: 'team2', room: null },
+  ];
+  for (const sheet of [
+    'username,display_name,room\nteam1,"A, B",Hall; A\nteam2,,\n',
+    'username\tdisplay_name\troom\r\nteam1\tA, B\tHall; A\r\nteam2\t\t\r\n',
+    'username;display_name;room\nteam1;A, B;"Hall; A"\nteam2;;\n',
+  ]) {
+    assert.deepEqual(parseTeamRoster(sheet).entries, rows, sheet);
+  }
+  // Without a header the first row decides, a quoted field aside.
+  assert.deepEqual(parseTeamRoster('team1;"A, B";long_pass1\n').entries, [
+    {
+      row: 1,
+      username: 'team1',
+      display_name: 'A, B',
+      password: 'long_pass1',
+    },
+  ]);
+  assert.deepEqual(parseUserList('team1\tTeam, One\tlong;pass1\n'), [
+    {
+      username: 'team1',
+      display_name: 'Team, One',
+      password: 'long;pass1',
+    },
+  ]);
+});
+
+test('a header may name the columns in Chinese or as a venue does', () => {
+  for (const [header, column] of [
+    ['用户名', 'username'],
+    ['账号', 'username'],
+    ['帐号', 'username'],
+    ['队名', 'display_name'],
+    ['队伍', 'display_name'],
+    ['队伍名称', 'display_name'],
+    ['名称', 'display_name'],
+    ['姓名', 'display_name'],
+    ['Team', 'display_name'],
+    ['Team Name', 'display_name'],
+    ['name', 'display_name'],
+    ['密码', 'password'],
+    ['教室', 'room'],
+    ['赛场', 'room'],
+    ['机房', 'room'],
+    ['考场', 'room'],
+    ['房间', 'room'],
+    ['座位', 'seat'],
+    ['座位号', 'seat'],
+    ['主机名', 'machine'],
+    ['机器', 'machine'],
+    ['机器名', 'machine'],
+    ['Hostname', 'machine'],
+    ['队员', 'members'],
+    ['成员', 'members'],
+    ['学校', 'organization'],
+    ['单位', 'organization'],
+    ['School', 'organization'],
+    ['简称', 'short_name'],
+  ] as const) {
+    const [head, row] =
+      column === 'username'
+        ? [`${header},seat`, 'team1,value_01']
+        : [`username,${header}`, 'team1,value_01'];
+    const roster = parseTeamRoster(`${head}\n${row}\n`);
+    assert.deepEqual(roster.ignoredColumns, [], header);
+    const entry = roster.entries[0]!;
+    assert.equal(entry.username, 'team1', header);
+    if (column !== 'username') {
+      assert.deepEqual(
+        entry[column],
+        column === 'members' ? ['value_01'] : 'value_01',
+        header,
+      );
+    }
+  }
+});
+
+test('two headers for one column read the plainer one, and name the other', () => {
+  // The column's own name wins over another word for it.
+  let roster = parseTeamRoster(
+    'username,姓名,display_name\nteam1,张三,清华一队\n',
+  );
+  assert.equal(roster.entries[0]!.display_name, '清华一队');
+  assert.deepEqual(roster.ignoredColumns, ['姓名']);
+  // `team` beside a real name is the team's number as likely as its name.
+  roster = parseTeamRoster('username,team,队名\nteam1,17,清华一队\n');
+  assert.equal(roster.entries[0]!.display_name, '清华一队');
+  assert.deepEqual(roster.ignoredColumns, ['team']);
+  // A person, a number or any other name is not the team's beside its own.
+  roster = parseTeamRoster('账号,姓名,队名,教室\nteam1,张三,清华一队,一教\n');
+  assert.equal(roster.entries[0]!.display_name, '清华一队');
+  assert.deepEqual(roster.ignoredColumns, ['姓名']);
+  roster = parseTeamRoster('账号,队伍,名称,队伍名称\nteam1,17,THU,清华一队\n');
+  assert.equal(roster.entries[0]!.display_name, '清华一队');
+  assert.deepEqual(roster.ignoredColumns, ['队伍', '名称']);
+  // Which of `team` and `name` names the team cannot be told: neither does.
+  roster = parseTeamRoster('username,team,name\nteam1,17,Li Lei\n');
+  assert.equal(roster.entries[0]!.display_name, undefined);
+  assert.deepEqual(roster.ignoredColumns, ['team', 'name']);
+});
+
+test('a sheet whose columns cannot be told is refused, never read by position', () => {
+  for (const sheet of [
+    // A header with no username column.
+    '编号,名称,教室\n1,清华一队,Laboratory 1\n',
+    'team,room,seat\nteam1,Laboratory 1,A1\n',
+    '队名\n清华一队\n',
+    // No header, and more cells than username, display_name, password.
+    'team1,Team One,Laboratory 1,A1\nteam2,Team Two,Laboratory 1,A2\n',
+    'team0\nteam1,Team One,Laboratory 1,A1\n',
+    // A first row that names no account.
+    'Contest teams 2026\nteam1,Team One\n',
+  ]) {
+    for (const parse of [parseTeamRoster, parseUserList]) {
+      assert.throws(
+        () => parse(sheet),
+        (error) => bulkUsersProblem(error) === 'users.create.csvNeedsHeader',
+        sheet,
+      );
+    }
+  }
+  // Empty cells a spreadsheet pads a row with name nothing.
+  const roster = parseTeamRoster('team1,Team One,,,\nteam2,,long_pass1,,\n');
+  assert.deepEqual(roster.entries, [
+    { row: 1, username: 'team1', display_name: 'Team One' },
+    { row: 2, username: 'team2', password: 'long_pass1' },
+  ]);
+  assert.equal(roster.headerless, true);
+  assert.equal(
+    parseTeamRoster('team1,Team One,password\n').entries[0]!.password,
+    'password',
+  );
+});
+
+test('a sheet the app saved reads back as it was, formula guards aside', () => {
+  const rows = [
+    ['team1', '@_@', '=pass word', '-1', '+A1', '=Ann; Bo'],
+    ['team2', "'@_@", "'=quoted", "'Hall'", '', '- Li'],
+  ];
+  const roster = parseTeamRoster(
+    tableCsv(
+      {
+        columns: [
+          'username',
+          'display_name',
+          'password',
+          'room',
+          'seat',
+          'members',
+        ],
+        rows,
+      },
+      { verbatim: ['password'] },
+    ),
+  );
+  assert.deepEqual(
+    roster.entries.map((e) => [
+      e.username,
+      e.display_name,
+      e.password,
+      e.room,
+      e.seat ?? '',
+      e.members?.join('; '),
+    ]),
+    rows,
+  );
+});
+
+test('a quote opens a quoted field only at its start', () => {
+  const names = (text: string) =>
+    parseTeamRoster(text).entries.map((entry) => entry.display_name);
+  assert.deepEqual(
+    names('username,display_name\nt1,The "Best" Team\nt2,5" Disk\nt3,Last\n'),
+    ['The "Best" Team', '5" Disk', 'Last'],
+  );
+  assert.deepEqual(names('username,display_name\nt1,"The ""Best"", Team"\n'), [
+    'The "Best", Team',
+  ]);
+  // The separator is told by the same rule: a stray quote hides no tab.
+  assert.deepEqual(names('username\tteam "A"\tdisplay_name\nt1\t1\tOne\n'), [
+    'One',
+  ]);
+  assert.deepEqual(
+    names('username,5" disk,display_name\nt1,\t,One\nt2,\t,Two\n'),
+    ['One', 'Two'],
+  );
+  assert.deepEqual(
+    names('\uFEFF"user\tname";username;display_name\nx;t1;One\n'),
+    ['One'],
+  );
+});
+
+test('a row with more cells than the header has columns is skipped and named', () => {
+  const roster = parseTeamRoster(
+    'username,display_name,room\nt1,Tsinghua, Team 1,Hall A\nt2,Two,Hall A,,\n',
+  );
+  assert.deepEqual(roster.skipped, [
+    { row: 2, username: 't1', reason: 'extraCells' },
+  ]);
+  assert.deepEqual(roster.entries, [
+    { row: 3, username: 't2', display_name: 'Two', room: 'Hall A' },
+  ]);
+});
+
+test('blank lines count in the row numbers a sheet is read by', () => {
+  const roster = parseTeamRoster(
+    '\nusername,display_name\r\nt1,"One\nTeam"\n\n\nt2,Two\n',
+  );
+  assert.deepEqual(
+    [...roster.entries, ...roster.skipped]
+      .map(({ row, username }) => [row, username])
+      .sort(),
+    [
+      [3, 't1'],
+      [6, 't2'],
+    ],
+  );
+  assert.equal(parseTeamRoster('\nt1\n\nt2\n').entries[1]!.row, 4);
 });
