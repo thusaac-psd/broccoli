@@ -14,6 +14,7 @@ import { useHeldData } from '../held.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { resolveShot, type SceneShot } from '../shot.ts';
 import { ShotFrame, shotName } from '../ShotFrame.tsx';
+import { useWakeLock } from '../wake-lock.ts';
 import { type Report, storedKey, useVenueHello } from './hello.ts';
 
 /** How long a screen keeps its last frame when its data stops coming,
@@ -62,6 +63,7 @@ export function VenueScreen() {
   const fontsReady = useFontsReady();
   const identifying = useIdentify(answer?.identify_ms ?? 0, dataUpdatedAt);
   useWakeLock();
+  useFullscreenOnTouch();
 
   const item = answer ? answer.showing : null;
   const known = useRef<SceneShot>({ scene: 'blank' });
@@ -243,35 +245,15 @@ function Holding({ title }: { title: string | null }) {
   );
 }
 
-/** Keeps the display awake while the page is shown: asked at once (which
-    a kiosk browser allows), again each time the page comes back, and on
-    the first touch where a browser asks for one; the first touch also
-    goes full screen. Browsers without a wake lock rely on the kiosk's own
-    power settings. */
-function useWakeLock() {
+/** Goes full screen on a touch, which browsers ask for. */
+function useFullscreenOnTouch() {
   useEffect(() => {
-    const lock = (
-      navigator as Navigator & {
-        wakeLock?: { request: (type: 'screen') => Promise<unknown> };
-      }
-    ).wakeLock;
-    const request = () => {
-      if (lock && document.visibilityState === 'visible') {
-        lock.request('screen').catch(() => {});
-      }
-    };
     const touched = () => {
-      request();
       if (!document.fullscreenElement) {
         document.documentElement.requestFullscreen?.().catch(() => {});
       }
     };
-    request();
-    document.addEventListener('visibilitychange', request);
     addEventListener('pointerdown', touched);
-    return () => {
-      document.removeEventListener('visibilitychange', request);
-      removeEventListener('pointerdown', touched);
-    };
+    return () => removeEventListener('pointerdown', touched);
   }, []);
 }
