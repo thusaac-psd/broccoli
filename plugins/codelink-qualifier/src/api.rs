@@ -136,12 +136,19 @@ pub fn handle_standings(
     // `docs/plans/dedup-backlog.md`.
     let mut p = Params::new();
     let sql = format!(
-        "SELECT cu.user_id, u.username, u.display_name FROM contest_user cu \
+        "SELECT cu.user_id, u.username, u.display_name, \
+                cu.disqualified_at IS NOT NULL AS disqualified, cu.disqualified_reason \
+         FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id \
          WHERE cu.contest_id = {} ORDER BY cu.user_id",
         p.bind(contest_id)
     );
-    let participants: Vec<Participant> = host.db.query_with_args(&sql, &p.into_args())?;
+    let mut participants: Vec<Participant> = host.db.query_with_args(&sql, &p.into_args())?;
+    if !req.is_staff() {
+        for participant in &mut participants {
+            participant.disqualified_reason = None;
+        }
+    }
 
     // Before the start (for a contestant who starts late, their own start)
     // the standings show nobody's results to anyone but staff.

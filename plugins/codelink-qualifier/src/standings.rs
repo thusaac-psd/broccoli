@@ -1,11 +1,24 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use broccoli_server_sdk::error::SdkError;
-pub use broccoli_server_sdk::types::UserIdentity as Participant;
-use broccoli_server_sdk::types::{SubmissionLifecycle, Verdict};
+use broccoli_server_sdk::types::{SubmissionLifecycle, UserIdentity, Verdict};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{ContestConfig, ProblemConfig};
+
+/// An enrolled contestant.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Participant {
+    #[serde(flatten)]
+    pub who: UserIdentity,
+    /// While organizers have them disqualified
+    /// (`contest_user.disqualified_at` set) they earn no slot, and what they
+    /// solve holds no place from anyone else.
+    #[serde(default)]
+    pub disqualified: bool,
+    #[serde(default)]
+    pub disqualified_reason: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Problem {
@@ -73,6 +86,8 @@ pub enum CreditStatus {
     Credited,
     SlotsFull,
     AfterQualification,
+    /// Solved by a disqualified contestant: it takes no slot.
+    Disqualified,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -97,8 +112,9 @@ pub struct ProblemCell {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Standing {
-    /// The row's place under the board's [`Ranking`].
-    pub rank: usize,
+    /// The row's place under the board's [`Ranking`]; null for a disqualified
+    /// contestant, listed last.
+    pub rank: Option<usize>,
     pub user_id: i32,
     pub username: String,
     pub display_name: String,
@@ -112,6 +128,13 @@ pub struct Standing {
     /// Only exposed for confirmed qualifiers; the exact time may still change.
     pub qualified_at_seconds: Option<i64>,
     pub problems: BTreeMap<i32, ProblemCell>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub disqualified: bool,
+    /// Why, for viewers who may read every submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub disqualified_reason: Option<String>,
     #[serde(skip)]
     last_credit: Option<(i64, i32)>,
 }
@@ -181,22 +204,33 @@ impl Standings {
     pub fn rank_by(&mut self, ranking: Ranking) {
         match ranking {
             Ranking::Points => {
-                self.rows
-                    .sort_by_key(|r| (std::cmp::Reverse(r.score), r.last_credit, r.user_id));
+                self.rows.sort_by_key(|r| {
+                    (
+                        r.disqualified,
+                        std::cmp::Reverse(r.score),
+                        r.last_credit,
+                        r.user_id,
+                    )
+                });
                 for (index, row) in self.rows.iter_mut().enumerate() {
-                    row.rank = index + 1;
+                    row.rank = (!row.disqualified).then_some(index + 1);
                 }
             }
             Ranking::Accepted => {
                 self.rows
-                    .sort_by_key(|r| (std::cmp::Reverse(r.accepted), r.user_id));
+                    .sort_by_key(|r| (r.disqualified, std::cmp::Reverse(r.accepted), r.user_id));
                 let mut previous: Option<(usize, usize)> = None;
                 for (index, row) in self.rows.iter_mut().enumerate() {
-                    row.rank = match previous {
+                    if row.disqualified {
+                        row.rank = None;
+                        continue;
+                    }
+                    let rank = match previous {
                         Some((accepted, rank)) if accepted == row.accepted => rank,
                         _ => index + 1,
                     };
-                    previous = Some((row.accepted, row.rank));
+                    row.rank = Some(rank);
+                    previous = Some((row.accepted, rank));
                 }
             }
         }
@@ -342,16 +376,18 @@ pub fn calculate(
     let mut rows: Vec<_> = participants
         .into_iter()
         .map(|p| Standing {
-            rank: 0,
-            user_id: p.user_id,
-            display_name: p.display_label().to_owned(),
-            username: p.username,
+            rank: None,
+            user_id: p.who.user_id,
+            display_name: p.who.display_label().to_owned(),
+            username: p.who.username,
             credited: 0,
             score: 0,
             accepted: 0,
             qualification_verdict: None,
             qualified_at_seconds: None,
             problems: BTreeMap::new(),
+            disqualified: p.disqualified,
+            disqualified_reason: p.disqualified_reason.filter(|_| p.disqualified),
             last_credit: None,
         })
         .collect();
@@ -399,7 +435,10 @@ pub fn calculate(
         ) else {
             continue;
         };
-        if submission.pending {
+        // A disqualified contestant's results change nobody's slots, so the
+        // advancement never waits for one either.
+        let disqualified = rows[user_index].disqualified;
+        if submission.pending && !disqualified {
             pending_submissions += 1;
         }
         if !submission.accepted && !submission.pending {
@@ -410,18 +449,22 @@ pub fn calculate(
         if row.problems.contains_key(&submission.problem_id) {
             continue;
         }
-        confirmation.observe(
-            user_index,
-            problem_index,
-            submission.accepted && !submission.pending,
-            config,
-        );
+        if !disqualified {
+            confirmation.observe(
+                user_index,
+                problem_index,
+                submission.accepted && !submission.pending,
+                config,
+            );
+        }
         if submission.pending {
             continue;
         }
         let problem = &mut problems[problem_index];
         let time_seconds = submission.submitted_at_us.div_euclid(1_000_000);
-        let status = if row.score >= config.solves_to_qualify {
+        let status = if disqualified {
+            CreditStatus::Disqualified
+        } else if row.score >= config.solves_to_qualify {
             CreditStatus::AfterQualification
         } else if problem.remaining == 0 {
             CreditStatus::SlotsFull
@@ -466,13 +509,7 @@ pub fn calculate(
         }
     }
 
-    // Order by displayed credit progress. Extra ACs after the credit limit do
-    // not change this ordering or the time at which the threshold was reached.
-    rows.sort_by_key(|r| (std::cmp::Reverse(r.score), r.last_credit, r.user_id));
-    for (index, row) in rows.iter_mut().enumerate() {
-        row.rank = index + 1;
-    }
-    Ok(Standings {
+    let mut standings = Standings {
         config: config.clone(),
         problem_count: problems.len(),
         qualified_count: rows
@@ -482,7 +519,11 @@ pub fn calculate(
         pending_submissions,
         problems,
         rows,
-    })
+    };
+    // Order by displayed credit progress. Extra ACs after the credit limit do
+    // not change this ordering or the time at which the threshold was reached.
+    standings.rank_by(Ranking::Points);
+    Ok(standings)
 }
 
 #[cfg(test)]

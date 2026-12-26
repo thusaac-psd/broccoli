@@ -507,6 +507,17 @@ fn load_usable_submissions(
         .collect())
 }
 
+/// A participant as the board lists them.
+#[derive(Deserialize)]
+pub(crate) struct Contestant {
+    #[serde(flatten)]
+    who: UserIdentity,
+    /// While organizers have them disqualified
+    /// (`contest_user.disqualified_at` set) the board shows them unranked.
+    disqualified: bool,
+    disqualified_reason: Option<String>,
+}
+
 /// The contest's participants in registration order, or only `only_user`
 /// when it is one of them.
 ///
@@ -517,14 +528,15 @@ pub(crate) fn load_participants(
     host: &Host,
     contest_id: i32,
     only_user: Option<i32>,
-) -> Result<Vec<UserIdentity>, ApiError> {
+) -> Result<Vec<Contestant>, ApiError> {
     let mut p = Params::new();
     let user_filter = match only_user {
         Some(uid) => format!(" AND cu.user_id = {}", p.bind(uid)),
         None => String::new(),
     };
     let sql = format!(
-        "SELECT cu.user_id, u.username, u.display_name \
+        "SELECT cu.user_id, u.username, u.display_name, \
+                cu.disqualified_at IS NOT NULL AS disqualified, cu.disqualified_reason \
          FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id \
          WHERE cu.contest_id = {}{user_filter} \
@@ -576,6 +588,15 @@ pub struct RankEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub(crate) problems: Option<Vec<ProblemScore>>,
+    /// The contestant is disqualified: shown with their scores, last and
+    /// unranked, so those below them move up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub(crate) disqualified: bool,
+    /// Why, for viewers who may read every submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub(crate) disqualified_reason: Option<String>,
 }
 
 /// The board a viewer reads, as `/scoreboard` and `/board` both serve it.
@@ -611,11 +632,16 @@ fn compute_scoreboard(
         max_scores.insert(pid, problem_max_score(&subtasks, &test_cases));
     }
 
-    let entry = |participant: &UserIdentity, rank, score: Option<RankScore>| RankEntry {
+    let entry = |participant: &Contestant, rank, score: Option<RankScore>| RankEntry {
         rank,
-        user_id: participant.user_id,
-        username: participant.username.clone(),
-        display_name: participant.display_label().to_owned(),
+        user_id: participant.who.user_id,
+        username: participant.who.username.clone(),
+        display_name: participant.who.display_label().to_owned(),
+        disqualified: participant.disqualified,
+        disqualified_reason: participant
+            .disqualified_reason
+            .clone()
+            .filter(|_| participant.disqualified && req.is_staff()),
         total_score: score.as_ref().map(|s| s.total_score),
         total_time_seconds: score.as_ref().map(|s| s.total_time_seconds),
         problems: score.and_then(|s| s.problems),
@@ -646,12 +672,13 @@ fn compute_scoreboard(
     } else {
         Vec::new()
     };
-    let mut visible_participants: Vec<&UserIdentity> = participants.iter().collect();
+    let mut visible_participants: Vec<&Contestant> = participants.iter().collect();
     let level = view.level;
 
     // Read only for a viewer they open for.
     let cells = if level.shows(&ScoreDetail::Total) {
-        let visible_user_ids: Vec<i32> = visible_participants.iter().map(|p| p.user_id).collect();
+        let visible_user_ids: Vec<i32> =
+            visible_participants.iter().map(|p| p.who.user_id).collect();
         Some(load_scoreboard_cells(
             host,
             &contest_config,
@@ -671,15 +698,17 @@ fn compute_scoreboard(
         undecided,
     }) = cells
     {
-        let mut scored: Vec<(RankScore, &UserIdentity)> = visible_participants
+        let mut scored: Vec<(RankScore, &Contestant)> = visible_participants
             .iter()
-            .filter(|participant| !undecided.contains(&participant.user_id))
+            .filter(|participant| !undecided.contains(&participant.who.user_id))
             .map(|participant| {
                 let mut total = 0.0;
                 let mut problem_score_times = Vec::with_capacity(problem_ids.len());
                 let mut prob_scores = Vec::with_capacity(problem_ids.len());
                 for &pid in &problem_ids {
-                    let stored = scoreboard_cells.get(&(participant.user_id, pid)).copied();
+                    let stored = scoreboard_cells
+                        .get(&(participant.who.user_id, pid))
+                        .copied();
                     let tried = stored.is_some();
                     let cell = stored.unwrap_or_default();
                     total += cell.score;
@@ -706,27 +735,32 @@ fn compute_scoreboard(
             })
             .collect();
 
-        // Sort: total desc, optional configured score-time tiebreaker, then username asc.
+        // Ranked rows, then disqualified ones; within each, total desc, the
+        // configured score-time tiebreaker, then username asc.
         scored.sort_by(|(a, a_user), (b, b_user)| {
-            compare_scoreboard_entries(
+            let by_score = compare_scoreboard_entries(
                 a.total_score,
                 a.total_time_seconds,
-                &a_user.username,
+                &a_user.who.username,
                 b.total_score,
                 b.total_time_seconds,
-                &b_user.username,
+                &b_user.who.username,
                 contest_config.scoreboard_tiebreaker,
-            )
+            );
+            a_user.disqualified.cmp(&b_user.disqualified).then(by_score)
         });
 
         let ranks: Vec<Option<usize>> = if full_scoreboard_visible {
             let keys: Vec<(f64, i64)> = scored
                 .iter()
+                .take_while(|(_, participant)| !participant.disqualified)
                 .map(|(score, _)| (score.total_score, score.total_time_seconds))
                 .collect();
             competition_ranks(&keys, contest_config.scoreboard_tiebreaker)
                 .into_iter()
                 .map(Some)
+                .chain(std::iter::repeat(None))
+                .take(scored.len())
                 .collect()
         } else {
             vec![None; scored.len()]
@@ -735,7 +769,7 @@ fn compute_scoreboard(
         // ranked rows, unranked and without a score.
         let undecided_rows = visible_participants
             .iter()
-            .filter(|participant| undecided.contains(&participant.user_id))
+            .filter(|participant| undecided.contains(&participant.who.user_id))
             .map(|participant| entry(participant, None, None));
         scored
             .into_iter()
@@ -746,7 +780,9 @@ fn compute_scoreboard(
     } else {
         // No scores to rank by: list the rows by name, so their order says
         // nothing about their scores either.
-        visible_participants.sort_by(|a, b| a.username.cmp(&b.username));
+        visible_participants.sort_by(|a, b| {
+            (a.disqualified, &a.who.username).cmp(&(b.disqualified, &b.who.username))
+        });
         visible_participants
             .into_iter()
             .map(|participant| entry(participant, None, None))
@@ -860,7 +896,7 @@ pub fn handle_board(
                     solved: None,
                     penalty_minutes: None,
                     score: entry.total_score,
-                    disqualified: false,
+                    disqualified: entry.disqualified,
                     cells,
                 }
             })

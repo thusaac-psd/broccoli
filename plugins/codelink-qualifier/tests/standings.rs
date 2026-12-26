@@ -1,4 +1,4 @@
-use broccoli_server_sdk::types::{SubmissionLifecycle, Verdict};
+use broccoli_server_sdk::types::{SubmissionLifecycle, UserIdentity, Verdict};
 use codelink_qualifier::config::ContestConfig;
 use codelink_qualifier::standings::*;
 
@@ -50,6 +50,18 @@ fn weighted_board(submissions: Vec<Submission>) -> Standings {
     )
 }
 
+fn participant(user_id: i32, username: &str) -> Participant {
+    Participant {
+        who: UserIdentity {
+            user_id,
+            username: username.into(),
+            display_name: None,
+        },
+        disqualified: false,
+        disqualified_reason: None,
+    }
+}
+
 fn board_with_points(
     submissions: Vec<Submission>,
     config: &ContestConfig,
@@ -57,11 +69,7 @@ fn board_with_points(
 ) -> Standings {
     calculate(
         (1..=20)
-            .map(|user_id| Participant {
-                user_id,
-                username: format!("user{user_id}"),
-                display_name: None,
-            })
+            .map(|user_id| participant(user_id, &format!("user{user_id}")))
             .collect(),
         points
             .iter()
@@ -319,11 +327,7 @@ fn sixteen_problems_provide_at_most_sixteen_qualifiers() {
 #[test]
 fn problem_ids_keep_duplicate_labels_independent_and_empty_contest_is_valid() {
     let result = calculate(
-        vec![Participant {
-            user_id: 1,
-            username: "one".into(),
-            display_name: None,
-        }],
+        vec![participant(1, "one")],
         vec![
             Problem {
                 problem_id: 1,
@@ -880,14 +884,18 @@ fn a_submission_is_pending_until_the_host_shows_a_terminal_status() {
 }
 
 fn ranked(board: &Standings) -> Vec<(i32, usize)> {
-    board.rows.iter().map(|r| (r.user_id, r.rank)).collect()
+    board
+        .rows
+        .iter()
+        .filter_map(|r| Some((r.user_id, r.rank?)))
+        .collect()
 }
 
 #[test]
 fn a_board_is_ranked_by_points_with_a_rank_for_each_row() {
     let result = board(vec![ac(1, 3, 1), ac(2, 3, 2), ac(3, 1, 1)]);
     assert_eq!(&ranked(&result)[..3], [(3, 1), (1, 2), (2, 3)]);
-    assert_eq!(result.rows.last().unwrap().rank, 20);
+    assert_eq!(result.rows.last().unwrap().rank, Some(20));
 }
 
 #[test]
@@ -940,4 +948,42 @@ fn a_request_names_a_ranking_or_none() {
     assert_eq!(Ranking::named(Some("points")), Some(Ranking::Points));
     assert_eq!(Ranking::named(Some("accepted")), Some(Ranking::Accepted));
     assert_eq!(Ranking::named(Some("time")), None);
+}
+
+#[test]
+fn a_disqualified_contestant_takes_no_slot_no_place_and_holds_nothing_up() {
+    let mut cheat = participant(1, "cheat");
+    cheat.disqualified = true;
+    let problem = |problem_id| Problem {
+        problem_id,
+        label: None,
+        points: 2,
+    };
+    let config = ContestConfig {
+        slots_per_problem: 1,
+        solves_to_qualify: 2,
+        ..default_config()
+    };
+    // The cheat solves A first, and has a submission to B still being judged.
+    let mut result = calculate(
+        vec![cheat, participant(2, "honest")],
+        vec![problem(1), problem(2)],
+        vec![ac(1, 1, 1), ac(2, 2, 1), pending(3, 1, 2)],
+        &config,
+    )
+    .unwrap();
+
+    assert_eq!(result.problems[0].awards.len(), 1);
+    assert_eq!(result.problems[0].awards[0].user_id, 2, "the slot moves on");
+    let advancement = result.advancement(true).expect("nothing holds it up");
+    assert_eq!(advancement.direct_user_ids, [2]);
+    assert!(advancement.reserve_user_ids.is_empty());
+    for ranking in [Ranking::Points, Ranking::Accepted] {
+        result.rank_by(ranking);
+        assert_eq!(ranked(&result), [(2, 1)], "{ranking:?}");
+        let last = result.rows.last().unwrap();
+        assert_eq!((last.user_id, last.rank), (1, None), "{ranking:?}");
+        assert_eq!(last.problems[&1].status, CreditStatus::Disqualified);
+        assert_eq!((last.accepted, last.score), (1, 0));
+    }
 }

@@ -104,6 +104,9 @@ qualify. Two problems worth 2 points each, or 1 plus 1 followed by 2, give a
 total of 4 points and also qualify. Direct qualifiers do not receive seed
 rankings from this calculation.
 
+A disqualified contestant takes no slot, so the slots they held go to the
+contestants after them. They are listed last, marked **DQ**.
+
 An accepted submission that got no slot does not count toward qualifying.
 Because qualified contestants are skipped, a slot they would have taken goes to
 the next contestant instead. With the default settings this plays out as
