@@ -28,6 +28,38 @@ async fn submission_reaches_terminal_state() {
     );
 }
 
+/// A submission's compile must not see the test's input: `#include
+/// "input.txt"` would print hidden tests in the compile output, and one test's
+/// data would stay in the binary the other tests reuse.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compile_does_not_see_the_tests_input() {
+    const SOURCE: &str = r#"
+#if __has_include("input.txt")
+#error the compile sees input.txt
+#endif
+#include <cstdio>
+int main() {
+    int n, x, sum = 0;
+    if (std::scanf("%d", &n) != 1) return 1;
+    while (n-- > 0 && std::scanf("%d", &x) == 1) sum += x;
+    std::printf("%d\n", sum);
+}
+"#;
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("sub_include", "pass1234", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "Include Test").await;
+    app.create_test_case(problem_id, &admin).await;
+
+    let sub_id = app
+        .create_submission(problem_id, &admin, "cpp", SOURCE)
+        .await;
+
+    let res = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+    assert_eq!(res.body["result"]["verdict"], "Accepted", "{}", res.text);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "judges real programs in isolate; the sandbox CI job runs it (see common::require_real_sandbox)"]
 async fn submission_has_test_case_results_when_judged() {
