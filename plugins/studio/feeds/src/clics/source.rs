@@ -76,6 +76,46 @@ impl std::fmt::Display for KeyRefused {
 
 impl std::error::Error for KeyRefused {}
 
+/// Why a reading without the server's own time is of no use.
+const NO_DATE: &str = "the server sent no Date header to time the reading by";
+
+/// The server answered 403 to what the address serves.
+#[derive(Debug)]
+struct Forbidden {
+    answer: String,
+    /// The server's clock, from its `Date` header.
+    at_ms: Option<i64>,
+}
+
+impl std::fmt::Display for Forbidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.answer)
+    }
+}
+
+impl std::error::Error for Forbidden {}
+
+/// The contest keeps its board or its runs from the public, so a key reads
+/// neither: the contest's own setting, and no fault of the reader's.
+#[derive(Debug)]
+pub struct FeedHidden {
+    answer: String,
+    /// When it answered so, on the server's clock.
+    pub at_ms: i64,
+}
+
+impl std::fmt::Display for FeedHidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the contest hides its standings or runs from the public: {}",
+            self.answer
+        )
+    }
+}
+
+impl std::error::Error for FeedHidden {}
+
 /// A session's answer as a read's error: [`SignedOut`] when it ended.
 fn session_error(e: SessionError) -> anyhow::Error {
     match e {
@@ -171,10 +211,14 @@ impl Source {
             {
                 bail!(KeyRefused(body.chars().take(300).collect()));
             }
-            bail!(
+            let answer = format!(
                 "{url} answered {status}: {}",
                 body.chars().take(300).collect::<String>()
             );
+            if status == reqwest::StatusCode::FORBIDDEN {
+                bail!(Forbidden { answer, at_ms: at });
+            }
+            bail!(answer);
         }
         let value = response
             .json()
@@ -183,19 +227,38 @@ impl Source {
         Ok((value, at))
     }
 
-    fn plugin(&self, contest_type: &str, path: &str) -> String {
-        format!(
+    /// GETs `path` of the contest plugin's feeds: [`FeedHidden`] when a key
+    /// may not read it.
+    async fn feed<T: DeserializeOwned>(
+        &self,
+        contest_type: &str,
+        path: &str,
+    ) -> anyhow::Result<(T, Option<i64>)> {
+        let url = format!(
             "{}/p/{contest_type}/api/plugins/{contest_type}/contests/{}/{path}",
             self.api, self.contest_id
-        )
+        );
+        self.get(&url)
+            .await
+            .map_err(|e| match (e.downcast_ref::<Forbidden>(), &self.reader) {
+                (Some(Forbidden { answer, at_ms }), Reader::Key(_)) => match at_ms {
+                    Some(at_ms) => anyhow!(FeedHidden {
+                        answer: answer.clone(),
+                        at_ms: *at_ms,
+                    }),
+                    None => anyhow!(NO_DATE),
+                },
+                _ => e,
+            })
     }
 
     /// Every run after `after`, page by page.
     async fn pages(&self, contest_type: &str, mut after: i32) -> anyhow::Result<Vec<FeedRun>> {
         let mut runs = Vec::new();
         loop {
-            let url = self.plugin(contest_type, &format!("runs?after={after}"));
-            let (page, _): (RunFeed, _) = self.get(&url).await?;
+            let (page, _): (RunFeed, _) = self
+                .feed(contest_type, &format!("runs?after={after}"))
+                .await?;
             let Some(last) = page.runs.last().map(|r| r.id) else {
                 break;
             };
@@ -219,15 +282,13 @@ impl Source {
         };
         let (contest, _): (ContestResponse, _) = self.get(&url).await?;
         let contest = HostContest::from_response(&contest)?;
-        let (board, at): (BoardFeed, _) = self
-            .get(&self.plugin(&contest.contest_type, "board"))
-            .await?;
+        let (board, at): (BoardFeed, _) = self.feed(&contest.contest_type, "board").await?;
         // Staff see the whole board through the freeze; an account that
         // does not is not staff, and its reads go no further.
         if matches!(self.reader, Reader::Staff(_)) && (board.held_back || !board.full) {
             bail!(NotStaff);
         }
-        let at_ms = at.context("the server sent no Date header to time the reading by")?;
+        let at_ms = at.context(NO_DATE)?;
         // Before the start, by the server's own clock, there are no runs and
         // a key's run feed is hidden: the reading has none, so a reader
         // keeps going (the director posts its empty list) instead of
@@ -251,9 +312,7 @@ impl Source {
             self.runs = all.into_iter().map(|r| (r.id, r)).collect();
             self.swept_at = Some(now);
         } else {
-            let (latest, _): (RunFeed, _) = self
-                .get(&self.plugin(&contest.contest_type, "runs"))
-                .await?;
+            let (latest, _): (RunFeed, _) = self.feed(&contest.contest_type, "runs").await?;
             let after = self.runs.keys().next_back().copied().unwrap_or(0);
             let new = self.pages(&contest.contest_type, after).await?;
             for run in latest.runs.into_iter().chain(new) {

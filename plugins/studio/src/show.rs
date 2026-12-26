@@ -76,8 +76,14 @@ pub const UNHEARD_MS: i64 = 60_000;
 pub const AUTO_FROM: &[&str] = &["board", "team", "first-solve"];
 /// The scene of the standings, which Auto goes back to.
 pub const STANDINGS: &str = "board";
+/// The standings' param for their page, 0-based: none for the first.
+pub const PAGE: &str = "page";
+/// The standings' param for the team they are centred on, whatever page.
+pub const AROUND: &str = "around";
 /// The most teams Auto remembers showing, newest kept.
 pub const SHOWN_MAX: usize = 4096;
+/// The shot param that holds the bar's notice.
+pub const NOTICE: &str = "notice";
 /// The longest text in a reason.
 pub const WHY_TEXT_MAX: usize = 120;
 
@@ -222,10 +228,12 @@ pub enum Note {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Auto {
     pub driver: Option<Driver>,
-    /// The director pinned the shot on air: Auto leaves it until unpinned.
+    /// The director pinned the shot on air: Auto leaves it until it is
+    /// unpinned, or the director puts another shot on air.
     #[serde(default)]
     pub paused: bool,
-    /// The shot Auto put on air, while it is still on air.
+    /// The shot Auto put on air, while it is still on air: with the danmaku
+    /// the director aired over it, if any.
     pub own: Option<Shot>,
     /// How much the story Auto took for `own` matters.
     #[serde(default)]
@@ -281,9 +289,11 @@ pub const REPLAY_AFTER_MS: i64 = 7_000;
 /// A replay is ready once this long after the verdict is recorded: its
 /// end, and a second for the relay to write it.
 pub const REPLAY_READY_MS: i64 = REPLAY_AFTER_MS + 1_000;
-/// A replay on air longer than this is ended by the server, whatever the
-/// overlays say: the clip, and two seconds of slack.
-pub const REPLAY_LONGEST_MS: i64 = REPLAY_BEFORE_MS + REPLAY_AFTER_MS + 2_000;
+/// The longest an overlay takes besides playing a clip that is ready: to hear
+/// of the take, to get its token and the relay's list and to fetch the clip
+/// (`ASK_TIMEOUT_MS` twice and `CLIP_TIMEOUT_MS` in the frontend's `clip.ts`,
+/// pinned by `clip.test.ts`), and to report the end.
+pub const REPLAY_SLACK_MS: i64 = 15_000;
 
 /// A high story that went on air: what a replay replays.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +319,16 @@ impl Aired {
             params,
         }
     }
+}
+
+/// When a replay taken at `at_ms` is over, whatever the overlays say: they
+/// play it once it is recorded, [`REPLAY_READY_MS`] after its verdict, if it
+/// was taken before that.
+fn replay_deadline_ms(at_ms: i64, verdict_at_ms: i64) -> i64 {
+    at_ms.max(verdict_at_ms + REPLAY_READY_MS)
+        + REPLAY_BEFORE_MS
+        + REPLAY_AFTER_MS
+        + REPLAY_SLACK_MS
 }
 
 /// The team and verdict a replay shot plays.
@@ -513,7 +533,7 @@ pub fn replays(shot: &Shot, offer: &Offer) -> bool {
 pub struct Settled {
     /// Auto went unheard for [`UNHEARD_MS`] and turned off.
     pub lapsed: bool,
-    /// A replay ran past [`REPLAY_LONGEST_MS`] and ended.
+    /// A replay ran past its deadline (`replay_deadline_ms`) and ended.
     pub replay_ended: bool,
 }
 
@@ -648,6 +668,14 @@ impl Move {
         }
     }
 
+    /// Whether it sets a state outright, whatever the show was: holding the
+    /// frame or stopping Auto means the same after a move the console has not
+    /// read yet, and is most wanted just when Auto cuts. Any other move is
+    /// made on the show the console read.
+    fn sets_state(&self) -> bool {
+        matches!(self, Move::Hold(_) | Move::AutoOff)
+    }
+
     /// Whether Auto makes it, not a person.
     pub fn by_auto(&self) -> bool {
         matches!(
@@ -695,14 +723,29 @@ pub fn standings(page: u32) -> Shot {
         params: Map::new(),
     };
     if page > 0 {
-        shot.params.insert("page".into(), Value::from(page));
+        shot.params.insert(PAGE.into(), Value::from(page));
     }
     shot
 }
 
+/// `shot`, one of Auto's, with the notice the bar carries on `on_air`: every
+/// scene Auto cuts between has the bar (`WITH_NOTICE` in the console's
+/// `Composer.tsx`), and a notice stays until the director takes it off.
+fn keeping_notice(mut shot: Shot, on_air: &Shot) -> Shot {
+    if let Some(notice) = on_air.params.get(NOTICE) {
+        shot.params.insert(NOTICE.into(), notice.clone());
+    }
+    shot
+}
+
+/// Whether two shots are one, a danmaku aired over either aside.
+fn same_shot(one: &Shot, other: &Shot) -> bool {
+    without_chat(one) == without_chat(other)
+}
+
 /// `show` as it stands at `now_ms`, with suggestions last posted at
 /// `heard_at_ms`, and what the clock did to it: a replay on air past
-/// [`REPLAY_LONGEST_MS`] ends, as its overlay would have ended it, and Auto
+/// its deadline (`replay_deadline_ms`) ends, as its overlay would have ended it, and Auto
 /// turns off once no suggestions came for [`UNHEARD_MS`] since it turned on
 /// (the shot on air stays). The time comes from the clock on every read, so
 /// no timer is needed.
@@ -710,7 +753,8 @@ pub fn settle(show: &Show, now_ms: i64, heard_at_ms: Option<i64>) -> (Show, Sett
     let mut next = show.clone();
     let mut settled = Settled::default();
     if let Some(replay) = &show.replay
-        && now_ms - replay.at_ms > REPLAY_LONGEST_MS
+        && let verdict_at_ms = replayed(&show.program).map_or(0, |(_, verdict)| verdict)
+        && now_ms > replay_deadline_ms(replay.at_ms, verdict_at_ms)
         && let Some(ended) = end_replay(show)
     {
         next = ended;
@@ -809,7 +853,8 @@ pub fn auto_waits(show: &Show, now_ms: i64) -> Result<(), (Refusal, String)> {
 
 /// `show` after `mv` by `by`, made at `now_ms` on the show read at
 /// `expected`: a compare-and-set, so a move decided on an older show is
-/// refused.
+/// refused, unless it sets a state whatever the show was
+/// (`Move::sets_state`).
 pub fn apply(
     show: &Show,
     expected: i64,
@@ -817,7 +862,7 @@ pub fn apply(
     now_ms: i64,
     by: &str,
 ) -> Result<Show, (Refusal, String)> {
-    if expected != show.version {
+    if expected != show.version && !mv.sets_state() {
         return Err((
             Refusal::ShowChanged,
             format!(
@@ -830,6 +875,12 @@ pub fn apply(
     next.version += 1;
     // A move by hand keeps Auto quiet; whatever it put on air is no longer
     // Auto's own.
+    // The shot the director works on: a replay on air is over it, and gives
+    // it back.
+    let under = show
+        .replay
+        .as_ref()
+        .map_or(&show.program, |replay| &replay.back);
     let by_hand = |next: &mut Show| {
         next.manual_at_ms = Some(now_ms);
         next.on_air_at_ms = Some(now_ms);
@@ -844,15 +895,35 @@ pub fn apply(
             next.preview = shot.checked()?;
             next.manual_at_ms = Some(now_ms);
         }
+        Move::Take if same_shot(&show.preview, under) => {
+            // The shot is on air already, or under the replay: taken again
+            // (a second Space, a danmaku over it) it stays the shot it was,
+            // Auto's if it was Auto's, still pinned if it was, and Undo
+            // still puts back what was before it.
+            next.program = show.preview.clone();
+            next.preview = without_chat(&show.preview);
+            next.manual_at_ms = Some(now_ms);
+            if let Some(replay) = &show.replay {
+                next.previous = replay.back_previous.clone();
+                next.auto.own = replay.back_own.clone();
+                next.auto.own_stakes = replay.back_own_stakes;
+            }
+            if next.auto.own.is_some() {
+                next.auto.own = Some(next.program.clone());
+            }
+            // A danmaku counts its time on air from the take that airs it.
+            let airs_chat = next.program.params.contains_key(crate::danmaku::CHAT);
+            if show.replay.is_some() || airs_chat {
+                next.on_air_at_ms = Some(now_ms);
+            }
+            if let Some(team) = shot_team(&next.program) {
+                next.auto.show_team(team, now_ms);
+            }
+        }
         Move::Take => {
             // Undo never puts a replay back: over one, it puts back what the
             // replay replaced.
-            next.previous = Some(
-                show.replay
-                    .as_ref()
-                    .map_or(&show.program, |replay| &replay.back)
-                    .clone(),
-            );
+            next.previous = Some(under.clone());
             next.program = show.preview.clone();
             next.preview = without_chat(&show.preview);
             if next.program.scene == REPLAY {
@@ -871,6 +942,10 @@ pub fn apply(
                         back_previous: show.previous.clone(),
                     },
                 });
+            } else {
+                // The pin was of the shot that goes. A replay gives that
+                // shot back, still pinned.
+                next.auto.paused = false;
             }
             by_hand(&mut next);
         }
@@ -886,6 +961,9 @@ pub fn apply(
                 None => Some(show.program.clone()),
             };
             next.program = without_chat(&previous);
+            if !same_shot(&next.program, under) {
+                next.auto.paused = false;
+            }
             by_hand(&mut next);
         }
         Move::Hold(held) => {
@@ -911,11 +989,12 @@ pub fn apply(
                         on_at_ms: now_ms,
                     }),
                     shown: show.auto.shown.clone(),
-                    last: show.auto.last.clone(),
                     ..Auto::default()
                 };
             }
         }
+        // Off already, it keeps who turned it off, or why it stopped.
+        Move::AutoOff if show.auto.driver.is_none() => {}
         Move::AutoOff => next.auto = show.auto.off(OffReason::TurnedOff, by, now_ms),
         Move::AutoPause(paused) => {
             if next.auto.driver.is_none() {
@@ -935,7 +1014,7 @@ pub fn apply(
             if shot.scene == "team" && !screens {
                 shot.params.insert("view".into(), Value::from("cam"));
             }
-            let shot = shot.checked()?;
+            let shot = keeping_notice(shot.checked()?, &show.program);
             next.previous = Some(show.program.clone());
             next.program = shot.clone();
             next.on_air_at_ms = Some(now_ms);
@@ -959,7 +1038,7 @@ pub fn apply(
                 return Err((Refusal::AutoWaits, "The standings are on air".into()));
             }
             next.previous = Some(show.program.clone());
-            next.program = standings(0);
+            next.program = keeping_notice(standings(0), &show.program);
             next.on_air_at_ms = Some(now_ms);
             next.auto.own = None;
             next.auto.own_stakes = None;
@@ -970,14 +1049,18 @@ pub fn apply(
             if show.program.scene != STANDINGS {
                 return Err((Refusal::AutoWaits, "The standings are not on air".into()));
             }
-            // A page is no cut: the standings stay on air, and Undo still
-            // puts back what was on air before them.
-            next.program = standings(page);
+            // A page is no cut: the standings stay on air as they are, and
+            // Undo still puts back what was on air before them.
+            next.program.params.remove(PAGE);
+            if page > 0 {
+                next.program.params.insert(PAGE.into(), Value::from(page));
+            }
             next.auto.paged_at_ms = Some(now_ms);
         }
         Move::ChatOff => {
             next.program = without_chat(&show.program);
             next.preview = without_chat(&show.preview);
+            next.auto.own = show.auto.own.as_ref().map(without_chat);
         }
         Move::ReplayEnd { at_ms, .. } => {
             let ended = show
@@ -1393,6 +1476,122 @@ mod tests {
         let on = apply(&off, off.version, Move::AutoOn, 21_000, "lee").unwrap();
         assert_eq!(on.auto.shown_at(7), Some(15_000));
         assert_eq!(on.auto.driver.as_ref().map(|d| d.on_at_ms), Some(21_000));
+        assert_eq!(on.auto.last, None, "it is on, so no word of why it was off");
+    }
+
+    #[test]
+    fn a_shot_taken_again_or_under_a_danmaku_keeps_its_undo_and_stays_autos() {
+        let mut show = cut(&auto_on(shot("board")), 7, true, 15_000).unwrap();
+        show.auto.paused = true;
+        show.preview = team(7);
+        let again = apply(&show, show.version, Move::Take, 20_000, "lee").unwrap();
+        assert_eq!(again.program, team(7));
+        assert_eq!(again.previous, Some(shot("board")));
+        assert_eq!(again.on_air_at_ms, Some(15_000));
+        assert_eq!(again.auto.own, Some(team(7)));
+        assert_eq!(again.auto.own_stakes, Some(Stakes::High));
+        assert!(again.auto.paused);
+        assert_eq!(again.manual_at_ms, Some(20_000));
+        // A danmaku over it is timed from its own take.
+        show.preview = with_chat(&show, json!({"name": "Ada", "text": "AC!"}));
+        let aired = apply(&show, show.version, Move::Take, 21_000, "lee").unwrap();
+        assert_eq!(aired.program, show.preview);
+        assert_eq!(aired.previous, Some(shot("board")));
+        assert_eq!(aired.on_air_at_ms, Some(21_000));
+        assert_eq!(aired.auto.own, Some(aired.program.clone()));
+        let off = apply(&aired, aired.version, Move::ChatOff, 25_000, "lee").unwrap();
+        assert_eq!(off.auto.own, Some(off.program.clone()));
+        // Undone, the board is another shot: the pin was of the team's.
+        let undone = apply(&aired, aired.version, Move::Undo, 22_000, "lee").unwrap();
+        assert_eq!(undone.program, shot("board"));
+        assert!(!undone.auto.paused);
+    }
+
+    #[test]
+    fn what_a_replay_is_over_taken_again_ends_it_and_keeps_its_undo() {
+        let mut replaying = take_replay(&on_a_high_story(), 20_000);
+        replaying.preview = with_chat(&replaying, json!({"name": "Ada", "text": "AC!"}));
+        let aired = apply(&replaying, replaying.version, Move::Take, 22_000, "lee").unwrap();
+        assert_eq!(aired.program, replaying.preview);
+        assert_eq!(aired.replay, None);
+        assert_eq!(aired.previous, Some(shot("board")));
+        assert_eq!(aired.on_air_at_ms, Some(22_000));
+        assert_eq!(aired.auto.own, Some(aired.program.clone()));
+        assert_eq!(aired.auto.own_stakes, Some(Stakes::High));
+    }
+
+    #[test]
+    fn a_pin_goes_with_its_shot_and_outlasts_a_replay_over_it() {
+        let show = on_a_high_story();
+        let pinned = apply(&show, show.version, Move::AutoPause(true), 16_000, "lee").unwrap();
+        let replaying = take_replay(&pinned, 20_000);
+        assert!(replaying.auto.paused);
+        let undone = apply(&replaying, replaying.version, Move::Undo, 21_000, "lee").unwrap();
+        assert!(undone.auto.paused, "undone back to the pinned shot");
+        let ended = end(&replaying, 20_000, 30_000).unwrap();
+        assert!(ended.auto.paused);
+        let readied = Show {
+            preview: shot("board"),
+            ..ended
+        };
+        let taken = apply(&readied, readied.version, Move::Take, 31_000, "lee").unwrap();
+        assert!(!taken.auto.paused);
+    }
+
+    #[test]
+    fn a_hold_and_auto_off_are_made_whatever_move_came_first() {
+        let read = auto_on(shot("board"));
+        let show = cut(&read, 7, true, 15_000).unwrap();
+        let held = apply(&show, read.version, Move::Hold(true), 15_100, "lee").unwrap();
+        assert!(held.held && held.program == team(7));
+        assert_eq!(held.version, show.version + 1);
+        let off = apply(&show, read.version, Move::AutoOff, 15_100, "lee").unwrap();
+        assert_eq!(off.auto.driver, None);
+        assert_eq!(off.program, team(7));
+        // Turned off again by a console that had not heard, it says who did.
+        let twice = apply(&off, read.version, Move::AutoOff, 15_200, "sam").unwrap();
+        assert_eq!(twice.auto.last, off.auto.last);
+        let (code, _) = apply(&show, read.version, Move::Undo, 15_100, "lee").unwrap_err();
+        assert_eq!(code, Refusal::ShowChanged);
+    }
+
+    #[test]
+    fn auto_keeps_the_bars_notice_as_it_cuts_pages_and_goes_back() {
+        let mut board = shot("board");
+        board.params.insert(NOTICE.into(), json!("Lunch at noon"));
+        let show = auto_on(board.clone());
+        let paged = apply(&show, show.version, Move::AutoPage(2), 60_000, "dana").unwrap();
+        assert_eq!(
+            Value::Object(paged.program.params.clone()),
+            json!({ "notice": "Lunch at noon", "page": 2 })
+        );
+        let first = apply(&paged, paged.version, Move::AutoPage(0), 120_000, "dana").unwrap();
+        assert_eq!(first.program, board);
+        let on_team = cut(&paged, 7, true, 121_000).unwrap();
+        assert_eq!(
+            on_team.program.params.get(NOTICE),
+            Some(&json!("Lunch at noon"))
+        );
+        assert_eq!(on_team.auto.own, Some(on_team.program.clone()));
+        let back = apply(&on_team, on_team.version, Move::AutoReturn, 190_000, "dana").unwrap();
+        assert_eq!(back.program, board);
+    }
+
+    #[test]
+    fn a_replay_taken_before_it_is_recorded_plays_whole() {
+        // The verdict at 10 s is recorded by 18 s; taken at 15 s, the clip
+        // starts at 18 s at the earliest and runs ten seconds.
+        let replaying = take_replay(&on_a_high_story(), 15_000);
+        assert!(
+            !settle(&replaying, 18_000 + 10_000 + REPLAY_SLACK_MS, Some(20_000))
+                .1
+                .any()
+        );
+        assert!(
+            settle(&replaying, 18_001 + 10_000 + REPLAY_SLACK_MS, Some(20_000))
+                .1
+                .replay_ended
+        );
     }
 
     /// Auto on a high story of team 7, a first solve whose verdict came at
@@ -1525,10 +1724,10 @@ mod tests {
     #[test]
     fn a_replay_no_overlay_ends_is_ended_by_the_clock() {
         let replaying = take_replay(&on_a_high_story(), 20_000);
-        let (same, settled) = settle(&replaying, 20_000 + REPLAY_LONGEST_MS, Some(20_000));
+        let (same, settled) = settle(&replaying, replay_deadline_ms(20_000, 10_000), Some(20_000));
         assert_eq!(settled, Settled::default());
         assert_eq!(same, replaying);
-        let (ended, settled) = settle(&replaying, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        let (ended, settled) = settle(&replaying, replay_deadline_ms(20_001, 10_000), Some(20_000));
         assert!(settled.replay_ended && !settled.lapsed);
         assert_eq!(ended.program, team(7));
         assert_eq!(ended.on_air_at_ms, Some(15_000));
@@ -1577,7 +1776,7 @@ mod tests {
             (ended.program, ended.held, ended.replay),
             (team(7), true, None)
         );
-        let (ended, settled) = settle(&held, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        let (ended, settled) = settle(&held, replay_deadline_ms(20_001, 10_000), Some(20_000));
         assert!(settled.replay_ended);
         assert_eq!(ended.program, team(7));
     }
@@ -1648,7 +1847,7 @@ mod tests {
         let ended = end(&replaying, 20_000, 30_000).unwrap();
         assert_eq!(ended.previous, show.previous);
         assert_eq!(undo(&ended).0, shot("board"));
-        let (settled, _) = settle(&replaying, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        let (settled, _) = settle(&replaying, replay_deadline_ms(20_001, 10_000), Some(20_000));
         assert_eq!(undo(&settled).0, shot("board"));
         // Undone while it plays, or replayed again, it leaves the same.
         assert_eq!(undo(&replaying), (team(7), Some(shot("board"))));

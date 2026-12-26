@@ -3,7 +3,8 @@
 //! read by the console and the MC tablet.
 //!
 //! Nothing in a post is trusted. Each suggestion is checked for its shape and
-//! bounds, names only the contest's own teams, and is served only while the
+//! bounds, is dropped when it names a team or problem the contest has not, and
+//! is served only while the
 //! team it shows may go on air by studio's own reading of the relay and the
 //! machines, and only until its shot goes on air. The list goes stale by the
 //! server's clock, never the engine's.
@@ -39,7 +40,6 @@ pub const RELAY_FRESH_SECS: f64 = 6.0;
 pub const SCENES: [&str; 3] = ["team", "first-solve", "board"];
 
 const ENGINE_MAX: usize = 32;
-const PROBLEM_MAX: usize = 16;
 /// Bounds every count a reason carries (places, tries, misses).
 const COUNT_MAX: u32 = 100_000;
 /// A contest lasts at most this long, in seconds: an expiry or a minute
@@ -154,44 +154,39 @@ pub struct Roster {
 }
 
 impl Roster {
-    fn label(&self, label: &str) -> Result<(), String> {
-        if self.labels.contains(label) {
-            Ok(())
-        } else {
-            bad(format!(
-                "Problem {} is not in this contest",
-                label.chars().take(PROBLEM_MAX).collect::<String>()
-            ))
-        }
+    /// Whether every team and problem `suggestion` names is the contest's.
+    fn knows(&self, suggestion: &Suggestion) -> bool {
+        let passes = match &suggestion.reason {
+            Reason::AboutToPass { passes, .. } => Some(*passes),
+            _ => None,
+        };
+        let shown = suggestion.shot.params.get("problem");
+        shot_team(&suggestion.shot)
+            .into_iter()
+            .chain(suggestion.reason.team())
+            .chain(passes)
+            .all(|team| self.teams.contains(&team))
+            && shown
+                .and_then(Value::as_str)
+                .into_iter()
+                .chain(suggestion.reason.problem())
+                .all(|label| self.labels.contains(label))
     }
 }
 
-/// Checks a reason's values: its teams and problems are the contest's, its
-/// counts are bounded.
-fn check_reason(reason: &Reason, roster: &Roster) -> Result<(), String> {
-    let teams = &roster.teams;
-    if let Some(team) = reason.team()
-        && !teams.contains(&team)
-    {
-        return bad(format!("Team {team} is not in this contest"));
-    }
-    let problem = |problem: &str| roster.label(problem);
+/// Checks that a reason's counts are bounded.
+fn check_reason(reason: &Reason) -> Result<(), String> {
     match reason {
-        Reason::FirstSolve { problem: p, .. }
-        | Reason::Working { problem: p, .. }
-        | Reason::Waiting { problem: p, .. } => problem(p),
-        Reason::NewLeader { .. } => Ok(()),
+        Reason::FirstSolve { .. }
+        | Reason::Working { .. }
+        | Reason::Waiting { .. }
+        | Reason::AboutToPass { .. }
+        | Reason::NewLeader { .. } => Ok(()),
         Reason::Overtake { place, from, .. } => {
             count(*place, "A place")?;
             count(*from, "A place")
         }
-        Reason::SolveAfterMisses {
-            problem: p, misses, ..
-        }
-        | Reason::Solve {
-            problem: p, misses, ..
-        } => {
-            problem(p)?;
+        Reason::SolveAfterMisses { misses, .. } | Reason::Solve { misses, .. } => {
             count(*misses, "A count of misses")
         }
         Reason::TopTen { place, .. } => count(*place, "A place"),
@@ -202,31 +197,14 @@ fn check_reason(reason: &Reason, roster: &Roster) -> Result<(), String> {
                 bad("Minutes to the freeze are out of range")
             }
         }
-        Reason::AboutToPass {
-            problem: p, passes, ..
-        } => {
-            problem(p)?;
-            if teams.contains(passes) {
-                Ok(())
-            } else {
-                bad(format!("Team {passes} is not in this contest"))
-            }
-        }
-        Reason::ManyTries {
-            problem: p, tries, ..
-        } => {
-            problem(p)?;
-            count(*tries, "A count of tries")
-        }
+        Reason::ManyTries { tries, .. } => count(*tries, "A count of tries"),
     }
 }
 
-/// Checks `post` against the contest's `roster`: at most
-/// [`MAX_SUGGESTIONS`], unique ids, known scenes with a well-formed shot,
-/// and only the contest's own teams and problems. The message says what is
-/// wrong.
-pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
-    let teams = &roster.teams;
+/// Checks `post`'s shape: at most [`MAX_SUGGESTIONS`], unique ids, known
+/// scenes with a well-formed shot, bounded counts and times. The message says
+/// what is wrong. Whether what it names is the contest's is [`known`]'s.
+pub fn check(post: &Post) -> Result<(), String> {
     word(&post.engine, ENGINE_MAX, "The engine's name")?;
     if post.list.len() > MAX_SUGGESTIONS {
         return bad(format!(
@@ -241,9 +219,6 @@ pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
     }
     let mut top = HashSet::new();
     for team in &post.top {
-        if !teams.contains(team) {
-            return bad(format!("Team {team} is not in this contest"));
-        }
         if !top.insert(*team) {
             return bad(format!("Team {team} is in the top twice"));
         }
@@ -267,17 +242,19 @@ pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
             let Some(team) = shot_team(&suggestion.shot) else {
                 return bad("A team shot names its team");
             };
-            if !teams.contains(&team) {
-                return bad(format!("Team {team} is not in this contest"));
-            }
             if suggestion.reason.team().is_some_and(|other| other != team) {
                 return bad("A team shot shows the team its reason names");
             }
         }
-        if let Some(label) = suggestion.shot.params.get("problem") {
-            roster.label(label.as_str().unwrap_or_default())?;
+        if suggestion
+            .shot
+            .params
+            .get("problem")
+            .is_some_and(|label| !label.is_string())
+        {
+            return bad("A shot names a problem by its label");
         }
-        check_reason(&suggestion.reason, roster)?;
+        check_reason(&suggestion.reason)?;
         if !(0..=CONTEST_MAX_SECONDS).contains(&suggestion.expires_at_seconds) {
             return bad("An expiry is out of range");
         }
@@ -291,28 +268,37 @@ pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
     Ok(())
 }
 
+/// `post` without the suggestions, and the teams of its top, that are not of
+/// the contest's `roster`. A problem withdrawn or a team removed since the
+/// engine's read takes its own stories with it, not the others.
+pub fn known(mut post: Post, roster: &Roster) -> Post {
+    post.list.retain(|suggestion| roster.knows(suggestion));
+    post.top.retain(|team| roster.teams.contains(team));
+    post
+}
+
 /// How far ahead of the server's clock a verdict's time may be: none was
 /// given in the future, and the engine reads it off the server's own feed.
 pub const VERDICT_AHEAD_MS: i64 = 2_000;
 
-/// Checks each suggestion's verdict time against the server's clock at
-/// `now_ms`: it places a replay's clip, so one in the future, or older than
-/// any story the engine tells ([`VERDICT_MAX_AGE_MS`]), refuses the post.
-pub fn check_verdicts(post: &Post, now_ms: i64) -> Result<(), String> {
-    for suggestion in &post.list {
-        if let Some(at) = suggestion.verdict_at_ms {
-            if at > now_ms + VERDICT_AHEAD_MS {
-                return bad(format!("The verdict of {} is in the future", suggestion.id));
-            }
-            if at < now_ms - VERDICT_MAX_AGE_MS {
-                return bad(format!(
-                    "The verdict of {} is older than any story",
-                    suggestion.id
-                ));
-            }
+/// `post` with each suggestion's verdict time read against the server's
+/// clock at `now_ms`: it places a replay's clip, so one in the future refuses
+/// the post. One older than a replay is ever cut around
+/// ([`VERDICT_MAX_AGE_MS`]) is left out and its story kept, since a story ages
+/// in contest time, which stands still while the contest is paused.
+pub fn timed(mut post: Post, now_ms: i64) -> Result<Post, String> {
+    for suggestion in &mut post.list {
+        if suggestion
+            .verdict_at_ms
+            .is_some_and(|at| at > now_ms + VERDICT_AHEAD_MS)
+        {
+            return Err(format!("The verdict of {} is in the future", suggestion.id));
         }
+        suggestion
+            .verdict_at_ms
+            .take_if(|at| *at < now_ms - VERDICT_MAX_AGE_MS);
     }
-    Ok(())
+    Ok(post)
 }
 
 /// Whether `team` may go on air now, by studio's own reading.
@@ -829,7 +815,7 @@ mod tests {
             "expires_at_seconds": 3600,
         }]))
         .unwrap();
-        assert_eq!(check(&post, &teams()), Ok(()));
+        assert_eq!(check(&post), Ok(()));
         assert_eq!(post.list[0].team(), Some(7));
         // A label is the contest's own, whatever its letters.
         let named = super::Post {
@@ -845,7 +831,8 @@ mod tests {
             ],
             ..post.clone()
         };
-        assert_eq!(check(&named, &teams()), Ok(()));
+        assert_eq!(check(&named), Ok(()));
+        assert_eq!(known(named.clone(), &teams()), named);
         assert_eq!(post.list[1].team(), None);
     }
 
@@ -880,8 +867,10 @@ mod tests {
             }]))
             .unwrap()
         };
-        assert_eq!(check(&waiting("waiting:8:B%202"), &roster), Ok(()));
-        assert!(check(&waiting("waiting:8:B 2"), &roster).is_err());
+        let escaped = waiting("waiting:8:B%202");
+        assert_eq!(check(&escaped), Ok(()));
+        assert_eq!(known(escaped.clone(), &roster), escaped);
+        assert!(check(&waiting("waiting:8:B 2")).is_err());
     }
 
     #[test]
@@ -913,8 +902,8 @@ mod tests {
     }
 
     #[test]
-    fn a_post_is_checked_against_the_contest_and_its_bounds() {
-        let refused = |list: serde_json::Value| check(&post(list).unwrap(), &teams()).is_err();
+    fn a_post_is_checked_against_its_bounds() {
+        let refused = |list: serde_json::Value| check(&post(list).unwrap()).is_err();
         // One suggestion past the most a list holds.
         let over: Vec<_> = (0..=MAX_SUGGESTIONS)
             .map(|i| first_solve(&format!("s{i}"), 7))
@@ -923,13 +912,6 @@ mod tests {
         assert!(!refused(json!(over[..MAX_SUGGESTIONS])));
         // An id used twice.
         assert!(refused(json!([first_solve("a", 7), first_solve("a", 8)])));
-        // A team that is not the contest's, in the shot or the reason.
-        assert!(refused(json!([first_solve("a", 99)])));
-        assert!(refused(json!([{
-            "id": "a", "shot": { "scene": "board" },
-            "reason": { "key": "about-to-pass", "team": 7, "problem": "C", "passes": 99 },
-            "stakes": "normal", "expires_at_seconds": 1,
-        }])));
         // A shot that shows another team than its reason names.
         assert!(refused(json!([{
             "id": "a", "shot": { "scene": "team", "params": { "team": 8 } },
@@ -942,14 +924,9 @@ mod tests {
             "reason": { "key": "new-leader", "team": 7 },
             "stakes": "high", "expires_at_seconds": 1,
         }])));
-        // A problem the contest does not have, in the reason or the shot.
+        // A shot's problem that is no label.
         assert!(refused(json!([{
-            "id": "a", "shot": { "scene": "board" },
-            "reason": { "key": "waiting", "team": 7, "problem": "<script>" },
-            "stakes": "normal", "expires_at_seconds": 1,
-        }])));
-        assert!(refused(json!([{
-            "id": "a", "shot": { "scene": "first-solve", "params": { "problem": "Z" } },
+            "id": "a", "shot": { "scene": "first-solve", "params": { "problem": 3 } },
             "reason": { "key": "first-solve", "team": 7, "problem": "C" },
             "stakes": "high", "expires_at_seconds": 1,
         }])));
@@ -971,23 +948,50 @@ mod tests {
     }
 
     #[test]
-    fn a_verdict_time_is_never_ahead_of_the_server_or_older_than_any_story() {
+    fn a_suggestion_naming_what_the_contest_has_not_goes_alone() {
+        let board = |id: &str, reason: serde_json::Value| {
+            json!({
+                "id": id, "shot": { "scene": "board" }, "reason": reason,
+                "stakes": "normal", "expires_at_seconds": 1,
+            })
+        };
+        let mut mixed = post(json!([
+            first_solve("no-team", 99),
+            board("no-passed", json!({ "key": "about-to-pass", "team": 7, "problem": "C", "passes": 99 })),
+            board("no-problem", json!({ "key": "waiting", "team": 7, "problem": "Z" })),
+            {
+                "id": "no-shown-problem",
+                "shot": { "scene": "first-solve", "params": { "problem": "Z" } },
+                "reason": { "key": "first-solve", "team": 7, "problem": "C" },
+                "stakes": "high", "expires_at_seconds": 1,
+            },
+            first_solve("kept", 7),
+            board("freeze-soon", json!({ "key": "freeze-soon", "minutes": 4 })),
+        ]))
+        .unwrap();
+        mixed.top = vec![8, 99, 7];
+        assert_eq!(check(&mixed), Ok(()));
+        let kept = known(mixed, &teams());
+        let ids: Vec<&str> = kept.list.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["kept", "freeze-soon"]);
+        assert_eq!(kept.top, [8, 7]);
+    }
+
+    #[test]
+    fn a_verdict_ahead_of_the_server_refuses_the_post_and_an_old_one_goes_untimed() {
         let now = 1_800_000_000_000_i64;
         let at = |verdict: i64| {
-            let mut timed = first_solve("a", 7);
-            timed["verdict_at_ms"] = json!(verdict);
-            check_verdicts(&post(json!([timed])).unwrap(), now)
+            let mut one = first_solve("a", 7);
+            one["verdict_at_ms"] = json!(verdict);
+            timed(post(json!([one])).unwrap(), now).map(|post| post.list[0].verdict_at_ms)
         };
-        assert_eq!(at(now), Ok(()));
-        assert_eq!(at(now + VERDICT_AHEAD_MS), Ok(()));
+        assert_eq!(at(now), Ok(Some(now)));
+        assert!(at(now + VERDICT_AHEAD_MS).is_ok());
         assert!(at(now + VERDICT_AHEAD_MS + 1).is_err());
-        assert_eq!(at(now - VERDICT_MAX_AGE_MS), Ok(()));
-        assert!(at(now - VERDICT_MAX_AGE_MS - 1).is_err());
-        // A story with no verdict is not checked.
-        assert_eq!(
-            check_verdicts(&post(json!([first_solve("a", 7)])).unwrap(), now),
-            Ok(())
-        );
+        let oldest = now - VERDICT_MAX_AGE_MS;
+        assert_eq!(at(oldest), Ok(Some(oldest)));
+        // Forty minutes into a pause, the story is still news.
+        assert_eq!(at(oldest - 1), Ok(None));
     }
 
     fn relay(heard: Option<f64>, cam: FeedState, screen: FeedState) -> RelayStatus {

@@ -159,7 +159,7 @@ async fn the_director_posts_what_the_board_and_runs_say_until_its_key_is_revoked
         },
         stop.clone(),
     ));
-    let first_a = "first-solve:A".to_owned();
+    let first_a = format!("first-solve:{}:A", c.ana);
     until("the director suggests the first solve of A", || async {
         served(&app, &c.admin, c.id).await.0.contains(&first_a)
     })
@@ -170,7 +170,7 @@ async fn the_director_posts_what_the_board_and_runs_say_until_its_key_is_revoked
 
     // A run judged while the director runs reaches the list in seconds.
     c.judged(&app, c.ben, c.b, 29).await;
-    let first_b = "first-solve:B".to_owned();
+    let first_b = format!("first-solve:{}:B", c.ben);
     until("the director suggests the first solve of B", || async {
         served(&app, &c.admin, c.id).await.0.contains(&first_b)
     })
@@ -270,6 +270,64 @@ async fn the_director_posts_before_the_contest_starts() {
     running.await.unwrap().unwrap();
 }
 
+/// A contest that keeps its standings to the organizers hides its run feed
+/// from a key: the director posts an empty list, which reads as an engine with
+/// nothing to say, and reports it as no fault; the stories come back with
+/// the standings.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_director_posts_an_empty_list_while_the_standings_are_hidden() {
+    let app = E2eTestApp::start(plugin_e2e_support::stack_with(&["studio"])).await;
+    let c = contest(&app).await;
+    c.judged(&app, c.ana, c.a, 25).await;
+    let standings = |public: bool| {
+        let (app, admin, id) = (&app, &c.admin, c.id);
+        async move {
+            let res = app
+                .put_with_token(
+                    &format!("/api/v1/contests/{id}/config/icpc/contest"),
+                    &json!({"config": {"public_standings": public, "freeze_minutes": 0}}),
+                    admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+        }
+    };
+    standings(false).await;
+    let (_, key) = c.director_key(&app).await;
+    let stop = CancellationToken::new();
+    let running = tokio::spawn(director::run(
+        DirectorOptions {
+            server: app.base_url.clone(),
+            contest_id: c.id,
+            key,
+            source: "director-hidden".into(),
+        },
+        stop.clone(),
+    ));
+    until("Operations hears why there are no suggestions", || async {
+        let res = app
+            .get_with_token(
+                &format!("/api/v1/contests/{}/broadcast/sources", c.id),
+                &c.admin,
+            )
+            .await;
+        assert!(!res.text.contains("degraded\""), "{}", res.text);
+        res.text.contains("standings are hidden from the public")
+    })
+    .await;
+    let (ids, body) = served(&app, &c.admin, c.id).await;
+    assert!(ids.is_empty() && body["stale"] == false, "{body}");
+    standings(true).await;
+    let first_a = format!("first-solve:{}:A", c.ana);
+    until(
+        "the first solve is told once the standings show",
+        || async { served(&app, &c.admin, c.id).await.0.contains(&first_a) },
+    )
+    .await;
+    stop.cancel();
+    running.await.unwrap().unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_relay_runs_the_director_while_its_key_file_holds_a_key() {
     let app = E2eTestApp::start(plugin_e2e_support::stack_with(&["studio"])).await;
@@ -287,7 +345,7 @@ async fn the_relay_runs_the_director_while_its_key_file_holds_a_key() {
         stop.clone(),
     ));
     std::fs::write(&file, format!("{key}\n")).unwrap();
-    let first_a = "first-solve:A".to_owned();
+    let first_a = format!("first-solve:{}:A", c.ana);
     until("the key put in the file starts the director", || async {
         served(&app, &c.admin, c.id).await.0.contains(&first_a)
     })
@@ -346,8 +404,9 @@ async fn a_verdict_reaches_the_list_within_the_directors_read_pace() {
         // tenth of a cycle later after the last arrival than the one before.
         tokio::time::sleep(director::READ_EVERY.mul_f64(i as f64 / 10.0)).await;
         let landed = std::time::Instant::now();
+        let team = if i % 2 == 0 { c.ana } else { c.ben };
         app.seed_judged_submission(JudgedSeed {
-            user_id: if i % 2 == 0 { c.ana } else { c.ben },
+            user_id: team,
             problem_id: *problem,
             contest_id: c.id,
             contest_type: "icpc".into(),
@@ -357,7 +416,7 @@ async fn a_verdict_reaches_the_list_within_the_directors_read_pace() {
             created_at: c.start + chrono::Duration::seconds(seconds),
         })
         .await;
-        let id = format!("first-solve:{label}");
+        let id = format!("first-solve:{team}:{label}");
         let deadline = landed + Duration::from_secs(30);
         loop {
             if served(&app, &c.admin, c.id).await.0.contains(&id) {

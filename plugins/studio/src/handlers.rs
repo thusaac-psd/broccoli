@@ -1956,7 +1956,8 @@ pub const SUGGESTIONS_TOPIC: &str = "suggestions";
 
 /// A director key posts its ranked list. The host takes only a director key
 /// here, within the route's size and rate limits; nothing in the list is
-/// trusted either: it is checked for its shape and the contest's own teams.
+/// trusted either: it is checked for its shape, and keeps only what names the
+/// contest's own teams and problems.
 pub fn handle_post_suggestions(
     host: &Host,
     req: &PluginHttpRequest,
@@ -1994,7 +1995,8 @@ pub fn handle_post_suggestions(
         .ok_or_else(|| invalid("Missing request body".into()))?;
     let post: Post = serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
     let roster = suggestions::contest_roster(host, info.id)?;
-    suggestions::check(&post, &roster).map_err(invalid)?;
+    suggestions::check(&post).map_err(invalid)?;
+    let post = suggestions::known(post, &roster);
     #[derive(Deserialize)]
     struct Now {
         now_ms: i64,
@@ -2004,7 +2006,7 @@ pub fn handle_post_suggestions(
         &[] as &[serde_json::Value],
     )?;
     let now_ms = now.map_or(0, |now| now.now_ms);
-    suggestions::check_verdicts(&post, now_ms).map_err(invalid)?;
+    let post = suggestions::timed(post, now_ms).map_err(invalid)?;
     // A post after Auto went a minute unheard finds it off, and leaves it
     // off: the off is settled before this post counts as heard.
     if store::settle_now(host, info.id)? {

@@ -4,6 +4,7 @@ use broccoli_server_sdk::board_feed::{BoardCell, CellStatus};
 use broccoli_server_sdk::prelude::{SubmissionLifecycle, UserIdentity, Verdict};
 use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
 use broccoli_server_sdk::sealed::{ResultsGate, Sealed};
+use broccoli_server_sdk::types::ContestClock;
 use serde::{Deserialize, Serialize};
 
 use crate::config::ProblemState;
@@ -613,12 +614,14 @@ fn shown_result(row: &StandingsSubmission) -> (AttemptResult, Option<Verdict>) {
 /// back (`held_back`) while it does.
 /// `first_solvers` is the board's ([`compute_first_solvers`]): the first
 /// solver's earliest accepted run on the problem is its first solve.
-/// `teams` names each team and `labels` each problem.
+/// `teams` names each team and `labels` each problem; `clock` is the
+/// contest's own.
 pub fn run_feed(
     submissions: &[StandingsSubmission],
     first_solvers: &HashMap<i32, i32>,
     teams: &HashMap<i32, &UserIdentity>,
     labels: &HashMap<i32, String>,
+    clock: &ContestClock,
     limit: usize,
 ) -> RunFeed {
     let mut first_solve_runs: HashMap<i32, (i64, i32)> = HashMap::new();
@@ -655,6 +658,10 @@ pub fn run_feed(
                 // The route reads the languages of the runs it serves.
                 language: None,
                 contest_seconds: row.elapsed_ms.max(0).div_euclid(1_000),
+                at_seconds: clock
+                    .elapsed_ms(row.submitted_at_ms)
+                    .max(0)
+                    .div_euclid(1_000),
                 status: if row.result.is_some() {
                     RunStatus::Judged
                 } else {
@@ -776,7 +783,20 @@ mod tests {
         };
         let teams = HashMap::from([(1, &team)]);
         let labels = HashMap::from([(10, "A".to_owned()), (11, "B".to_owned())]);
-        run_feed(subs, first, &teams, &labels, limit)
+        let clock = ContestClock::new(0, 300 * 60_000, Vec::new());
+        run_feed(subs, first, &teams, &labels, &clock, limit)
+    }
+
+    /// A run of a team that started late, or was paused alone, stands on two
+    /// clocks: its own, which the board counts by, and the contest's.
+    #[test]
+    fn a_run_carries_its_second_on_the_contests_own_clock_too() {
+        let late = SealedSubmission {
+            submitted_at_ms: 70 * 60_000,
+            ..tried(1, 30, Verdict::Accepted)
+        };
+        let run = &feed_of(&live(&[late]), &HashMap::new(), 100).runs[0];
+        assert_eq!((run.contest_seconds, run.at_seconds), (1_800, 4_200));
     }
 
     /// Each run carries its submit time, and its judged time only while its

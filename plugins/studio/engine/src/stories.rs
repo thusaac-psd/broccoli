@@ -2,7 +2,7 @@
 //! A story names its team by id and its problem by label: every reader
 //! renders the names from the board it reads, in its own language.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow, CellStatus};
 use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
@@ -102,6 +102,23 @@ impl Reason {
             | Reason::ManyTries { team, .. }
             | Reason::Working { team, .. } => Some(*team),
             Reason::FreezeSoon { .. } => None,
+        }
+    }
+
+    /// The problem the story is about, by its label, if one problem.
+    pub fn problem(&self) -> Option<&str> {
+        match self {
+            Reason::FirstSolve { problem, .. }
+            | Reason::SolveAfterMisses { problem, .. }
+            | Reason::Solve { problem, .. }
+            | Reason::AboutToPass { problem, .. }
+            | Reason::Waiting { problem, .. }
+            | Reason::ManyTries { problem, .. }
+            | Reason::Working { problem, .. } => Some(problem),
+            Reason::NewLeader { .. }
+            | Reason::Overtake { .. }
+            | Reason::TopTen { .. }
+            | Reason::FreezeSoon { .. } => None,
         }
     }
 
@@ -213,10 +230,10 @@ pub fn first_solves(runs: &RunFeed, now: i64) -> Vec<Story> {
             run.first_solve
                 && run.accepted == Some(true)
                 && !run.disqualified
-                && now - run.contest_seconds <= FRESH_SECONDS
+                && now - run.at_seconds <= FRESH_SECONDS
         })
         .collect();
-    fresh.sort_by_key(|run| std::cmp::Reverse(run.contest_seconds));
+    fresh.sort_by_key(|run| std::cmp::Reverse(run.at_seconds));
     for run in fresh {
         if found.iter().any(
             |s| matches!(&s.reason, Reason::FirstSolve { problem, .. } if *problem == run.label),
@@ -232,19 +249,38 @@ pub fn first_solves(runs: &RunFeed, now: i64) -> Vec<Story> {
             scene: Scene::FirstSolve(run.label.clone()),
             // Newer first, by the second: the newest first solve leads,
             // and two keep their order however long they stay news.
-            weight: run.contest_seconds - now,
-            until_seconds: run.contest_seconds + FRESH_SECONDS,
+            weight: run.at_seconds - now,
+            until_seconds: run.at_seconds + FRESH_SECONDS,
         });
     }
     found
 }
 
+/// The runs that solved a problem, by id: of each team's accepted runs on a
+/// problem, the earliest alone. A run after it, sent again, changes nothing
+/// on the board and is no news. `runs` is the whole feed, since the solve may
+/// be older than any story.
+pub fn solving(runs: &RunFeed) -> HashSet<i32> {
+    let mut earliest: HashMap<(i32, &str), (i64, i32)> = HashMap::new();
+    for run in &runs.runs {
+        if run.accepted == Some(true) {
+            let at = (run.at_seconds, run.id);
+            earliest
+                .entry((run.user_id, run.label.as_str()))
+                .and_modify(|first| *first = (*first).min(at))
+                .or_insert(at);
+        }
+    }
+    earliest.into_values().map(|(_, id)| id).collect()
+}
+
 /// When the verdict behind `reason` was given, epoch milliseconds on the
-/// server's clock: the team's latest judged run on the problem for a solve,
-/// or its latest judged run for a move on the board, leaving out runs
-/// rejected and runs of a disqualified team. None for a story no verdict
+/// server's clock: the run that solved the problem for a solve, or the team's
+/// latest judged run for a move on the board, leaving out runs rejected, runs
+/// on a problem already solved (`solving`, from [`solving`]) and runs of a
+/// disqualified team. None for a story no verdict
 /// made, or a verdict the feed holds back.
-pub fn verdict_at_ms(reason: &Reason, runs: &RunFeed) -> Option<i64> {
+pub fn verdict_at_ms(reason: &Reason, runs: &RunFeed, solving: &HashSet<i32>) -> Option<i64> {
     let (team, problem) = match reason {
         Reason::FirstSolve { team, problem }
         | Reason::SolveAfterMisses { team, problem, .. }
@@ -262,7 +298,7 @@ pub fn verdict_at_ms(reason: &Reason, runs: &RunFeed) -> Option<i64> {
         .iter()
         .filter(|run| {
             run.user_id == team
-                && run.accepted != Some(false)
+                && run.accepted.is_none_or(|_| solving.contains(&run.id))
                 && !run.disqualified
                 && problem.is_none_or(|problem| run.label == *problem)
         })
@@ -270,29 +306,24 @@ pub fn verdict_at_ms(reason: &Reason, runs: &RunFeed) -> Option<i64> {
         .max()
 }
 
-/// Accepted runs of the last `SOLVE_FRESH_SECONDS`, the newest a team,
+/// Solves (`solving`, from [`solving`]) of the last `SOLVE_FRESH_SECONDS`, the newest a team,
 /// the top ten first: high stakes for a team in the top ten, what viewers
 /// come for, and filler for the rest, after misses or not. Each says how
 /// many rejected runs came before it. A team's first solve, new lead or
 /// overtake outranks its solve, so the engine drops the solve of a team
 /// that has one, then keeps the best.
-pub fn solves(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
+pub fn solves(board: &BoardFeed, runs: &RunFeed, solving: &HashSet<i32>, now: i64) -> Vec<Story> {
     let rows: HashMap<i32, &BoardRow> = ranked(board).map(|r| (r.user_id, r)).collect();
     let mut fresh: Vec<_> = runs
         .runs
         .iter()
         .filter(|run| {
-            run.accepted == Some(true)
+            solving.contains(&run.id)
                 && !run.disqualified
-                && now - run.contest_seconds <= SOLVE_FRESH_SECONDS
+                && now - run.at_seconds <= SOLVE_FRESH_SECONDS
         })
         .collect();
-    fresh.sort_by_key(|run| {
-        (
-            std::cmp::Reverse(run.contest_seconds),
-            std::cmp::Reverse(run.id),
-        )
-    });
+    fresh.sort_by_key(|run| (std::cmp::Reverse(run.at_seconds), std::cmp::Reverse(run.id)));
     let mut found: Vec<Story> = Vec::new();
     for run in fresh {
         let Some(row) = rows.get(&run.user_id) else {
@@ -320,13 +351,13 @@ pub fn solves(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
             },
             scene: Scene::Team(run.user_id),
             // A team in the top ten first, then the newer.
-            weight: run.contest_seconds - now
+            weight: run.at_seconds - now
                 + if top(board, row) {
                     2 * SOLVE_FRESH_SECONDS
                 } else {
                     0
                 },
-            until_seconds: run.contest_seconds + SOLVE_FRESH_SECONDS,
+            until_seconds: run.at_seconds + SOLVE_FRESH_SECONDS,
         });
     }
     found
@@ -339,13 +370,13 @@ pub fn working(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
     let mut newest: HashMap<i32, &FeedRun> = HashMap::new();
     for run in &runs.runs {
         if run.disqualified
-            || now - run.contest_seconds > SOLVE_FRESH_SECONDS
+            || now - run.at_seconds > SOLVE_FRESH_SECONDS
             || !rows.contains_key(&run.user_id)
         {
             continue;
         }
         let entry = newest.entry(run.user_id).or_insert(run);
-        if (run.contest_seconds, run.id) > (entry.contest_seconds, entry.id) {
+        if (run.at_seconds, run.id) > (entry.at_seconds, entry.id) {
             *entry = run;
         }
     }
@@ -358,8 +389,8 @@ pub fn working(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
             },
             stakes: Stakes::Filler,
             scene: Scene::Team(run.user_id),
-            weight: run.contest_seconds,
-            until_seconds: run.contest_seconds + SOLVE_FRESH_SECONDS,
+            weight: run.at_seconds,
+            until_seconds: run.at_seconds + SOLVE_FRESH_SECONDS,
         })
         .collect();
     found.sort_by_key(|s| (std::cmp::Reverse(s.weight), s.reason.team()));
@@ -415,7 +446,7 @@ pub fn about_to_pass(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> 
                 run.user_id == row.user_id
                     && run.status == RunStatus::Pending
                     && !run.disqualified
-                    && now - run.contest_seconds <= WAITING_FRESH_SECONDS
+                    && now - run.at_seconds <= WAITING_FRESH_SECONDS
             })
             .filter(|run| {
                 board
@@ -425,7 +456,7 @@ pub fn about_to_pass(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> 
                     .and_then(|j| row.cells.get(j))
                     .is_some_and(|c| c.status != CellStatus::Solved && c.pending > 0)
             })
-            .max_by_key(|run| (run.contest_seconds, run.id));
+            .max_by_key(|run| (run.at_seconds, run.id));
         let Some(run) = newest else { continue };
         found.push(Story {
             reason: Reason::AboutToPass {
@@ -443,7 +474,7 @@ pub fn about_to_pass(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> 
             scene: Scene::Team(row.user_id),
             weight: if top(board, row) { 20 } else { 0 }
                 - i64::from(place(row).unwrap_or(u32::MAX).min(1000)) / 100,
-            until_seconds: run.contest_seconds + WAITING_FRESH_SECONDS,
+            until_seconds: run.at_seconds + WAITING_FRESH_SECONDS,
         });
     }
     best(found)
@@ -458,12 +489,12 @@ pub fn waiting(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
     }
     let rows: HashMap<i32, &BoardRow> = ranked(board).map(|r| (r.user_id, r)).collect();
     let mut newest: Vec<_> = runs.runs.iter().collect();
-    newest.sort_by_key(|run| std::cmp::Reverse(run.contest_seconds));
+    newest.sort_by_key(|run| std::cmp::Reverse(run.at_seconds));
     let mut found: Vec<Story> = Vec::new();
     for run in newest {
         if run.status != RunStatus::Pending
             || run.disqualified
-            || now - run.contest_seconds > WAITING_FRESH_SECONDS
+            || now - run.at_seconds > WAITING_FRESH_SECONDS
             || found.iter().any(|s| s.reason.team() == Some(run.user_id))
         {
             continue;
@@ -492,7 +523,7 @@ pub fn waiting(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
             scene: Scene::Team(run.user_id),
             // Better placed first, by a point a place.
             weight: i64::from(TOP) - i64::from(place(row).unwrap_or(TOP)),
-            until_seconds: run.contest_seconds + WAITING_FRESH_SECONDS,
+            until_seconds: run.at_seconds + WAITING_FRESH_SECONDS,
         });
     }
     best(found)
@@ -516,7 +547,7 @@ pub fn many_tries(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
                 .runs
                 .iter()
                 .filter(|r| r.user_id == row.user_id && r.label == problem.label)
-                .map(|r| r.contest_seconds)
+                .map(|r| r.at_seconds)
                 .max();
             let Some(last) = last.filter(|at| now - at <= TRIES_RECENT_SECONDS) else {
                 continue;
@@ -615,7 +646,7 @@ pub(crate) mod tests {
             "more": false,
             "runs": list.iter().map(|(id, team, label, at, status, accepted, first)| json!({
                 "id": id, "user_id": team, "username": "t", "display_name": "T",
-                "problem_id": 1, "label": label, "contest_seconds": at,
+                "problem_id": 1, "label": label, "contest_seconds": at, "at_seconds": at,
                 "submitted_at_ms": 0, "status": status,
                 "judged_at_ms": if *status == "judged" { Some(at * 1000 + 500) } else { None },
                 "accepted": if *status == "judged" { Some(*accepted) } else { None },
@@ -640,9 +671,8 @@ pub(crate) mod tests {
                 (1, 101, "A", 650, "judged", true, true),
             ],
         );
-        let at = |reason: Reason| verdict_at_ms(&reason, &feed);
-        // A solve: the team's latest accepted run on the problem, never a
-        // rejected one after it.
+        let at = |reason: Reason| verdict_at_ms(&reason, &feed, &solving(&feed));
+        // A solve: the run that solved the problem, never one after it.
         assert_eq!(
             at(Reason::Solve {
                 team: 100,
@@ -680,6 +710,44 @@ pub(crate) mod tests {
             None
         );
         assert_eq!(at(Reason::NewLeader { team: 102 }), None);
+    }
+
+    #[test]
+    fn a_problem_solved_again_is_no_solve() {
+        let b = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
+        let feed = runs(
+            false,
+            &[
+                (1, 100, "A", 100, "judged", true, false),
+                (9, 100, "A", 3000, "judged", true, false),
+            ],
+        );
+        let solving = solving(&feed);
+        assert_eq!(solving, HashSet::from([1]));
+        assert!(solves(&b, &feed, &solving, 3010).is_empty());
+        assert_eq!(solves(&b, &feed, &solving, 110).len(), 1);
+        // Nor does it time a later story of the team.
+        let reason = Reason::NewLeader { team: 100 };
+        assert_eq!(verdict_at_ms(&reason, &feed, &solving), Some(100_500));
+    }
+
+    #[test]
+    fn a_run_ages_on_the_contests_clock_not_its_teams_own() {
+        let b = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
+        let mut feed = runs(
+            false,
+            &[
+                (2, 100, "A", 3000, "judged", true, true),
+                (1, 100, "B", 2900, "judged", false, false),
+            ],
+        );
+        // The team started forty minutes late.
+        feed.runs[0].contest_seconds = 600;
+        feed.runs[1].contest_seconds = 500;
+        assert_eq!(first_solves(&feed, 3010)[0].until_seconds, 3600);
+        assert_eq!(solves(&b, &feed, &solving(&feed), 3010).len(), 1);
+        // Its newest run on that clock is the one it works on.
+        assert_eq!(working(&b, &feed, 3010)[0].reason.problem(), Some("A"));
     }
 
     #[test]
@@ -724,7 +792,7 @@ pub(crate) mod tests {
                 (5, 102, "B", 595, "judged", false, false),
             ],
         );
-        let found = best(solves(&b, &feed, 600));
+        let found = best(solves(&b, &feed, &solving(&feed), 600));
         let told: Vec<_> = found.iter().map(|s| (&s.reason, s.stakes)).collect();
         assert_eq!(
             told,

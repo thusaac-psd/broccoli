@@ -10,6 +10,8 @@
 //! studio can tell a quiet contest from an engine that stopped. A read or a
 //! post that fails is tried again with backoff; a key the server refuses
 //! ends the run ([`Refused`]), since no retry helps until it is replaced.
+//! While the contest hides its standings or runs from the public it has
+//! nothing to tell, so it posts an empty list and its heartbeat says why.
 //!
 //! It runs inside the relay when the relay finds a director key beside its
 //! own, and on its own (`broccoli-feeds director run`) where there is no
@@ -28,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
 use crate::clics::model::Reading;
-use crate::clics::source::{KeyRefused, Reader, Source};
+use crate::clics::source::{FeedHidden, KeyRefused, Reader, Source};
 use crate::operations::{Conditions, Operations};
 use crate::relay::Refused;
 
@@ -71,9 +73,10 @@ pub struct DirectorOptions {
 }
 
 /// Contest time at the moment of `reading`, in whole seconds, as the engine
-/// counts it: from the server's own clock, every pause counted.
+/// counts it: from the server's own clock, every pause counted. It goes on
+/// past the end, as studio's own does, so the last stories grow old.
 pub fn contest_seconds(reading: &Reading) -> i64 {
-    reading.contest.contest_ms(reading.at_ms).div_euclid(1000)
+    (reading.at_ms - reading.contest.start_ms()).div_euclid(1000)
 }
 
 /// Whether the list asks for teams' screens: while the board this key reads
@@ -202,12 +205,17 @@ pub fn suggestions_url(server: &str, contest_id: i32) -> String {
 struct Health {
     /// How many suggestions the last list held.
     suggestions: usize,
+    /// The contest hides what the suggestions are made from.
+    hidden: bool,
     /// The latest failure, cleared by the next read and post that work.
     error: Option<String>,
 }
 
 impl Health {
     fn showing(&self) -> String {
+        if self.hidden {
+            return "no suggestions: the standings are hidden from the public".to_owned();
+        }
         match self.suggestions {
             0 => "no suggestions".to_owned(),
             1 => "1 suggestion".to_owned(),
@@ -259,8 +267,13 @@ pub async fn run(options: DirectorOptions, stop: CancellationToken) -> anyhow::R
         match step {
             Ok(Step {
                 suggestions,
+                hidden,
                 invalid,
             }) => {
+                if let Some(why) = hidden.as_ref().filter(|_| !health.hidden) {
+                    info!("no suggestions for now: {why}");
+                }
+                health.hidden = hidden.is_some();
                 if failures > 0 {
                     info!("the director reads and posts again");
                 }
@@ -388,8 +401,58 @@ pub async fn run_from_file(
 /// What one read and post came to.
 struct Step {
     suggestions: usize,
+    /// Why the contest gives nothing to make suggestions from, when it hides
+    /// its standings or runs from the public.
+    hidden: Option<String>,
     /// Why studio refused the list, when it did.
     invalid: Option<String>,
+}
+
+/// The list one read makes, and what its post says with it.
+#[derive(Default)]
+struct Made {
+    list: Vec<Suggestion>,
+    screens: bool,
+    top: Vec<i32>,
+    at_ms: i64,
+}
+
+/// Reads the contest once and makes the list. A contest that hides its
+/// standings or runs makes an empty one, and an engine that starts afresh once
+/// they show, since it has seen nothing in between.
+async fn make(
+    source: &mut Source,
+    engine: &mut Engine,
+    now: Instant,
+) -> anyhow::Result<(Made, Option<String>)> {
+    let reading = match source.read(now).await {
+        Ok(reading) => reading,
+        Err(e) => {
+            let Some(hidden) = e.downcast_ref::<FeedHidden>() else {
+                return Err(e);
+            };
+            let why = hidden.to_string();
+            *engine = Engine::new();
+            let made = Made {
+                at_ms: hidden.at_ms,
+                ..Made::default()
+            };
+            return Ok((made, Some(why)));
+        }
+    };
+    let seconds = contest_seconds(&reading);
+    let feed = RunFeed {
+        held_back: reading.board.held_back,
+        runs: reading.runs,
+        more: false,
+    };
+    let made = Made {
+        list: engine.read(&reading.board, &feed, seconds),
+        screens: screens(&reading.board),
+        top: top(&reading.board),
+        at_ms: reading.at_ms,
+    };
+    Ok((made, None))
 }
 
 /// Reads the contest once, makes the list and posts it when it is due.
@@ -402,31 +465,25 @@ async fn step(
     posting: &mut Posting,
     now: Instant,
 ) -> anyhow::Result<Step> {
-    let reading = source.read(now).await?;
-    let seconds = contest_seconds(&reading);
-    let screens = screens(&reading.board);
-    let feed = RunFeed {
-        held_back: reading.board.held_back,
-        runs: reading.runs,
-        more: false,
-    };
-    let list = engine.read(&reading.board, &feed, seconds);
+    let (made, hidden) = make(source, engine, now).await?;
+    let Made {
+        list,
+        screens,
+        top,
+        at_ms,
+    } = made;
     let suggestions = list.len();
     if !posting.due(&list, screens, now) {
         return Ok(Step {
             suggestions,
+            hidden,
             invalid: None,
         });
     }
     let response = client
         .post(url)
         .header("X-Broadcast-Key", key)
-        .json(&post_body(
-            &list,
-            screens,
-            &top(&reading.board),
-            reading.at_ms,
-        ))
+        .json(&post_body(&list, screens, &top, at_ms))
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("posting the suggestions: {}", e.without_url()))?;
@@ -437,6 +494,7 @@ async fn step(
         Answer::Busy => {
             return Ok(Step {
                 suggestions,
+                hidden,
                 invalid: None,
             });
         }
@@ -445,6 +503,7 @@ async fn step(
     posting.posted(list, screens, now);
     Ok(Step {
         suggestions,
+        hidden,
         invalid,
     })
 }
@@ -509,7 +568,11 @@ mod tests {
             -60,
             "before the start"
         );
-        assert_eq!(contest_seconds(&reading(9_000_000)), 3_600, "after the end");
+        assert_eq!(
+            contest_seconds(&reading(1_000_000 + 3_600_000 + 60_000 + 600_000)),
+            4_200,
+            "ten minutes after the end"
+        );
     }
 
     fn empty_board() -> BoardFeed {

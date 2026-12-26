@@ -85,6 +85,7 @@ class FakeShow {
   previous: Shot | null = null;
   held = false;
   pinned_run: number | null = null;
+  changedBy = 'admin';
   moves: { action: string; version: number }[] = [];
   slates: { id: number; name: string; version: number }[] = [];
   presets: Presets = { version: 0, lower_thirds: [], notices: [] };
@@ -113,7 +114,7 @@ class FakeShow {
       previous: this.previous,
       held: this.held,
       pinned_run: this.pinned_run,
-      changed_by: 'admin',
+      changed_by: this.changedBy,
       auto: this.auto,
       on_air_at_ms: this.onAirAt,
       manual_at_ms: null,
@@ -1979,6 +1980,19 @@ test.describe('Auto', () => {
     );
     expect(state.autoMoves.filter((m) => m.action === 'off')).toHaveLength(1);
     await expect(page.getByTestId('auto-cut-state')).toHaveText('Off');
+  });
+
+  test('the last move names Auto for a cut of its own, else who made it', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    await open(page, { state });
+    await expect(page.getByText('Last move by admin')).toBeVisible();
+    state.version += 1;
+    state.changedBy = 'auto:admin';
+    await page.reload();
+    await expect(page.getByText('Last move by Auto')).toBeVisible();
+    await expect(page.getByText('auto:admin')).toHaveCount(0);
   });
 
   test('every console says when Auto waits for suggestions, and when it went off for want of them', async ({

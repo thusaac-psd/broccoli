@@ -148,8 +148,16 @@ impl Journal {
                 changes.push((key.clone(), Value::Null));
             }
         }
-        // Deletions go last, so nothing still refers to what they remove.
-        changes.sort_by_key(|((kind, _), data)| (data.is_null(), order(kind)));
+        // Deletions go last, what refers to another object before what it
+        // refers to, so nothing still refers to what they remove.
+        changes.sort_by_key(|((kind, _), data)| {
+            let place = order(kind);
+            if data.is_null() {
+                (true, usize::MAX - place)
+            } else {
+                (false, place)
+            }
+        });
         let mut lines = String::new();
         let mut made = Vec::with_capacity(changes.len());
         let mut token = self
@@ -284,6 +292,17 @@ mod tests {
         assert_eq!(tail[1].data, Value::Null);
         assert_eq!(log.last_token(), Some("6"));
         assert!(log.since("99").is_none());
+        // A team that goes takes its submissions with it, before it goes.
+        let mut none = export(&[]);
+        none.collections.clear();
+        assert_eq!(log.record(&none).unwrap(), 2);
+        let gone: Vec<&str> = log
+            .since("6")
+            .unwrap()
+            .iter()
+            .map(|e| e.kind.as_str())
+            .collect();
+        assert_eq!(gone, ["submissions", "teams"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

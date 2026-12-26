@@ -26,6 +26,7 @@ the JSON body of a `GET` route.
       "problem_id": 12,
       "label": "B",
       "contest_seconds": 13800,
+      "at_seconds": 13800,
       "status": "judged",
       "accepted": true,
       "verdict": "Accepted",
@@ -50,6 +51,7 @@ not see, is left out of the JSON, never sent as `null`.
 | `problem_id`, `label` | number, string | The problem and its label in the contest. |
 | `language` | string, optional | The language the run is written in, as the contest names it. |
 | `contest_seconds` | number | When the run was made, in whole seconds on the contestant's own contest clock, so a late start or a pause of their own moves it. |
+| `at_seconds` | number | When the run was made, in whole seconds on the contest's own clock, with only the whole contest's pauses taken out. Readers age a run by it. |
 | `status` | `"pending"` or `"judged"` | `pending` while the run is judged, and also while its result is held back from this viewer. |
 | `accepted` | bool, optional | The run solved the problem. Only on a judged run. |
 | `verdict` | string, optional | The judged verdict, on a judged run of a contest that shows one. |
@@ -79,6 +81,7 @@ let feed = RunFeed {
         problem_id: 12,
         label: "B".into(),
         contest_seconds: 13_800,
+        at_seconds: 13_800,
         status: RunStatus::Judged,
         accepted: Some(true),
         verdict: Some(Verdict::Accepted),
