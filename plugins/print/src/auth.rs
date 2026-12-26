@@ -20,40 +20,56 @@ pub struct StationAuth {
     pub name: String,
     /// None grants every contest. Some(id) restricts to one contest.
     pub contest_filter: Option<i32>,
-    /// Which rooms' jobs the station prints.
+    /// Which rooms' jobs the station prints. A deployment-wide station's
+    /// `contests` are filled per request, for the contests its jobs are in.
     pub route: RoomRoute,
 }
 
 /// Which rooms' jobs a station prints: those of `own` when it lists rooms,
 /// otherwise those of every room no station in `listed` covers, and jobs of
 /// contestants with no room. `listed` holds the rooms of every station in
-/// the station's own list and the deployment-wide one.
+/// the station's own list and the deployment-wide one; `contests`, the rooms
+/// each contest's own stations list, which only that contest's jobs go by.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomRoute {
     pub own: Vec<String>,
     pub listed: Vec<String>,
+    pub contests: Vec<(i32, Vec<String>)>,
+}
+
+/// A room as two spellings of it compare: trimmed and case-folded.
+pub fn room_key(room: &str) -> String {
+    room.trim().to_lowercase()
+}
+
+fn room_keys(rooms: &[String]) -> Vec<String> {
+    rooms
+        .iter()
+        .map(|room| room_key(room))
+        .filter(|room| !room.is_empty())
+        .collect()
+}
+
+/// The rooms the stations of `lists` print by name. A station with no token
+/// prints nothing.
+pub fn listed_rooms(lists: &[&[StationCredential]]) -> Vec<String> {
+    let mut listed: Vec<String> = lists
+        .iter()
+        .flat_map(|list| list.iter())
+        .filter(|s| !s.token.is_empty())
+        .flat_map(|s| room_keys(&s.rooms))
+        .collect();
+    listed.sort();
+    listed.dedup();
+    listed
 }
 
 impl RoomRoute {
-    fn of(station: &StationCredential, lists: &[&[StationCredential]]) -> Self {
-        let clean = |rooms: &[String]| -> Vec<String> {
-            rooms
-                .iter()
-                .map(|room| room.trim().to_lowercase())
-                .filter(|room| !room.is_empty())
-                .collect()
-        };
-        let mut listed: Vec<String> = lists
-            .iter()
-            .flat_map(|list| list.iter())
-            .filter(|s| !s.token.is_empty())
-            .flat_map(|s| clean(&s.rooms))
-            .collect();
-        listed.sort();
-        listed.dedup();
+    pub fn of(station: &StationCredential, lists: &[&[StationCredential]]) -> Self {
         Self {
-            own: clean(&station.rooms),
-            listed,
+            own: room_keys(&station.rooms),
+            listed: listed_rooms(lists),
+            contests: Vec::new(),
         }
     }
 }
@@ -279,6 +295,7 @@ mod tests {
         let a = authenticate_station(&host, &req_with_auth(Some("PrintStation A"), Some("7")));
         let route = a.unwrap().route;
         assert_eq!(route.own, ["hall a", "hall a"]);
+        assert_eq!(route.contests, []);
         assert_eq!(
             route.listed,
             ["hall a", "hall b"],

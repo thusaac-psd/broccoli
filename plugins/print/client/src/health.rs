@@ -4,11 +4,10 @@
 //! and Linux, Windows through `Get-Printer`. A folder or command printer
 //! cannot be asked and reads as unknown, so it is always used.
 
-use std::process::Command;
-
 use serde::Serialize;
 
 use crate::config::PrinterCfg;
+use crate::os;
 
 /// A printer's state as the server's heartbeat takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -31,6 +30,10 @@ pub struct Probe {
     pub queued_ids: Option<Vec<String>>,
     /// How many jobs wait in its queue, when the system counts them.
     pub queued: Option<usize>,
+    /// Whether CUPS is opening the connection to the printer. It says so at
+    /// the start of every job to a network printer, and keeps saying it while
+    /// the printer does not answer, so only its lasting is trouble.
+    pub connecting: bool,
 }
 
 impl Probe {
@@ -40,6 +43,7 @@ impl Probe {
             reason: None,
             queued_ids: None,
             queued: None,
+            connecting: false,
         }
     }
 }
@@ -78,13 +82,8 @@ pub fn probe(printer: &PrinterCfg) -> Probe {
     }
 }
 
-fn output(program: &str, args: &[&str]) -> Option<String> {
-    Command::new(program)
-        .args(args)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+fn lpstat(args: &[&str]) -> Option<String> {
+    os::run(os::cups("lpstat").args(args), os::ASK_LIMIT).ok()
 }
 
 fn cups_name(printer: &PrinterCfg) -> Option<String> {
@@ -95,7 +94,7 @@ fn cups_name(printer: &PrinterCfg) -> Option<String> {
         .filter(|s| !s.is_empty())
     {
         Some(name) => Some(name.to_string()),
-        None => output("lpstat", &["-d"]).and_then(|text| parse_cups_default(&text)),
+        None => lpstat(&["-d"]).and_then(|text| parse_cups_default(&text)),
     }
 }
 
@@ -103,16 +102,17 @@ fn probe_cups(printer: &PrinterCfg) -> Probe {
     let Some(name) = cups_name(printer) else {
         return Probe::unknown();
     };
-    let Some(status) = output("lpstat", &["-l", "-p", &name]) else {
+    let Some(status) = lpstat(&["-l", "-p", &name]) else {
         return Probe::unknown();
     };
     let (state, reason) = parse_cups_status(&status);
-    let queued_ids = output("lpstat", &["-o", &name]).map(|text| parse_cups_queue(&text));
+    let queued_ids = lpstat(&["-o", &name]).map(|text| parse_cups_queue(&text));
     Probe {
         state,
         reason,
         queued: queued_ids.as_ref().map(Vec::len),
         queued_ids,
+        connecting: connecting_to_device(&status),
     }
 }
 
@@ -132,9 +132,9 @@ fn probe_windows(printer: &PrinterCfg) -> Probe {
                  (Get-Printer -Name $_.Name) } | ForEach-Object { \"$($_.PrinterStatus)`t$($_.JobCount)\" }"
             .to_string(),
     };
-    match output("powershell", &["-NoProfile", "-Command", &script]) {
-        Some(text) => parse_windows_status(&text),
-        None => Probe::unknown(),
+    match os::run(&mut os::powershell(&script), os::POWERSHELL_LIMIT) {
+        Ok(text) => parse_windows_status(&text),
+        Err(_) => Probe::unknown(),
     }
 }
 
@@ -161,29 +161,38 @@ const CUPS_TROUBLE: &[&str] = &[
     "marker-supply-empty",
     "input-tray-missing",
     "output-area-full",
-    "connecting-to-device",
     "shutdown",
 ];
 
-/// The state `lpstat -l -p <printer>` describes: disabled is trouble, so is an
-/// alert that stops the printer (any `-error` alert, or one of
-/// [`CUPS_TROUBLE`]); otherwise printing is busy and idle is ready.
-pub fn parse_cups_status(text: &str) -> (State, Option<String>) {
-    let first = text.lines().next().unwrap_or("");
-    let alerts: Vec<&str> = text
-        .lines()
+/// CUPS reasons that stop a printer at any severity: the network backends raise
+/// a jam or an open cover as a warning. An empty tray is one too on a printer
+/// that still prints from another tray, so `media-empty-warning` stops nothing;
+/// a printer it does stop shows as one whose job makes no progress.
+const CUPS_STOPPED: &[&str] = &["media-jam", "cover-open", "door-open"];
+
+/// What a printer raises: the words after `Alerts:`.
+fn cups_alerts(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
         .filter_map(|line| line.trim().strip_prefix("Alerts:"))
         .flat_map(str::split_whitespace)
         .filter(|a| *a != "none")
-        .collect();
-    let trouble: Vec<&str> = alerts
-        .iter()
-        .copied()
+}
+
+/// Whether `lpstat -l -p <printer>` says CUPS is opening the connection.
+pub fn connecting_to_device(text: &str) -> bool {
+    cups_alerts(text).any(|a| a.starts_with("connecting-to-device"))
+}
+
+/// The state `lpstat -l -p <printer>` describes: disabled is trouble, so is an
+/// alert that stops the printer (one of [`CUPS_STOPPED`], any `-error` alert,
+/// or one of [`CUPS_TROUBLE`] that is no warning or report); otherwise printing is busy and idle is ready.
+pub fn parse_cups_status(text: &str) -> (State, Option<String>) {
+    let first = text.lines().next().unwrap_or("");
+    let trouble: Vec<&str> = cups_alerts(text)
         .filter(|a| {
-            let key = a.trim_end_matches("-report").trim_end_matches("-warning");
-            !a.ends_with("-warning")
-                && !a.ends_with("-report")
-                && (a.ends_with("-error") || CUPS_TROUBLE.iter().any(|t| key.starts_with(t)))
+            let is = |keys: &[&str]| keys.iter().any(|key| a.starts_with(key));
+            let minor = a.ends_with("-warning") || a.ends_with("-report");
+            is(CUPS_STOPPED) || (!minor && (a.ends_with("-error") || is(CUPS_TROUBLE)))
         })
         .collect();
     if first.contains(" disabled") {
@@ -280,6 +289,7 @@ pub fn parse_windows_status(text: &str) -> Probe {
         reason: (!trouble.is_empty()).then(|| trouble.join(" ")),
         queued_ids: None,
         queued: count.trim().parse().ok(),
+        connecting: false,
     }
 }
 
@@ -328,6 +338,43 @@ mod tests {
             parse_cups_status(stopped),
             (State::Error, Some("Unable to send data to printer.".into()))
         );
+    }
+
+    /// The network backends raise what they read over SNMP as warnings.
+    #[test]
+    fn a_warning_of_what_stops_a_printer_is_trouble_and_of_what_runs_low_is_not() {
+        let state = |alert: &str| {
+            parse_cups_status(&format!(
+                "printer HP is idle.  enabled since Tue\n\tAlerts: {alert}\n"
+            ))
+        };
+        for alert in [
+            "media-jam-warning",
+            "cover-open-warning",
+            "door-open-report",
+        ] {
+            assert_eq!(state(alert), (State::Error, Some(alert.into())));
+        }
+        for alert in [
+            "media-low-warning",
+            "media-empty-warning",
+            "toner-low-report",
+            "media-low",
+        ] {
+            assert_eq!(state(alert), (State::Ready, None), "{alert}");
+        }
+    }
+
+    /// CUPS raises it at the start of every job to a network printer.
+    #[test]
+    fn connecting_to_a_network_printer_is_not_yet_trouble() {
+        let text =
+            "printer HP now printing HP-12.  enabled since Tue\n\tAlerts: connecting-to-device\n";
+        assert_eq!(parse_cups_status(text), (State::Busy, None));
+        assert!(connecting_to_device(text));
+        assert!(!connecting_to_device(
+            "printer HP is idle.\n\tAlerts: none\n"
+        ));
     }
 
     #[test]

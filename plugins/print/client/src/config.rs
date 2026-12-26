@@ -28,6 +28,18 @@ pub struct ServerCfg {
     pub contest: Option<i32>,
 }
 
+impl ServerCfg {
+    /// What the station's saved jobs name this server by: the token stays out
+    /// of the file, and the order of the config's servers may change.
+    pub fn key(&self) -> String {
+        let url = self.url.trim_end_matches('/');
+        match self.contest {
+            Some(id) => format!("{url}?contest_id={id}"),
+            None => url.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterCfg {
     /// The name the station's heartbeat lists, and a job pinned to this
@@ -36,7 +48,9 @@ pub struct PrinterCfg {
     /// CUPS or Windows queue name. Empty means the system default.
     #[serde(default)]
     pub os_id: Option<String>,
-    /// `lp -d {printer} {file}`, or `folder:/path` to write a PDF instead.
+    /// `folder:/path` to write PDFs there, or a program to print with, as in
+    /// `my-printer {printer} {file}`. The station cannot ask either about its
+    /// health, so a CUPS or Windows printer is named by `os_id`.
     #[serde(default)]
     pub command: Option<String>,
 }
@@ -45,13 +59,6 @@ pub struct PrinterCfg {
 pub struct Config {
     #[serde(default = "default_poll")]
     pub poll_interval_secs: u64,
-    /// No longer read: the contest's Printing > Max pages setting is the one
-    /// page limit, checked when a job is sent. A station that refused a job
-    /// the server had accepted failed it after the contestant had waited for
-    /// it and spent a print on it. Kept so older config files still load, and
-    /// so `run` can say it is ignored.
-    #[serde(default, skip_serializing)]
-    pub max_pages: Option<u32>,
     #[serde(default = "default_paper")]
     pub paper: String,
     #[serde(default = "default_font_size")]
@@ -73,7 +80,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             poll_interval_secs: default_poll(),
-            max_pages: None,
             paper: default_paper(),
             font_size: default_font_size(),
             banner: String::new(),
@@ -121,7 +127,6 @@ mod tests {
     fn round_trips_through_toml() {
         let cfg = Config {
             poll_interval_secs: 5,
-            max_pages: None,
             paper: "Letter".into(),
             font_size: 10.0,
             banner: "Regionals".into(),
@@ -156,23 +161,7 @@ mod tests {
         "#;
         let cfg: Config = toml::from_str(text).unwrap();
         assert_eq!(cfg.poll_interval_secs, 3);
-        assert_eq!(cfg.max_pages, None);
         assert_eq!(cfg.paper, "A4");
         assert_eq!(cfg.font_size, 9.0);
-    }
-
-    /// A file `setup` wrote before the station stopped checking pages still
-    /// loads, and saving it again drops the stale limit.
-    #[test]
-    fn an_older_files_page_limit_loads_and_is_not_written_back() {
-        let text = r#"
-            max_pages = 10
-            [[printer]]
-            name = "p"
-        "#;
-        let cfg: Config = toml::from_str(text).unwrap();
-        assert_eq!(cfg.max_pages, Some(10));
-        let saved = toml::to_string_pretty(&cfg).unwrap();
-        assert!(!saved.contains("max_pages"), "{saved}");
     }
 }

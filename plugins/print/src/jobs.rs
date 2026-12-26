@@ -7,9 +7,9 @@ use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::auth::RoomRoute;
-use crate::lifecycle::{self, Change, JobStatus, bind_opt};
-use crate::models::{JobRow, StationJob};
+use crate::auth::{RoomRoute, room_key};
+use crate::lifecycle::{self, Change, JobStatus, ROOM_KEY, bind_opt};
+use crate::models::{AHEAD_MAX, HeldJob, JobRow, StationJob};
 
 /// Where the job's contestant sits in its contest (`room`, `seat`), read when
 /// the job is listed, so a seat set or moved after the job was sent still
@@ -23,11 +23,22 @@ macro_rules! seat_cols {
     };
 }
 
+/// The contestant's name as their account has it now (`username` is the login
+/// the job was sent under).
+macro_rules! name_col {
+    () => {
+        "(SELECT u.display_name FROM \"user\" u WHERE u.id = print_job.user_id) AS display_name"
+    };
+}
+
 // Timestamps come back as epoch seconds.
 const JOB_COLS: &str = concat!(
-    "id, contest_id, user_id, username, display_name, problem_label, \
-    submission_id, language, filename, pages_est, pages, target_printer, status, \
-    claimed_by, claimed_printer, error, ",
+    "id, contest_id, user_id, username, problem_label, \
+    submission_id, language, filename, pages_est, pages, target_station, target_printer, \
+    status, claimed_by, claimed_printer, error, \
+    (status IN ('printing', 'done') OR may_be_printed) AS may_be_printed, ",
+    name_col!(),
+    ", ",
     seat_cols!(),
     ", (SELECT c.title FROM contest c WHERE c.id = print_job.contest_id) AS contest_title, \
     EXTRACT(EPOCH FROM created_at) AS created_at, \
@@ -36,8 +47,10 @@ const JOB_COLS: &str = concat!(
 );
 
 const STATION_JOB_COLS: &str = concat!(
-    "id, contest_id, username, display_name, problem_label, \
+    "id, contest_id, username, problem_label, \
     language, filename, source, target_printer, ",
+    name_col!(),
+    ", ",
     seat_cols!(),
     ", EXTRACT(EPOCH FROM created_at) AS created_at"
 );
@@ -47,7 +60,6 @@ pub struct NewJob {
     pub contest_id: Option<i32>,
     pub user_id: i32,
     pub username: String,
-    pub display_name: Option<String>,
     pub problem_label: Option<String>,
     pub submission_id: Option<i32>,
     pub language: String,
@@ -65,6 +77,8 @@ pub struct JobFilters {
     pub contest_id: Option<i32>,
     pub station: Option<String>,
     pub printer: Option<String>,
+    /// Only jobs of contestants in this room, matched whole.
+    pub room: Option<String>,
     pub search: Option<String>,
     pub page: i64,
     pub per_page: i64,
@@ -86,7 +100,8 @@ pub struct JobWithSource {
 pub fn fetch_job_source(host: &Host, id: i64) -> Result<Option<JobWithSource>, SdkError> {
     let mut p = Params::new();
     let sql = format!(
-        "SELECT id, source, language, filename, username, display_name FROM print_job WHERE id = {}",
+        "SELECT id, source, language, filename, username, {} FROM print_job WHERE id = {}",
+        name_col!(),
         p.bind(id)
     );
     host.db.query_one_with_args(&sql, &p.into_args())
@@ -107,7 +122,7 @@ struct CountRow {
     count: i64,
 }
 
-const INSERT_COLS: &str = "contest_id, user_id, username, display_name, problem_label, \
+const INSERT_COLS: &str = "contest_id, user_id, username, problem_label, \
     submission_id, language, filename, source, pages_est, status, quota_counted";
 
 /// Bind one job's values into `p` and return its `(...)` VALUES tuple. Binding
@@ -116,11 +131,10 @@ const INSERT_COLS: &str = "contest_id, user_id, username, display_name, problem_
 /// ($1..$11, $12..$22, ...).
 fn bind_row(p: &mut Params, job: &NewJob) -> String {
     format!(
-        "({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+        "({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
         bind_opt(p, job.contest_id),
         p.bind(job.user_id),
         p.bind(job.username.clone()),
-        bind_opt(p, job.display_name.clone()),
         bind_opt(p, job.problem_label.clone()),
         bind_opt(p, job.submission_id),
         p.bind(job.language.clone()),
@@ -278,6 +292,39 @@ pub fn list_my_jobs(
     host.db.query_with_args(&sql, &p.into_args())
 }
 
+/// How many queued jobs wait before `job`, its contestant's oldest queued one,
+/// for the printers that serve its room, counted up to [`AHEAD_MAX`].
+/// `listed` holds the rooms stations print by name.
+pub fn jobs_ahead(host: &Host, job: &JobRow, listed: Vec<String>) -> Result<i64, SdkError> {
+    let room = job.room.as_deref().map(room_key).unwrap_or_default();
+    let route = if listed.contains(&room) {
+        RoomRoute {
+            own: vec![room],
+            ..Default::default()
+        }
+    } else {
+        RoomRoute {
+            listed,
+            ..Default::default()
+        }
+    };
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT COUNT(*) AS count FROM (SELECT 1 FROM print_job \
+           WHERE status = 'pending' AND contest_id = {} \
+             AND (created_at, id) < (SELECT o.created_at, o.id FROM print_job o WHERE o.id = {}) \
+             AND {} LIMIT {}) ahead",
+        bind_opt(&mut p, job.contest_id),
+        p.bind(job.id),
+        lifecycle::routes_room(&mut p, &route),
+        p.bind(AHEAD_MAX)
+    );
+    Ok(host
+        .db
+        .query_one_with_args::<CountRow>(&sql, &p.into_args())?
+        .map_or(0, |r| r.count))
+}
+
 fn build_filter_where(p: &mut Params, f: &JobFilters) -> String {
     let mut clauses: Vec<String> = Vec::new();
     if let Some(s) = f.status {
@@ -292,6 +339,9 @@ fn build_filter_where(p: &mut Params, f: &JobFilters) -> String {
     if let Some(printer) = f.printer.as_ref().filter(|s| !s.is_empty()) {
         clauses.push(format!("claimed_printer = {}", p.bind(printer.clone())));
     }
+    if let Some(room) = f.room.as_ref().filter(|r| !r.trim().is_empty()) {
+        clauses.push(format!("{ROOM_KEY} = {}", p.bind(room_key(room))));
+    }
     if let Some(term) = f
         .search
         .as_ref()
@@ -300,7 +350,9 @@ fn build_filter_where(p: &mut Params, f: &JobFilters) -> String {
     {
         let ph = p.bind(format!("%{term}%"));
         clauses.push(format!(
-            "(username ILIKE {ph} OR COALESCE(display_name, '') ILIKE {ph} \
+            "(username ILIKE {ph} \
+             OR EXISTS (SELECT 1 FROM \"user\" u \
+                        WHERE u.id = print_job.user_id AND u.display_name ILIKE {ph}) \
              OR filename ILIKE {ph} OR COALESCE(problem_label, '') ILIKE {ph} \
              OR EXISTS (SELECT 1 FROM contest_user cu \
                         WHERE cu.contest_id = print_job.contest_id AND cu.user_id = print_job.user_id \
@@ -354,42 +406,95 @@ pub fn list_admin_jobs(host: &Host, f: &JobFilters) -> Result<(Vec<JobRow>, i64)
     // `created_at`, and statuses and usernames tie too: the id keeps each
     // page's rows its own.
     let direction = sort_direction(&f.sort_order);
-    let lease_expired = lifecycle::lease_expired_sql(&mut pp);
     let stalled = lifecycle::stalled_sql(&mut pp);
     let page_sql = format!(
-        "SELECT {JOB_COLS}, {lease_expired} AS lease_expired, {stalled} AS stalled FROM print_job {where_clause} ORDER BY {} {direction}, id {direction} LIMIT {limit_ph} OFFSET {offset_ph}",
+        "SELECT {JOB_COLS}, {stalled} AS stalled FROM print_job {where_clause} ORDER BY {} {direction}, id {direction} LIMIT {limit_ph} OFFSET {offset_ph}",
         sort_column(&f.sort_by),
     );
     let mut rows = host
         .db
         .query_with_args::<JobRow>(&page_sql, &pp.into_args())?;
     for row in &mut rows {
-        row.actions = lifecycle::staff_moves(row.status, row.lease_expired, row.stalled);
+        row.actions = lifecycle::staff_moves(row.status, row.stalled);
     }
     Ok((rows, total))
 }
 
-/// Jobs `station` may claim now onto its printers, oldest first.
+/// The contests with jobs a station may be offered.
+pub fn waiting_contests(host: &Host) -> Result<Vec<i32>, SdkError> {
+    #[derive(Deserialize)]
+    struct Contest {
+        contest_id: i32,
+    }
+    let rows: Vec<Contest> = host.db.query(
+        "SELECT DISTINCT contest_id FROM print_job \
+         WHERE status IN ('pending', 'claimed') AND contest_id IS NOT NULL",
+    )?;
+    Ok(rows.into_iter().map(|r| r.contest_id).collect())
+}
+
+/// Jobs `station` may claim now onto one of `printers`, oldest first and those
+/// handed back [`lifecycle::RETURNS_IN_TURN`] times after the rest: at most
+/// `limit` unpinned ones and `limit` pinned to each printer, so a pile pinned
+/// to one printer never hides what another could print.
 pub fn list_station_jobs(
     host: &Host,
     station: &str,
+    printers: &[String],
     route: &RoomRoute,
     contest_filter: Option<i32>,
     limit: i64,
 ) -> Result<Vec<StationJob>, SdkError> {
     let mut p = Params::new();
-    let mut sql = format!(
-        "SELECT {STATION_JOB_COLS} FROM print_job WHERE {}",
-        lifecycle::claimable(&mut p, station, route)
-    );
+    let mut claimable = lifecycle::claimable(&mut p, station, printers, route);
     if let Some(cid) = contest_filter {
-        sql.push_str(&format!(" AND contest_id = {}", p.bind(cid)));
+        claimable.push_str(&format!(" AND contest_id = {}", p.bind(cid)));
     }
-    sql.push_str(&format!(
-        " ORDER BY created_at ASC LIMIT {}",
+    let turn = format!("returns >= {}, created_at, id", lifecycle::RETURNS_IN_TURN);
+    let sql = format!(
+        "SELECT {STATION_JOB_COLS} FROM print_job WHERE id IN ( \
+           SELECT id FROM (SELECT id, ROW_NUMBER() OVER ( \
+               PARTITION BY target_printer ORDER BY {turn}) AS nth \
+             FROM print_job WHERE {claimable}) ranked WHERE nth <= {}) \
+         ORDER BY {turn}",
         p.bind(limit.clamp(1, 100))
-    ));
+    );
     host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// A name for a new claim. Made before the claim is, so the station is
+/// answered with its own claim's name and never that of another made since.
+pub fn new_claim_id(host: &Host) -> Result<String, SdkError> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+    host.db
+        .query_one::<Id>("SELECT gen_random_uuid()::text AS id")?
+        .map(|row| row.id)
+        .ok_or_else(|| SdkError::Other("the database made no claim id".into()))
+}
+
+/// The jobs of `holding` that `station` no longer holds by the claim it names.
+pub fn void_claims(host: &Host, station: &str, holding: &[HeldJob]) -> Result<Vec<i64>, SdkError> {
+    if holding.is_empty() {
+        return Ok(Vec::new());
+    }
+    #[derive(Deserialize)]
+    struct Void {
+        job_id: i64,
+    }
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT h.job_id FROM jsonb_to_recordset({}::jsonb) AS h(job_id bigint, claim_id text) \
+         WHERE NOT EXISTS (SELECT 1 FROM print_job j \
+           WHERE j.id = h.job_id AND j.claim_id = h.claim_id AND j.claimed_by = {} \
+             AND j.status IN ('claimed', 'printing'))",
+        p.bind(serde_json::to_value(holding)?),
+        p.bind(station.to_string())
+    );
+    let rows: Vec<Void> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows.into_iter().map(|r| r.job_id).collect())
 }
 
 /// Perform `change` on job `id`. Returns false when the job is not in a state
@@ -465,7 +570,6 @@ mod tests {
             contest_id: Some(1),
             user_id: 10,
             username: "alice".into(),
-            display_name: None,
             problem_label: Some("A".into()),
             submission_id: Some(42),
             language: "cpp".into(),
@@ -530,6 +634,7 @@ mod tests {
             station: "st-1",
             printer: "main",
             route: &RoomRoute::default(),
+            claim_id: "c1",
         };
         assert!(apply(&host, 7, &claim, None).unwrap());
         assert!(!apply(&host, 7, &claim, None).unwrap());
@@ -537,27 +642,17 @@ mod tests {
     }
 
     #[test]
-    fn station_listing_offers_exactly_the_claimable_jobs() {
+    fn station_listing_offers_exactly_the_claimable_jobs_a_few_per_pin() {
         let host = Host::mock();
-        list_station_jobs(&host, "global/hall", &RoomRoute::default(), None, 10).unwrap();
+        let free = ["main".to_string()];
+        let route = RoomRoute::default();
+        list_station_jobs(&host, "global/hall", &free, &route, None, 10).unwrap();
         let mut p = Params::new();
-        let claimable = lifecycle::claimable(&mut p, "global/hall", &RoomRoute::default());
-        assert!(host.db.queries()[0].sql.contains(&claimable));
-    }
-
-    #[test]
-    fn a_station_is_offered_only_jobs_its_printers_take_before_the_limit() {
-        let host = Host::mock();
-        list_station_jobs(&host, "global/hall", &RoomRoute::default(), None, 10).unwrap();
+        let claimable = lifecycle::claimable(&mut p, "global/hall", &free, &route);
         let sql = &host.db.queries()[0].sql;
-        let fits = sql
-            .find(
-                "(target_printer IS NULL OR target_printer IN \
-                 (SELECT e->>'name' FROM print_station s, jsonb_array_elements(s.printers) e \
-                 WHERE s.name = $",
-            )
-            .unwrap_or_else(|| panic!("no printer filter: {sql}"));
-        assert!(fits < sql.find("LIMIT").unwrap(), "{sql}");
+        let filter = sql.find(&claimable).expect("the claimable filter");
+        assert!(filter < sql.find("nth <=").unwrap(), "{sql}");
+        assert!(sql.contains("PARTITION BY target_printer"), "{sql}");
     }
 
     #[test]
@@ -573,6 +668,7 @@ mod tests {
             contest_id: Some(1),
             station: None,
             printer: None,
+            room: None,
             search: Some("a".into()),
             page: 1,
             per_page: 20,
@@ -603,6 +699,7 @@ mod tests {
                 contest_id: None,
                 station: None,
                 printer: None,
+                room: None,
                 search: None,
                 page: 2,
                 per_page: 25,

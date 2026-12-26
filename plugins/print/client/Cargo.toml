@@ -21,13 +21,15 @@ path = "src/main.rs"
 anyhow = "1"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
-ctrlc = "3"
+# `termination`: a stop from systemd (SIGTERM) finishes the jobs being sent.
+ctrlc = { version = "3", features = ["termination"] }
 dialoguer = "0.11"
 printpdf = "0.7.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 toml = "0.8"
+ttf-parser = "0.19"
 unicode-width = "0.2"
 ureq = { version = "2", features = ["json"] }
 
@@ -35,6 +37,11 @@ ureq = { version = "2", features = ["json"] }
 [dev-dependencies]
 broccoli-server-sdk = { path = "../../../packages/server-sdk", features = ["guest"] }
 print-plugin = { path = ".." }
+
+# Each test that prints lays out a page and embeds the whole CJK font, which
+# takes seconds with an unoptimized PDF writer.
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = "z"

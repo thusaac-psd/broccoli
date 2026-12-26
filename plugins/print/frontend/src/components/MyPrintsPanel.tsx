@@ -7,6 +7,7 @@ import {
 import { QueryLoading, QueryView } from '@broccoli/web-sdk/ui';
 import { Printer } from 'lucide-react';
 
+import { LIMITS } from '../contract.gen';
 import { MY_JOBS_KEY } from '../hooks/useAnnouncePrinted';
 import { usePrintApi } from '../hooks/usePrintApi';
 import { usePrintSettings } from '../hooks/usePrintSettings';
@@ -76,15 +77,29 @@ export function MyPrintsPanel({ contestId }: Props) {
             {resp.data.slice(0, 5).map((job) => (
               <div
                 key={job.id}
-                className="flex items-center gap-2 px-3 py-1.5 text-xs"
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5 text-xs"
               >
                 <span className="w-8 shrink-0 text-muted-foreground tabular-nums">
                   #{job.id}
                 </span>
-                <span className="min-w-0 truncate text-foreground">
+                <span className="min-w-0 flex-1 truncate text-foreground">
                   {job.filename}
                 </span>
                 <StatusPill status={job.status} />
+                {job.status === 'failed' && (
+                  <p className="basis-full text-red-600 dark:text-red-400">
+                    {t('print.myPrints.failed')}
+                  </p>
+                )}
+                {job.ahead !== null && (
+                  <p className="basis-full text-muted-foreground tabular-nums">
+                    {job.ahead >= LIMITS.AHEAD_MAX
+                      ? t('print.myPrints.aheadMany', {
+                          count: LIMITS.AHEAD_MAX,
+                        })
+                      : t('print.myPrints.ahead', { count: job.ahead })}
+                  </p>
+                )}
               </div>
             ))}
           </div>

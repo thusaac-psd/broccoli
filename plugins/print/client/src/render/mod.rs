@@ -4,7 +4,7 @@ pub mod highlight;
 pub mod layout;
 mod pdf;
 
-pub use pdf::DocMeta;
+pub use pdf::{DocMeta, Paper};
 
 use anyhow::Result;
 
@@ -47,7 +47,8 @@ mod tests {
         DocMeta {
             banner: "Regionals 2026".into(),
             problem_label: Some("A".into()),
-            who: "team-alpha".into(),
+            who: "Team Alpha".into(),
+            username: "team01".into(),
             seat: "B10 \u{b7} Hall B".into(),
             filename: "main.cpp".into(),
             when: "12:34".into(),

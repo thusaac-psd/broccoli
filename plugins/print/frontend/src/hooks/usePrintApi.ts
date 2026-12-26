@@ -2,7 +2,7 @@ import { usePluginRoutes } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
 import type { Routes } from '../contract.gen';
-import type { AdminJobsQuery, ArbitraryJobInput } from '../types';
+import type { AdminJobsQuery, ArbitraryJobInput, PrinterRef } from '../types';
 
 const CONTEST = '/api/plugins/print/contests/{contest_id}';
 const ADMIN = '/api/plugins/print/admin';
@@ -38,16 +38,20 @@ export function usePrintApi() {
       cancelJob: (id: number) =>
         routes.post(`${ADMIN}/jobs/{id}/cancel`, { path: { id } }),
 
+      contestSummary: (contest_id: number) =>
+        routes.get(`${CONTEST}/summary`, { path: { contest_id } }),
+
       listStations: (contest_id: number) =>
         routes.get(`${ADMIN}/stations`, { query: { contest_id } }),
 
       getJob: (id: number) =>
         routes.get(`${ADMIN}/jobs/{id}`, { path: { id } }),
 
-      pinJob: (id: number, printer: string | null) =>
+      /** Sends a job to one printer, or with none to any. */
+      pinJob: (id: number, target: PrinterRef | null) =>
         routes.post(`${ADMIN}/jobs/{id}/pin`, {
           path: { id },
-          body: { printer },
+          body: { target },
         }),
     }),
     [routes],

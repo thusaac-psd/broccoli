@@ -155,6 +155,7 @@ dependencies = [
  "serde_json",
  "syntect",
  "toml 0.8.23",
+ "ttf-parser",
  "unicode-width",
  "ureq",
 ]
