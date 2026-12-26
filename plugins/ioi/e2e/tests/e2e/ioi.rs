@@ -3244,3 +3244,93 @@ async fn the_results_hold_follows_the_feedback_level_and_the_end() {
         "a staff board, after the end"
     );
 }
+
+/// A disqualified contestant stays on the board with their scores, last and
+/// unranked, so those below them move up; only staff read why. The feeds a
+/// broadcast reads mark their row and their runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disqualified_contestant_is_shown_last_and_unranked() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_dq_admin", "password", "admin")
+        .await;
+    let copier = app
+        .create_authenticated_user("ioi_dq_copier", "password")
+        .await;
+    let honest = app
+        .create_authenticated_user("ioi_dq_honest", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI DQ Problem").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI DQ Contest", "ioi", true, true)
+        .await;
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({
+            "scoring_mode": "max_submission",
+            "scoreboard_visibility": "all_contest_viewers",
+        }),
+    )
+    .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &copier).await;
+    app.register_for_contest(contest_id, &honest).await;
+    seed_accepted_ioi_submission(&app, "ioi_dq_copier", problem_id, contest_id, 100.0).await;
+    seed_accepted_ioi_submission(&app, "ioi_dq_honest", problem_id, contest_id, 40.0).await;
+    let copier_id = user::Entity::find()
+        .filter(user::Column::Username.eq("ioi_dq_copier"))
+        .one(&app.db)
+        .await
+        .expect("query the copier")
+        .expect("the copier exists")
+        .id;
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/disqualification"),
+            &json!({
+                "user_ids": [copier_id],
+                "disqualified": true,
+                "reason": "Copied code",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let ioi = format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}");
+    let res = app
+        .get_with_token(&format!("{ioi}/scoreboard"), &admin)
+        .await;
+    let rows = res.body["rankings"].as_array().expect("rankings");
+    assert_eq!(rows[0]["username"], "ioi_dq_honest", "{}", res.text);
+    assert_eq!(rows[0]["rank"], 1, "{}", res.text);
+    assert!(rows[0].get("disqualified").is_none(), "{}", res.text);
+    assert_eq!(rows[1]["username"], "ioi_dq_copier", "{}", res.text);
+    assert!(rows[1]["rank"].is_null(), "{}", res.text);
+    assert_eq!(rows[1]["total_score"], 100.0, "its scores stay on its row");
+    assert_eq!(rows[1]["disqualified"], true);
+    assert_eq!(rows[1]["disqualified_reason"], "Copied code");
+
+    let res = app
+        .get_with_token(&format!("{ioi}/scoreboard"), &honest)
+        .await;
+    let row = &res.body["rankings"][1];
+    assert_eq!(row["disqualified"], true, "{}", res.text);
+    assert!(row.get("disqualified_reason").is_none(), "{}", res.text);
+
+    let res = app.get_with_token(&format!("{ioi}/board"), &admin).await;
+    assert_eq!(res.body["rows"][1]["disqualified"], true, "{}", res.text);
+    let res = app.get_with_token(&format!("{ioi}/runs"), &admin).await;
+    let marked: Vec<_> = res.body["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .filter(|run| run["disqualified"] == true)
+        .map(|run| run["user_id"].as_i64())
+        .collect();
+    assert_eq!(marked, [Some(i64::from(copier_id))], "{}", res.text);
+}

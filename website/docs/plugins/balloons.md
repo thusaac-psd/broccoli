@@ -104,7 +104,8 @@ balloon, tap the arrow (**Give back**) and it returns to the queue.
 ### First solves
 
 When a team is the first to solve a problem, its row has a gold edge and a
-star on that balloon. Tell the desk, since many contests mark first solves
+star on that balloon. The star waits while another team's earlier submission to
+the problem is still being judged, since that one may turn out to be first. Tell the desk, since many contests mark first solves
 with a special balloon or an announcement.
 
 ### Balloons on hold
@@ -116,8 +117,8 @@ still be delivered.
 
 ### Balloons to fetch back
 
-Sometimes a judge rejudges a problem and a solve no longer counts. If a runner
-already took or delivered that balloon, a **Fetch back** tab appears with a
+Sometimes a judge rejudges a problem and a solve no longer counts, or a team is
+disqualified and none of its solves do. If a runner already took or delivered that balloon, a **Fetch back** tab appears with a
 red count, listing each balloon in every room and where it is: delivered,
 so take it from the team, or not delivered, so the runner who took it still has
 it. Collect it, then tap **Fetched back**. A runner carrying such a balloon sees

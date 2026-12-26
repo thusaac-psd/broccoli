@@ -142,15 +142,17 @@ pub fn hold_opens_ms(time: &ContestTime, duration_ms: i64, hold_minutes: i32) ->
 /// `$2` is the contest's [`Windows`] as JSON, read by each contestant's user
 /// id, or its default for everyone timed as the contest.
 ///
-/// A solve counts when the contestant is enrolled, their account is active,
-/// the problem is still in the contest, and the submission was made between
+/// A solve counts when the contestant is enrolled and not disqualified (as on
+/// a scoreboard, their solves count for nothing), their account is active, the
+/// problem is still in the contest, and the submission was made between
 /// their start and their end, both on their own clock. It is held when it
 /// was made from their window's `hold_from_ms` on. The first solve of a
 /// problem is the earliest on contestants' own clocks, ties broken by
 /// submission id, among the solves that count, and only once every
-/// contestant's clock has passed it (`settled_ms`): a later starter could
-/// still solve earlier on their own clock, and a first-solve balloon that
-/// went out cannot come back. Only a standing result
+/// contestant's clock has passed it (`settled_ms`) and no other contestant's
+/// submission made as early is still being judged: a later starter could
+/// still solve earlier on their own clock, that submission may turn out the
+/// first, and a first-solve balloon that went out cannot come back. Only a standing result
 /// counts: one the host may still change (in flight, or a system error a
 /// retry may take back) earns nothing yet.
 pub fn solves() -> String {
@@ -175,6 +177,7 @@ solves AS ( \
   FROM submission s \
   CROSS JOIN c \
   JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = s.user_id \
+    AND cu.disqualified_at IS NULL \
   CROSS JOIN LATERAL (SELECT COALESCE($2::jsonb -> 'windows' -> cu.user_id::text, \
                                       $2::jsonb -> 'default') AS win) w \
   WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} {extra} \
@@ -191,9 +194,19 @@ eligible AS ( \
   JOIN contest_problem cp ON cp.contest_id = c.id AND cp.problem_id = so.problem_id \
 ), \
 firsts AS ( \
-  SELECT DISTINCT ON (problem_id) problem_id, user_id FROM eligible \
-  WHERE solved_elapsed_ms <= ($2::jsonb->>'settled_ms')::float8 \
-  ORDER BY problem_id, solved_elapsed_ms, submission_id \
+  SELECT f.problem_id, f.user_id FROM ( \
+    SELECT DISTINCT ON (problem_id) problem_id, user_id, solved_elapsed_ms FROM eligible \
+    WHERE solved_elapsed_ms <= ($2::jsonb->>'settled_ms')::float8 \
+    ORDER BY problem_id, solved_elapsed_ms, submission_id \
+  ) f \
+  WHERE NOT EXISTS ( \
+    SELECT 1 FROM submission s \
+    CROSS JOIN c \
+    JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = s.user_id \
+      AND cu.disqualified_at IS NULL \
+    WHERE s.contest_id = c.id AND s.problem_id = f.problem_id \
+      AND s.user_id <> f.user_id AND NOT ({standing}) \
+      AND {elapsed} <= f.solved_elapsed_ms) \
 )"
     )
 }
