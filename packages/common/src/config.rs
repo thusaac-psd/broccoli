@@ -16,14 +16,22 @@ pub struct DlqConfig {
     pub retry_cleanup_interval_secs: u64,
     #[serde(default = "default_dlq_retry_max_age_secs")]
     pub retry_max_age_secs: u64,
-    /// Hard cap on how long a row may sit in a claimed, non-terminal state
-    /// (`Pending`/`Compiling`/`Running`) measured from its immutable `leased_at`
-    /// dispatch anchor - independent of `lease_heartbeat_at`, which a live server
-    /// keeps refreshing even for a silently-wedged worker. Past this age the
-    /// stuck-job detector recovers the row directly. Well above the worst-case
-    /// legitimate evaluate, below the 6h `stuck_job_timeout_secs` net. `0` disables.
-    #[serde(default = "default_dlq_max_inflight_secs")]
-    pub max_inflight_secs: u64,
+    /// How long work a server judges may make no progress before the server
+    /// stops refreshing its lease, so the work is taken back once the lease
+    /// lapses: no operation of it started or finished, and it waits for no
+    /// worker, permit or fan-out slot. Work that progresses or waits its turn
+    /// is never taken back, however long ago it was claimed. Well above the
+    /// longest single operation, below the 6h `stuck_job_timeout_secs` net.
+    /// `0` disables.
+    #[serde(default = "default_dlq_max_idle_secs")]
+    pub max_idle_secs: u64,
+}
+
+impl DlqConfig {
+    /// [`Self::max_idle_secs`], `None` when disabled.
+    pub fn max_idle(&self) -> Option<std::time::Duration> {
+        (self.max_idle_secs != 0).then(|| std::time::Duration::from_secs(self.max_idle_secs))
+    }
 }
 
 fn default_dlq_max_retries() -> u8 {
@@ -47,7 +55,7 @@ fn default_dlq_retry_cleanup_interval_secs() -> u64 {
 fn default_dlq_retry_max_age_secs() -> u64 {
     7200
 }
-fn default_dlq_max_inflight_secs() -> u64 {
+fn default_dlq_max_idle_secs() -> u64 {
     3600
 }
 
@@ -61,7 +69,7 @@ impl Default for DlqConfig {
             stuck_job_scan_interval_secs: default_dlq_stuck_job_scan_interval_secs(),
             retry_cleanup_interval_secs: default_dlq_retry_cleanup_interval_secs(),
             retry_max_age_secs: default_dlq_retry_max_age_secs(),
-            max_inflight_secs: default_dlq_max_inflight_secs(),
+            max_idle_secs: default_dlq_max_idle_secs(),
         }
     }
 }

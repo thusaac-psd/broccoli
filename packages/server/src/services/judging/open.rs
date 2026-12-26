@@ -343,7 +343,8 @@ pub(crate) async fn apply_judgement(
     if judgement.is_current {
         return Ok(ApplyJudgement::AlreadyCurrent);
     }
-    if !judgement.is_finalized {
+    // A replacement's system error the retry still decides is no result yet.
+    if !judgement.is_finalized || super::unit::retry_undecided(&judgement, &sub) {
         return Ok(ApplyJudgement::NotFinalized);
     }
     if judgement.status == SubmissionStatus::Superseded {
@@ -429,17 +430,7 @@ pub(crate) async fn apply_when_final(
     // The submission row is locked before the judgement, as in every
     // judgement transition, in a statement of its own: the claim below then
     // reads the judgement as the transaction that held the lock left it.
-    if txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT s.id FROM submission s \
-             WHERE s.id = (SELECT submission_id FROM submission_judgement WHERE id = $1) \
-             FOR NO KEY UPDATE",
-            [judgement_id.into()],
-        ))
-        .await?
-        .is_none()
-    {
+    if !super::unit::lock_submission_of(&txn, judgement_id).await? {
         return Ok(None);
     }
     let Some(row) = txn
@@ -540,16 +531,13 @@ pub(crate) async fn discard_judgement(
     judgement_id: i32,
     operator_id: i32,
 ) -> Result<DiscardJudgement, DbErr> {
-    let locked = submission::Entity::find_by_id(submission_id)
-        .select_only()
-        .column(submission::Column::Id)
+    let Some(sub) = submission::Entity::find_by_id(submission_id)
         .lock_exclusive()
-        .into_tuple::<i32>()
         .one(txn)
-        .await?;
-    if locked.is_none() {
+        .await?
+    else {
         return Ok(DiscardJudgement::SubmissionNotFound);
-    }
+    };
     let Some(judgement) = submission_judgement::Entity::find_by_id(judgement_id)
         .filter(submission_judgement::Column::SubmissionId.eq(submission_id))
         .one(txn)
@@ -560,7 +548,7 @@ pub(crate) async fn discard_judgement(
     if judgement.is_current {
         return Ok(DiscardJudgement::IsCurrent);
     }
-    if !judgement.is_finalized {
+    if !judgement.is_finalized || super::unit::retry_undecided(&judgement, &sub) {
         return Ok(DiscardJudgement::NotFinalized);
     }
     test_case_result::Entity::delete_many()

@@ -16,7 +16,10 @@ export interface MessageTypeMeta {
   retryable: boolean;
 }
 
-export function messageTypeMeta(type: string): MessageTypeMeta {
+export function messageTypeMeta(
+  type: string,
+  errorCode?: string,
+): MessageTypeMeta {
   if (type === 'stuck_submission') {
     return {
       labelKey: 'dlq.type.stuckSubmission',
@@ -42,7 +45,9 @@ export function messageTypeMeta(type: string): MessageTypeMeta {
     return {
       labelKey: 'dlq.type.stuckSubmissionJudgement',
       icon: History,
-      retryable: false,
+      // A failed rejudge is retried by a new one; nothing judges any other
+      // stuck deferred judgement again.
+      retryable: errorCode === 'REJUDGE_FAILED',
     };
   }
   if (type === 'hook_event') {

@@ -2904,7 +2904,7 @@ export interface paths {
     put?: never;
     /**
      * Bulk-retry DLQ messages
-     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
+     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, REJUDGE_FAILED messages, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
      */
     post: operations['bulkRetryDlq'];
     delete?: never;
@@ -2968,7 +2968,7 @@ export interface paths {
     put?: never;
     /**
      * Retry a DLQ message
-     * @description Retries a dead letter message by resetting the submission to Queued (the claim fiber then promotes it to Pending) and re-dispatching it to the plugin-based judging system. A hook_event message gives its event a fresh run: its attempts start over and it is delivered to the hook plugins still owed it; the message stays unresolved until the event completes, which resolves it. Only stuck_submission and hook_event messages can be retried; operation_task, stuck_code_run and stuck_submission_judgement messages are visibility-only from here. A stuck_submission message stays unresolved with the retry recorded in its history until the rejudge ends with a verdict other than a system error, which resolves it. Requires `dlq:manage` permission.
+     * @description Retries a dead letter message by resetting the submission to Queued (the claim fiber then promotes it to Pending) and re-dispatching it to the plugin-based judging system. A hook_event message gives its event a fresh run: its attempts start over and it is delivered to the hook plugins still owed it; the message stays unresolved until the event completes, which resolves it. A stuck_submission_judgement message with the code REJUDGE_FAILED opens a new rejudge of its submission and is resolved at once, with the submission's other REJUDGE_FAILED messages. Only these, stuck_submission and hook_event messages can be retried; operation_task, stuck_code_run and other stuck_submission_judgement messages are visibility-only from here. A stuck_submission message stays unresolved with the retry recorded in its history until the rejudge ends with a verdict other than a system error, which resolves it. Requires `dlq:manage` permission.
      */
     post: operations['retryDlqMessage'];
     delete?: never;
@@ -5015,13 +5015,18 @@ export interface components {
       skipped: number;
     };
     BulkRetryError: {
-      /** @example Message not found */
-      error: string;
+      /**
+       * @description Why it was refused, as an error body's `code`.
+       * @example NOT_FOUND
+       */
+      code: string;
       /**
        * Format: int32
        * @example 7
        */
       id: number;
+      /** @example Submission 7 not found */
+      message: string;
     };
     /** @description One role given to, or taken from, several users. */
     BulkRoleChangeRequest: {
@@ -5501,6 +5506,12 @@ export interface components {
     ClosedReason: 'disabled' | 'not_loaded';
     CodeRunJudgeResult: {
       compile_output?: string | null;
+      /**
+       * @description Why the run failed. Of a system error's codes, only one about what the
+       *     caller sent (`HostCode::is_about_the_input`) is shown to a caller
+       *     without `system:view`.
+       */
+      error_code?: string | null;
       error_message?: string | null;
       /** Format: date-time */
       judged_at?: string | null;
@@ -12242,7 +12253,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED); or a plugin it needs could not answer in time (PLUGIN_UNAVAILABLE) */
+      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id */
       503: {
         headers: {
           [name: string]: unknown;
@@ -20646,7 +20657,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED) */
+      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or a dependency went down midway, the messages retried before it staying retried (DATABASE_UNAVAILABLE) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -20814,7 +20825,7 @@ export interface operations {
           'application/json': components['schemas']['DlqRetryResponse'];
         };
       };
-      /** @description Only stuck_submission and hook_event messages can be retried, or submission is not in a retryable state (VALIDATION_ERROR) */
+      /** @description Only stuck_submission, hook_event and REJUDGE_FAILED messages can be retried, or submission is not in a retryable state (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -24958,7 +24969,7 @@ export interface operations {
           'application/json': components['schemas']['SubmissionResponseAfterMutation'];
         };
       };
-      /** @description Judgement is not finalized, or was superseded before it got a result (VALIDATION_ERROR) */
+      /** @description Judgement was superseded before it got a result (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -24994,7 +25005,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
+      /** @description The judgement is already the current one, or is still running, a system error the retry has yet to decide included (CONFLICT); or it was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -25062,7 +25073,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Cannot discard current judgement (CONFLICT) */
+      /** @description The judgement is the current one, or is still running, a system error the retry has yet to decide included (CONFLICT) */
       409: {
         headers: {
           [name: string]: unknown;

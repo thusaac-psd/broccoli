@@ -41,74 +41,59 @@ test('diffNullableField: exactly one side masked is different, never same', () =
 });
 
 test('testCaseDiffStatus: fully masked test case on both sides is unknown, not unchanged', () => {
-  // This is the exact regression scenario: a frozen/restricted test case
-  // whose verdict and score are both null on the historical AND the
-  // current judgement. The old `!==`-based comparison reported this as
-  // "unchanged" (no badge); the badge must instead surface that a diff
-  // cannot be verified, rather than silently claiming nothing changed.
-  const masked = {
-    verdict: null,
-    score: null,
-    time_used: null,
-    memory_used: null,
-    checker_output: null,
-  };
+  // A frozen or restricted test case whose verdict and score are both null
+  // on the historical and the current judgement: the badge says a diff
+  // cannot be verified, never that nothing changed.
+  const masked = { verdict: null, score: null };
   assert.equal(testCaseDiffStatus(masked, { ...masked }), 'unknown');
 });
 
-test('testCaseDiffStatus: identical observed fields is unchanged', () => {
-  const testCase = {
+test('testCaseDiffStatus: time, memory and checker output alone change nothing', () => {
+  const before = {
     verdict: 'Accepted',
     score: 100,
     time_used: 50,
     memory_used: 1024,
-    checker_output: 'exact match',
-  };
-  assert.equal(testCaseDiffStatus(testCase, { ...testCase }), 'unchanged');
-});
-
-test('testCaseDiffStatus: an observably different field is changed', () => {
-  const before = {
-    verdict: 'WrongAnswer',
-    score: 0,
-    time_used: 50,
-    memory_used: 1024,
-    checker_output: null,
-  };
-  const after = { ...before, verdict: 'Accepted', score: 100 };
-  assert.equal(testCaseDiffStatus(before, after), 'changed');
-});
-
-test('testCaseDiffStatus: a real change on an unmasked field outranks an unrelated masked field', () => {
-  const before = {
-    verdict: 'WrongAnswer',
-    score: 0,
-    time_used: null,
-    memory_used: null,
     checker_output: null,
   };
   const after = {
-    verdict: 'Accepted',
-    score: 100,
-    time_used: null,
-    memory_used: null,
-    checker_output: null,
+    ...before,
+    time_used: 53,
+    memory_used: 1100,
+    checker_output: 'ok',
   };
-  assert.equal(testCaseDiffStatus(before, after), 'changed');
+  assert.equal(testCaseDiffStatus(before, after), 'unchanged');
 });
 
-test('testCaseDiffStatus: one field masked on only one side, rest identical, is changed', () => {
-  const before = {
-    verdict: 'Accepted',
-    score: 100,
-    time_used: 50,
-    memory_used: 1024,
-    checker_output: null,
-  };
-  const after = { ...before, checker_output: 'ok' };
-  // checker_output is observable on `after` but masked on `before`, and the
-  // rest are identical. Per `diffNullableField`, exactly-one-side-masked is
-  // `different` -- reachable in principle if masking policy changes
-  // mid-history, and still correctly refuses to claim "unchanged".
-  assert.equal(testCaseDiffStatus(before, after), 'changed');
+test('testCaseDiffStatus: another verdict or another score is changed', () => {
+  const before = { verdict: 'WrongAnswer', score: 0 };
+  assert.equal(
+    testCaseDiffStatus(before, { verdict: 'TimeLimitExceeded', score: 0 }),
+    'changed',
+  );
+  assert.equal(
+    testCaseDiffStatus(before, { verdict: 'WrongAnswer', score: 10 }),
+    'changed',
+  );
+});
+
+test('testCaseDiffStatus: a real change on an unmasked field outranks a masked one', () => {
+  assert.equal(
+    testCaseDiffStatus(
+      { verdict: 'WrongAnswer', score: null },
+      { verdict: 'Accepted', score: null },
+    ),
+    'changed',
+  );
+});
+
+test('testCaseDiffStatus: a field masked on only one side is changed', () => {
+  // Reachable if the masking policy changes mid-history.
+  assert.equal(
+    testCaseDiffStatus(
+      { verdict: 'Accepted', score: 100 },
+      { verdict: 'Accepted', score: null },
+    ),
+    'changed',
+  );
 });

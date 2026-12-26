@@ -504,7 +504,12 @@ fn start_claimed<T, F, Fut>(
             .live_dispatches
             .enter(claim.unit.dispatched(), needs_loaded)
             .needing(claim.needs(&state.plugin_lifecycle));
-        slot.spawn(label, dispatch(state.clone(), claim.unit, live));
+        let waiting = live.progress().wait();
+        let run = dispatch(state.clone(), claim.unit, live);
+        slot.spawn(label, async move {
+            drop(waiting);
+            run.await
+        });
     }
 }
 

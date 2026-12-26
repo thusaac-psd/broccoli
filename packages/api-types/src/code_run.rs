@@ -57,6 +57,10 @@ pub struct CodeRunJudgeResult {
     #[schema(example = 1024)]
     pub memory_used: Option<i32>,
     pub compile_output: Option<String>,
+    /// Why the run failed. Of a system error's codes, only one about what the
+    /// caller sent (`HostCode::is_about_the_input`) is shown to a caller
+    /// without `system:view`.
+    pub error_code: Option<String>,
     pub error_message: Option<String>,
     pub judged_at: Option<DateTime<Utc>>,
     pub test_case_results: Vec<CodeRunResultResponse>,

@@ -321,6 +321,23 @@ pub(super) fn awaits_retry_decision(j: &str, s: &str) -> String {
     )
 }
 
+/// The Rust form of [`awaits_retry_decision`] for a judgement the retry
+/// decides (the current one, or a replacement of the result still waiting to
+/// apply): `judgement` of `sub` finished as a system error the retry may
+/// still take back, so nothing shows or acts on it as a result.
+pub(crate) fn retry_undecided(
+    judgement: &submission_judgement::Model,
+    sub: &submission::Model,
+) -> bool {
+    (judgement.is_current || judgement.apply_when_final)
+        && judgement.is_finalized
+        && judgement
+            .status
+            .ends_in_system_error(judgement.verdict == Some(common::Verdict::SystemError))
+        && !judgement.error_stands
+        && !(sub.status.is_terminal() && sub.judge_epoch == judgement.judge_epoch)
+}
+
 /// SQL: the unit row `alias` finished with a verdict that stands, anything
 /// terminal but a system error. Its dead letters are resolved.
 fn recovered(alias: &str) -> String {
@@ -334,13 +351,16 @@ fn recovered(alias: &str) -> String {
 /// SQL: the dead letter `d` is one that its submission's current judgement
 /// `j` settles once its verdict stands: the submission's own letter, `j`'s
 /// own (filed while it was not current: a deferred rejudge, or a replacement
-/// of the submission's result), or an operation task that ran for one of its judgements (a lost attempt, or an
-/// operation the attempt that stands re-ran).
+/// of the submission's result), an earlier rejudge of the submission that
+/// failed (`REJUDGE_FAILED`), or an operation task that ran for one of its
+/// judgements (a lost attempt, or an operation the attempt that stands
+/// re-ran).
 fn settled_by_submission(d: &str, j: &str) -> String {
     format!(
         "{d}.submission_id = {j}.submission_id \
          AND ({d}.message_id = {submission} OR {d}.message_id = {judgement} \
-              OR {d}.direction = '{operation}')",
+              OR {d}.error_code = '{rejudge_failed}' OR {d}.direction = '{operation}')",
+        rejudge_failed = DlqErrorCode::RejudgeFailed,
         submission = DlqSubject::Submission(0).sql_message_id(&format!("{j}.submission_id")),
         judgement = DlqSubject::Judgement(0).sql_message_id(&format!("{j}.id")),
         operation = common::DlqMessageType::OperationTask.as_str(),
@@ -811,17 +831,19 @@ pub struct UnitCounts {
 /// one of its dispatches still works on (`live`, at the epoch it was claimed
 /// under), with the database clock, which every lease-age comparison also
 /// uses. A unit it owns with no live dispatch keeps its old heartbeat, so its
-/// lease lapses and another server steals it. Rows are taken in id order and
+/// lease lapses and another server steals it, and so does one that made no
+/// progress for `max_idle` ([`super::Progress`]): a wedged dispatch. Rows are taken in id order and
 /// a busy one is skipped: it is mid-transition, and the lease TTL spans many
 /// refresh intervals.
 pub async fn refresh_leases(
     db: &DatabaseConnection,
     server_id: &str,
     live: &super::LiveDispatches,
+    max_idle: Option<std::time::Duration>,
 ) -> Result<UnitCounts, DbErr> {
     let mut counts = UnitCounts::default();
     for unit in [Unit::Judgement, Unit::CodeRun] {
-        let (ids, epochs) = live.leases(unit);
+        let (ids, epochs) = live.leases(unit, std::time::Instant::now(), max_idle);
         let n = db
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -1114,47 +1136,31 @@ async fn release(
 }
 
 /// How a detector decides that an in-flight unit's owner no longer drives
-/// it. Both compare timestamps stamped with the database clock against the
-/// database clock.
+/// it: by the lease's age, stamped with the database clock and compared
+/// against it. How long ago a unit was claimed says nothing, since a server
+/// claims far more than its workers run at once; a server stops refreshing
+/// the lease of a unit that makes no progress ([`refresh_leases`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Abandoned {
     /// The lease steal: the owner stopped refreshing the lease for
     /// `lease_ttl_secs`. Needs every live server to refresh its leases.
     LeaseLapsed { lease_ttl_secs: u64 },
-    /// The stuck-job detector: no heartbeat for `timeout_secs`, or (when set)
-    /// dispatched more than `max_inflight_secs` ago, which also catches a
-    /// wedged job whose live server keeps its lease fresh.
-    Stuck {
-        timeout_secs: u64,
-        max_inflight_secs: Option<u64>,
-    },
+    /// The stuck-job detector: no heartbeat for `timeout_secs`, whether or
+    /// not live servers refresh their leases.
+    Stuck { timeout_secs: u64 },
 }
 
 impl Abandoned {
     fn predicate(self, b: &mut Binds) -> String {
-        let lapsed = |b: &mut Binds, secs: u64| {
-            format!(
-                "(u.lease_heartbeat_at IS NULL \
-                  OR u.lease_heartbeat_at < NOW() - make_interval(secs => {}))",
-                b.bind(secs as f64)
-            )
-        };
-        match self {
-            Abandoned::LeaseLapsed { lease_ttl_secs } => lapsed(b, lease_ttl_secs),
-            Abandoned::Stuck {
-                timeout_secs,
-                max_inflight_secs,
-            } => {
-                let lapsed = lapsed(b, timeout_secs);
-                match max_inflight_secs {
-                    Some(cap) => format!(
-                        "({lapsed} OR u.leased_at < NOW() - make_interval(secs => {}))",
-                        b.bind(cap as f64)
-                    ),
-                    None => lapsed,
-                }
-            }
+        let (Abandoned::LeaseLapsed {
+            lease_ttl_secs: secs,
         }
+        | Abandoned::Stuck { timeout_secs: secs }) = self;
+        format!(
+            "(u.lease_heartbeat_at IS NULL \
+              OR u.lease_heartbeat_at < NOW() - make_interval(secs => {}))",
+            b.bind(secs as f64)
+        )
     }
 
     /// The submission-facing error code, DLQ code and message a unit is
@@ -1598,10 +1604,6 @@ pub(crate) async fn fail_dispatch(
     hand_back(db, unit, id, judge_epoch, Some(failure), outage).await
 }
 
-/// The second pass of [`fail_dispatch`]: under the unit's locks, hands back
-/// the in-flight unit. With `unless_open`, the failure is the disable's only
-/// while the unit's type is still parked: if a provider was enabled since, it
-/// is finalized with that failure instead.
 /// Counts one hand-back for `cap` on unit `id` at `judge_epoch`, if it has
 /// any left (`HandBackCap::limit`): whether it was counted, so the attempt
 /// is handed back.
@@ -1628,6 +1630,31 @@ async fn counted_hand_back(
         == 1)
 }
 
+/// Locks the submission of judgement `judgement_id`, as every judgement
+/// transition does before it reads the judgement, and returns whether there
+/// is one. A statement of its own: a statement that waits for a row lock
+/// reads again only the row it locked, so one that joined the judgement
+/// would act on it as it was before the transaction that held the lock.
+pub(super) async fn lock_submission_of(
+    txn: &DatabaseTransaction,
+    judgement_id: i32,
+) -> Result<bool, DbErr> {
+    Ok(txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT s.id FROM submission s \
+             WHERE s.id = (SELECT submission_id FROM submission_judgement WHERE id = $1) \
+             FOR NO KEY UPDATE",
+            [judgement_id.into()],
+        ))
+        .await?
+        .is_some())
+}
+
+/// The second pass of [`fail_dispatch`]: under the unit's locks, hands back
+/// the in-flight unit. With `unless_open`, the failure is the disable's only
+/// while the unit's type is still parked: if a provider was enabled since, it
+/// is finalized with that failure instead.
 async fn hand_back(
     db: &DatabaseConnection,
     unit: Unit,
@@ -1638,18 +1665,17 @@ async fn hand_back(
 ) -> Result<DispatchFailed, DbErr> {
     let open_now = unit.open_dispatch("u", "$1", "$2");
     let txn = db.begin().await?;
+    if unit == Unit::Judgement && !lock_submission_of(&txn, id).await? {
+        return Ok(DispatchFailed::Stale);
+    }
     let jit = jit_off(&txn).await?;
     let row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "SELECT {open} AS open FROM {from} WHERE {open_now} {lock}",
+                "SELECT {open} AS open FROM {from} WHERE {open_now} FOR NO KEY UPDATE OF u",
                 open = unit.runnable(&open_now, &jit),
                 from = unit.scan_from(),
-                lock = match unit {
-                    Unit::Judgement => "FOR NO KEY UPDATE OF s",
-                    Unit::CodeRun => "FOR NO KEY UPDATE OF u",
-                },
             ),
             [id.into(), judge_epoch.into()],
         ))

@@ -2,7 +2,7 @@ use crate::extractors::query::AppQuery;
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use broccoli_server_sdk::permissions as perm;
 use common::db::DatabaseConnection;
-use common::{DlqMessageType, SubmissionStatus};
+use common::{DlqErrorCode, DlqMessageType, SubmissionStatus};
 use sea_orm::sea_query::LockType;
 use sea_orm::{EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
 use tracing::{info, instrument};
@@ -18,7 +18,7 @@ use crate::dlq::{DlqService, ResolveResult, dlq_service};
 // dead letter queue, never a per-row Contest/Problem/Submission view the
 // kernel governs.
 use crate::entity::{dead_letter_message, submission};
-use crate::error::{AppError, ErrorBody};
+use crate::error::{AppError, ErrorBody, HostCode};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
@@ -172,7 +172,9 @@ enum StuckRetryOutcome {
 /// fiber dispatches. The message stays open with the retry recorded in its
 /// history; the judging lifecycle resolves it once the rejudge ends with a
 /// verdict that stands, and a retry that ends as a system error again leaves
-/// it open.
+/// it open. The letter of a failed rejudge (`REJUDGE_FAILED`, its submission
+/// keeping its earlier result) is resolved as the new rejudge opens, with
+/// those of the submission's other failed rejudges.
 async fn retry_stuck_submission(
     db: &DatabaseConnection,
     message_id: i32,
@@ -211,7 +213,8 @@ async fn retry_stuck_submission(
         txn.commit().await?;
         return Ok(StuckRetryOutcome::Revived { event_id });
     }
-    if message.message_type != DlqMessageType::StuckSubmission.as_str() {
+    let failed_rejudge = message.error_code == DlqErrorCode::RejudgeFailed.to_string();
+    if message.message_type != DlqMessageType::StuckSubmission.as_str() && !failed_rejudge {
         return Ok(StuckRetryOutcome::Skipped(
             StuckRetrySkip::NotStuckSubmission,
         ));
@@ -239,9 +242,11 @@ async fn retry_stuck_submission(
         return Ok(StuckRetryOutcome::Skipped(StuckRetrySkip::AlreadyResolved));
     }
 
-    // Only a submission whose verdict is a SystemError is retried; one that
-    // is queued, in flight or judged is already being handled.
-    if sub.status != SubmissionStatus::SystemError {
+    // A failed rejudge left the submission its earlier result, whatever it is.
+    // Any other letter is about the submission itself: only one whose verdict
+    // is a SystemError is retried; one that is queued, in flight or judged is
+    // already being handled.
+    if !failed_rejudge && sub.status != SubmissionStatus::SystemError {
         return Ok(StuckRetryOutcome::Skipped(
             StuckRetrySkip::NotRetryableStatus {
                 submission_id,
@@ -260,6 +265,9 @@ async fn retry_stuck_submission(
     )
     .await?;
     dlq.record_retry(message_id, admin_user_id).await?;
+    if failed_rejudge {
+        dlq.resolve_failed_rejudges(sub.id, admin_user_id).await?;
+    }
     txn.commit().await?;
 
     Ok(StuckRetryOutcome::Requeued { submission_id })
@@ -269,7 +277,7 @@ fn stuck_retry_skip_to_error(skip: StuckRetrySkip) -> AppError {
     match skip {
         StuckRetrySkip::AlreadyResolved => AppError::Conflict("Message already resolved".into()),
         StuckRetrySkip::NotStuckSubmission => AppError::Validation(
-            "Only stuck_submission and hook_event messages can be retried. operation_task, stuck_code_run and stuck_submission_judgement messages are visibility-only from this endpoint.".into(),
+            "Only stuck_submission, hook_event and REJUDGE_FAILED messages can be retried. operation_task, stuck_code_run and other stuck_submission_judgement messages are visibility-only from this endpoint.".into(),
         ),
         StuckRetrySkip::HookEventNotDead { event_id } => AppError::Conflict(format!(
             "Hook event {event_id} is no longer dead-lettered"
@@ -296,11 +304,11 @@ fn stuck_retry_skip_to_error(skip: StuckRetrySkip) -> AppError {
     tag = "Dead Letter Queue",
     operation_id = "retryDlqMessage",
     summary = "Retry a DLQ message",
-    description = "Retries a dead letter message by resetting the submission to Queued (the claim fiber then promotes it to Pending) and re-dispatching it to the plugin-based judging system. A hook_event message gives its event a fresh run: its attempts start over and it is delivered to the hook plugins still owed it; the message stays unresolved until the event completes, which resolves it. Only stuck_submission and hook_event messages can be retried; operation_task, stuck_code_run and stuck_submission_judgement messages are visibility-only from here. A stuck_submission message stays unresolved with the retry recorded in its history until the rejudge ends with a verdict other than a system error, which resolves it. Requires `dlq:manage` permission.",
+    description = "Retries a dead letter message by resetting the submission to Queued (the claim fiber then promotes it to Pending) and re-dispatching it to the plugin-based judging system. A hook_event message gives its event a fresh run: its attempts start over and it is delivered to the hook plugins still owed it; the message stays unresolved until the event completes, which resolves it. A stuck_submission_judgement message with the code REJUDGE_FAILED opens a new rejudge of its submission and is resolved at once, with the submission's other REJUDGE_FAILED messages. Only these, stuck_submission and hook_event messages can be retried; operation_task, stuck_code_run and other stuck_submission_judgement messages are visibility-only from here. A stuck_submission message stays unresolved with the retry recorded in its history until the rejudge ends with a verdict other than a system error, which resolves it. Requires `dlq:manage` permission.",
     params(("id" = i32, Path, description = "DLQ message ID")),
     responses(
         (status = 200, description = "Submission re-dispatched", body = DlqRetryResponse),
-        (status = 400, description = "Only stuck_submission and hook_event messages can be retried, or submission is not in a retryable state (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Only stuck_submission, hook_event and REJUDGE_FAILED messages can be retried, or submission is not in a retryable state (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Message or submission not found (NOT_FOUND)", body = ErrorBody),
@@ -387,14 +395,14 @@ pub async fn delete_dlq_message(
     tag = "Dead Letter Queue",
     operation_id = "bulkRetryDlq",
     summary = "Bulk-retry DLQ messages",
-    description = "Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.",
+    description = "Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, REJUDGE_FAILED messages, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.",
     request_body = BulkDlqSelection,
     responses(
         (status = 200, description = "Bulk retry result", body = BulkRetryDlqResponse),
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
-        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED)", body = ErrorBody),
+        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or a dependency went down midway, the messages retried before it staying retried (DATABASE_UNAVAILABLE)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -466,16 +474,21 @@ pub async fn bulk_retry_dlq(
             Ok(StuckRetryOutcome::Skipped(StuckRetrySkip::SubmissionMissing { submission_id })) => {
                 errors.push(BulkRetryError {
                     id: *id,
-                    error: format!("Submission {} not found", submission_id),
+                    code: HostCode::NotFound.to_string(),
+                    message: format!("Submission {submission_id} not found"),
                 });
             }
             Ok(StuckRetryOutcome::Skipped(_)) => {
                 skipped += 1;
             }
+            // An outage or another failure of the server's own refuses no
+            // message: it fails the action, whose retries so far stand.
             Err(e) => {
+                let (code, message) = e.into_refusal()?;
                 errors.push(BulkRetryError {
                     id: *id,
-                    error: format!("{e:?}"),
+                    code,
+                    message,
                 });
             }
         }

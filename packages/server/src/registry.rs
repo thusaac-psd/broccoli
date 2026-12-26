@@ -364,20 +364,36 @@ pub struct OperationWaiter {
     /// The dispatch the operation works for, if any: a platform fault the
     /// operation meets is recorded there.
     pub faults: Option<crate::services::judging::DispatchFaults>,
+    progress: Option<crate::services::judging::Progress>,
+    /// Held until the operation starts: until then its unit waits for a
+    /// worker.
+    queued: Option<crate::services::judging::Waiting>,
 }
 
 impl OperationWaiter {
     pub fn new(
         result_tx: oneshot::Sender<TaskResult>,
         evaluate_case: Option<EvaluateCaseRef>,
-        faults: Option<crate::services::judging::DispatchFaults>,
+        dispatch: Option<&crate::services::judging::Dispatch>,
     ) -> Self {
+        let progress = dispatch.map(|d| d.progress().clone());
         Self {
             result_tx,
             evaluate_case,
             published_at: Instant::now(),
             published: false,
-            faults,
+            faults: dispatch.map(|d| d.faults().clone()),
+            queued: progress.as_ref().map(|p| p.wait()),
+            progress,
+        }
+    }
+
+    /// The operation started or finished: its unit no longer waits for a
+    /// worker and moved now.
+    pub fn moved(&mut self) {
+        self.queued = None;
+        if let Some(progress) = &self.progress {
+            progress.moved();
         }
     }
 }

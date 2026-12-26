@@ -631,7 +631,7 @@ async fn load_sample_test_cases<C: ConnectionTrait>(
         .collect())
 }
 
-pub(super) async fn find_problem_for_update(
+pub(crate) async fn find_problem_for_update(
     txn: &DatabaseTransaction,
     id: i32,
 ) -> Result<problem::Model, AppError> {

@@ -992,17 +992,16 @@ take over the work of one that stops:
   in-flight limit.
 - **Crash without a restart**: the other servers steal the dead server's work
   once its lease expires (`lease_ttl_secs`, default 60 s). On a single server
-  the work waits until it boots again, or until the stuck-job detector fails it
-  after `max_inflight_secs` (default 1 hour) so it can be rejudged.
+  the work waits until a server runs again.
 
 When a crashed server will not come back:
 
 1. Confirm the failed server is dead (not merely network-partitioned). Two
    replicas with the same ID refuse to run side by side, but a partitioned one
    still holds its work.
-2. Either start a replacement with the same `BROCCOLI__SERVER__ID` (its boot
-   recovery re-dispatches the stranded work), or rejudge the affected
-   submissions once the stuck-job detector has failed them.
+2. Start a replacement. With the same `BROCCOLI__SERVER__ID` its boot recovery
+   re-dispatches the stranded work at once; with another, it steals the work
+   once the lease expires.
 
 A dead server's reply stream needs no cleanup: it expires 10 minutes after the
 server stopped.
