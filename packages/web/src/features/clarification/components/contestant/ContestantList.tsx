@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { useListPage } from '../../hooks/use-list-page';
 import { isAskerReply, lastActivity } from '../../queue';
 import { ListPager } from '../ListPager';
 import { PinnedMark } from '../PinnedMark';
@@ -20,7 +19,7 @@ import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { ThreadStatus } from './ContestantThread';
 
 /** How many rows a page of the list holds. */
-const PAGE = 50;
+export const CONTESTANT_LIST_PAGE = 50;
 
 /**
  * The threads a contestant can read, one compact row each, so a contest's
@@ -28,9 +27,11 @@ const PAGE = 50;
  * lines, where it stands, and a dot on what is new since they last looked.
  */
 export function ContestantList({
-  items,
+  rows,
+  total,
+  page,
+  onPageChange,
   selectedId,
-  pickedId,
   onSelect,
   fresh,
   problems,
@@ -38,13 +39,15 @@ export function ContestantList({
   search,
   onSearchChange,
   filters,
-  listKey,
   empty,
 }: {
-  items: readonly Clarification[];
+  /** The threads on this page of the list. */
+  rows: readonly Clarification[];
+  /** How many threads every page holds together. */
+  total: number;
+  page: number;
+  onPageChange: (page: number) => void;
   selectedId: number | null;
-  /** The thread the reader picked, which the list pages to; none while the first thread opens on its own. */
-  pickedId: number | null;
   onSelect: (id: number) => void;
   /** Threads with something the contestant has not opened yet. */
   fresh: ReadonlySet<number>;
@@ -54,19 +57,10 @@ export function ContestantList({
   onSearchChange: (search: string) => void;
   /** The problem filter, beside the search. */
   filters: ReactNode;
-  /** Changes with the view, filter and search, to start the list short again. */
-  listKey: string;
   /** What to say when the view has nothing. */
   empty: string;
 }) {
   const { t } = useTranslation();
-  const { page, setPage, start } = useListPage(
-    items.length,
-    PAGE,
-    listKey,
-    pickedId,
-    items.findIndex((c) => c.id === pickedId),
-  );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-col gap-2 border-b p-3 sm:flex-row">
@@ -87,14 +81,14 @@ export function ContestantList({
         </div>
         {filters}
       </div>
-      {items.length === 0 ? (
+      {total === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
           <MessageCircle className="h-10 w-10 opacity-20" />
           <p>{search ? t('clarification.contestant.noMatch') : empty}</p>
         </div>
       ) : (
         <ul className="min-h-0 flex-1 divide-y overflow-y-auto">
-          {items.slice(start, start + PAGE).map((c) => (
+          {rows.map((c) => (
             <Row
               key={c.id}
               clarification={c}
@@ -111,9 +105,9 @@ export function ContestantList({
       )}
       <ListPager
         page={page}
-        pageSize={PAGE}
-        total={items.length}
-        onPageChange={setPage}
+        pageSize={CONTESTANT_LIST_PAGE}
+        total={total}
+        onPageChange={onPageChange}
       />
     </div>
   );

@@ -1,6 +1,9 @@
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { useMatches } from 'react-router';
 
+import { useUnseenNoticeTotal } from '@/features/clarification/notice-store';
 import { activeAlertCount } from '@/features/ops/browser-store';
 import type { RouteHandle } from '@/lib/route-title';
 
@@ -10,10 +13,16 @@ function RouteTitle({ useTitle }: { useTitle: () => string | undefined }) {
   const { t } = useTranslation();
   const page = useTitle();
   const app = t('app.name');
-  // Operators see alerts from another tab (`OpsWatch`).
+  // Seen from another tab or program: staff their alerts (`OpsWatch`), which
+  // include the questions waiting, everyone else the notices of the contest
+  // they are in.
+  const { user } = useAuth();
   const alerts = activeAlertCount.use();
+  const notices = useUnseenNoticeTotal();
+  const isStaff = !!user?.permissions.includes(CONTEST_MANAGE);
+  const count = isStaff ? alerts : alerts + notices;
   const title = page ? t('app.pageTitle', { page, app }) : app;
-  return <title>{alerts > 0 ? `(${alerts}) ${title}` : title}</title>;
+  return <title>{count > 0 ? `(${count}) ${title}` : title}</title>;
 }
 
 /** Keeps the document title on the name of the page shown. */

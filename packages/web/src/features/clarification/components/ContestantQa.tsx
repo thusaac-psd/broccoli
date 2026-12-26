@@ -8,7 +8,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ClampedText } from '@/features/clarification/components/ClampedText';
-import { ContestantList } from '@/features/clarification/components/contestant/ContestantList';
+import {
+  CONTESTANT_LIST_PAGE,
+  ContestantList,
+} from '@/features/clarification/components/contestant/ContestantList';
 import { ContestantThread } from '@/features/clarification/components/contestant/ContestantThread';
 import { PinnedMark } from '@/features/clarification/components/PinnedMark';
 import {
@@ -21,9 +24,15 @@ import {
   useReplyClarification,
   useResolveClarification,
 } from '@/features/clarification/hooks/use-clarifications';
+import { useDefaultThread } from '@/features/clarification/hooks/use-default-thread';
+import { useListPage } from '@/features/clarification/hooks/use-list-page';
 import { useLockBodyScroll } from '@/features/clarification/hooks/use-lock-body-scroll';
-import { loadNoticeRecord } from '@/features/clarification/notice-store';
-import { noticesFor } from '@/features/clarification/notices';
+import {
+  addToNoticeRecord,
+  loadNoticeRecord,
+  useNoticeRecord,
+} from '@/features/clarification/notice-store';
+import { newlySeen, noticesFor } from '@/features/clarification/notices';
 import {
   CONTESTANT_VIEWS,
   contestantCounts,
@@ -33,6 +42,7 @@ import {
   type ProblemFilter,
 } from '@/features/clarification/queue';
 import { useFillHeight } from '@/hooks/use-fill-height';
+import { usePageHidden } from '@/hooks/use-page-hidden';
 
 const VIEW_LABEL = {
   all: 'clarification.contestant.view.all',
@@ -83,26 +93,29 @@ export function ContestantQa({
     [problems],
   );
 
+  const notices = useMemo(
+    () => noticesFor(clarifications, viewerId),
+    [clarifications, viewerId],
+  );
+
   // What was new when the contestant arrived, and whatever arrives while
-  // they are here, keeps a dot until they open its thread. The record is
-  // read before this visit marks everything seen; on a first visit nothing
+  // they are here, keeps a dot until they see it in its open thread. The
+  // record is read before this visit adds to it; on a first visit nothing
   // already there counts as new.
   const [baseline] = useState(() => {
     const record = loadNoticeRecord(contestId, viewerId);
-    return new Set(
-      record?.seen ?? noticesFor(clarifications, viewerId).map((n) => n.key),
-    );
+    return new Set(record?.seen ?? notices.map((n) => n.key));
   });
-  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const fresh = useMemo(() => {
     const ids = new Set<number>();
-    for (const n of noticesFor(clarifications, viewerId)) {
-      if (!baseline.has(n.key) && !opened.has(n.clarificationId)) {
+    for (const n of notices) {
+      if (!baseline.has(n.key) && !opened.has(n.key)) {
         ids.add(n.clarificationId);
       }
     }
     return ids;
-  }, [clarifications, viewerId, baseline, opened]);
+  }, [notices, baseline, opened]);
 
   const items = useMemo(
     () => contestantList(clarifications, viewerId, view, problem, search),
@@ -112,18 +125,58 @@ export function ContestantQa({
     () => contestantCounts(clarifications, viewerId, problem),
     [clarifications, viewerId, problem],
   );
-  const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
+  const listKey = `${view}|${String(problem)}|${search}`;
+  const defaultId = useDefaultThread(items, listKey);
+  const selectedId = requestedId ?? (isMobile ? null : defaultId);
   const selected = clarifications.find((c) => c.id === selectedId) ?? null;
   useLockBodyScroll(isMobile && selected !== null);
   const panesRef = useFillHeight();
-  // The thread on screen counts as read, the one opened by default too.
+  // The list pages to the thread the reader picked, not to the one that
+  // opened on its own.
+  const { page, setPage, start } = useListPage(
+    items.length,
+    CONTESTANT_LIST_PAGE,
+    listKey,
+    requestedId,
+    items.findIndex((c) => c.id === requestedId),
+  );
+  const rows = useMemo(
+    () => items.slice(start, start + CONTESTANT_LIST_PAGE),
+    [items, start],
+  );
+
+  // What is on screen in the open thread counts as read, the one opened by
+  // default too, and what the list shows as seen: a thread another view, a
+  // filter or a later page holds, or that a phone's open thread covers, stays
+  // on the badge. Nothing is on screen while the page is in the background.
+  const pageHidden = usePageHidden();
+  const record = useNoticeRecord(contestId, viewerId);
+  const listCovered = isMobile && selected !== null;
   useEffect(() => {
-    if (selectedId !== null) {
-      setOpened((all) =>
-        all.has(selectedId) ? all : new Set(all).add(selectedId),
-      );
-    }
-  }, [selectedId]);
+    if (pageHidden) return;
+    const read = notices.filter((n) => n.clarificationId === selectedId);
+    setOpened((all) =>
+      read.every((n) => all.has(n.key))
+        ? all
+        : new Set([...all, ...read.map((n) => n.key)]),
+    );
+  }, [pageHidden, notices, selectedId]);
+  useEffect(() => {
+    if (pageHidden || !record) return;
+    const shown = new Set(listCovered ? [] : rows.map((c) => c.id));
+    if (selectedId !== null) shown.add(selectedId);
+    const seen = newlySeen(notices, record, shown);
+    if (seen.length > 0) addToNoticeRecord(contestId, viewerId, { seen });
+  }, [
+    pageHidden,
+    record,
+    listCovered,
+    rows,
+    selectedId,
+    notices,
+    contestId,
+    viewerId,
+  ]);
 
   const update = (change: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(params);
@@ -174,16 +227,17 @@ export function ContestantQa({
           )}
         >
           <ContestantList
-            items={items}
+            rows={rows}
+            total={items.length}
+            page={page}
+            onPageChange={setPage}
             selectedId={selectedId}
-            pickedId={requestedId}
             onSelect={select}
             fresh={fresh}
             problems={byId}
             viewerId={viewerId}
             search={search}
             onSearchChange={setSearch}
-            listKey={`${view}|${String(problem)}|${search}`}
             empty={
               problem === 'all'
                 ? t(EMPTY_LABEL[view])
