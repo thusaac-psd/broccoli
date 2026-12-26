@@ -44,6 +44,8 @@ export function useContestInfo(contestId: number) {
       channel: contestChannel(contestId),
       livePace: null,
     },
+    // Opened before the contest is activated, it fills in once it is.
+    opensLater: true,
   });
   return {
     contest: query.data,

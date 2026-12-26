@@ -209,6 +209,8 @@ export type LiveQueryOptions<
   pace: LivePace<TQueryFnData>;
   /** Where its changes are heard, or why it only polls. */
   live: LiveSource | PollOnly;
+  /** Not found may only mean not yet: see `PollIntervalOptions.opensLater`. */
+  opensLater?: boolean;
 };
 
 /**
@@ -228,7 +230,7 @@ export function useLiveQuery<
 >(
   options: LiveQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
 ): UseQueryResult<TData, TError> {
-  const { pace, live: source, ...query } = options;
+  const { pace, live: source, opensLater, ...query } = options;
   const queryClient = useQueryClient();
   const connection = useConnection();
   const heard = 'pollOnly' in source ? null : source;
@@ -287,8 +289,9 @@ export function useLiveQuery<
 
   return useQuery({
     ...query,
-    refetchInterval: pollInterval<TQueryFnData>((data) =>
-      liveQueryPace(pace, data, heard ? live : null, slower),
+    refetchInterval: pollInterval<TQueryFnData>(
+      (data) => liveQueryPace(pace, data, heard ? live : null, slower),
+      { opensLater },
     ),
   });
 }

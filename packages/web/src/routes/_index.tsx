@@ -1,6 +1,10 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { useQueryState } from '@broccoli/web-sdk/hooks';
+import {
+  pollInterval,
+  UNOPENED_POLL_MS,
+  useQueryState,
+} from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState, QueryLoading } from '@broccoli/web-sdk/ui';
 import {
@@ -47,6 +51,10 @@ export default function Index() {
     // straight into it, and a cached answer from before a second contest
     // opened would keep sending them back into the first.
     refetchOnMount: 'always',
+    // Someone who arrived before any contest opened sees it once one does.
+    refetchInterval: pollInterval<{ pagination: { total: number } }>((data) =>
+      !search && data?.pagination.total === 0 ? UNOPENED_POLL_MS : false,
+    ),
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests', {
         params: {

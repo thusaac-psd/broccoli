@@ -20,6 +20,12 @@ export interface PolledQuery<T> {
  */
 export const PLUGIN_OUTAGE_POLL_MS = 30_000;
 
+/**
+ * How often a view that opened before its contest did asks again (with
+ * `opensLater`): rarely, since a wrong link asks as often as an early one.
+ */
+export const UNOPENED_POLL_MS = 60_000;
+
 /** The longest a failing poll waits for the next one (unless it polls slower). */
 export const POLL_BACKOFF_MAX_MS = 30_000;
 
@@ -48,6 +54,12 @@ export interface PollOptions {
 export interface PollIntervalOptions extends PollOptions {
   /** How much earlier than its pace a succeeding poll may ask (`POLL_SPREAD`). */
   spread?: number;
+  /**
+   * Not found may only mean not yet (a contest before it is activated): a
+   * query that has never loaded asks again every `UNOPENED_POLL_MS`, less up
+   * to `spread`. One that loaded and is then gone stops.
+   */
+  opensLater?: boolean;
 }
 
 export interface PollDelayOptions extends PollOptions {
@@ -144,14 +156,19 @@ export function nextPollDelay(
  *   says, from `UNLOADED_POLL_MS` when it names no pace: a page opened while
  *   the server was down fills in once it is back. `useQueryState` keeps the
  *   error on screen while each poll asks again.
- * - A failure asking again cannot change (no permission, gone) stops.
+ * - A failure asking again cannot change (no permission, gone) stops, but
+ *   for a not found that may turn with time (`opensLater`).
  * - The answer is a function of the query's state and the pace alone:
  *   TanStack asks for it on every render and restarts its timer whenever it
  *   changes. Views that read one query at different paces each keep theirs.
  */
 export function pollInterval<T>(
   every: number | ((data: T | undefined) => number | false),
-  { random = Math.random, spread = POLL_SPREAD }: PollIntervalOptions = {},
+  {
+    random = Math.random,
+    spread = POLL_SPREAD,
+    opensLater = false,
+  }: PollIntervalOptions = {},
 ): (query: object) => number | false {
   // Takes any object, so TanStack infers none of the query's types from it;
   // what TanStack passes is a `Query`, which has what `PolledQuery` reads.
@@ -167,6 +184,11 @@ export function pollInterval<T>(
       return Math.min(MAX_TIMER_MS, Math.round(pace * (1 - spread * chance())));
     }
     const kind = errorKind(state.error);
+    if (kind === 'notFound' && opensLater && state.data === undefined) {
+      const answer = `error ${state.errorUpdateCount}`;
+      const chance = chancesOf(query, answer, random);
+      return Math.round(UNOPENED_POLL_MS * (1 - spread * chance()));
+    }
     if (kind === 'forbidden' || kind === 'notFound') return false;
     // With nothing on screen, a pace of `false` ("no data yet") never stops.
     const base =
