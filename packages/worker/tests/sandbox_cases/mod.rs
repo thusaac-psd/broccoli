@@ -79,6 +79,7 @@ macro_rules! sandbox_suite {
             a_later_operation_never_sees_files_an_earlier_one_left,
             a_many_process_operation_gets_a_box_for_every_environment,
             shared_channel_fifo_between_two_environments,
+            a_step_reaches_only_its_own_channels,
             channel_pipe_io_redirect_between_environments,
             a_pipe_naming_no_channel_fails_the_step,
             step_output_mount_exposes_only_that_file_to_dependent_step,
@@ -919,7 +920,11 @@ pub async fn shared_channel_fifo_between_two_environments<B: Backend>() {
         ]
         .into_iter()
         .collect(),
-        vec![channel("pipe1")],
+        vec![Channel {
+            name: "pipe1".to_string(),
+            producer_step: Some("writer".to_string()),
+            consumer_step: Some("reader".to_string()),
+        }],
     );
 
     let (result, operation_result) = run_task::<B>("task-shared-channel", operation).await;
@@ -936,6 +941,84 @@ pub async fn shared_channel_fifo_between_two_environments<B: Backend>() {
         reader.sandbox_result.stdout.contains("hello-via-fifo"),
         "reader should receive data written via channel FIFO, got: '{}'",
         reader.sandbox_result.stdout
+    );
+}
+
+/// Two players each talk to a manager over a channel of their own: a player
+/// sees neither the other's FIFO nor a step without a channel any, and the
+/// manager reads what each wrote.
+pub async fn a_step_reaches_only_its_own_channels<B: Backend>() {
+    let channels = B::mounted("channels");
+    let player = |id: &str, own: &str, other: &str| {
+        sh(
+            id,
+            id,
+            &format!("test ! -e {channels}/{other} && echo {id} > {channels}/{own}"),
+        )
+    };
+    let mut manager = sh(
+        "manager",
+        "manager",
+        &format!("cat {channels}/from-p0 {channels}/from-p1"),
+    );
+    manager.conf.resource_limits.wall_time_limit = Some(20.0);
+    let declared = |player: &str| Channel {
+        name: format!("from-{player}"),
+        producer_step: Some(player.to_string()),
+        consumer_step: Some("manager".to_string()),
+    };
+    let op = operation(
+        ["p0", "p1", "manager", "bystander"].map(env).into(),
+        vec![
+            player("p0", "from-p0", "from-p1"),
+            player("p1", "from-p1", "from-p0"),
+            manager,
+            sh("bystander", "bystander", &format!("test ! -e {channels}")),
+        ],
+        vec![declared("p0"), declared("p1")],
+    );
+
+    let (_result, result) = run_task::<B>("task-own-channels", op).await;
+
+    assert!(result.success, "{result:?}");
+    assert_eq!(
+        result.task_results["manager"].sandbox_result.stdout.trim(),
+        "p0\np1"
+    );
+}
+
+/// A program can leave nothing in its channels directory, nor put anything in
+/// place of its FIFO, so neither end can plant a file for the other box or a
+/// link for the worker to follow. isolate-only: the mock's steps run as the
+/// worker's own user.
+pub async fn a_channels_directory_is_not_the_programs_to_change<B: Backend>() {
+    let mut player = sh(
+        "player",
+        "player",
+        "echo leak > /channels/for-the-other && exit 3; \
+         rm -f /channels/to-reader && exit 4; \
+         ln -sf /etc/passwd /channels/to-reader && exit 5; \
+         echo hello > /channels/to-reader",
+    );
+    player.io.stderr = file("stderr.txt");
+    let mut reader = sh("reader", "reader", "cat /channels/to-reader; ls /channels");
+    reader.conf.resource_limits.wall_time_limit = Some(20.0);
+    let op = operation(
+        vec![env("player"), env("reader")],
+        vec![player, reader],
+        vec![Channel {
+            name: "to-reader".to_string(),
+            producer_step: Some("player".to_string()),
+            consumer_step: Some("reader".to_string()),
+        }],
+    );
+
+    let (_result, result) = run_task::<B>("task-channels-read-only", op).await;
+
+    assert!(result.success, "{result:?}");
+    assert_eq!(
+        result.task_results["reader"].sandbox_result.stdout.trim(),
+        "hello\nto-reader"
     );
 }
 

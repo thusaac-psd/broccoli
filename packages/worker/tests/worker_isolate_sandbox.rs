@@ -82,6 +82,13 @@ async fn shared_memory_never_leaves_the_box() {
     sandbox_cases::shared_memory_never_leaves_the_box::<Isolate>().await;
 }
 
+#[tokio::test]
+#[ignore = "needs isolate; the sandbox CI job runs it (see the module docs)"]
+#[serial]
+async fn a_channels_directory_is_not_the_programs_to_change() {
+    sandbox_cases::a_channels_directory_is_not_the_programs_to_change::<Isolate>().await;
+}
+
 /// A box a previous process left initialised in the other control group mode
 /// (it stopped before its removals finished, or ran with the other `--cg`
 /// setting) is taken over: isolate refuses `--init` on it until it is cleaned

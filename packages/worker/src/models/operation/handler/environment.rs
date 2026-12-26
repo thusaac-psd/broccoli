@@ -114,32 +114,16 @@ impl OperationHandler {
         &self,
         working_dir: &Path,
         io_config: &IOConfig,
-        shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
     ) -> Result<(Option<PathBuf>, Option<PathBuf>, Option<PathBuf>)> {
         let stdin = self
-            .prepare_io_target(
-                working_dir,
-                &io_config.stdin,
-                shared_channels_dir,
-                channel_names,
-            )
+            .prepare_io_target(working_dir, &io_config.stdin, channel_names)
             .await?;
         let stdout = self
-            .prepare_io_target(
-                working_dir,
-                &io_config.stdout,
-                shared_channels_dir,
-                channel_names,
-            )
+            .prepare_io_target(working_dir, &io_config.stdout, channel_names)
             .await?;
         let stderr = self
-            .prepare_io_target(
-                working_dir,
-                &io_config.stderr,
-                shared_channels_dir,
-                channel_names,
-            )
+            .prepare_io_target(working_dir, &io_config.stderr, channel_names)
             .await?;
 
         Ok((stdin, stdout, stderr))
@@ -149,7 +133,6 @@ impl OperationHandler {
         &self,
         working_dir: &Path,
         target: &IOTarget,
-        shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
     ) -> Result<Option<PathBuf>> {
         match target {
@@ -169,7 +152,7 @@ impl OperationHandler {
             }
             IOTarget::Pipe { name } => {
                 validate_pipe_name(name)?;
-                // A pipe is a declared channel: its FIFO lives in the shared
+                // A pipe is a declared channel: its FIFO lives in the step's
                 // channels directory, outside every box. A FIFO inside a box
                 // cannot join two steps: isolate runs one step per box at a
                 // time and unlinks special files in the box before each run.
@@ -179,12 +162,6 @@ impl OperationHandler {
                         name
                     ));
                 }
-                shared_channels_dir.ok_or_else(|| {
-                    anyhow!(
-                        "Pipe '{}' references a channel but no channels directory exists",
-                        name
-                    )
-                })?;
                 Ok(Some(PathBuf::from("/channels").join(name)))
             }
         }
