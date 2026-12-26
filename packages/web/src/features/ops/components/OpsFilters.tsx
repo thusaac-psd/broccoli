@@ -7,6 +7,11 @@ export const WINDOWS = [15, 60, 360, 1440] as const;
 export const DEFAULT_WINDOW: Window = 15;
 export type Window = (typeof WINDOWS)[number];
 
+/** The window the URL names, or the default one. */
+export function parseWindow(raw: string | null): Window {
+  return WINDOWS.find((w) => String(w) === raw) ?? DEFAULT_WINDOW;
+}
+
 const WINDOW_LABEL = {
   15: 'ops.window.15',
   60: 'ops.window.60',

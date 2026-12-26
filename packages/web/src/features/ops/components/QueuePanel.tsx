@@ -10,14 +10,8 @@ import {
 import { getStatusLabel } from '@broccoli/web-sdk/submission';
 import { EmptyState, PaginatedList, QueryView } from '@broccoli/web-sdk/ui';
 import { ArrowUpRight, CheckCircle2, Lock, X } from 'lucide-react';
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
-import { Link, useSearchParams } from 'react-router';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 
 import type { QueueEntry, QueuePhase } from '@/features/system/types';
 
@@ -29,8 +23,8 @@ import {
   useFilteredPage,
   usePageInRange,
 } from '../paging';
-import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
+import { useUrlFilters } from '../use-url-filters';
 import { Chip, SearchBox } from './OpsFilters';
 
 /**
@@ -53,35 +47,10 @@ export function QueuePanel() {
 
 function Queue() {
   const { t } = useTranslation();
-  // The filters live in the page's URL, so another tab, an alert or a hold
-  // links straight to what it is about, and a reload keeps them.
-  const [params, setParams] = useSearchParams();
+  const { params, setParam, search, setSearch, q } = useUrlFilters();
   const phase: QueuePhase =
     params.get('phase') === 'running' ? 'running' : 'waiting';
   const problem = positiveId(params.get('problem'));
-  const [search, setSearch] = useState(params.get('q') ?? '');
-  const q = useDebounced(search.trim());
-  const setParam = useCallback(
-    (key: string, value: string | null) =>
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          if (value) next.set(key, value);
-          else next.delete(key);
-          return next;
-        },
-        { replace: true, preventScrollReset: true },
-      ),
-    [setParams],
-  );
-  // Only a change of the search itself writes it: the tab being left drops
-  // it from the URL, and that must not write it back.
-  const written = useRef(q);
-  useEffect(() => {
-    if (written.current === q) return;
-    written.current = q;
-    setParam('q', q || null);
-  }, [q, setParam]);
   const [page, setPage] = useFilteredPage(JSON.stringify([q, phase, problem]));
   const query = useJudgingQueue({ q, phase, problem, page });
   const loaded = loadedData(useQueryState(query));

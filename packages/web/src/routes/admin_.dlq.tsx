@@ -217,6 +217,7 @@ export default function AdminDlqPage() {
         {list.data && (
           <DlqMessageList
             data={list.data}
+            filtered={Object.keys(filter).some((key) => key !== 'resolved')}
             onSelect={setSelectedId}
             onPageChange={setPage}
             picked={picked}

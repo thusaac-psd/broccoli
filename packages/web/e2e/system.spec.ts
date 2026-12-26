@@ -310,3 +310,61 @@ test('who may not manage contests sees no broadcast tab', async ({ page }) => {
   );
   await expect(page.getByRole('tab', { name: /Broadcast/ })).toHaveCount(0);
 });
+
+// A report can wait for hours, past the window the list opens with, so its
+// alert opens the unhandled reports of the whole day.
+test("the reports alert opens the unhandled reports it counts, and a reload keeps the list's filters", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/admin/system/overview', (route) =>
+    route.fulfill({
+      json: {
+        ...SYSTEM_OVERVIEW,
+        alerts: [
+          {
+            kind: 'technical_reports',
+            topic: 'system',
+            severity: 'warning',
+            count: 1,
+            seconds: null,
+            newest_at: new Date(NOW).toISOString(),
+            contest_id: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/admin/system');
+  const asked = () =>
+    page.waitForRequest((request) =>
+      request.url().includes('/admin/system/client-issues?'),
+    );
+  const query = async (request: ReturnType<typeof asked>) => {
+    const params = new URL((await request).url()).searchParams;
+    return ['kind', 'open_only', 'since_minutes'].map((k) => params.get(k));
+  };
+  const first = asked();
+  await page.getByRole('link', { name: 'Read reports' }).click();
+  expect(await query(first)).toEqual(['report', 'true', '1440']);
+  const again = asked();
+  await page.reload();
+  expect(await query(again)).toEqual(['report', 'true', '1440']);
+});
+
+test('a live updates change that never reaches the server says so and can be tried again', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/admin/settings/live-updates', (route) =>
+    route.request().method() === 'PUT'
+      ? route.abort()
+      : route.fulfill({ json: { on: true } }),
+  );
+  await page.goto('/admin/system?tab=infra');
+  const live = page.locator('#live-updates-on');
+  await live.click();
+  await expect(page.locator('[data-sonner-toast]')).toBeVisible();
+  await expect(live).toBeEnabled();
+  await expect(live).toBeChecked();
+});

@@ -387,6 +387,7 @@ pub(crate) async fn read_overview(state: &AppState) -> Result<SystemOverviewResp
         queue_unreachable: queue_state == QueueState::Unreachable,
         intake: Some(intake),
         offline_workers: offline_workers.len() as u64,
+        newest_offline_at: offline_workers.iter().map(|w| w.last_seen).max(),
         incompatible_workers: incompatible_workers.len() as u64,
         latency_p95_secs: pulse.p95_secs,
         oldest_waiting_secs: backlog.oldest_waiting_secs,
@@ -395,6 +396,7 @@ pub(crate) async fn read_overview(state: &AppState) -> Result<SystemOverviewResp
         queued: count(backlog.queued),
         parked: count(backlog.parked),
         dead_letters: count(backlog.dlq_unresolved),
+        newest_dead_letter_at: backlog.dlq_newest_at,
         servers_not_ready: servers.iter().filter(|s| !s.ready).count() as u64,
         servers_mixed,
         held: !holds.is_empty(),
@@ -1124,6 +1126,7 @@ struct Backlog {
     parked: i64,
     held: i64,
     dlq_unresolved: i64,
+    dlq_newest_at: Option<chrono::DateTime<chrono::Utc>>,
     oldest_waiting_secs: Option<f64>,
 }
 
@@ -1164,6 +1167,8 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                             AS held, \
                         (SELECT COUNT(*) FROM dead_letter_message WHERE NOT resolved)::bigint \
                             AS dlq_unresolved, \
+                        (SELECT MAX(last_failed_at) FROM dead_letter_message \
+                         WHERE NOT resolved) AS dlq_newest_at, \
                         (SELECT (CASE WHEN MIN(since) IS NOT NULL \
                                       THEN GREATEST(EXTRACT(EPOCH FROM NOW() - MIN(since)), 0) END)::float8 \
                          FROM first_waits \

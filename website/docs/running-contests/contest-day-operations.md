@@ -29,7 +29,13 @@ decides the alerts, so every admin sees the same list.
 | Workers went offline | A worker seen in the last 12 hours stopped sending heartbeats. |
 | No worker is connected / No worker takes work | Nothing can be judged. Submissions wait; none fail. |
 | System errors | System errors in the last 15 minutes; critical at 10. |
-| Contestants could not reach the server | Browsers that lost the server in the last 10 minutes. |
+| Contestants could not reach the server | Browsers that lost the server in the last 3 minutes, when well above the contest's usual rate. A browser reports it once it is connected again. |
+| Submissions waiting on an unavailable plugin | They need a plugin that is disabled or not installed, and are judged once it is available. |
+| Unresolved dead letters | Work that failed every retry. Retry it once the cause is fixed. |
+| Workers on a different version | They take no work until they run this release. |
+| Can't reach the message queue | The server lost Redis, so nothing is sent to the workers. |
+| Servers not ready / Servers have different plugins | A server gets no traffic, or lacks a plugin another one has. |
+| Broadcast alerts | A source on air went silent, falls behind or isn't streaming. |
 | Technical problem reports are waiting | Contestants reported a problem themselves. |
 | Questions waiting for an answer | Contestants' Q&A questions no judge has answered yet, in every active contest, with how long the oldest has waited. Critical at 15 minutes. |
 
@@ -45,7 +51,8 @@ stays quiet. It works on any page of the app while the app is open.
 
 An alert counts as new when it appears, when it turns critical, and when
 something new arrives behind it. Another question while questions already
-wait, or another technical report.
+wait, another technical report, or another worker going offline. A stream of
+dead letters counts once, until 10 minutes pass without one.
 
 Judges, who don't see the Operations page, get the same alerts for the
 questions waiting. The **Alerts** menu is also at the top of a contest's Q&A

@@ -954,7 +954,9 @@ mod offline_workers {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|a| a["kind"] == "workers_offline" && a["count"] == 1)
+                .any(|a| a["kind"] == "workers_offline"
+                    && a["count"] == 1
+                    && a["newest_at"].is_string())
         );
 
         let forget = "/api/v1/admin/system/workers/lab-pc-17/sighting";
