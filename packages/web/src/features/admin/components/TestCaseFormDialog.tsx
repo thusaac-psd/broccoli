@@ -1,10 +1,7 @@
-import {
-  API_LIMITS,
-  useApiClient,
-  useErrorMessage,
-} from '@broccoli/web-sdk/api';
+import { API_LIMITS, useApiClient } from '@broccoli/web-sdk/api';
 import {
   isAlreadyDone,
+  SubmitEnded,
   useAsyncDialog,
   useIdempotentRequest,
 } from '@broccoli/web-sdk/hooks';
@@ -30,12 +27,15 @@ import {
   Textarea,
 } from '@broccoli/web-sdk/ui';
 import { Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { textOf } from '@/components/config/text-files';
 import { RecordLoader } from '@/components/RecordLoader';
+import { useUnsavedGuard } from '@/components/UnsavedChanges';
 import { SwitchField } from '@/features/admin/components/SwitchField';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
+import { useSavedJudgingToast } from '@/features/submission/hooks/use-saved-judging-toast';
 import { changedFields } from '@/lib/changed-fields';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
@@ -92,7 +92,7 @@ function testCaseFields(values: TestCaseFormValues) {
 }
 
 function testCaseUpdateBody(values: TestCaseFormValues) {
-  return { ...testCaseFields(values), label: values.label.trim() || null };
+  return { ...testCaseFields(values), label: values.label.trim() };
 }
 
 export function TestCaseFormDialog({
@@ -105,10 +105,19 @@ export function TestCaseFormDialog({
   const apiClient = useApiClient();
   const dialog = useAsyncDialog({ open, onOpenChange });
   const isEdit = testCaseId !== undefined;
+  const { setUnsaved, leave, prompt } = useUnsavedGuard();
 
   return (
-    <Dialog open={dialog.open} onOpenChange={dialog.onOpenChange}>
+    <Dialog
+      open={dialog.open}
+      onOpenChange={(next) =>
+        next || dialog.submitting
+          ? dialog.onOpenChange(next)
+          : leave(() => dialog.onOpenChange(false))
+      }
+    >
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        {prompt}
         <DialogHeader>
           <DialogTitle>
             {isEdit ? t('admin.testCases.edit') : t('admin.testCases.create')}
@@ -144,6 +153,7 @@ export function TestCaseFormDialog({
                   },
                 }}
                 dialog={dialog}
+                onUnsavedChange={setUnsaved}
               />
             )}
           </RecordLoader>
@@ -152,6 +162,7 @@ export function TestCaseFormDialog({
             problemId={problemId}
             initial={NEW_TEST_CASE}
             dialog={dialog}
+            onUnsavedChange={setUnsaved}
           />
         )}
       </DialogContent>
@@ -165,6 +176,7 @@ function TestCaseForm({
   initial,
   stored,
   dialog,
+  onUnsavedChange,
 }: {
   problemId: number;
   /** The test case being edited; creates a new one when absent. */
@@ -177,15 +189,25 @@ function TestCaseForm({
    */
   stored?: { input: StoredBody; expectedOutput: StoredBody };
   dialog: ReturnType<typeof useAsyncDialog>;
+  /** Whether the form holds edits not saved yet; false once it is gone. */
+  onUnsavedChange: (unsaved: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
   const sendIdempotent = useIdempotentRequest();
+  const toastSaved = useSavedJudgingToast();
   const [sendTestDataWrite, configBreakDialog] = useTestDataWrite();
   const [values, setValues] = useState(initial);
   const isEdit = testCaseId !== undefined;
+
+  const dirty = (Object.keys(values) as (keyof TestCaseFormValues)[]).some(
+    (field) => values[field] !== initial[field],
+  );
+  useEffect(() => {
+    onUnsavedChange(dirty);
+    return () => onUnsavedChange(false);
+  }, [dirty, onUnsavedChange]);
 
   const set =
     <K extends keyof TestCaseFormValues>(field: K) =>
@@ -219,22 +241,15 @@ function TestCaseForm({
           ),
     );
     // The user kept the test data as it is: the form stays open as it was.
-    if (result === null) throw new Error('test data change withdrawn');
+    if (result === null) throw new SubmitEnded();
 
     const refetch = () => announceChange('test-cases', { problem: problemId });
     // Unsettled: the form stays open, so if the test case is not in the
     // list it can be sent again as it is.
-    if (toastUnsettled(result.error, t, { refetch })) throw result.error;
-    if (result.error && !isAlreadyDone(result.error)) {
-      toast.error(
-        errorMessage(
-          result.error,
-          isEdit ? t('admin.editError') : t('admin.createError'),
-        ),
-      );
-      throw result.error;
-    }
-    toast.success(
+    if (toastUnsettled(result.error, t, { refetch })) throw new SubmitEnded();
+    if (result.error && !isAlreadyDone(result.error)) throw result.error;
+    toastSaved(
+      problemId,
       isEdit ? t('toast.testCase.updated') : t('toast.testCase.created'),
     );
     refetch();
@@ -242,7 +257,10 @@ function TestCaseForm({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    void dialog.submit(save);
+    void dialog.submit(
+      save,
+      isEdit ? t('admin.editError') : t('admin.createError'),
+    );
   }
 
   return (
@@ -274,7 +292,9 @@ function TestCaseForm({
               value={values.label}
               onChange={(e) => set('label')(e.target.value)}
               maxLength={API_LIMITS.testCaseLabelMaxChars}
-              required={!isEdit}
+              required
+              // Spaces alone are no label.
+              pattern=".*\S.*"
               placeholder={t('admin.testCases.labelPlaceholder')}
               className="font-mono"
             />
@@ -287,7 +307,13 @@ function TestCaseForm({
               max={API_LIMITS.testCaseScoreMax}
               value={values.score}
               onChange={(v) => set('score')(v ?? 0)}
+              aria-describedby={isEdit ? undefined : 'tc-score-hint'}
             />
+            {!isEdit && (
+              <p id="tc-score-hint" className="text-xs text-muted-foreground">
+                {t('admin.testCases.scoreHint')}
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             <Label htmlFor="tc-description">
@@ -376,7 +402,13 @@ function TestDataField({
     const file = inputEl.files?.[0];
     if (!file) return;
     try {
-      const content = await file.text();
+      // Text only: the form sends the test data as text, which would change
+      // the bytes of anything else. A ZIP upload keeps them.
+      const content = textOf(new Uint8Array(await file.arrayBuffer()));
+      if (content === null) {
+        toast.error(t('admin.testCases.fileNotText', { name: file.name }));
+        return;
+      }
       onChange(content);
       setUploaded(true);
     } catch {

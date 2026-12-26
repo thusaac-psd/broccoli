@@ -1436,6 +1436,7 @@
 'admin.testCases.setScoreApply' = "Apply"
 'admin.testCases.bulkUpdated' = "{count, plural, one {Updated # test case.} other {Updated # test cases.}}"
 'admin.testCases.bulkUpdateFailed' = "Could not update the test cases."
+'admin.testCases.pickedGone' = "{count, plural, one {# selected test case no longer exists and was removed from the selection.} other {# selected test cases no longer exist and were removed from the selection.}} Try again."
 'admin.testCases.deleteKeepsResults' = "Submissions already judged on these test cases keep their results. Rejudge them to score them on the current test data."
 'admin.testCases.search' = "Search by label or description"
 'admin.testCases.noMatch' = "No test case matches “{query}”."
@@ -1445,6 +1446,7 @@
 'admin.testCases.edit' = "Edit test case"
 'admin.testCases.uploadFile' = "Upload file"
 'admin.testCases.fileReadError' = "Failed to read the file."
+'admin.testCases.fileNotText' = "{name} isn't UTF-8 text, so it would be changed here. Upload it in a ZIP with Bulk upload instead."
 'admin.testCases.binaryBody' = "Binary data, {size, number} bytes. It is judged byte for byte and cannot be edited here; upload the test cases as a ZIP to replace it."
 'admin.testCases.missingBody' = "This test data is missing from storage on the server. Enter or upload new data to replace it."
 'admin.testCases.uploadedHidden' = "File uploaded; its content is hidden. Length: {length} characters. Click to clear."
@@ -1487,6 +1489,7 @@
 'admin.testCases.bulkUpload.invalidOutputFormat' = "Output format must contain exactly one *"
 'admin.testCases.bulkUpload.outputFormatRequired' = "Output format is required."
 'admin.testCases.labelPlaceholder' = "sample_01"
+'admin.testCases.scoreHint' = "Worth 0 points until you set a score."
 'admin.testCases.outputPlaceholder' = "0 1"
 'admin.testCases.inputPlaceholder' = "4\n2 7 11 15\n9"
 

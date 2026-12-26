@@ -1437,6 +1437,7 @@
 'admin.testCases.setScoreApply' = "应用"
 'admin.testCases.bulkUpdated' = "已更新 {count} 个测试点。"
 'admin.testCases.bulkUpdateFailed' = "无法更新测试点。"
+'admin.testCases.pickedGone' = "有 {count} 个选中的测试点已不存在，已从选择中移除，请重试。"
 'admin.testCases.deleteKeepsResults' = "已评测的提交会保留原有结果。如需按当前数据计分，请重新评测这些提交。"
 'admin.testCases.search' = "按标签或描述搜索"
 'admin.testCases.noMatch' = "没有匹配“{query}”的测试点。"
@@ -1446,6 +1447,7 @@
 'admin.testCases.edit' = "编辑测试点"
 'admin.testCases.uploadFile' = "上传文件"
 'admin.testCases.fileReadError' = "读取文件失败。"
+'admin.testCases.fileNotText' = "{name} 不是 UTF-8 文本，在此上传会改变其内容。请打包成 ZIP，使用“批量上传”。"
 'admin.testCases.binaryBody' = "二进制数据，{size, number} 字节。评测时逐字节比较，无法在此编辑；如需替换，请以 ZIP 上传测试用例。"
 'admin.testCases.missingBody' = "此测试数据在服务器存储中缺失。请输入或上传新数据以替换。"
 'admin.testCases.uploadedHidden' = "文件已上传，内容已隐藏。长度：{length} 个字符。点击清除。"
@@ -1488,6 +1490,7 @@
 'admin.testCases.bulkUpload.invalidOutputFormat' = "输出格式必须包含恰好一个 *"
 'admin.testCases.bulkUpload.outputFormatRequired' = "请输入输出格式。"
 'admin.testCases.labelPlaceholder' = "sample_01"
+'admin.testCases.scoreHint' = "不填分数则此测试点计 0 分。"
 'admin.testCases.outputPlaceholder' = "0 1"
 'admin.testCases.inputPlaceholder' = "4\n2 7 11 15\n9"
 
