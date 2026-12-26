@@ -83,6 +83,7 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     )
     .await;
     let report = res.body["report_path"].as_str().unwrap().to_string();
+    let auth = res.body["auth_path"].as_str().unwrap().to_string();
     let report_cam = |ready: bool, ready_secs: f64| {
         let feed = |kind: &str| {
             json!({ "path": format!("c{contest}/u{t1}/{kind}"), "ready": ready,
@@ -215,6 +216,29 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
         "{}",
         res.text
     );
+    // The token plays the relay's last ten minutes by the relay's own clock,
+    // however far that is from the server's.
+    let token = res.body["token"].as_str().unwrap();
+    for ahead_ms in [-3_600_000, 0, 3_600_000] {
+        let relay_now = now_ms() + ahead_ms;
+        let res = app
+            .post_without_token(&report, &json!({ "now_ms": relay_now, "feeds": [] }))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        for (minutes_ago, status) in [(9, 200), (20, 403)] {
+            let start = chrono::DateTime::from_timestamp_millis(relay_now - minutes_ago * 60_000)
+                .unwrap()
+                .format("%Y-%m-%dT%H:%M:%S%.3fZ");
+            let ask = json!({
+                "action": "playback", "path": format!("c{contest}/u{t1}/cam"),
+                "token": token, "password": "",
+                "query": format!("start={start}&duration=10"),
+            });
+            let res = app.post_without_token(&auth, &ask).await;
+            assert_eq!(res.status, status, "{ahead_ms} {minutes_ago}: {}", res.text);
+        }
+    }
+    report_cam(true, 60.0).await;
 
     // Only an overlay key reports the end; staff undo instead.
     let end = |at_ms: i64| json!({ "at_ms": at_ms });

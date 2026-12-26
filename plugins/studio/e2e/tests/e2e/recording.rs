@@ -568,7 +568,10 @@ async fn replays_turned_off_are_still_deleted_after_their_minutes() {
     assert_eq!(set("replays").await, 10);
     let body = config().await;
     let mediamtx = body["mediamtx"].as_str().unwrap();
-    assert!(mediamtx.contains("  recordDeleteAfter: 10m\n"), "{mediamtx}");
+    assert!(
+        mediamtx.contains("  recordDeleteAfter: 10m\n"),
+        "{mediamtx}"
+    );
     let route = body["report_path"].as_str().unwrap();
     let record = report(&app, route, disk(500_000, 1_000), Value::Null).await;
     assert_eq!(record["webcams"], true);

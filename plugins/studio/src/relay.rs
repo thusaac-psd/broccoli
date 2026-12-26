@@ -29,9 +29,10 @@ pub const REPLAY_TOKEN_SECS: i64 = 60;
 /// The longest clip a replay token plays, in seconds.
 pub const REPLAY_MAX_SECS: f64 = 15.0;
 
-/// How far back a replay token's clip may start, in seconds, by the
-/// database's clock against the relay's: the replays recording keeps ten
-/// minutes, and a minute covers two machines' clocks apart.
+/// How far back a replay token's clip may start, in seconds, by the relay's
+/// clock as its last report placed it against the database's: the replays
+/// recording keeps ten minutes, and a minute covers the report's travel and
+/// drift.
 pub const REPLAY_BACK_SECS: i64 = 11 * 60;
 
 /// The viewer a replay is logged under among who opened which team's
@@ -1069,7 +1070,7 @@ struct RelayContest {
 struct PlaybackToken {
     kind: String,
     /// For a clip: whether its start is within the last
-    /// [`REPLAY_BACK_SECS`] by the database's clock.
+    /// [`REPLAY_BACK_SECS`] by the relay's clock.
     recent: Option<bool>,
 }
 
@@ -1090,7 +1091,8 @@ fn playback_allowed(
     let found: Option<PlaybackToken> = host.db.query_one_with_args(
         &format!(
             "SELECT t.kind, \
-               $5::bigint >= extract(epoch FROM now()) * 1000 - $6::bigint * 1000 AS recent \
+               $5::bigint >= extract(epoch FROM now()) * 1000 \
+                 + COALESCE(f.relay_ahead_ms, 0) - $6::bigint * 1000 AS recent \
              FROM studio_feed f \
              JOIN studio_feed_token t ON t.contest_id = f.contest_id \
              WHERE f.relay_secret_hash = {} AND f.contest_id = $3 \
