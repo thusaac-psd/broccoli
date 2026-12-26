@@ -206,6 +206,11 @@ contestant sees the full board no matter this setting, and staff (holders of
 | `admins_only`           | only staff see the full board while the contest runs, everyone else sees only their own row, without a rank |
 | `all_contest_viewers`   | every contest viewer sees the full board while the contest runs |
 
+A problem a contestant has no judged submission on is a blank cell, while one
+they tried without scoring shows 0. After the contest ends the board says it
+is still judging until every submission has its result, and only then calls
+the standings final.
+
 Each problem carries a score time, the elapsed time from contest start
 associated with reaching the contestant's score on that problem.
 `scoreboard_tiebreaker` decides how tied total scores are ranked using those

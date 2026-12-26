@@ -22,12 +22,14 @@
 'ioi.scoreboard.autoRefresh' = '自动刷新'
 'ioi.scoreboard.lastUpdated' = '{when}更新'
 'ioi.scoreboard.lastUpdatedNow' = '刚刚更新'
+'ioi.scoreboard.phase.judging' = '比赛已结束，评测尚未全部完成'
 'ioi.scoreboard.hidden' = '你暂时无法查看排行榜。'
 'ioi.scoreboard.ownScoresOnly' = '比赛期间仅可查看自己的得分。'
 'ioi.scoreboard.fullLiveVisible' = '本场比赛期间显示完整的实时排名。'
 'ioi.scoreboard.header.rank' = '#'
 'ioi.scoreboard.header.user' = '用户'
 'ioi.scoreboard.header.time' = '用时'
+'ioi.scoreboard.scoresWithheld' = '得分将在比赛结束后公布。'
 'ioi.scoreboard.header.total' = '总分'
 'ioi.export.rank' = '排名'
 'ioi.export.username' = '用户名'
@@ -40,6 +42,7 @@
 'ioi.scoreboard.phaseChange.dismiss' = '关闭'
 'ioi.scoreboard.empty.before' = '比赛尚未开始。排名将在比赛开始后显示。'
 'ioi.scoreboard.empty.during' = '暂无提交。排名将在第一次提交评测后显示。'
+'ioi.scoreboard.phaseChange.judging' = '比赛已结束，评测全部完成前排名仍可能变化。'
 'ioi.scoreboard.empty.after' = '本场比赛期间无任何提交。'
 
 # IoiSubmissionResult

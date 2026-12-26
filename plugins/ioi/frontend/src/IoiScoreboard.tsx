@@ -17,23 +17,26 @@ import {
 import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch, WithTooltip } from '@broccoli/web-sdk/ui';
-import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
+import { cn, formatElapsed, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { keepPreviousData } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { audienceKey, hasMedal, phaseKey } from './board-view';
+import { NO_SCORE, scoreText } from './breakdown';
 import { scoreboardTable } from './export-table';
 import { useIoiApi } from './hooks/useIoiApi';
 import { ioiKeys } from './query-keys';
-import type { ScoreboardEntry, ScoreboardResponse } from './types';
+import type {
+  ProblemScore,
+  ScoreboardEntry,
+  ScoreboardResponse,
+} from './types';
 
 interface IoiScoreboardProps {
   contestId?: number;
 }
 
 const MEDAL_COLORS = ['#D4AF37', '#A8A8A8', '#CD7F32'] as const;
-
-/** What a cell shows for a score the viewer's feedback level withholds. */
-const WITHHELD = '—';
 
 function scoreColor(score: number, maxPossible: number): string {
   if (maxPossible <= 0) return 'transparent';
@@ -51,17 +54,7 @@ function scoreBorderColor(score: number, maxPossible: number): string {
   return 'transparent';
 }
 
-function formatElapsedTime(seconds: number): string {
-  const totalMinutes = Math.floor(Math.max(0, seconds) / 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0) {
-    return `${hours}h ${String(minutes).padStart(2, '0')}m`;
-  }
-  return `${totalMinutes}m`;
-}
-
-function PhaseBar({ phase }: { phase: string }) {
+function PhaseBar({ phase, live }: Pick<ScoreboardResponse, 'phase' | 'live'>) {
   const { t } = useTranslation();
   return (
     <div
@@ -81,20 +74,19 @@ function PhaseBar({ phase }: { phase: string }) {
               : 'bg-gray-500',
         )}
       />
-      {phase === 'before'
-        ? t('ioi.scoreboard.phase.before')
-        : phase === 'during'
-          ? t('ioi.scoreboard.phase.during')
-          : t('ioi.scoreboard.phase.after')}
+      {t(phaseKey({ phase, live }))}
     </div>
   );
 }
 
 function PhaseBanner({
   type,
+  live,
   onDismiss,
 }: {
   type: 'started' | 'ended';
+  /** Whether the board may still change. */
+  live: boolean;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
@@ -110,7 +102,9 @@ function PhaseBanner({
     >
       <span>
         {isEnded
-          ? t('ioi.scoreboard.phaseChange.ended')
+          ? live
+            ? t('ioi.scoreboard.phaseChange.judging')
+            : t('ioi.scoreboard.phaseChange.ended')
           : t('ioi.scoreboard.phaseChange.started')}
       </span>
       <WithTooltip content={t('ioi.scoreboard.phaseChange.dismiss')}>
@@ -138,15 +132,12 @@ function PhaseBanner({
   );
 }
 
-function MedalBadge({ rank }: { rank: number | null }) {
-  // A board restricted to the viewer's own row carries no rank.
-  if (rank === null) {
-    return <span className="text-sm text-muted-foreground">—</span>;
-  }
-  if (rank > 3) {
+function RankBadge({ rank, total_score }: ScoreboardEntry) {
+  if (!hasMedal(rank, total_score)) {
     return (
       <span className="font-mono tabular-nums text-sm text-muted-foreground">
-        {rank}
+        {/* A board restricted to the viewer's own row carries no rank. */}
+        {rank ?? NO_SCORE}
       </span>
     );
   }
@@ -161,7 +152,19 @@ function MedalBadge({ rank }: { rank: number | null }) {
   );
 }
 
-function ScoreCell({ score, max }: { score: number; max: number }) {
+/**
+ * A problem's cell: blank when the contestant has nothing judged on it, and
+ * `NO_SCORE` in a row whose scores cannot be decided, which has no cells.
+ */
+function ScoreCell({ cell }: { cell: ProblemScore | undefined }) {
+  if (!cell?.tried) {
+    return (
+      <td className="border-b border-border text-center text-sm text-muted-foreground">
+        {cell ? null : NO_SCORE}
+      </td>
+    );
+  }
+  const { score, max_score: max } = cell;
   return (
     <td
       className="py-1.5 px-3 text-center border-b border-border relative"
@@ -179,7 +182,7 @@ function ScoreCell({ score, max }: { score: number; max: number }) {
             : 'font-normal text-muted-foreground',
         )}
       >
-        {score.toFixed(score === Math.floor(score) ? 0 : 2)}
+        {scoreText(score)}
       </span>
     </td>
   );
@@ -327,6 +330,7 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
           {phaseBanner && (
             <PhaseBanner
               type={phaseBanner}
+              live={scoreboard.live}
               onDismiss={() => setPhaseBanner(null)}
             />
           )}
@@ -361,6 +365,7 @@ function Rankings({
 }) {
   const { t } = useTranslation();
   const { phase, rankings } = scoreboard;
+  const audience = audienceKey(scoreboard);
   const showTimeTiebreaker = scoreboard.scoreboard_tiebreaker !== 'equal_rank';
 
   // One column per contest problem, named as the contest labels it, when
@@ -383,7 +388,7 @@ function Rankings({
   return (
     <div className="min-w-0 max-w-full">
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-        <PhaseBar phase={phase} />
+        <PhaseBar phase={phase} live={scoreboard.live} />
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground">{updated}</span>
           {phase === 'during' && (
@@ -399,18 +404,11 @@ function Rankings({
         </div>
       </div>
 
-      {phase === 'during' &&
-        scoreboard.scoreboard_visibility === 'admins_only' && (
-          <div className="py-1.5 px-3 mb-3 rounded text-xs text-muted-foreground bg-muted border border-border">
-            {t('ioi.scoreboard.ownScoresOnly')}
-          </div>
-        )}
-      {phase === 'during' &&
-        scoreboard.scoreboard_visibility === 'all_contest_viewers' && (
-          <div className="py-1.5 px-3 mb-3 rounded text-xs text-muted-foreground bg-muted border border-border">
-            {t('ioi.scoreboard.fullLiveVisible')}
-          </div>
-        )}
+      {audience && (
+        <div className="py-1.5 px-3 mb-3 rounded text-xs text-muted-foreground bg-muted border border-border">
+          {t(audience)}
+        </div>
+      )}
 
       <ScoreboardPager
         paging={paging}
@@ -558,7 +556,7 @@ function RankRow({
         {entry.disqualified ? (
           <DisqualifiedRank reason={entry.disqualified_reason} />
         ) : (
-          <MedalBadge rank={entry.rank} />
+          <RankBadge {...entry} />
         )}
       </td>
       <td
@@ -577,35 +575,26 @@ function RankRow({
           {getUserDisplayName(entry)}
         </span>
       </td>
-      {problemIds.map((pid) => {
-        const cell = cells.get(pid);
-        return (
-          <ScoreCell
-            key={pid}
-            score={cell?.score ?? 0}
-            max={cell?.max_score ?? 0}
-          />
-        );
-      })}
+      {problemIds.map((pid) => (
+        <ScoreCell key={pid} cell={cells.get(pid)} />
+      ))}
       {showTimeTiebreaker && (
         <td className="py-1.5 px-3 text-center font-mono tabular-nums text-sm border-b border-border text-muted-foreground whitespace-nowrap">
           {entry.total_time_seconds === undefined
-            ? WITHHELD
-            : formatElapsedTime(entry.total_time_seconds)}
+            ? NO_SCORE
+            : formatElapsed(entry.total_time_seconds)}
         </td>
       )}
       {entry.total_score === undefined ? (
         <td className="py-1.5 px-3 text-center font-mono border-b border-border text-muted-foreground">
-          {WITHHELD}
+          {NO_SCORE}
         </td>
       ) : (
         <td
           className="py-1.5 px-3 text-center font-bold font-mono tabular-nums border-b border-border"
           style={{ background: scoreColor(entry.total_score, maxTotal) }}
         >
-          {entry.total_score.toFixed(
-            entry.total_score === Math.floor(entry.total_score) ? 0 : 2,
-          )}
+          {scoreText(entry.total_score)}
         </td>
       )}
     </tr>

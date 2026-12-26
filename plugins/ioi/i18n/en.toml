@@ -22,12 +22,14 @@
 'ioi.scoreboard.autoRefresh' = 'Auto-refresh'
 'ioi.scoreboard.lastUpdated' = 'Updated {when}'
 'ioi.scoreboard.lastUpdatedNow' = 'Updated just now'
+'ioi.scoreboard.phase.judging' = 'Contest ended, still judging'
 'ioi.scoreboard.hidden' = 'The standings are not visible to you yet.'
 'ioi.scoreboard.ownScoresOnly' = 'Only your scores are visible during the contest.'
 'ioi.scoreboard.fullLiveVisible' = 'Full live standings are visible during this contest.'
 'ioi.scoreboard.header.rank' = '#'
 'ioi.scoreboard.header.user' = 'User'
 'ioi.scoreboard.header.time' = 'Time'
+'ioi.scoreboard.scoresWithheld' = 'Scores are hidden until the contest ends.'
 'ioi.scoreboard.header.total' = 'Total'
 'ioi.export.rank' = 'Rank'
 'ioi.export.username' = 'Username'
@@ -40,6 +42,7 @@
 'ioi.scoreboard.phaseChange.dismiss' = 'Dismiss'
 'ioi.scoreboard.empty.before' = 'The contest has not started yet. The scoreboard fills in once the contest begins.'
 'ioi.scoreboard.empty.during' = 'No submissions yet. The scoreboard fills in after the first submission is judged.'
+'ioi.scoreboard.phaseChange.judging' = 'Contest has ended. Ranks may change until judging finishes.'
 'ioi.scoreboard.empty.after' = 'No submissions were made during this contest.'
 
 # IoiSubmissionResult
