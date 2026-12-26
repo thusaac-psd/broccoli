@@ -827,3 +827,100 @@ async fn runners_taking_the_same_balloons_at_once_in_any_order_each_get_an_answe
         act(&app, &c, &c.admin, "release", all).await;
     }
 }
+
+/// The first solve waits for every submission made as early that is still
+/// being judged, as on a scoreboard: a first-solve balloon that went out for
+/// a later solve cannot come back.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_solve_waits_for_an_earlier_submission_still_being_judged() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "undecided", 24 * 60, 0).await;
+    let [a, _] = c.problems;
+    let (early, early_id) = team(&app, &c, "undecided_early", "A1").await;
+    let (late, late_id) = team(&app, &c, "undecided_late", "A2").await;
+    let desk = app
+        .create_user_with_permissions("undecided_desk", "password", &["contest:assist"])
+        .await;
+    let undecided = solve(&app, &c, &early, a).await;
+    solve(&app, &c, &late, a).await;
+    let set_status = async |status: &str| {
+        app.db
+            .execute_unprepared(&format!(
+                "UPDATE submission SET status = '{status}' WHERE id = {undecided}"
+            ))
+            .await
+            .expect("set the status");
+    };
+
+    set_status("Judging").await;
+    let owed = balloon(&app, &c, &desk, late_id, a)
+        .await
+        .expect("the later solve still earns its balloon");
+    assert_eq!(owed["first_solve"], false, "{owed}");
+
+    set_status("Judged").await;
+    let first = balloon(&app, &c, &desk, early_id, a)
+        .await
+        .expect("the earlier solve has its balloon");
+    assert_eq!(first["first_solve"], true, "{first}");
+    set_verdict(&app, undecided, "WrongAnswer").await;
+    let first = balloon(&app, &c, &desk, late_id, a)
+        .await
+        .expect("still owed");
+    assert_eq!(first["first_solve"], true, "{first}");
+}
+
+/// A disqualified team's solves count for nothing here as on a scoreboard: no
+/// balloon goes out for them, one that did is fetched back, and the first
+/// solve is the next team's. A reinstated team is owed its balloons again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disqualified_team_is_owed_no_balloon_and_holds_no_first_solve() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "dq", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let (copier, copier_id) = team(&app, &c, "dq_copier", "A1").await;
+    let (honest, honest_id) = team(&app, &c, "dq_honest", "A2").await;
+    let admin = app
+        .create_user_with_role("dq_desk", "password", "admin")
+        .await;
+    solve(&app, &c, &copier, a).await;
+    solve(&app, &c, &copier, b).await;
+    solve(&app, &c, &honest, a).await;
+    act(&app, &c, &admin, "claim", item(copier_id, a)).await;
+    act(&app, &c, &admin, "deliver", item(copier_id, a)).await;
+
+    let disqualify = async |disqualified: bool| {
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/contests/{}/participants/disqualification", c.id),
+                &json!({
+                    "user_ids": [copier_id],
+                    "disqualified": disqualified,
+                    "reason": "Copied code",
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    };
+
+    disqualify(true).await;
+    assert!(
+        balloon(&app, &c, &admin, copier_id, b).await.is_none(),
+        "a waiting balloon leaves the queue"
+    );
+    let out = balloon(&app, &c, &admin, copier_id, a)
+        .await
+        .expect("the delivered balloon is still listed");
+    assert_eq!(out["state"], "revoked", "{out}");
+    let owed = balloon(&app, &c, &admin, honest_id, a)
+        .await
+        .expect("the honest team is owed its balloon");
+    assert_eq!(owed["first_solve"], true, "{owed}");
+
+    disqualify(false).await;
+    let back = balloon(&app, &c, &admin, copier_id, b)
+        .await
+        .expect("a reinstated team is owed its balloons");
+    assert_eq!(back["state"], "waiting", "{back}");
+}
