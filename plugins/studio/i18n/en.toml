@@ -98,7 +98,7 @@
 'studio.venue.linkHint' = 'Open this address on each projector, TV or team machine, full screen. It shows a code to pair it by.'
 'studio.venue.linkNote' = 'No sign-in or key needed on the screen'
 'studio.venue.manyWaiting' = '{count} screens waiting: the most kept. If you do not know them all, clear the waiting list; real screens show a new code.'
-'studio.venue.match' = 'Code found: {agent}, {size}. Pair it, then check the name appears on that screen.'
+'studio.venue.match' = 'Code found: {agent}, {size}. Name it and pair it, then check the name appears on that screen.'
 'studio.venue.more' = 'Actions for {name}'
 'studio.venue.name' = 'Name'
 'studio.venue.namePlaceholder' = 'Left projector'
