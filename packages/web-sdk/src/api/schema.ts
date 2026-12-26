@@ -686,7 +686,7 @@ export interface paths {
     };
     /**
      * What needs the caller now
-     * @description Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`. Requires `system:view` or `contest:manage` permission.
+     * @description Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`; and, with `submission:rejudge`, the judging holds in force. Requires `system:view` or `contest:manage` permission.
      */
     get: operations['listStaffAlerts'];
     put?: never;
@@ -3254,7 +3254,7 @@ export interface paths {
     };
     /**
      * List problems with pagination and search
-     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
+     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create`, `problem:edit` or `contest:manage` permission: who runs a contest picks its problems from this list. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
      */
     get: operations['listProblems'];
     put?: never;
@@ -3695,7 +3695,7 @@ export interface paths {
     };
     /**
      * List all roles
-     * @description Returns a list of all roles. Requires `role:manage` permission.
+     * @description Returns the name of every role. Requires `role:manage` or `user:manage` permission: who assigns roles picks from them.
      */
     get: operations['listRoles'];
     put?: never;
@@ -4066,7 +4066,7 @@ export interface paths {
     };
     /**
      * Find users by name or id
-     * @description Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.
+     * @description Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter or a contest's roster to pick from. Requires `user:manage`, `contest:manage` or `submission:view_all` permission.
      */
     get: operations['lookUpUsers'];
     put?: never;
@@ -8777,7 +8777,7 @@ export interface components {
       /** @description A page of the queues matching the search. */
       queues: components['schemas']['QueueInfo'][];
     };
-    /** @description One thing that keeps a problem or contest from being judged as set up. */
+    /** @description One thing that keeps a problem or contest from running as set up. */
     ReadinessIssue:
       | {
           /** @enum {string} */
@@ -8809,6 +8809,10 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'no_problems';
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_activated';
         };
     RegisterRequest: {
       /** @description Defaults to the initial username when omitted or blank. */
@@ -9542,6 +9546,11 @@ export interface components {
     StaffAlertsResponse: {
       /** @description The alerts the caller's permissions cover, critical first. */
       alerts: components['schemas']['OpsAlert'][];
+      /**
+       * @description The judging holds in force, for a caller who may release them; empty
+       *     for anyone else.
+       */
+      holds: components['schemas']['JudgingHold'][];
     };
     /** @description A package to stage. */
     StagePackageRequest: {
@@ -25280,17 +25289,6 @@ export interface operations {
          */
         role?: string;
         /**
-         * @description Only users not taking part in this contest.
-         * @example 3
-         */
-        not_in_contest?: number;
-        /**
-         * @description Only users with these usernames, comma-separated and matched in any
-         *     case: at most 100, as a page holds.
-         * @example alice,bob
-         */
-        usernames?: string;
-        /**
          * @description `created_at` (the default), `id`, `username` or `display_name`.
          * @example username
          */
@@ -25569,6 +25567,17 @@ export interface operations {
       query?: {
         /** @example ali */
         search?: string;
+        /**
+         * @description Only users not taking part in this contest.
+         * @example 3
+         */
+        not_in_contest?: number;
+        /**
+         * @description Only users with these usernames, comma-separated and matched in any
+         *     case: at most 100, as an answer holds.
+         * @example alice,bob
+         */
+        usernames?: string;
         /**
          * @description How many to answer: 20 by default, at most 100.
          * @example 20

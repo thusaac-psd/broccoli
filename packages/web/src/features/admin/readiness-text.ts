@@ -41,5 +41,7 @@ export function readinessIssueText(
       });
     case 'no_problems':
       return t('admin.readiness.noProblems');
+    case 'not_activated':
+      return t('admin.readiness.notActivated');
   }
 }
