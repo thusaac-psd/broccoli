@@ -88,7 +88,12 @@ export function ProblemPicker({
   contestId = null,
   variant,
   className,
-}: PickerProps & { contestId?: number | null }) {
+  placeholder,
+}: PickerProps & {
+  contestId?: number | null;
+  /** What the empty picker says, in place of "any problem". */
+  placeholder?: string;
+}) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
 
@@ -124,7 +129,7 @@ export function ProblemPicker({
     <RecordPicker
       label={t('picker.problem')}
       icon={<BookOpen className="h-4 w-4" />}
-      placeholder={t('picker.anyProblem')}
+      placeholder={placeholder ?? t('picker.anyProblem')}
       searchPlaceholder={
         contestId !== null
           ? t('picker.searchContestProblems')

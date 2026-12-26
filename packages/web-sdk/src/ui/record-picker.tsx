@@ -112,6 +112,7 @@ export function RecordPicker({
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
+            type="button"
             variant="outline"
             aria-label={
               selected
@@ -230,6 +231,7 @@ export function RecordPicker({
       </Popover>
       {selected && (
         <Button
+          type="button"
           variant="outline"
           size="icon"
           aria-label={t('picker.clear', { name: label })}
