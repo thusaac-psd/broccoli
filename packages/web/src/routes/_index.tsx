@@ -1,18 +1,12 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  pollInterval,
-  UNOPENED_POLL_MS,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import type { ContestSummary } from '@broccoli/web-sdk/contest';
+import { UNOPENED_POLL_MS, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { QueryErrorState, QueryLoading } from '@broccoli/web-sdk/ui';
-import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
+import { type ComponentProps, useEffect } from 'react';
 import { Navigate } from 'react-router';
 
 import { ListSkeleton } from '@/components/ListSkeleton';
@@ -25,6 +19,11 @@ import { type RouteHandle } from '@/lib/route-title';
 
 /** The home page is the app itself: the tab shows just its name. */
 export const handle: RouteHandle = {};
+
+interface ContestList {
+  data: ContestSummary[];
+  pagination: ComponentProps<typeof ContestSelector>['pagination'];
+}
 
 const CONTESTS_PER_PAGE = 20;
 
@@ -43,7 +42,7 @@ export default function Index() {
     setPage,
     setSearch,
   } = useTableSearchParams({ defaultSortBy: 'phase' });
-  const contestsQuery = useQuery({
+  const contestsQuery = useLiveQuery({
     queryKey: ['dashboard-contests', page, search],
     enabled: !!user,
     placeholderData: keepPreviousData,
@@ -52,9 +51,9 @@ export default function Index() {
     // opened would keep sending them back into the first.
     refetchOnMount: 'always',
     // Someone who arrived before any contest opened sees it once one does.
-    refetchInterval: pollInterval<{ pagination: { total: number } }>((data) =>
+    pace: (data: ContestList | undefined) =>
       !search && data?.pagination.total === 0 ? UNOPENED_POLL_MS : false,
-    ),
+    live: { pollOnly: 'a contest opens with time, not with an event' },
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests', {
         params: {
