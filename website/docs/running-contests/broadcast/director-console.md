@@ -123,7 +123,8 @@ It shows a team again only 90 seconds later for one of the biggest stories, and
 
 - **A move by hand** keeps Auto quiet for 20 seconds. After that, Auto may move
   on from **Board**, **Team card** or **First solve**, whoever put it on air.
-- **Pin this shot** keeps the shot on air until you unpin it.
+- **Pin this shot** keeps the shot on air until you unpin it or put another shot
+  on air yourself. A replay over it returns to it, still pinned.
 - Auto never leaves any other scene, such as **Hold card**, **Paused**, a slate
   or the ceremony, and never moves while the frame is held.
 - When the suggestions stop, the switch says **Waiting for suggestions** and

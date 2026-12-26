@@ -228,10 +228,12 @@ pub enum Note {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Auto {
     pub driver: Option<Driver>,
-    /// The director pinned the shot on air: Auto leaves it until unpinned.
+    /// The director pinned the shot on air: Auto leaves it until it is
+    /// unpinned, or the director puts another shot on air.
     #[serde(default)]
     pub paused: bool,
-    /// The shot Auto put on air, while it is still on air.
+    /// The shot Auto put on air, while it is still on air: with the danmaku
+    /// the director aired over it, if any.
     pub own: Option<Shot>,
     /// How much the story Auto took for `own` matters.
     #[serde(default)]
@@ -873,6 +875,12 @@ pub fn apply(
     next.version += 1;
     // A move by hand keeps Auto quiet; whatever it put on air is no longer
     // Auto's own.
+    // The shot the director works on: a replay on air is over it, and gives
+    // it back.
+    let under = show
+        .replay
+        .as_ref()
+        .map_or(&show.program, |replay| &replay.back);
     let by_hand = |next: &mut Show| {
         next.manual_at_ms = Some(now_ms);
         next.on_air_at_ms = Some(now_ms);
@@ -887,15 +895,35 @@ pub fn apply(
             next.preview = shot.checked()?;
             next.manual_at_ms = Some(now_ms);
         }
+        Move::Take if same_shot(&show.preview, under) => {
+            // The shot is on air already, or under the replay: taken again
+            // (a second Space, a danmaku over it) it stays the shot it was,
+            // Auto's if it was Auto's, still pinned if it was, and Undo
+            // still puts back what was before it.
+            next.program = show.preview.clone();
+            next.preview = without_chat(&show.preview);
+            next.manual_at_ms = Some(now_ms);
+            if let Some(replay) = &show.replay {
+                next.previous = replay.back_previous.clone();
+                next.auto.own = replay.back_own.clone();
+                next.auto.own_stakes = replay.back_own_stakes;
+            }
+            if next.auto.own.is_some() {
+                next.auto.own = Some(next.program.clone());
+            }
+            // A danmaku counts its time on air from the take that airs it.
+            let airs_chat = next.program.params.contains_key(crate::danmaku::CHAT);
+            if show.replay.is_some() || airs_chat {
+                next.on_air_at_ms = Some(now_ms);
+            }
+            if let Some(team) = shot_team(&next.program) {
+                next.auto.show_team(team, now_ms);
+            }
+        }
         Move::Take => {
             // Undo never puts a replay back: over one, it puts back what the
             // replay replaced.
-            next.previous = Some(
-                show.replay
-                    .as_ref()
-                    .map_or(&show.program, |replay| &replay.back)
-                    .clone(),
-            );
+            next.previous = Some(under.clone());
             next.program = show.preview.clone();
             next.preview = without_chat(&show.preview);
             if next.program.scene == REPLAY {
@@ -914,6 +942,10 @@ pub fn apply(
                         back_previous: show.previous.clone(),
                     },
                 });
+            } else {
+                // The pin was of the shot that goes. A replay gives that
+                // shot back, still pinned.
+                next.auto.paused = false;
             }
             by_hand(&mut next);
         }
@@ -929,6 +961,9 @@ pub fn apply(
                 None => Some(show.program.clone()),
             };
             next.program = without_chat(&previous);
+            if !same_shot(&next.program, under) {
+                next.auto.paused = false;
+            }
             by_hand(&mut next);
         }
         Move::Hold(held) => {
@@ -1026,6 +1061,7 @@ pub fn apply(
         Move::ChatOff => {
             next.program = without_chat(&show.program);
             next.preview = without_chat(&show.preview);
+            next.auto.own = show.auto.own.as_ref().map(without_chat);
         }
         Move::ReplayEnd { at_ms, .. } => {
             let ended = show
@@ -1441,6 +1477,65 @@ mod tests {
         let on = apply(&off, off.version, Move::AutoOn, 21_000, "lee").unwrap();
         assert_eq!(on.auto.shown_at(7), Some(15_000));
         assert_eq!(on.auto.driver.as_ref().map(|d| d.on_at_ms), Some(21_000));
+    }
+
+    #[test]
+    fn a_shot_taken_again_or_under_a_danmaku_keeps_its_undo_and_stays_autos() {
+        let mut show = cut(&auto_on(shot("board")), 7, true, 15_000).unwrap();
+        show.auto.paused = true;
+        show.preview = team(7);
+        let again = apply(&show, show.version, Move::Take, 20_000, "lee").unwrap();
+        assert_eq!(again.program, team(7));
+        assert_eq!(again.previous, Some(shot("board")));
+        assert_eq!(again.on_air_at_ms, Some(15_000));
+        assert_eq!(again.auto.own, Some(team(7)));
+        assert_eq!(again.auto.own_stakes, Some(Stakes::High));
+        assert!(again.auto.paused);
+        assert_eq!(again.manual_at_ms, Some(20_000));
+        // A danmaku over it is timed from its own take.
+        show.preview = with_chat(&show, json!({"name": "Ada", "text": "AC!"}));
+        let aired = apply(&show, show.version, Move::Take, 21_000, "lee").unwrap();
+        assert_eq!(aired.program, show.preview);
+        assert_eq!(aired.previous, Some(shot("board")));
+        assert_eq!(aired.on_air_at_ms, Some(21_000));
+        assert_eq!(aired.auto.own, Some(aired.program.clone()));
+        let off = apply(&aired, aired.version, Move::ChatOff, 25_000, "lee").unwrap();
+        assert_eq!(off.auto.own, Some(off.program.clone()));
+        // Undone, the board is another shot: the pin was of the team's.
+        let undone = apply(&aired, aired.version, Move::Undo, 22_000, "lee").unwrap();
+        assert_eq!(undone.program, shot("board"));
+        assert!(!undone.auto.paused);
+    }
+
+    #[test]
+    fn what_a_replay_is_over_taken_again_ends_it_and_keeps_its_undo() {
+        let mut replaying = take_replay(&on_a_high_story(), 20_000);
+        replaying.preview = with_chat(&replaying, json!({"name": "Ada", "text": "AC!"}));
+        let aired = apply(&replaying, replaying.version, Move::Take, 22_000, "lee").unwrap();
+        assert_eq!(aired.program, replaying.preview);
+        assert_eq!(aired.replay, None);
+        assert_eq!(aired.previous, Some(shot("board")));
+        assert_eq!(aired.on_air_at_ms, Some(22_000));
+        assert_eq!(aired.auto.own, Some(aired.program.clone()));
+        assert_eq!(aired.auto.own_stakes, Some(Stakes::High));
+    }
+
+    #[test]
+    fn a_pin_goes_with_its_shot_and_outlasts_a_replay_over_it() {
+        let show = on_a_high_story();
+        let pinned = apply(&show, show.version, Move::AutoPause(true), 16_000, "lee").unwrap();
+        let replaying = take_replay(&pinned, 20_000);
+        assert!(replaying.auto.paused);
+        let undone = apply(&replaying, replaying.version, Move::Undo, 21_000, "lee").unwrap();
+        assert!(undone.auto.paused, "undone back to the pinned shot");
+        let ended = end(&replaying, 20_000, 30_000).unwrap();
+        assert!(ended.auto.paused);
+        let readied = Show {
+            preview: shot("board"),
+            ..ended
+        };
+        let taken = apply(&readied, readied.version, Move::Take, 31_000, "lee").unwrap();
+        assert!(!taken.auto.paused);
     }
 
     #[test]
