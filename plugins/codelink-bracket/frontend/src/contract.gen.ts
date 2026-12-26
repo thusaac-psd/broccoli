@@ -250,7 +250,7 @@ export type RoundDef = {
 };
 
 /**
- * A player of the bracket, in [`BracketView::seeds`].
+ * A player of the bracket, in `BracketView::seeds`.
  */
 export type SeedView = {
   user_id: number;

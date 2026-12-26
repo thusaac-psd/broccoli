@@ -277,7 +277,7 @@ pub struct GameView {
     decided: bool,
 }
 
-/// A player of the bracket, in [`BracketView::seeds`].
+/// A player of the bracket, in `BracketView::seeds`.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SeedView {
