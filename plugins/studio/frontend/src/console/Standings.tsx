@@ -14,6 +14,7 @@ import {
 
 import { boardCell, type CellLook, scoreText } from '../cells.ts';
 import { BOARD_ROWS } from '../cells.ts';
+import type { Seats } from '../feed/team-search.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import { boardWindow } from '../scenes/Board.tsx';
 import { isScored, placeOf } from '../standing.ts';
@@ -48,6 +49,8 @@ interface Props {
   onBoardPage: (page: number) => void;
   /** The search the standings share with the feed wall. */
   query: string;
+  /** Where each team sits, so a seat finds its team. */
+  seats: Seats;
   onQuery: (query: string) => void;
   /** The feed wall is beside the standings: a team picked there is
       scrolled to here. */
@@ -59,7 +62,7 @@ interface Props {
 /**
  * The whole public board, where the director picks what to show: a team's
  * row puts its card in preview, a problem's heading its stats. A filter
- * narrows it to the teams a name, school, username or member matches.
+ * narrows it to the teams a name, school, username, member or seat matches.
  */
 export const Standings = memo(function Standings({
   board,
@@ -72,6 +75,7 @@ export const Standings = memo(function Standings({
   boardView,
   onBoardPage,
   query,
+  seats,
   onQuery: setQuery,
   beside = false,
   heading,
@@ -81,8 +85,8 @@ export const Standings = memo(function Standings({
   const all = board?.rows;
   const rows = useMemo(() => {
     if (!all) return [];
-    return query.trim() ? findTeams(all, query, all.length) : all;
-  }, [all, query]);
+    return query.trim() ? findTeams(all, query, all.length, seats) : all;
+  }, [all, query, seats]);
   const problems = board?.problems ?? [];
   const scored = board ? isScored(board) : false;
   const shown = boardView && all ? boardWindow(all, boardView) : null;
@@ -129,6 +133,8 @@ export const Standings = memo(function Standings({
             className="h-7 pr-7 text-sm"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              // Enter and Esc end an input method's composing, not the search.
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'Enter' && rows[0]) {
                 onTeam(rows[0]);
                 setQuery('');

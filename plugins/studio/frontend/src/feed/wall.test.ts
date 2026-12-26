@@ -7,7 +7,6 @@ import {
   nextCap,
   playOrder,
   schools,
-  seatLabel,
   tileWhy,
   WALL_AROUND,
   WALL_LIVE_MAX,
@@ -97,8 +96,6 @@ test('a school and a typed name or seat narrow any filter', () => {
     [107, 112],
   );
   assert.deepEqual(schools(rows), ['Peking University', 'Tsinghua University']);
-  assert.equal(seatLabel({ room: null, seat: '7' }), '7');
-  assert.equal(seatLabel(undefined), null);
 });
 
 test('only tiles on screen play, in wall order, up to the cap, and none while hidden', () => {
