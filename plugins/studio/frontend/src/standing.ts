@@ -106,7 +106,9 @@ export function figuresOf(row: BoardRow): {
 
 /**
  * The podium place `row` holds, 1 to 3, or undefined: none without a
- * result, so a board where every team is level at zero marks nobody.
+ * result, so a board where every team is level at zero marks nobody. A
+ * place, not a medal: a contest gives as many of each as it likes, which
+ * only its ceremony knows, so the three places wear one colour.
  */
 export function podium(row: BoardRow): 1 | 2 | 3 | undefined {
   const rank = placeOf(row);

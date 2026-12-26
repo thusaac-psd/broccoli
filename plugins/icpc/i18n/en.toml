@@ -77,9 +77,11 @@
 'icpc.apiError.CEREMONY_TAKEN' = 'Another presenter is running the ceremony.'
 'icpc.apiError.CEREMONY_MOVED' = 'The ceremony moved at the same moment. Sending again.'
 'icpc.apiError.NO_CEREMONY' = 'No ceremony is running.'
+'icpc.ceremony.award.champion' = 'Champion'
 'icpc.ceremony.award.gold' = 'Gold medal'
 'icpc.ceremony.award.silver' = 'Silver medal'
 'icpc.ceremony.award.bronze' = 'Bronze medal'
+'icpc.ceremony.award.first_solve' = 'First solve'
 'icpc.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'icpc.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'
 
@@ -103,6 +105,7 @@
 'icpc.results.check.judgingDetail' = "Results may still change."
 'icpc.results.check.again' = "Refresh"
 'icpc.results.options.medals' = "Medals"
+'icpc.results.options.medalsPinned' = "Locked while on the stream."
 'icpc.results.options.gold' = "Gold"
 'icpc.results.options.silver' = "Silver"
 'icpc.results.options.bronze' = "Bronze"
@@ -167,6 +170,11 @@
 'icpc.results.present.blocked' = "Pop-up blocked. Allow pop-ups for this site."
 'icpc.results.present.here' = "Present on this screen"
 'icpc.results.present.restart' = "Start over"
+'icpc.results.restart.title' = "Start over on the stream?"
+'icpc.results.restart.detail' = "The stream goes back to the frozen board and reveals the results as they stand now."
+'icpc.results.restart.failed' = "Could not start over. Try again."
+'icpc.results.changed.title' = "Results changed since this presentation started."
+'icpc.results.changed.detail' = "It keeps the board it started with. To reveal the new results, exit and start over."
 'icpc.results.preview.title' = "Final standings"
 'icpc.results.preview.private' = "Organizers only"
 'icpc.results.preview.change' = "Change"

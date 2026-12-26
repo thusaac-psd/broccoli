@@ -2513,7 +2513,7 @@ test.describe('program overlay', () => {
     }
     const tiles = await standings(page, 'en', level);
     await expect(tiles.locator('.tile')).toHaveCount(24);
-    await expect(tiles.locator('.tile[data-medal]')).toHaveCount(0);
+    await expect(tiles.locator('.tile[data-top]')).toHaveCount(0);
     // A rank everyone shares and a count of zero say nothing: each tile
     // names its team alone, in the board's own order.
     await expect(tiles.locator('.tile .rank').first()).toHaveText('');
@@ -2589,7 +2589,7 @@ test.describe('program overlay', () => {
       await expect(
         tiles.locator('.col').nth(1).locator('.rank').first(),
       ).toHaveText('9');
-      await expect(tiles.locator('.tile[data-medal]')).toHaveCount(3);
+      await expect(tiles.locator('.tile[data-top]')).toHaveCount(3);
       // Each column has the problem letters over its cells.
       await expect(
         tiles.locator('.col').first().locator('.letters span'),

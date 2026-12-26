@@ -111,13 +111,13 @@ export function TilesBlock({
               </div>
               {tiles.map((row) => {
                 const figure = tileFigure(board, row);
-                const medal = podium(row);
+                const top = podium(row);
                 return (
                   <div
                     key={row.user_id}
                     className="tile"
                     data-team={row.user_id}
-                    data-medal={medal}
+                    data-top={top}
                     style={{ height: TILE.h }}
                   >
                     <span className="rank">{placeOf(row) ?? ''}</span>
