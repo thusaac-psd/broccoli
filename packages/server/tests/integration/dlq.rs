@@ -262,17 +262,21 @@ mod dlq_stats {
         create_dlq_entry(&app, 200, "operation_task", false).await;
         create_dlq_entry(&app, 201, "stuck_submission", false).await;
         create_dlq_entry(&app, 202, "operation_task", true).await;
+        create_dlq_entry(&app, 203, "operation_task", false).await;
 
         let res = app.get_with_token(routes::DLQ_STATS, &admin_token).await;
         assert_eq!(res.status, 200);
 
-        assert!(res.body["total_unresolved"].as_u64().unwrap() >= 2);
-        assert!(res.body["total_resolved"].as_u64().unwrap() >= 1);
+        assert_eq!(res.body["total_unresolved"], 3);
+        assert_eq!(res.body["total_resolved"], 1);
 
         let by_type = &res.body["unresolved_by_message_type"];
-        assert!(by_type.is_object());
-        assert!(by_type["operation_task"].as_u64().unwrap() >= 1);
-        assert!(by_type["stuck_submission"].as_u64().unwrap() >= 1);
+        assert_eq!(by_type["operation_task"], 2);
+        assert_eq!(by_type["stuck_submission"], 1);
+        assert_eq!(
+            res.body["unresolved_by_error_code"],
+            json!({"MAX_RETRIES_EXCEEDED": 3})
+        );
     }
 
     #[tokio::test]

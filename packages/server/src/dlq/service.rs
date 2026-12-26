@@ -374,16 +374,19 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
             .count(self.conn)
             .await?;
 
-        let unresolved_data: Vec<(String, String)> = dead_letter_message::Entity::find()
+        let unresolved: Vec<(String, String, i64)> = dead_letter_message::Entity::find()
             .select_only()
             .column(dead_letter_message::Column::MessageType)
             .column(dead_letter_message::Column::ErrorCode)
+            .column_as(dead_letter_message::Column::Id.count(), "n")
             .filter(dead_letter_message::Column::Resolved.eq(false))
+            .group_by(dead_letter_message::Column::MessageType)
+            .group_by(dead_letter_message::Column::ErrorCode)
             .into_tuple()
             .all(self.conn)
             .await?;
 
-        let total_unresolved = unresolved_data.len() as u64;
+        let mut total_unresolved = 0u64;
         let mut operation_task_count = 0u64;
         let mut stuck_submission_count = 0u64;
         let mut stuck_code_run_count = 0u64;
@@ -391,16 +394,18 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
         let mut hook_event_count = 0u64;
         let mut unresolved_by_error_code: HashMap<String, u64> = HashMap::new();
 
-        for (message_type, error_code) in unresolved_data {
+        for (message_type, error_code, n) in unresolved {
+            let n = n.unsigned_abs();
+            total_unresolved += n;
             match message_type.as_str() {
-                "operation_task" => operation_task_count += 1,
-                "stuck_submission" => stuck_submission_count += 1,
-                "stuck_code_run" => stuck_code_run_count += 1,
-                "stuck_submission_judgement" => stuck_submission_judgement_count += 1,
-                "hook_event" => hook_event_count += 1,
+                "operation_task" => operation_task_count += n,
+                "stuck_submission" => stuck_submission_count += n,
+                "stuck_code_run" => stuck_code_run_count += n,
+                "stuck_submission_judgement" => stuck_submission_judgement_count += n,
+                "hook_event" => hook_event_count += n,
                 _ => {}
             }
-            *unresolved_by_error_code.entry(error_code).or_insert(0) += 1;
+            *unresolved_by_error_code.entry(error_code).or_insert(0) += n;
         }
 
         Ok(DlqStats {
