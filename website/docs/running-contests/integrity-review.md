@@ -101,7 +101,9 @@ their submissions. On an ICPC scoreboard they stay on the board, last, with
 **DQ** in place of a rank, and their results count toward no rank, medal,
 first solve or problem total, so the teams below them move up. Contestants and
 the public ranklist see the mark; only organizers see the reason. They take no
-part in the results presentation.
+part in the results presentation, and the contest report counts them apart.
+They can't be removed from the contest, so the mark stays until someone
+reinstates them.
 
 **Reinstate** undoes it, again with a reason. Every disqualification and
 reinstatement is kept with who made it and when, and the contest's archive

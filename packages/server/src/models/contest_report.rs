@@ -41,6 +41,8 @@ pub struct ReportBucket {
     pub start_ms: i64,
     pub submissions: i64,
     pub accepted: i64,
+    /// Those still queued or being judged.
+    pub pending: i64,
 }
 
 /// Submissions over the contest, in equal slices of contest time.
@@ -60,13 +62,16 @@ pub struct ContestReport {
     pub title: String,
     pub phase: ContestPhase,
     pub start_time: DateTime<Utc>,
+    /// When it ended, or will: its scheduled end moved by its pauses.
     pub end_time: DateTime<Utc>,
     /// The contest's scheduled length, in milliseconds of contest time.
     pub length_ms: i64,
     /// When the report was read, on the database clock.
     pub generated_at: DateTime<Utc>,
-    /// Registered participants.
+    /// Registered participants, the disqualified ones left out.
     pub participants: i64,
+    /// Disqualified participants, whom no other number here counts.
+    pub disqualified: i64,
     /// Participants who submitted at least once.
     pub submitters: i64,
     pub problems: Vec<ReportProblem>,
