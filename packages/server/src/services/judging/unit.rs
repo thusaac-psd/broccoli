@@ -1584,10 +1584,6 @@ pub(crate) async fn fail_dispatch(
     hand_back(db, unit, id, judge_epoch, Some(failure), outage).await
 }
 
-/// The second pass of [`fail_dispatch`]: under the unit's locks, hands back
-/// the in-flight unit. With `unless_open`, the failure is the disable's only
-/// while the unit's type is still parked: if a provider was enabled since, it
-/// is finalized with that failure instead.
 /// Counts one hand-back for `cap` on unit `id` at `judge_epoch`, if it has
 /// any left (`HandBackCap::limit`): whether it was counted, so the attempt
 /// is handed back.
@@ -1614,6 +1610,31 @@ async fn counted_hand_back(
         == 1)
 }
 
+/// Locks the submission of judgement `judgement_id`, as every judgement
+/// transition does before it reads the judgement, and returns whether there
+/// is one. A statement of its own: a statement that waits for a row lock
+/// reads again only the row it locked, so one that joined the judgement
+/// would act on it as it was before the transaction that held the lock.
+pub(super) async fn lock_submission_of(
+    txn: &DatabaseTransaction,
+    judgement_id: i32,
+) -> Result<bool, DbErr> {
+    Ok(txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT s.id FROM submission s \
+             WHERE s.id = (SELECT submission_id FROM submission_judgement WHERE id = $1) \
+             FOR NO KEY UPDATE",
+            [judgement_id.into()],
+        ))
+        .await?
+        .is_some())
+}
+
+/// The second pass of [`fail_dispatch`]: under the unit's locks, hands back
+/// the in-flight unit. With `unless_open`, the failure is the disable's only
+/// while the unit's type is still parked: if a provider was enabled since, it
+/// is finalized with that failure instead.
 async fn hand_back(
     db: &DatabaseConnection,
     unit: Unit,
@@ -1624,18 +1645,17 @@ async fn hand_back(
 ) -> Result<DispatchFailed, DbErr> {
     let open_now = unit.open_dispatch("u", "$1", "$2");
     let txn = db.begin().await?;
+    if unit == Unit::Judgement && !lock_submission_of(&txn, id).await? {
+        return Ok(DispatchFailed::Stale);
+    }
     let jit = jit_off(&txn).await?;
     let row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "SELECT {open} AS open FROM {from} WHERE {open_now} {lock}",
+                "SELECT {open} AS open FROM {from} WHERE {open_now} FOR NO KEY UPDATE OF u",
                 open = unit.runnable(&open_now, &jit),
                 from = unit.scan_from(),
-                lock = match unit {
-                    Unit::Judgement => "FOR NO KEY UPDATE OF s",
-                    Unit::CodeRun => "FOR NO KEY UPDATE OF u",
-                },
             ),
             [id.into(), judge_epoch.into()],
         ))

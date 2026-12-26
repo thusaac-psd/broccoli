@@ -429,17 +429,7 @@ pub(crate) async fn apply_when_final(
     // The submission row is locked before the judgement, as in every
     // judgement transition, in a statement of its own: the claim below then
     // reads the judgement as the transaction that held the lock left it.
-    if txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT s.id FROM submission s \
-             WHERE s.id = (SELECT submission_id FROM submission_judgement WHERE id = $1) \
-             FOR NO KEY UPDATE",
-            [judgement_id.into()],
-        ))
-        .await?
-        .is_none()
-    {
+    if !super::unit::lock_submission_of(&txn, judgement_id).await? {
         return Ok(None);
     }
     let Some(row) = txn
