@@ -12,7 +12,7 @@ export interface PageCase {
   path: string;
   theme: string;
   /** What the mock serves besides the core: plugins, a contest type. */
-  served?: Pick<MockOptions, 'plugins' | 'contestType'>;
+  served?: Pick<MockOptions, 'plugins' | 'contestType' | 'pluginRoutes'>;
 }
 
 /** The app's name, which ends every page title. */

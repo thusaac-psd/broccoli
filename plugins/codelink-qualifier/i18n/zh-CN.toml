@@ -1,5 +1,5 @@
-'codelink-qualifier.rules.title' = '上午场晋级赛'
-'codelink-qualifier.rules.description' = "{problem_count} 道题自由选做，每题提供 {slots_per_problem} 个计分名额，获得名额后取得该题标明的积分。累计达到 {solves_to_qualify}pt 直接晋级。赛后评测全部完成，再按积分及最后一次得分时间补足 {advancement_slots} 席。直接晋级后保留原有名额，后续 AC 不再获得积分。"
+'codelink-qualifier.rules.title' = '上午场资格赛'
+'codelink-qualifier.rules.description' = "{problem_count} 道题自由选做，每题提供 {slots_per_problem} 个计分名额，获得名额后取得该题标明的积分。累计达到 {solves_to_qualify} 分直接晋级。赛后评测全部完成，再按积分及最后一次得分时间补足 {advancement_slots} 席。直接晋级后保留原有名额，后续 AC 不再获得积分。"
 'codelink-qualifier.rules.order' = '按最终 AC 提交的提交时间分配名额，时间完全相同时按提交 ID 排序。未获得计分名额的 AC 不计入晋级条件。'
 'codelink-qualifier.loading' = '正在加载 Codelink 排行榜…'
 'codelink-qualifier.loadError' = '无法加载排行榜。'
@@ -22,6 +22,8 @@
 'codelink-qualifier.qualifiedCount' = "直接晋级 {count} 人"
 'codelink-qualifier.problemCount' = '当前比赛有 {actual} 道题，Codelink 上午场应配置 {expected} 道题。'
 'codelink-qualifier.pending' = '还有 {count} 次提交尚未完成评测，可能调整名额归属和显示时间。只有未完成评测不会改变晋级资格时，才显示已确认晋级。'
+'codelink-qualifier.systemErrors' = '有 {count} 次提交评测时出现系统错误。工作人员重新评测后，名额归属和晋级结果仍可能变化。'
+'codelink-qualifier.cutLine' = '暂定晋级线（共 {count} 席）：若此刻结束，线上选手可晋级'
 'codelink-qualifier.slots.title' = '各题计分名额'
 'codelink-qualifier.slots.remaining' = '剩余 {count} 个'
 'codelink-qualifier.slots.available' = '空余'

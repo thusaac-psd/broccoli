@@ -22,6 +22,8 @@
 'codelink-qualifier.qualifiedCount' = "{count} direct qualifiers"
 'codelink-qualifier.problemCount' = 'This contest has {actual} problems. The Codelink morning round requires {expected}.'
 'codelink-qualifier.pending' = 'Pending submissions: {count}. Scoring slots and displayed times may still change. Awaiting judging means unfinished evaluations may affect qualification.'
+'codelink-qualifier.systemErrors' = 'Submissions with a system error: {count}. Slots and qualification may still change once staff rejudge them.'
+'codelink-qualifier.cutLine' = 'Provisional cut: {count} places. Contestants above this line would advance if the round ended now.'
 'codelink-qualifier.slots.title' = 'Problem scoring slots'
 'codelink-qualifier.slots.remaining' = '{count} available'
 'codelink-qualifier.slots.available' = 'Available'
