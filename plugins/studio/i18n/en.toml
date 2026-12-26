@@ -74,6 +74,7 @@
 'studio.venue.copied' = 'Address copied.'
 'studio.venue.copyFailed' = "Couldn't copy. Select the address above and copy it by hand."
 'studio.venue.copy' = 'Copy address'
+'studio.venue.deletedSlate' = 'Deleted slate: shows Program'
 'studio.venue.done' = 'Done'
 'studio.venue.edit' = 'Rename or move'
 'studio.venue.editHint' = 'The screen keeps its key; only its name and group change.'

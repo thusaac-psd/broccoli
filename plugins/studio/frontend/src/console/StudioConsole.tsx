@@ -1146,7 +1146,7 @@ function Desk({
               ) : null}
               <TabsContent value="sources" className="min-h-0 overflow-y-auto">
                 <QueryView query={sourcesQuery}>
-                  {() => <Sources sources={ranked} />}
+                  {() => <Sources contestId={contestId} sources={ranked} />}
                 </QueryView>
               </TabsContent>
               <TabsContent value="log" className="min-h-0 overflow-y-auto">

@@ -74,6 +74,7 @@
 'studio.venue.copied' = '地址已复制。'
 'studio.venue.copyFailed' = '复制失败，请选中上面的地址手动复制。'
 'studio.venue.copy' = '复制地址'
+'studio.venue.deletedSlate' = '图文页已删除，显示节目画面'
 'studio.venue.done' = '完成'
 'studio.venue.edit' = '重命名或移动'
 'studio.venue.editHint' = '屏幕的密钥不变，只改名称和分组。'
