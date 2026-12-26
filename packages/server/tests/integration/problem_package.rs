@@ -252,10 +252,8 @@ async fn a_package_previews_then_imports_as_a_problem() {
         .collect();
     assert_eq!(
         summary,
-        [
-            json!(["1", true, 0, "samples"]),
-            json!(["2", false, 100, "main"])
-        ]
+        [json!(["1", true, 0, null]), json!(["2", false, 100, null])],
+        "a description is shown to contestants, so a test's group is not one"
     );
 
     let files = app

@@ -137,7 +137,8 @@ pub struct PackageTest {
     pub sample: bool,
     #[serde(default)]
     pub score: i32,
-    /// The group (subtask) the test belongs to, shown beside it.
+    /// The group (subtask) the test belongs to, by which the preview counts
+    /// tests and points; the problem does not store it.
     #[serde(default)]
     pub group: Option<String>,
 }

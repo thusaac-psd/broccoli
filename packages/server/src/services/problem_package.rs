@@ -1274,7 +1274,6 @@ pub(crate) async fn import(
         );
         row.score = Set(test.score);
         row.is_sample = Set(test.sample);
-        row.description = Set(test.group.clone());
         row.insert(db).await?;
     }
 
