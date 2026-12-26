@@ -907,8 +907,8 @@ use extism_pdk::{FnResult, plugin_fn};
 use serde::Deserialize;
 
 use crate::answers::{
-    CeremonyStatus, ContestInfo, NamedProblem, OnAir, ResolverView, Revealed, StandingsEntry, StandingsView,
-    TeamAttempts,
+    CeremonyStatus, ContestInfo, NamedProblem, OnAir, ResolverView, Revealed, StandingsEntry,
+    StandingsView, TeamAttempts,
 };
 use crate::ceremony::PinnedTeam;
 use crate::config::ContestConfig;
@@ -1610,10 +1610,7 @@ fn board_columns(
 }
 
 /// A contest's problems as its own scoreboard links them, when `named`.
-fn named_problems(
-    problems: &[contest::ContestProblem],
-    named: bool,
-) -> Option<Vec<NamedProblem>> {
+fn named_problems(problems: &[contest::ContestProblem], named: bool) -> Option<Vec<NamedProblem>> {
     named.then(|| {
         problems
             .iter()
