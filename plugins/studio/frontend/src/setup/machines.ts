@@ -151,6 +151,7 @@ export function machineCounts(
   const fullRate = onDemand ? agents.filter((a) => a.report?.fallback) : [];
   return {
     attention: count((a) => machineNeedsAttention(a, machineState(a, capture))),
+    confirm: count((a) => a.reenrolled),
     offPlan: count(offPlan),
     wayland: count((a) => a.report?.wayland === true),
     noTee: count((a) => a.report?.no_tee === true),

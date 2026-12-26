@@ -653,6 +653,51 @@ function OnDemandFeeds({
 }
 
 /**
+ * Confirms every machine that enrolled again in one press, as after the lab
+ * was reinstalled. One alone is confirmed on its row.
+ */
+function ConfirmAll({
+  contestId,
+  machines,
+}: {
+  contestId: number;
+  /** The machines waiting to be confirmed. */
+  machines: CaptureMachine[];
+}) {
+  const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const n = machines.length;
+  // What the dialog says is what is confirmed: one that enrols while it is
+  // open waits for the next press.
+  const ask = () =>
+    confirm({
+      title: t('studio.setup.machines.confirmAll.title', { n }),
+      description: t('studio.setup.machines.confirmAll.hint'),
+      confirmLabel: t('studio.setup.machines.confirmAll.confirm'),
+      onConfirm: async () =>
+        setCapture(await studio.confirmMachines(machines.map(({ id }) => id))),
+    });
+  return (
+    <>
+      {n > 1 ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={ask}
+        >
+          {t('studio.setup.machines.confirmAll.open', { n })}
+        </Button>
+      ) : null}
+      {confirmDialog}
+    </>
+  );
+}
+
+/**
  * Gives each enrolled machine the team the contest's seat plan names for
  * it. Machines enrolled after this pick their team up on their own.
  */
@@ -807,6 +852,10 @@ function Machines({
               </Label>
             </div>
           ) : null}
+          <ConfirmAll
+            contestId={contestId}
+            machines={capture.agents.filter((agent) => agent.reenrolled)}
+          />
           <AssignFromSeatPlan contestId={contestId} />
         </div>
       </div>

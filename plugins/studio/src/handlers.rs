@@ -7,12 +7,12 @@ use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
 
 use crate::answers::{
-    ActivityFeed, AutoPauseRequest, CaptureSwitch, ClearedScreens, CreateSlate, DanmakuPick,
-    DanmakuSwitch, DanmakuToken, Done, Enrolment, FeedSettings, FeedToken, ForgottenScreen, Hello,
-    HelloRequest, Hold, HoldRequest, Log, LogExport, Looking, LookingRequest, PairScreen,
-    PinRequest, PlaybackGrant, PostedSuggestions, PreviewRequest, RelayConfig, ReplayEndRequest,
-    ReplayEnded, ReplayGrant, SaveKit, SaveSlate, SaveVenue, ScreenId, ScreensWhileHeld,
-    SeatsAnswer, ShowView, SlateList, UpdateScreen, Venue, Versioned,
+    ActivityFeed, AutoPauseRequest, CaptureSwitch, ClearedScreens, ConfirmedMachines, CreateSlate,
+    DanmakuPick, DanmakuSwitch, DanmakuToken, Done, Enrolment, FeedSettings, FeedToken,
+    ForgottenScreen, Hello, HelloRequest, Hold, HoldRequest, Log, LogExport, Looking,
+    LookingRequest, PairScreen, PinRequest, PlaybackGrant, PostedSuggestions, PreviewRequest,
+    RelayConfig, ReplayEndRequest, ReplayEnded, ReplayGrant, SaveKit, SaveSlate, SaveVenue,
+    ScreenId, ScreensWhileHeld, SeatsAnswer, ShowView, SlateList, UpdateScreen, Venue, Versioned,
 };
 use crate::auto;
 use crate::capture::{self, AgentReport, AssignRefused, Assignment, CaptureView, EnrolRefused};
@@ -1035,6 +1035,25 @@ pub fn handle_capture_confirm(
     Ok(Answer(capture::read(host, contest_id)?))
 }
 
+/// Staff confirm every re-enrolled machine their page lists.
+pub fn handle_capture_confirm_all(
+    host: &Host,
+    req: &PluginHttpRequest,
+    confirmed: ConfirmedMachines,
+) -> Result<Answer<CaptureView>, ApiError> {
+    let contest_id = contest_id(req)?;
+    if confirmed.agents.len() as i64 > capture::AGENTS_MAX {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::TooManyMachines,
+            format!("A contest enrols at most {} machines", capture::AGENTS_MAX),
+        )
+        .into());
+    }
+    capture::confirm_all(host, contest_id, &confirmed.agents)?;
+    Ok(Answer(capture::read(host, contest_id)?))
+}
+
 /// Assigns every enrolled machine the team the contest's seat plan seats
 /// at it (each team's `machine`).
 pub fn handle_capture_seats(
@@ -1056,7 +1075,12 @@ pub fn handle_capture_enrol(
     _req: &PluginHttpRequest,
     enrolment: Enrolment,
 ) -> Result<Answer<capture::Enrolled>, ApiError> {
-    match capture::enrol(host, enrolment.code.trim(), enrolment.hostname.trim())? {
+    match capture::enrol(
+        host,
+        enrolment.code.trim(),
+        enrolment.hostname.trim(),
+        &enrolment.secret,
+    )? {
         Ok(enrolled) => Ok(Answer(enrolled)),
         Err(EnrolRefused::Code) => Err(PluginHttpResponse::refuse(
             403,

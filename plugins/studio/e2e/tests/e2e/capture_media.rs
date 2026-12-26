@@ -138,7 +138,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         .await;
     let code = res.body["code"].as_str().unwrap().to_string();
     let user = res.body["teams"][0]["user_id"].as_i64().unwrap();
-    let enrolment = capture::enrol(&app.base_url, &code, "lab-01")
+    let enrolment = capture::enrol(&app.base_url, &code, "lab-01", None)
         .await
         .unwrap();
     assert_eq!(enrolment.contest_id, contest);

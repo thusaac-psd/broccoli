@@ -50,7 +50,8 @@ export type AgentReport = {
    */
   wayland: boolean;
   /**
-   * Whether each encoder runs now.
+   * Whether each feed goes out now: its encoder runs and has sent a
+   * frame.
    */
   cam_running: boolean;
   screen_running: boolean;
@@ -314,6 +315,13 @@ export type ClearedScreens = {
    * How many waiting screens were forgotten.
    */
   cleared: number;
+};
+
+/**
+ * The re-enrolled machines staff confirm at once, by id.
+ */
+export type ConfirmedMachines = {
+  agents: number[];
 };
 
 export type CreateSlate = {
@@ -1772,6 +1780,10 @@ export interface Routes {
   };
   'POST /api/plugins/studio/contests/{contest_id}/capture/agents/{agent_id}/confirm': {
     answer: CaptureView;
+  };
+  'POST /api/plugins/studio/contests/{contest_id}/capture/confirm': {
+    answer: CaptureView;
+    body: ConfirmedMachines;
   };
   'POST /api/plugins/studio/contests/{contest_id}/capture/seats': {
     answer: SeatsAnswer;

@@ -235,6 +235,12 @@ export function useStudioApi(contestId: number) {
         routes.send('POST', `${CONTEST}/capture/agents/{agent_id}/confirm`, {
           path: { ...path, agent_id: machineId },
         }),
+      /** Confirms several re-enrolled machines at once. */
+      confirmMachines: (agents: number[]) =>
+        routes.send('POST', `${CONTEST}/capture/confirm`, {
+          path,
+          body: { agents },
+        }),
       forgetMachine: (machineId: number) =>
         routes.send('POST', `${CONTEST}/capture/agents/{agent_id}/forget`, {
           path: { ...path, agent_id: machineId },

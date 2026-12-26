@@ -95,6 +95,7 @@ mod entry {
     http_entry!(api_capture_assign(body) => handlers::handle_capture_assign);
     http_entry!(api_capture_forget => handlers::handle_capture_forget);
     http_entry!(api_capture_confirm => handlers::handle_capture_confirm);
+    http_entry!(api_capture_confirm_all => handlers::handle_capture_confirm_all);
     http_entry!(api_capture_seats => handlers::handle_capture_seats);
     http_entry!(api_capture_enrol(body) => handlers::handle_capture_enrol);
     http_entry!(api_capture_beat(body) => handlers::handle_capture_beat);
@@ -180,6 +181,10 @@ mod tests {
             .route_with_body("api_capture_assign", handlers::handle_capture_assign)
             .route("api_capture_forget", handlers::handle_capture_forget)
             .route("api_capture_confirm", handlers::handle_capture_confirm)
+            .route_with_body(
+                "api_capture_confirm_all",
+                handlers::handle_capture_confirm_all,
+            )
             .route("api_capture_seats", handlers::handle_capture_seats)
             .not_for_the_frontend("api_capture_enrol")
             .not_for_the_frontend("api_capture_beat")

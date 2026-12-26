@@ -359,6 +359,20 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
     assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    // The machine itself, installing the agent again, keeps its enrolment
+    // and its feeds: with the code or with none.
+    for code in [code.as_str(), ""] {
+        let again = json!({ "code": code, "hostname": "lab-02", "secret": two });
+        let res = app.post_without_token(ENROL, &again).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["contest_id"], contest);
+        assert_eq!(res.body["secret"], two.as_str());
+        assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    }
+    // A secret no machine holds is no way in.
+    let odd = json!({ "code": "", "hostname": "lab-02", "secret": "odd" });
+    let res = app.post_without_token(ENROL, &odd).await;
+    assert_eq!(res.status, 403, "{}", res.text);
     // A machine that enrolled but has not beaten yet is running too.
     let res = app
         .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-03" }))
@@ -415,6 +429,18 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(listed(&res.body, "lab-02")["username"], "cap_alpha");
     // A machine enrolled once is no re-enrolment.
     assert_eq!(listed(&res.body, "lab-01")["reenrolled"], false);
+    // Staff confirm the machines their page lists, and no other.
+    for (agents, still) in [(json!([lab2 + 1_000]), true), (json!([lab2]), false)] {
+        let res = app
+            .post_with_token(
+                &studio(contest, "capture/confirm"),
+                &json!({ "agents": agents }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(listed(&res.body, "lab-02")["reenrolled"], still);
+    }
     let res = app
         .post_with_token(
             &studio(contest, &format!("capture/agents/{lab2}/confirm")),

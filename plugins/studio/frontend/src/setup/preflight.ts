@@ -74,6 +74,9 @@ export interface PreflightInput {
       how many cannot capture their screen because it runs on Wayland. */
   machines?: {
     attention: number;
+    /** Machines that enrolled again and wait for staff to confirm them:
+        once the contest starts they send nothing. */
+    confirm: number;
     /** Machines whose team the seat plan has at another machine. */
     offPlan: number;
     wayland: number;
@@ -292,53 +295,30 @@ export function preflight(input: PreflightInput): Check[] {
   }
   const { machines } = input;
   if (machines) {
+    const troubles = [
+      ['wayland', machines.wayland],
+      ['confirm', machines.confirm],
+      ['offPlan', machines.offPlan],
+      ['attention', machines.attention],
+      ['fullRate', machines.fullRate],
+      ['copyLost', machines.copyLost],
+      ['noTee', machines.noTee],
+    ] as const;
+    const worst = troubles.find(([, count]) => count > 0);
     checks.push(
-      machines.wayland > 0
+      worst
         ? {
             id: 'machines',
             state: 'warn',
-            reason: 'wayland',
-            values: { count: machines.wayland },
+            reason: worst[0],
+            values: {
+              count: worst[1],
+              ...(worst[0] === 'fullRate' && {
+                why: machines.fullRateWhy ?? '',
+              }),
+            },
           }
-        : machines.offPlan > 0
-          ? {
-              id: 'machines',
-              state: 'warn',
-              reason: 'offPlan',
-              values: { count: machines.offPlan },
-            }
-          : machines.attention > 0
-            ? {
-                id: 'machines',
-                state: 'warn',
-                reason: 'attention',
-                values: { count: machines.attention },
-              }
-            : machines.fullRate > 0
-              ? {
-                  id: 'machines',
-                  state: 'warn',
-                  reason: 'fullRate',
-                  values: {
-                    count: machines.fullRate,
-                    why: machines.fullRateWhy ?? '',
-                  },
-                }
-              : machines.copyLost > 0
-                ? {
-                    id: 'machines',
-                    state: 'warn',
-                    reason: 'copyLost',
-                    values: { count: machines.copyLost },
-                  }
-                : machines.noTee > 0
-                  ? {
-                      id: 'machines',
-                      state: 'warn',
-                      reason: 'noTee',
-                      values: { count: machines.noTee },
-                    }
-                  : { id: 'machines', state: 'ok' },
+        : { id: 'machines', state: 'ok' },
     );
   }
 

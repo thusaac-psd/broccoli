@@ -123,7 +123,7 @@ async fn a_replays_clip_is_the_seconds_around_the_verdict_by_the_servers_clock()
         .await;
     let code = res.body["code"].as_str().unwrap().to_string();
     let user = res.body["teams"][0]["user_id"].as_i64().unwrap();
-    let enrolment = capture::enrol(&app.base_url, &code, "lab-01")
+    let enrolment = capture::enrol(&app.base_url, &code, "lab-01", None)
         .await
         .unwrap();
     let capture_route = studio(contest, "capture");

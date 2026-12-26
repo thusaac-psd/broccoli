@@ -333,10 +333,21 @@ pub struct SeatsAnswer {
     pub capture: CaptureView,
 }
 
+/// The re-enrolled machines staff confirm at once, by id.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ConfirmedMachines {
+    #[cfg_attr(test, ts(type = "number[]"))]
+    pub agents: Vec<i64>,
+}
+
 #[derive(Deserialize)]
 pub struct Enrolment {
     pub code: String,
     pub hostname: String,
+    /// The secret of the enrolment the machine already keeps, to go on with.
+    #[serde(default)]
+    pub secret: String,
 }
 
 /// What opens one team's recordings on the relay.

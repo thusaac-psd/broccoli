@@ -12,7 +12,7 @@
 
 use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::recording;
 use crate::relay::{FeedPath, StoredFeed, feed_path, hash_of, hub_base, new_secret, rtsp_base};
@@ -546,6 +546,13 @@ struct Found {
     contest_id: i32,
 }
 
+/// The machine a secret belongs to.
+#[derive(Debug, Deserialize)]
+struct Held {
+    contest_id: i32,
+    hostname: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct Count {
     n: i64,
@@ -581,13 +588,37 @@ pub struct Enrolled {
 /// is taken again only while its machine is silent: a reinstalled machine
 /// gets a new secret and keeps its team, and is marked re-enrolled until
 /// staff confirm it, since anyone holding the code could have sent it.
+///
+/// A machine that sends the `secret` it already enrolled with keeps that
+/// enrolment untouched, so installing the agent again only replaces the
+/// program: with no code whatever its contest, and with a code when it
+/// names the same contest and hostname.
 pub fn enrol(
     host: &Host,
     code: &str,
     hostname: &str,
+    secret: &str,
 ) -> Result<Result<Enrolled, EnrolRefused>, SdkError> {
     if !valid_hostname(hostname) {
         return Ok(Err(EnrolRefused::Hostname));
+    }
+    let held: Option<Held> = if secret.is_empty() {
+        None
+    } else {
+        host.db.query_one_with_args(
+            &format!(
+                "SELECT contest_id, hostname FROM studio_capture_agent WHERE secret_hash = {}",
+                hash_of(1)
+            ),
+            &[Value::from(secret)],
+        )?
+    };
+    let keep = |held: &Held| Enrolled {
+        contest_id: held.contest_id,
+        secret: secret.to_owned(),
+    };
+    if code.is_empty() {
+        return Ok(held.as_ref().map(keep).ok_or(EnrolRefused::Code));
     }
     let found: Option<Found> = match normalize_code(code) {
         Some(code) => host.db.query_one_with_args(
@@ -609,6 +640,9 @@ pub fn enrol(
             .execute("INSERT INTO studio_enrol_failure (at) VALUES (now())")?;
         return Ok(Err(EnrolRefused::Code));
     };
+    if let Some(held) = held.filter(|h| h.contest_id == contest_id && h.hostname == hostname) {
+        return Ok(Ok(keep(&held)));
+    }
     let count: Option<Count> = host.db.query_one_with_args(
         "SELECT count(*) AS n FROM studio_capture_agent WHERE contest_id = $1 AND hostname <> $2",
         &[Value::from(contest_id), Value::from(hostname)],
@@ -978,6 +1012,21 @@ pub fn confirm(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkE
         &[Value::from(contest_id), Value::from(agent_id)],
     )?;
     Ok(confirmed > 0)
+}
+
+/// Staff confirm the re-enrolled machines `agent_ids` at once: the ones
+/// their page listed, so one that enrols meanwhile still waits for them.
+pub fn confirm_all(host: &Host, contest_id: i32, agent_ids: &[i64]) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "UPDATE studio_capture_agent SET reenrolled_at = NULL \
+         WHERE contest_id = $1 AND reenrolled_at IS NOT NULL \
+           AND id IN (SELECT v::bigint FROM jsonb_array_elements_text($2::jsonb) j(v))",
+        &[
+            Value::from(contest_id),
+            Value::from(json!(agent_ids).to_string()),
+        ],
+    )?;
+    Ok(())
 }
 
 /// What assigning machines from the seat plan did.

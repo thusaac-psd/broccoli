@@ -695,20 +695,30 @@ fn relay_uninstall(contest: i32) -> anyhow::Result<()> {
 
 /// The enrolment code, from `BROCCOLI_CAPTURE_CODE`, else a prompt that
 /// does not echo it. The prompt reads the terminal even when the install
-/// script itself arrives on standard input (`curl … | sudo sh`).
-fn capture_code() -> anyhow::Result<String> {
+/// script itself arrives on standard input (`curl … | sudo sh`). A machine
+/// already enrolled, in contest `held`, may give none and keep that.
+fn capture_code(held: Option<i32>) -> anyhow::Result<String> {
     let code = if let Ok(code) = std::env::var("BROCCOLI_CAPTURE_CODE") {
         code
     } else if std::io::stdin().is_terminal() || has_terminal() {
+        let from = "from Team machines on the broadcast setup page";
         dialoguer::Password::new()
-            .with_prompt("Enrolment code (from Team machines on the broadcast setup page)")
+            .with_prompt(match held {
+                None => format!("Enrolment code ({from})"),
+                Some(contest) => format!(
+                    "Enrolment code ({from}), or Enter to keep this machine in contest {contest}"
+                ),
+            })
+            .allow_empty_password(held.is_some())
             .interact()
             .context("reading the enrolment code")?
+    } else if held.is_some() {
+        String::new()
     } else {
         anyhow::bail!("no enrolment code: set BROCCOLI_CAPTURE_CODE");
     };
     let code = code.trim();
-    if code.is_empty() {
+    if code.is_empty() && held.is_none() {
         anyhow::bail!("the enrolment code is empty");
     }
     Ok(code.to_string())
@@ -720,15 +730,32 @@ fn has_terminal() -> bool {
     cfg!(unix) && std::fs::File::open("/dev/tty").is_ok()
 }
 
-/// Enrols this machine on `server` and keeps the enrolment in `dir`.
+/// Enrols this machine on `server` and keeps the enrolment in `dir`. One
+/// already there and still good is kept, so its machine stays confirmed.
 async fn enrol_here(
     server: &str,
     dir: &std::path::Path,
     hostname: Option<String>,
 ) -> anyhow::Result<capture::Enrolment> {
     let hostname = hostname.unwrap_or_else(capture::hostname);
-    let code = capture_code()?;
-    let enrolment = capture::enrol(server, &code, &hostname).await?;
+    let held = capture::load(dir)?.filter(|e| e.server == server.trim_end_matches('/'));
+    let code = capture_code(held.as_ref().map(|e| e.contest_id))?;
+    let secret = held.as_ref().map(|e| e.secret.as_str());
+    let enrolment = match capture::enrol(server, &code, &hostname, secret).await {
+        Err(e) if code.is_empty() && e.is::<relay::Refused>() => {
+            return Err(e.context(
+                "the server no longer knows this machine: run this again with an enrolment code",
+            ));
+        }
+        done => done?,
+    };
+    if held.as_ref() == Some(&enrolment) {
+        println!(
+            "This machine keeps its enrolment in contest {}.",
+            enrolment.contest_id
+        );
+        return Ok(enrolment);
+    }
     capture::save(dir, &enrolment)?;
     println!(
         "{hostname} enrolled in contest {}. Give it its team under Team machines.",

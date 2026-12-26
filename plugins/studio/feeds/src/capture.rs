@@ -303,7 +303,15 @@ fn client() -> anyhow::Result<reqwest::Client> {
 }
 
 /// Enrols this machine as `hostname` with the contest's enrolment `code`.
-pub async fn enrol(server: &str, code: &str, hostname: &str) -> anyhow::Result<Enrolment> {
+/// One that still holds an enrolment on this server sends its `secret`: the
+/// server keeps that enrolment as it is, unless the code is another
+/// contest's, and takes it alone with no code.
+pub async fn enrol(
+    server: &str,
+    code: &str,
+    hostname: &str,
+    secret: Option<&str>,
+) -> anyhow::Result<Enrolment> {
     #[derive(Deserialize)]
     struct Enrolled {
         contest_id: i32,
@@ -314,7 +322,11 @@ pub async fn enrol(server: &str, code: &str, hostname: &str) -> anyhow::Result<E
         .post(format!(
             "{server}/api/v1/p/studio/api/plugins/studio/capture/enrol"
         ))
-        .json(&serde_json::json!({ "code": code.trim(), "hostname": hostname }))
+        .json(&serde_json::json!({
+            "code": code.trim(),
+            "hostname": hostname,
+            "secret": secret.unwrap_or_default(),
+        }))
         .send()
         .await
         .map_err(|e| e.without_url())
