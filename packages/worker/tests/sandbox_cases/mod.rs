@@ -848,6 +848,37 @@ pub async fn the_default_limit_holds_a_step_to_one_process<B: Backend>() {
     );
 }
 
+/// `/dev/shm` belongs to the box: neither another box of the operation nor a
+/// later operation sees what a program wrote there. isolate-only, since the
+/// mock runs its steps on the host's own `/dev`.
+pub async fn shared_memory_never_leaves_the_box<B: Backend>() {
+    let handler = handler::<B>(None);
+    let path = format!("/dev/shm/broccoli-leftover-{}", rand::random::<u64>());
+    let mut other_box = sh("checker", "checker", &format!("test ! -e {path}"));
+    other_box.depends_on = vec!["solution".into()];
+    let first = handler
+        .execute(&operation(
+            vec![env("solution"), env("checker")],
+            vec![
+                sh(
+                    "solution",
+                    "solution",
+                    &format!("echo answer > {path} && grep -qx answer {path}"),
+                ),
+                other_box,
+            ],
+            vec![],
+        ))
+        .await
+        .unwrap();
+    assert!(first.success, "{first:?}");
+    let second = handler
+        .execute(&single_step(&format!("test ! -e {path}")))
+        .await
+        .unwrap();
+    assert!(second.success, "{second:?}");
+}
+
 pub async fn a_later_operation_never_sees_files_an_earlier_one_left<B: Backend>() {
     // One handler, so the second operation gets the box ids the first freed.
     let handler = handler::<B>(None);
