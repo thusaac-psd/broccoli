@@ -146,73 +146,86 @@ pub struct TestCaseFile {
     pub size: u64,
 }
 
-/// Store a body unpacked to a file. Text under the inline threshold is kept
-/// inline; anything else (a large body, or bytes that are not text Postgres
-/// can store: invalid UTF-8 or a NUL) goes to blob storage, streamed from the
-/// file, so the server never holds a large body in memory and binary test
-/// data is kept byte for byte.
-pub async fn prepare_test_case_file(
-    body: TestCaseFile,
-    blob_store: &dyn BlobStore,
-) -> Result<PreparedTestCaseBody, AppError> {
-    let size = i64::try_from(body.size)
-        .map_err(|_| AppError::Validation("Test case body is too large".into()))?;
-    let path = body.file.path().to_path_buf();
-    if body.size < INLINE_TEST_CASE_BODY_THRESHOLD_BYTES as u64 {
-        let bytes = tokio::fs::read(&path).await.map_err(|e| {
-            AppError::Internal(format!("Failed to read an unpacked test case: {e}"))
-        })?;
-        let preview = preview_of(&bytes);
-        return match String::from_utf8(bytes) {
-            Ok(text) if !text.contains('\0') => Ok(PreparedTestCaseBody {
-                inline_text: text,
-                blob_hash: None,
-                size,
-                preview,
-            }),
-            Ok(text) => blob_body(text.into_bytes(), size, preview, blob_store).await,
-            Err(binary) => blob_body(binary.into_bytes(), size, preview, blob_store).await,
-        };
-    }
-    let mut head = vec![0u8; STORED_PREVIEW_CHARS * 4];
-    let read = {
-        use tokio::io::AsyncReadExt;
-        let mut file = tokio::fs::File::open(&path).await.map_err(|e| {
-            AppError::Internal(format!("Failed to read an unpacked test case: {e}"))
-        })?;
-        file.read(&mut head)
-            .await
-            .map_err(|e| AppError::Internal(format!("Failed to read an unpacked test case: {e}")))?
-    };
-    let preview = preview_of(&head[..read]);
-    let file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to read an unpacked test case: {e}")))?;
-    let hash = blob_store
-        .put_stream(Box::new(file))
-        .await
-        .map_err(store_failed)?;
-    Ok(PreparedTestCaseBody {
-        inline_text: String::new(),
-        blob_hash: Some(hash.to_hex()),
-        size,
-        preview,
-    })
+/// A body unpacked to a file, with its blob stored if it needs one: what a
+/// bulk write prepares before its transaction opens, so no upload runs under
+/// its locks. Text kept inline stays in its file until it is written, so
+/// memory stays bounded whatever the archive holds.
+///
+/// Text under the inline threshold is kept inline; anything else (a large
+/// body, or bytes that are not text Postgres can store: invalid UTF-8 or a
+/// NUL) goes to blob storage, streamed from the file, so binary test data is
+/// kept byte for byte.
+pub enum StoredBody {
+    Blob(PreparedTestCaseBody),
+    Inline(TestCaseFile),
 }
 
-async fn blob_body(
-    bytes: Vec<u8>,
-    size: i64,
-    preview: String,
-    blob_store: &dyn BlobStore,
-) -> Result<PreparedTestCaseBody, AppError> {
-    let hash = blob_store.put(&bytes).await.map_err(store_failed)?;
-    Ok(PreparedTestCaseBody {
+impl StoredBody {
+    pub async fn store(body: TestCaseFile, blob_store: &dyn BlobStore) -> Result<Self, AppError> {
+        let size = i64::try_from(body.size)
+            .map_err(|_| AppError::Validation("Test case body is too large".into()))?;
+        if body.size < INLINE_TEST_CASE_BODY_THRESHOLD_BYTES as u64 {
+            let bytes = read_file(&body).await?;
+            if std::str::from_utf8(&bytes).is_ok_and(|text| !text.contains('\0')) {
+                return Ok(Self::Inline(body));
+            }
+            let preview = preview_of(&bytes);
+            let hash = blob_store.put(&bytes).await.map_err(store_failed)?;
+            return Ok(Self::Blob(blob_body(hash, size, preview)));
+        }
+        let mut head = vec![0u8; STORED_PREVIEW_CHARS * 4];
+        let read = {
+            use tokio::io::AsyncReadExt;
+            let mut file = tokio::fs::File::open(body.file.path())
+                .await
+                .map_err(unreadable)?;
+            file.read(&mut head).await.map_err(unreadable)?
+        };
+        let preview = preview_of(&head[..read]);
+        let file = tokio::fs::File::open(body.file.path())
+            .await
+            .map_err(unreadable)?;
+        let hash = blob_store
+            .put_stream(Box::new(file))
+            .await
+            .map_err(store_failed)?;
+        Ok(Self::Blob(blob_body(hash, size, preview)))
+    }
+
+    /// The body as its row holds it.
+    pub async fn prepared(self) -> Result<PreparedTestCaseBody, AppError> {
+        match self {
+            Self::Blob(prepared) => Ok(prepared),
+            Self::Inline(body) => {
+                let text = String::from_utf8(read_file(&body).await?).map_err(|_| {
+                    AppError::Internal("An unpacked test case changed on disk".into())
+                })?;
+                Ok(PreparedTestCaseBody {
+                    blob_hash: None,
+                    size: body.size as i64,
+                    preview: preview_of(text.as_bytes()),
+                    inline_text: text,
+                })
+            }
+        }
+    }
+}
+
+async fn read_file(body: &TestCaseFile) -> Result<Vec<u8>, AppError> {
+    tokio::fs::read(body.file.path()).await.map_err(unreadable)
+}
+
+fn unreadable(e: std::io::Error) -> AppError {
+    AppError::Internal(format!("Failed to read an unpacked test case: {e}"))
+}
+
+fn blob_body(hash: ContentHash, size: i64, preview: String) -> PreparedTestCaseBody {
+    PreparedTestCaseBody {
         inline_text: String::new(),
         blob_hash: Some(hash.to_hex()),
         size,
         preview,
-    })
+    }
 }
 
 /// A storage outage stays a retryable 503; anything else is an internal

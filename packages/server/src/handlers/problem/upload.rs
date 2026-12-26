@@ -21,7 +21,7 @@ use crate::services::import_job::{self, Progress};
 use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::filename::{is_sample_directory, split_dir_filename};
-use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
+use crate::utils::test_case_body::{StoredBody, TestCaseFile, new_test_case};
 use crate::utils::zip_unpack::{UnpackBudget, entry_path, open_archive};
 
 use super::test_cases::{delete_test_cases, next_test_case_position, tc_to_list_item};
@@ -137,6 +137,17 @@ pub(crate) async fn upload(
     }
     let auto_scores = default_uploaded_scores(&entries);
 
+    // Stored before the transaction opens, so it holds the problem's lock
+    // only while it writes rows.
+    progress.set_total(entries.len() as u64);
+    let mut stored = Vec::with_capacity(entries.len());
+    for entry in entries {
+        progress.advance();
+        let input = StoredBody::store(entry.input, &*state.blob_store).await?;
+        let output = StoredBody::store(entry.expected_output, &*state.blob_store).await?;
+        stored.push((entry.label, entry.is_sample, input, output));
+    }
+
     let edit = TestDataEdit::begin(&state.db, problem_id).await?;
     let txn = edit.db();
 
@@ -173,31 +184,28 @@ pub(crate) async fn upload(
     } else {
         HashMap::new()
     };
-    progress.set_total(entries.len() as u64);
-    let mut affected = Vec::with_capacity(entries.len());
+    let mut affected = Vec::with_capacity(stored.len());
     let mut created_count = 0;
     let mut updated_count = 0;
 
     let now = state.clock.now();
 
-    for entry in entries {
-        progress.advance();
-        let input_body = prepare_test_case_file(entry.input, &*state.blob_store).await?;
-        let output_body = prepare_test_case_file(entry.expected_output, &*state.blob_store).await?;
+    for (label, is_sample, input, output) in stored {
         if let Some(on_existing) = on_existing_label
-            && let Some(existing) = existing_cases.remove(&entry.label)
+            && let Some(existing) = existing_cases.remove(&label)
         {
             match on_existing {
                 OnExistingLabel::Abort => {
                     return Err(AppError::Conflict(format!(
-                        "Test case with label '{}' already exists",
-                        entry.label
+                        "Test case with label '{label}' already exists"
                     )));
                 }
                 OnExistingLabel::Skip => continue,
                 // Its files alone are the upload's: the points, the sample
                 // mark and the rest are what the setter made of the case.
                 OnExistingLabel::Overwrite => {
+                    let (input_body, output_body) =
+                        (input.prepared().await?, output.prepared().await?);
                     let mut active: test_case::ActiveModel = existing.into();
                     active.input = Set(input_body.inline_text);
                     active.expected_output = Set(output_body.inline_text);
@@ -215,17 +223,17 @@ pub(crate) async fn upload(
             }
         }
 
-        let score = auto_scores.get(&entry.label).copied().unwrap_or(0);
+        let score = auto_scores.get(&label).copied().unwrap_or(0);
         let mut new_tc = new_test_case(
             problem_id,
             start_pos,
-            entry.label,
-            input_body,
-            output_body,
+            label,
+            input.prepared().await?,
+            output.prepared().await?,
             now,
         );
         new_tc.score = Set(score);
-        new_tc.is_sample = Set(entry.is_sample);
+        new_tc.is_sample = Set(is_sample);
         let model = new_tc.insert(txn).await?;
         affected.push(model);
         created_count += 1;

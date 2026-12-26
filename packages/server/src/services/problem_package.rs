@@ -49,7 +49,7 @@ use crate::services::test_data::{OnConfigBreak, TestDataEdit};
 use crate::state::AppState;
 use crate::upload_limits::{BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_BYTES, LARGE_UPLOAD_LIMIT_BYTES};
 use crate::utils::filename::{validate_flat_filename, validate_virtual_path};
-use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
+use crate::utils::test_case_body::{StoredBody, TestCaseFile, new_test_case};
 use crate::utils::zip_unpack::{UnpackBudget, entry_path, open_archive};
 
 /// The largest file whose text a format reads; a larger one is listed only.
@@ -1207,8 +1207,8 @@ pub(crate) async fn import(
     let mut prepared = Vec::with_capacity(bodies.len());
     for (input, output) in bodies {
         prepared.push((
-            prepare_test_case_file(input, &*state.blob_store).await?,
-            prepare_test_case_file(output, &*state.blob_store).await?,
+            StoredBody::store(input, &*state.blob_store).await?,
+            StoredBody::store(output, &*state.blob_store).await?,
         ));
     }
     let mut stored_files = Vec::with_capacity(files.len());
@@ -1268,8 +1268,8 @@ pub(crate) async fn import(
             model.id,
             position,
             test.label.trim().to_string(),
-            input,
-            output,
+            input.prepared().await?,
+            output.prepared().await?,
             now,
         );
         row.score = Set(test.score);
