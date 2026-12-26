@@ -45,6 +45,11 @@ pub struct RegistriesResponse {
 
     pub languages: Vec<LanguageRegistryItem>,
 
+    /// The most source code one submission or test run carries, all its files
+    /// together, in UTF-8 bytes.
+    #[schema(example = 1048576)]
+    pub code_max_bytes: u64,
+
     pub evaluators: Vec<EvaluatorEntry>,
 
     pub contest_type_handlers: Vec<ContestTypeEntry>,

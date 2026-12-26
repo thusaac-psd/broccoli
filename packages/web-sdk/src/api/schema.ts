@@ -8864,6 +8864,13 @@ export interface components {
        *     ]
        */
       checker_formats: string[];
+      /**
+       * Format: int64
+       * @description The most source code one submission or test run carries, all its files
+       *     together, in UTF-8 bytes.
+       * @example 1048576
+       */
+      code_max_bytes: number;
       contest_type_handlers: components['schemas']['ContestTypeEntry'][];
       /**
        * @example [
@@ -20319,8 +20326,8 @@ export interface operations {
         status?: components['schemas']['SubmissionStatus'];
         /**
          * @description Only submissions with this verdict, among those whose verdict the
-         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...) or
-         *     a plugin's own.
+         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...),
+         *     a plugin's own, or `CompilationError` for those that did not compile.
          * @example WrongAnswer
          */
         verdict?: string;
@@ -24640,8 +24647,8 @@ export interface operations {
         status?: components['schemas']['SubmissionStatus'];
         /**
          * @description Only submissions with this verdict, among those whose verdict the
-         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...) or
-         *     a plugin's own.
+         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...),
+         *     a plugin's own, or `CompilationError` for those that did not compile.
          * @example WrongAnswer
          */
         verdict?: string;

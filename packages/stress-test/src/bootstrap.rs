@@ -441,6 +441,7 @@ mod tests {
             contest_types: types(contest_types),
             practice_contest_types: types(practice),
             languages: vec![],
+            code_max_bytes: 0,
             evaluators: vec![],
             contest_type_handlers: vec![],
             hooks: vec![],
