@@ -1316,6 +1316,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "hostname",
+ "http-body",
  "httpdate",
  "libc",
  "opentelemetry",
