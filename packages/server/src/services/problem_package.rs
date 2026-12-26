@@ -17,7 +17,7 @@
 //! data never passes through the plugin.
 //!
 //! A preview tries the import in a transaction it rolls back
-//! ([`try_import`]), so it says what the import would.
+//! (`try_import`), so it says what the import would.
 //!
 //! A package is staged in the blob store, by content hash, so the setter
 //! reviews it and imports it without uploading it twice; every read of it
