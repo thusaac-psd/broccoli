@@ -31,9 +31,16 @@ export function DlqMessageRow({ message, onClick, selected, onToggle }: Props) {
       </td>
       <td className="p-3 align-top">
         <div className="flex flex-col gap-1">
-          <span className="font-mono text-xs truncate max-w-[16ch]">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClick(message.id);
+            }}
+            className="max-w-[16ch] truncate rounded-sm text-left font-mono text-xs hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
             {message.message_id}
-          </span>
+          </button>
           {message.submission_id != null && (
             <span className="text-xs text-muted-foreground">
               {t('dlq.row.submission', { id: message.submission_id })}
