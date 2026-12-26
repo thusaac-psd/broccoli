@@ -3540,6 +3540,40 @@ test.describe('program overlay', () => {
     await expect(first).toContainText('炸鸡块不加辣');
   });
 
+  test('an overlay whose key is revoked goes blank and asks for nothing more; one the server fails keeps its frame', async ({
+    page,
+  }) => {
+    let answer: ErrorReply | null = null;
+    await open(page, [
+      studio('GET /show', () => answer ?? show('board')),
+      ['GET', at(`${FEED}/board`), () => answer ?? board(false)],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.board')).toBeVisible();
+    // A refusal that is not of the key itself keeps the last frame.
+    for (const reply of [
+      new ErrorReply(503, { code: 'DATABASE_UNAVAILABLE', message: '' }),
+      new ErrorReply(401, { code: 'TOKEN_INVALID', message: '' }),
+    ]) {
+      answer = reply;
+      await page.clock.runFor(5_000);
+      await expect(screen.locator('.board')).toBeVisible();
+    }
+    answer = new ErrorReply(401, {
+      code: 'BROADCAST_KEY_INVALID',
+      message: '',
+    });
+    await page.clock.runFor(3_000);
+    await expect(screen).toBeEmpty();
+    let asked = 0;
+    page.on('request', (request) => {
+      if (request.headers()['x-broadcast-key']) asked += 1;
+    });
+    await page.clock.runFor(60_000);
+    expect(asked).toBe(0);
+    await expect(screen).toBeEmpty();
+  });
+
   test('a feed that keeps failing and a crash each reach Operations once, without the key, and never show on air', async ({
     page,
   }) => {
