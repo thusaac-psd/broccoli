@@ -1353,6 +1353,15 @@
 .bc-screen .fs.award {
   animation: bc-award var(--bc-ceremony) var(--bc-ease) both;
 }
+/* The team is named in full: a long name wraps, to three lines at most. */
+.bc-screen .fs.award .head {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  text-wrap: balance;
+  white-space: normal;
+}
 .bc-screen .fs.award .letter {
   font-size: var(--bc-size-display);
   animation: bc-award-place var(--bc-ceremony) var(--bc-ease) both;
