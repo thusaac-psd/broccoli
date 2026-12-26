@@ -1,6 +1,8 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useAnnounceChange } from '@broccoli/web-sdk/live';
+import { CONTEST_MANAGE, PROBLEM_DELETE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   Dialog,
@@ -66,6 +68,7 @@ export function ProblemLibraryBulkActions({
   /** Called after an action ran, with the problems it changed. */
   onDone: (changed: number[]) => void;
 }) {
+  const { user } = useAuth();
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const announceChange = useAnnounceChange();
@@ -105,22 +108,26 @@ export function ProblemLibraryBulkActions({
 
   return (
     <>
-      <Button
-        variant="outline"
-        className="h-8 gap-1"
-        onClick={() => setAddOpen(true)}
-      >
-        <FolderPlus className="h-3.5 w-3.5" />
-        {t('admin.bulk.addToContest')}
-      </Button>
-      <Button
-        variant="outline"
-        className="h-8 gap-1 text-destructive hover:text-destructive"
-        onClick={remove}
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-        {t('admin.delete')}
-      </Button>
+      {user?.permissions.includes(CONTEST_MANAGE) && (
+        <Button
+          variant="outline"
+          className="h-8 gap-1"
+          onClick={() => setAddOpen(true)}
+        >
+          <FolderPlus className="h-3.5 w-3.5" />
+          {t('admin.bulk.addToContest')}
+        </Button>
+      )}
+      {user?.permissions.includes(PROBLEM_DELETE) && (
+        <Button
+          variant="outline"
+          className="h-8 gap-1 text-destructive hover:text-destructive"
+          onClick={remove}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          {t('admin.delete')}
+        </Button>
+      )}
       <AddToContestDialog
         open={addOpen}
         onOpenChange={setAddOpen}

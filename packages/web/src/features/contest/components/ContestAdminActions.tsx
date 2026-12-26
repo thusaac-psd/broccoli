@@ -12,6 +12,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { useContestReadiness } from '@/features/admin/hooks/use-readiness';
 import { useContestActions } from '@/features/contest/components/contest-actions';
+import { ContestHoldControl } from '@/features/contest/components/ContestHoldControl';
 import { ContestPauseControl } from '@/features/contest/components/ContestPauseControl';
 import { parseManageTarget } from '@/features/contest/utils/manage-link';
 import { phaseHasEnded } from '@/features/contest/utils/status';
@@ -88,6 +89,7 @@ export function ContestAdminActions() {
         />
       )}
       <ContestPauseControl contest={contest} />
+      <ContestHoldControl contest={contest} />
       <Slot name="contest.admin.actions" className="contents" />
       {actions.actionsFor(contest).map((action) => (
         <Button

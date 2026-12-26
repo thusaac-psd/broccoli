@@ -16,6 +16,7 @@ import { GuestWelcome } from '@/features/auth/components/GuestWelcome';
 import { ContestSelector } from '@/features/contest/components/ContestSelector';
 import { useContest } from '@/features/contest/contexts/contest-context';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
+import { canSeeDashboard } from '@/lib/admin-access';
 import { type RouteHandle } from '@/lib/route-title';
 
 /** The home page is the app itself: the tab shows just its name. */
@@ -70,10 +71,9 @@ export default function Index() {
   );
   const contestPage = list.status === 'data' ? list.data : undefined;
 
-  // FIX: check permissions instead of roles
-  const isAdmin = !!user?.roles.includes('admin');
+  const isStaff = !!user && canSeeDashboard(user.permissions);
   const onlyContest =
-    !isAdmin &&
+    !isStaff &&
     !search &&
     contestsQuery.isFetchedAfterMount &&
     contestPage?.pagination.total === 1
@@ -81,7 +81,7 @@ export default function Index() {
       : null;
   // A cached single contest waits for the fresh answer before redirecting.
   const awaitingFreshList =
-    !isAdmin &&
+    !isStaff &&
     !search &&
     !contestsQuery.isFetchedAfterMount &&
     contestPage?.pagination.total === 1;
@@ -110,7 +110,7 @@ export default function Index() {
   // `navigate`: this page stays mounted while the navigation is pending, and
   // an effect that re-ran on each of those renders would navigate again and
   // again.
-  if (isAdmin) {
+  if (isStaff) {
     return <Navigate to="/admin" replace />;
   }
 

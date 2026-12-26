@@ -203,6 +203,7 @@ IcpcScoreboard = "IcpcScoreboard"
 IcpcContestInfo = "IcpcContestInfo"
 ResultsPresentationPage = "ResultsPresentationPage"
 ResultsPresentationAction = "ResultsPresentationAction"
+ResultsWaiting = "ResultsWaiting"
 
 # The awards-ceremony reveal of a frozen board, for organizers.
 [[web.routes]]
@@ -229,6 +230,15 @@ contest_type = "icpc"
 name = "sidebar.contest.staff"
 position = "append"
 component = "ResultsPresentationAction"
+permission = "contest:manage"
+contest_type = "icpc"
+
+# The final results nobody has released, among what needs attention on the
+# staff's overview.
+[[web.slots]]
+name = "contest-overview.attention"
+position = "append"
+component = "ResultsWaiting"
 permission = "contest:manage"
 contest_type = "icpc"
 

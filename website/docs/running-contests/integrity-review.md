@@ -95,8 +95,9 @@ IP and the device. Attach it to the appeal's decision.
 
 ## Disqualify a contestant
 
-Choose **Disqualify** on a contestant's page and give a reason. It needs the
-`contest:manage` permission. A disqualified contestant stays enrolled and keeps their
+Choose **Disqualify** on a contestant's page, or beside their name under
+**Manage contestants**, and give a reason. It needs the `contest:manage`
+permission. A disqualified contestant stays enrolled and keeps their
 submissions. On the ICPC, IOI and Codelink qualifier scoreboards they are
 listed last, with **DQ** in place of a rank, and their results count toward no
 rank, medal, first solve, scoring slot or problem total, so the contestants

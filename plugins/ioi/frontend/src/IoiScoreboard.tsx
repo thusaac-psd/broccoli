@@ -404,7 +404,9 @@ function Rankings({
       {phase === 'during' &&
         scoreboard.scoreboard_visibility === 'admins_only' && (
           <div className="py-1.5 px-3 mb-3 rounded text-xs text-muted-foreground bg-muted border border-border">
-            {t('ioi.scoreboard.ownScoresOnly')}
+            {scoreboard.full_board
+              ? t('ioi.scoreboard.contestantsSeeOwn')
+              : t('ioi.scoreboard.ownScoresOnly')}
           </div>
         )}
       {phase === 'during' &&
