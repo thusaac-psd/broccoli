@@ -23,7 +23,7 @@ pub struct LanguageMeta {
 pub enum Kind {
     /// gcc-style: `tool flags... ./primary ./others... -o <bin> libs...`, run
     /// `./<bin>`. In every kind, `others` are the other files of the program
-    /// that [`LanguageMeta::compiles`].
+    /// that `LanguageMeta::compiles`.
     Gcc { libs: &'static [&'static str] },
     /// `tool flags... ./primary -o <bin>`, run `./<bin>`. rustc reads the other
     /// files itself, through the `mod` items of the crate root.
