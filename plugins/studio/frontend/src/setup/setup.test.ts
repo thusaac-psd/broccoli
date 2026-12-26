@@ -452,9 +452,11 @@ test('a contest that holds its results while it runs says how, and a freeze does
   assert.equal(at('until_reveal', { ended: true }), undefined);
 });
 
-test('the machines line names Wayland desktops before other trouble', () => {
+test('the machines line names Wayland desktops, machines to confirm, then wrong teams, before other trouble', () => {
   const lines = (machines?: {
     attention: number;
+    confirm?: number;
+    offPlan?: number;
     wayland: number;
     noTee: number;
     copyLost: number;
@@ -469,7 +471,12 @@ test('the machines line names Wayland desktops before other trouble', () => {
       runs: { data: {} },
       show: { data: show('board') },
       relay: noFeeds,
-      machines: machines && { fullRate: 0, ...machines },
+      machines: machines && {
+        fullRate: 0,
+        confirm: 0,
+        offPlan: 0,
+        ...machines,
+      },
     }).find((c) => c.id === 'machines');
   assert.equal(lines(), undefined);
   assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 0, copyLost: 0 }), {
@@ -482,6 +489,33 @@ test('the machines line names Wayland desktops before other trouble', () => {
     reason: 'attention',
     values: { count: 3 },
   });
+  // A feed under another team's name is named before a machine to visit.
+  assert.deepEqual(
+    lines({ attention: 3, offPlan: 2, wayland: 0, noTee: 1, copyLost: 0 }),
+    {
+      id: 'machines',
+      state: 'warn',
+      reason: 'offPlan',
+      values: { count: 2 },
+    },
+  );
+  // Machines that would send nothing from the start come before that.
+  assert.deepEqual(
+    lines({
+      attention: 3,
+      confirm: 1,
+      offPlan: 2,
+      wayland: 0,
+      noTee: 1,
+      copyLost: 0,
+    }),
+    {
+      id: 'machines',
+      state: 'warn',
+      reason: 'confirm',
+      values: { count: 1 },
+    },
+  );
   assert.deepEqual(lines({ attention: 3, wayland: 2, noTee: 1, copyLost: 0 }), {
     id: 'machines',
     state: 'warn',

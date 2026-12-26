@@ -7,12 +7,12 @@
 //! says what it found and runs, and the answer tells it what to capture and
 //! where to publish. Its secret is also its capture token: the relay lets it
 //! publish the assigned team's two paths and nothing else, and only while
-//! the machine is assigned, not stopped and capture is not paused for the
-//! contest.
+//! the machine is assigned, not stopped, capture is not paused for the
+//! contest and the contest is not over.
 
 use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::recording;
 use crate::relay::{FeedPath, StoredFeed, feed_path, hash_of, hub_base, new_secret, rtsp_base};
@@ -155,7 +155,8 @@ pub struct AgentReport {
     pub screen: bool,
     /// The screen is not captured because the desktop runs on Wayland.
     pub wayland: bool,
-    /// Whether each encoder runs now.
+    /// Whether each feed goes out now: its encoder runs and has sent a
+    /// frame.
     pub cam_running: bool,
     pub screen_running: bool,
     /// How many times an encoder was started again since the agent started.
@@ -192,6 +193,13 @@ pub struct AgentReport {
     /// How many seconds back the webcam it keeps in memory for replays
     /// reaches without a break; none while it keeps none.
     pub replay_secs: Option<f64>,
+    /// The name the machine goes by now, whatever name it enrolled under.
+    pub hostname: String,
+    /// A hash of the machine's own id. It is compared with the enrolment's
+    /// ([`AgentReport::identity`]) and kept out of the stored report.
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, ts(skip))]
+    pub machine_id: String,
 }
 
 /// One feed's measured rate, as an agent reports it.
@@ -212,6 +220,8 @@ const CAMERAS_MAX: usize = 8;
 const NAME_MAX: usize = 100;
 const ERROR_MAX: usize = 300;
 const VERSION_MAX: usize = 32;
+/// The longest hash of a machine's id: SHA-256 in hexadecimal.
+const MACHINE_ID_MAX: usize = 64;
 /// The highest frame rate a report keeps.
 const FPS_MAX: u32 = 240;
 /// The longest webcam a report says it keeps, in seconds.
@@ -224,6 +234,16 @@ fn cut(text: &str, max: usize) -> String {
 }
 
 impl AgentReport {
+    /// Which machine sent this: a lab image copied after it enrolled gives
+    /// many machines one secret, and this tells them apart.
+    fn identity(&self) -> String {
+        format!(
+            "{} {}",
+            cut(self.hostname.trim(), HOSTNAME_MAX),
+            cut(&self.machine_id, MACHINE_ID_MAX)
+        )
+    }
+
     /// The report cut to what is kept: a machine never stores more than a
     /// few hundred bytes.
     pub fn trimmed(self) -> Self {
@@ -283,6 +303,8 @@ impl AgentReport {
                 .replay_secs
                 .filter(|value| value.is_finite())
                 .map(|value| value.clamp(0.0, REPLAY_SECS_MAX)),
+            hostname: cut(self.hostname.trim(), HOSTNAME_MAX),
+            machine_id: String::new(),
         }
     }
 }
@@ -293,6 +315,9 @@ impl AgentReport {
 pub enum Idle {
     /// No team is assigned to the machine yet.
     Unassigned,
+    /// The contest is over, or deleted, and staff do not keep capture on
+    /// after it: a machine nobody removed the agent from films nobody.
+    Over,
     /// Staff stopped this machine.
     Stopped,
     /// The machine enrolled again under a name already taken, and the
@@ -368,6 +393,7 @@ struct AgentRow {
     display_name: Option<String>,
     stopped: bool,
     unconfirmed: bool,
+    over: bool,
     paused: Option<bool>,
     thumbs: Option<bool>,
     activity: Option<bool>,
@@ -388,6 +414,30 @@ pub(crate) fn held_sql() -> String {
         "(a.reenrolled_at IS NOT NULL AND EXISTS (SELECT 1 FROM contest hc \
            WHERE hc.id = a.contest_id AND {} >= 0))",
         broccoli_server_sdk::contest::elapsed_ms_sql("hc", "now()")
+    )
+}
+
+/// Whether the contest row aliased `contest` closed for its last contestant
+/// longer ago than the recording window's margin ([`recording::Window`]),
+/// so an extension or a pause moves it and capture resumes by itself.
+fn closed_sql(contest: &str) -> String {
+    format!(
+        "({} > {} + {})",
+        broccoli_server_sdk::contest::instant_ms_sql("now()"),
+        broccoli_server_sdk::contest::closes_ms_sql(contest, "now()"),
+        recording::MARGIN_SECS * 1000
+    )
+}
+
+/// Whether capture is over for the agent `a`, with its contest's switches
+/// `c` (`studio_capture`, which may be NULL): the contest is deleted, or
+/// over with no word from staff to keep capturing.
+pub(crate) fn over_sql() -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM contest oc \
+           WHERE oc.id = a.contest_id AND oc.deleted_at IS NULL \
+             AND (COALESCE(c.after_end, false) OR NOT {}))",
+        closed_sql("oc")
     )
 }
 
@@ -444,7 +494,9 @@ fn orders(row: AgentRow, feeds: &[StoredFeed]) -> AgentOrders {
         }),
         _ => None,
     };
-    let idle = if team.is_none() {
+    let idle = if row.over {
+        Some(Idle::Over)
+    } else if team.is_none() {
         Some(Idle::Unassigned)
     } else if row.stopped {
         Some(Idle::Stopped)
@@ -515,6 +567,13 @@ struct Found {
     contest_id: i32,
 }
 
+/// The machine a secret belongs to.
+#[derive(Debug, Deserialize)]
+struct Held {
+    contest_id: i32,
+    hostname: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct Count {
     n: i64,
@@ -550,13 +609,37 @@ pub struct Enrolled {
 /// is taken again only while its machine is silent: a reinstalled machine
 /// gets a new secret and keeps its team, and is marked re-enrolled until
 /// staff confirm it, since anyone holding the code could have sent it.
+///
+/// A machine that sends the `secret` it already enrolled with keeps that
+/// enrolment untouched, so installing the agent again only replaces the
+/// program: with no code whatever its contest, and with a code when it
+/// names the same contest and hostname.
 pub fn enrol(
     host: &Host,
     code: &str,
     hostname: &str,
+    secret: &str,
 ) -> Result<Result<Enrolled, EnrolRefused>, SdkError> {
     if !valid_hostname(hostname) {
         return Ok(Err(EnrolRefused::Hostname));
+    }
+    let held: Option<Held> = if secret.is_empty() {
+        None
+    } else {
+        host.db.query_one_with_args(
+            &format!(
+                "SELECT contest_id, hostname FROM studio_capture_agent WHERE secret_hash = {}",
+                hash_of(1)
+            ),
+            &[Value::from(secret)],
+        )?
+    };
+    let keep = |held: &Held| Enrolled {
+        contest_id: held.contest_id,
+        secret: secret.to_owned(),
+    };
+    if code.is_empty() {
+        return Ok(held.as_ref().map(keep).ok_or(EnrolRefused::Code));
     }
     let found: Option<Found> = match normalize_code(code) {
         Some(code) => host.db.query_one_with_args(
@@ -578,6 +661,9 @@ pub fn enrol(
             .execute("INSERT INTO studio_enrol_failure (at) VALUES (now())")?;
         return Ok(Err(EnrolRefused::Code));
     };
+    if let Some(held) = held.filter(|h| h.contest_id == contest_id && h.hostname == hostname) {
+        return Ok(Ok(keep(&held)));
+    }
     let count: Option<Count> = host.db.query_one_with_args(
         "SELECT count(*) AS n FROM studio_capture_agent WHERE contest_id = $1 AND hostname <> $2",
         &[Value::from(contest_id), Value::from(hostname)],
@@ -593,7 +679,8 @@ pub fn enrol(
              ON CONFLICT (contest_id, hostname) DO UPDATE \
                SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
                    seen_at = NULL, report = NULL, publish_hash = NULL, \
-                   publish_hash_before = NULL, reenrolled_at = now() \
+                   publish_hash_before = NULL, reenrolled_at = now(), \
+                   identity = NULL, identity_changed = false \
                WHERE COALESCE(studio_capture_agent.seen_at, studio_capture_agent.enrolled_at) \
                      < now() - make_interval(secs => $4::float8)",
             hash_of(1)
@@ -614,6 +701,11 @@ pub fn enrol(
 
 /// Records the beat of the agent holding `secret` and answers what it
 /// does next; none for a secret no machine holds.
+///
+/// A beat from another machine than the first one heard marks the enrolment
+/// as one that enrolled again: its feeds may show another team's desk, so
+/// it waits for staff to confirm it, which takes the next one heard as the
+/// machine.
 pub fn beat(
     host: &Host,
     secret: &str,
@@ -625,7 +717,7 @@ pub fn beat(
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, c.activity, c.on_demand, f.relay_url, \
+                    a.stopped, {} AS unconfirmed, {} AS over, c.paused, c.thumbs, c.activity, c.on_demand, f.relay_url, \
                     f.relay_feeds, s.program, s.preview, \
                     CASE WHEN r.changed_by <> '' THEN r.mode END AS recording_mode, \
                     (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms \
@@ -638,6 +730,7 @@ pub fn beat(
              LEFT JOIN studio_recording r ON r.contest_id = a.contest_id \
              WHERE a.secret_hash = {}",
             held_sql(),
+            over_sql(),
             hash_of(1)
         ),
         &[Value::from(secret)],
@@ -659,11 +752,16 @@ pub fn beat(
     } else {
         String::new()
     };
+    let identity = report.identity();
     let report = serde_json::to_value(report.trimmed())
         .map_err(|e| SdkError::Other(format!("the agent report: {e}")))?;
     let recorded = host.db.execute_with_args(
         &format!(
             "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb, \
+                    identity = COALESCE(identity, $4), \
+                    identity_changed = identity_changed OR COALESCE(identity <> $4, false), \
+                    reenrolled_at = CASE WHEN identity <> $4 AND NOT identity_changed \
+                      THEN now() ELSE reenrolled_at END, \
                     publish_hash_before = CASE WHEN $3 = '' THEN NULL ELSE publish_hash END, \
                     publish_hash = CASE WHEN $3 = '' THEN NULL ELSE {} END \
              WHERE secret_hash = {}",
@@ -674,6 +772,7 @@ pub fn beat(
             Value::from(secret),
             Value::from(report.to_string()),
             Value::from(token.clone()),
+            Value::from(identity),
         ],
     )?;
     if recorded == 0 {
@@ -705,9 +804,10 @@ pub fn may_publish(
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $2 AND a.user_id = $3 \
                AND {} IN (a.publish_hash, a.publish_hash_before) \
-               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {} AND NOT {}",
             hash_of(1),
-            held_sql()
+            held_sql(),
+            over_sql()
         ),
         &[
             Value::from(token),
@@ -725,15 +825,16 @@ struct Publisher {
 
 /// The teams of contest `contest_id` a machine may currently publish for:
 /// each assigned to a machine that is not stopped or held unconfirmed,
-/// while capture is not paused.
+/// while capture is neither paused nor over.
 pub fn publishing(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
     let rows: Vec<Publisher> = host.db.query_with_args(
         &format!(
             "SELECT a.user_id FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
-               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
-            held_sql()
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {} AND NOT {}",
+            held_sql(),
+            over_sql()
         ),
         &[Value::from(contest_id)],
     )?;
@@ -793,6 +894,18 @@ pub fn set_paused(host: &Host, contest_id: i32, paused: bool, by: &str) -> Resul
          ON CONFLICT (contest_id) DO UPDATE \
            SET paused = EXCLUDED.paused, changed_at = now(), changed_by = EXCLUDED.changed_by",
         &[Value::from(contest_id), Value::from(paused), Value::from(by)],
+    )?;
+    Ok(())
+}
+
+/// Keeps capture on after contest `contest_id` is over, or lets it end.
+pub fn set_after_end(host: &Host, contest_id: i32, on: bool, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, after_end, changed_at, changed_by) \
+         VALUES ($1, NULL, NULL, false, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET after_end = EXCLUDED.after_end, changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(on), Value::from(by)],
     )?;
     Ok(())
 }
@@ -925,13 +1038,36 @@ pub fn forget(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkEr
     Ok(removed > 0)
 }
 
+/// What a confirmed machine's row is set to: its next beat says which
+/// machine it is from then on.
+const CONFIRMED_SQL: &str = "reenrolled_at = NULL, identity = NULL, identity_changed = false";
+
 /// Staff confirm a re-enrolled machine is the one at its seat.
 pub fn confirm(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkError> {
     let confirmed = host.db.execute_with_args(
-        "UPDATE studio_capture_agent SET reenrolled_at = NULL WHERE contest_id = $1 AND id = $2",
+        &format!(
+            "UPDATE studio_capture_agent SET {CONFIRMED_SQL} WHERE contest_id = $1 AND id = $2"
+        ),
         &[Value::from(contest_id), Value::from(agent_id)],
     )?;
     Ok(confirmed > 0)
+}
+
+/// Staff confirm the re-enrolled machines `agent_ids` at once: the ones
+/// their page listed, so one that enrols meanwhile still waits for them.
+pub fn confirm_all(host: &Host, contest_id: i32, agent_ids: &[i64]) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_capture_agent SET {CONFIRMED_SQL} \
+             WHERE contest_id = $1 AND reenrolled_at IS NOT NULL \
+               AND id IN (SELECT v::bigint FROM jsonb_array_elements_text($2::jsonb) j(v))"
+        ),
+        &[
+            Value::from(contest_id),
+            Value::from(json!(agent_ids).to_string()),
+        ],
+    )?;
+    Ok(())
 }
 
 /// What assigning machines from the seat plan did.
@@ -1043,6 +1179,17 @@ pub struct AgentView {
     /// It enrolled again under a name already enrolled, and staff have not
     /// yet confirmed it is the machine at that seat.
     pub reenrolled: bool,
+    /// It counts as enrolled again because its beats now come from another
+    /// machine, or from one renamed: a lab image copied after it enrolled
+    /// makes many machines share one enrolment.
+    pub identity_changed: bool,
+    /// The team the seat plan seats at this machine, when it is not the
+    /// machine's own: the feed carries another team's name. Staff may have
+    /// assigned by hand, so nothing follows the plan until they apply it.
+    pub plan_team: Option<String>,
+    /// The machine the seat plan puts this machine's team at, when it is
+    /// another one.
+    pub plan_machine: Option<String>,
 }
 
 /// A team a machine can be assigned.
@@ -1064,6 +1211,11 @@ pub struct CaptureView {
     pub code: Option<String>,
     pub code_expires_in_secs: Option<f64>,
     pub paused: bool,
+    /// Machines keep capturing after the contest is over.
+    pub after_end: bool,
+    /// The contest is over and machines do not keep capturing, so every
+    /// machine sends nothing.
+    pub over: bool,
     /// Machines send the small copies the feed wall plays.
     pub thumbs: bool,
     /// Machines measure screen activity on the screen's small copy.
@@ -1079,7 +1231,7 @@ pub struct CaptureView {
     pub guessing: bool,
     /// Every machine: unassigned first, then by hostname.
     pub agents: Vec<AgentView>,
-    /// Every team, by room, seat and username.
+    /// Every team; the page orders them by room and seat as people read them.
     pub teams: Vec<TeamChoice>,
 }
 
@@ -1088,14 +1240,16 @@ struct CaptureRow {
     code: Option<String>,
     expires_in_secs: Option<f64>,
     paused: bool,
+    after_end: bool,
     thumbs: bool,
     activity: bool,
     on_demand: bool,
 }
 
 #[derive(Debug, Deserialize)]
-struct Started {
+struct Progress {
     started: bool,
+    closed: bool,
 }
 
 /// Contest `contest_id`'s capture: its code, its switch and every machine.
@@ -1104,54 +1258,67 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         "SELECT CASE WHEN code_expires_at > now() THEN code END AS code, \
                 CASE WHEN code_expires_at > now() \
                   THEN extract(epoch FROM code_expires_at - now())::float8 END AS expires_in_secs, \
-                paused, thumbs, activity, on_demand \
+                paused, after_end, thumbs, activity, on_demand \
          FROM studio_capture WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
     let agents: Vec<AgentView> = host.db.query_with_args(
-        "SELECT a.id, a.hostname, a.user_id, u.username, u.display_name, cu.room, cu.seat, \
+        &format!(
+            "WITH plan AS ({PLAN_SQL}) \
+             SELECT a.id, a.hostname, a.user_id, u.username, u.display_name, cu.room, cu.seat, \
                 a.stopped, extract(epoch FROM now() - a.seen_at)::float8 AS seen_secs_ago, a.report, \
-                a.reenrolled_at IS NOT NULL AS reenrolled \
-         FROM studio_capture_agent a \
-         LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
-         LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
-         WHERE a.contest_id = $1 \
-         ORDER BY (a.user_id IS NOT NULL), lower(a.hostname)",
+                a.reenrolled_at IS NOT NULL AS reenrolled, a.identity_changed, \
+                CASE WHEN here.user_id IS DISTINCT FROM a.user_id \
+                  THEN COALESCE(NULLIF(hu.display_name, ''), hu.username) END AS plan_team, \
+                CASE WHEN lower(btrim(cu.machine)) <> lower(a.hostname) \
+                  THEN NULLIF(btrim(cu.machine), '') END AS plan_machine \
+             FROM studio_capture_agent a \
+             LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
+             LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
+             LEFT JOIN plan here ON here.host = lower(a.hostname) \
+             LEFT JOIN \"user\" hu ON hu.id = here.user_id \
+             WHERE a.contest_id = $1 \
+             ORDER BY (a.user_id IS NOT NULL), lower(a.hostname)"
+        ),
         &[Value::from(contest_id)],
     )?;
     let teams: Vec<TeamChoice> = host.db.query_with_args(
         "SELECT cu.user_id, u.username, u.display_name, cu.room, cu.seat \
          FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
          WHERE cu.contest_id = $1 AND u.deleted_at IS NULL \
-         ORDER BY cu.room NULLS LAST, cu.seat NULLS LAST, u.username",
+         ORDER BY u.username",
         &[Value::from(contest_id)],
     )?;
-    let started: Option<Started> = host.db.query_one_with_args(
+    let progress: Option<Progress> = host.db.query_one_with_args(
         &format!(
-            "SELECT {} >= 0 AS started FROM contest c WHERE c.id = $1",
-            broccoli_server_sdk::contest::elapsed_ms_sql("c", "now()")
+            "SELECT {} >= 0 AS started, {} AS closed FROM contest c WHERE c.id = $1",
+            broccoli_server_sdk::contest::elapsed_ms_sql("c", "now()"),
+            closed_sql("c")
         ),
         &[Value::from(contest_id)],
     )?;
-    let (code, code_expires_in_secs, paused, thumbs, activity, on_demand) = match row {
+    let (code, code_expires_in_secs, paused, after_end, thumbs, activity, on_demand) = match row {
         Some(row) => (
             row.code,
             row.expires_in_secs,
             row.paused,
+            row.after_end,
             row.thumbs,
             row.activity,
             row.on_demand,
         ),
-        None => (None, None, false, true, false, false),
+        None => (None, None, false, false, true, false, false),
     };
     Ok(CaptureView {
         code,
         code_expires_in_secs,
         paused,
+        after_end,
+        over: !after_end && progress.as_ref().is_some_and(|p| p.closed),
         thumbs,
         activity,
         on_demand,
-        started: started.is_some_and(|s| s.started),
+        started: progress.is_some_and(|p| p.started),
         guessing: guessing(host)?,
         agents,
         teams,
@@ -1264,6 +1431,7 @@ mod tests {
             display_name: user.map(|_| "Team".into()),
             stopped,
             unconfirmed: false,
+            over: false,
             paused,
             thumbs: None,
             activity: None,
@@ -1340,6 +1508,14 @@ mod tests {
 
         for (row, idle) in [
             (row(None, false, None, relay), Idle::Unassigned),
+            // Over first: nothing else about the machine matters by then.
+            (
+                AgentRow {
+                    over: true,
+                    ..row(None, true, Some(true), None)
+                },
+                Idle::Over,
+            ),
             (row(Some(3), true, None, relay), Idle::Stopped),
             (
                 AgentRow {
@@ -1494,7 +1670,7 @@ mod tests {
         let row = json!({
             "id": 1, "hostname": "lab-a-01", "user_id": null, "username": null,
             "display_name": null, "room": null, "seat": null, "stopped": false,
-            "seen_secs_ago": 900.0, "reenrolled": false,
+            "seen_secs_ago": 900.0, "reenrolled": false, "identity_changed": false,
             "report": {"cameras": [], "screen": true, "cam_running": true,
                        "screen_running": true, "restarts": 0, "version": "0.1.0"},
         });

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
@@ -167,6 +168,7 @@ pub struct Report {
     /// The screen is not captured because the desktop runs on Wayland:
     /// the lab image must sign in to Xorg.
     pub wayland: bool,
+    /// Whether each feed goes out: its ffmpeg runs and has sent a frame.
     pub cam_running: bool,
     pub screen_running: bool,
     pub restarts: u32,
@@ -199,6 +201,10 @@ pub struct Report {
     /// How many seconds back the webcam kept for replays reaches without a
     /// break; none while it keeps none.
     pub replay_secs: Option<f64>,
+    /// The machine's name now, and [`machine_id`]: studio tells by them two
+    /// machines that share one enrolment.
+    pub hostname: String,
+    pub machine_id: String,
 }
 
 /// Whether this platform follows on-demand feeds: the gate is checked on
@@ -294,6 +300,22 @@ pub fn hostname() -> String {
     name.trim().to_string()
 }
 
+/// A hash of the machine's own id, or nothing where it has none. Hashed, as
+/// `machine-id(5)` asks of a program that shows the id to others.
+pub fn machine_id() -> String {
+    std::fs::read_to_string("/etc/machine-id")
+        .map(|id| hash_id(&id))
+        .unwrap_or_default()
+}
+
+fn hash_id(id: &str) -> String {
+    let id = id.trim();
+    if id.is_empty() {
+        return String::new();
+    }
+    hex::encode(Sha256::digest(format!("broccoli-capture {id}")))
+}
+
 fn client() -> anyhow::Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
@@ -302,7 +324,15 @@ fn client() -> anyhow::Result<reqwest::Client> {
 }
 
 /// Enrols this machine as `hostname` with the contest's enrolment `code`.
-pub async fn enrol(server: &str, code: &str, hostname: &str) -> anyhow::Result<Enrolment> {
+/// One that still holds an enrolment on this server sends its `secret`: the
+/// server keeps that enrolment as it is, unless the code is another
+/// contest's, and takes it alone with no code.
+pub async fn enrol(
+    server: &str,
+    code: &str,
+    hostname: &str,
+    secret: Option<&str>,
+) -> anyhow::Result<Enrolment> {
     #[derive(Deserialize)]
     struct Enrolled {
         contest_id: i32,
@@ -313,7 +343,11 @@ pub async fn enrol(server: &str, code: &str, hostname: &str) -> anyhow::Result<E
         .post(format!(
             "{server}/api/v1/p/studio/api/plugins/studio/capture/enrol"
         ))
-        .json(&serde_json::json!({ "code": code.trim(), "hostname": hostname }))
+        .json(&serde_json::json!({
+            "code": code.trim(),
+            "hostname": hostname,
+            "secret": secret.unwrap_or_default(),
+        }))
         .send()
         .await
         .map_err(|e| e.without_url())
@@ -671,12 +705,23 @@ impl Feed {
             gate: None,
             target: watch::channel(None).0,
             copy_failed: Arc::new(AtomicBool::new(false)),
-            sent: Arc::new(Mutex::new(Sent::default())),
+            sent: Arc::new(Mutex::new(Sent::new(now))),
         }
     }
 
     fn running(&self) -> bool {
         self.child.is_some()
+    }
+
+    /// Whether its ffmpeg runs and has sent a frame: one that waits on a
+    /// stuck camera or a relay it cannot reach captures nothing.
+    fn sending(&self) -> bool {
+        self.running() && self.sent.lock().is_ok_and(|sent| sent.any())
+    }
+
+    /// Whether its ffmpeg runs on without sending ([`Sent::stalled`]).
+    fn stalled(&self, now: Instant) -> bool {
+        self.running() && self.sent.lock().is_ok_and(|sent| sent.stalled(now))
     }
 
     /// The activity value to report: only while the feed runs and measures.
@@ -788,7 +833,7 @@ fn spawn(
         command.creation_flags(CREATE_NO_WINDOW);
     }
     if let Ok(mut sent) = sent.lock() {
-        sent.restarted();
+        sent.restarted(Instant::now());
     }
     let mut child = command
         .spawn()
@@ -866,6 +911,7 @@ pub async fn run(
         "{}/api/v1/p/studio/api/plugins/studio/capture/beat?secret={}",
         enrolment.server, enrolment.secret
     );
+    let machine_id = machine_id();
     let mut feeds = [Feed::new(Kind::Cam), Feed::new(Kind::Screen)];
     let mut token: Option<String> = None;
     // Restarts of every feed's ffmpeg and of its on-demand publisher.
@@ -963,7 +1009,14 @@ pub async fn run(
             let exited = match feed.child.as_mut().map(Child::try_wait) {
                 Some(Ok(Some(status))) => Some(status.to_string()),
                 Some(Err(e)) => Some(e.to_string()),
-                _ => None,
+                _ => feed.stalled(now).then(|| {
+                    // Killed without waiting for it: one stuck in a camera
+                    // driver may not go at once, and the other feed goes on.
+                    if let Some(child) = feed.child.as_mut() {
+                        let _ = child.start_kill();
+                    }
+                    format!("no new frame for {} s", pace::STALLED_AFTER.as_secs())
+                }),
             };
             if let Some(status) = exited {
                 feed.child = None;
@@ -1019,15 +1072,15 @@ pub async fn run(
                 cameras: cameras.clone(),
                 screen: screen_ok,
                 wayland: note.as_deref() == Some(crate::devices::WAYLAND),
-                cam_running: feeds[0].running(),
-                screen_running: feeds[1].running(),
+                cam_running: feeds[0].sending(),
+                screen_running: feeds[1].sending(),
                 restarts: restarts.load(Ordering::Relaxed),
                 last_error: note
                     .clone()
                     .or_else(|| {
                         feeds
                             .iter()
-                            .filter(|f| !f.running())
+                            .filter(|f| !f.sending())
                             .find_map(Feed::last_error)
                     })
                     .or_else(|| feeds.iter().find_map(Feed::last_error)),
@@ -1052,6 +1105,8 @@ pub async fn run(
                 rates: feeds.iter().filter_map(|feed| feed.rate(now)).collect(),
                 cpu_busy,
                 replay_secs: replays.kept_secs(),
+                hostname: hostname(),
+                machine_id: machine_id.clone(),
             };
             next_beat = now + beat_every;
             let sent = Instant::now();
@@ -1520,6 +1575,16 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_is_told_apart_without_showing_its_id() {
+        let one = hash_id("0123456789abcdef0123456789abcdef\n");
+        assert_eq!(one.len(), 64);
+        assert_eq!(one, hash_id("0123456789abcdef0123456789abcdef"));
+        assert_ne!(one, hash_id("0123456789abcdef0123456789abcdee"));
+        assert!(!one.contains("0123456789abcdef"));
+        assert_eq!(hash_id("\n"), "");
+    }
+
+    #[test]
     fn a_feed_that_keeps_stopping_waits_longer_each_time() {
         assert_eq!(restart_wait(1), Duration::from_secs(1));
         assert_eq!(restart_wait(3), Duration::from_secs(5));
@@ -1657,7 +1722,7 @@ mod tests {
         };
         let error = Arc::new(Mutex::new(None));
         let meter = Arc::new(Mutex::new(Meter::default()));
-        let sent = Arc::new(Mutex::new(Sent::default()));
+        let sent = Arc::new(Mutex::new(Sent::new(Instant::now())));
         let mut child = spawn(
             &ffmpeg,
             &want,

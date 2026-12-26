@@ -535,9 +535,10 @@ pub fn refresh(host: &Host, contest_id: i32) -> Result<WarmSet, SdkError> {
              FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
-               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {} \
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {} AND NOT {} \
              ORDER BY a.id",
-            crate::capture::held_sql()
+            crate::capture::held_sql(),
+            crate::capture::over_sql()
         ),
         &[Value::from(contest_id)],
     )?;

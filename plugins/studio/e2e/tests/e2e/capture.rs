@@ -359,6 +359,20 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
     assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    // The machine itself, installing the agent again, keeps its enrolment
+    // and its feeds: with the code or with none.
+    for code in [code.as_str(), ""] {
+        let again = json!({ "code": code, "hostname": "lab-02", "secret": two });
+        let res = app.post_without_token(ENROL, &again).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["contest_id"], contest);
+        assert_eq!(res.body["secret"], two.as_str());
+        assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    }
+    // A secret no machine holds is no way in.
+    let odd = json!({ "code": "", "hostname": "lab-02", "secret": "odd" });
+    let res = app.post_without_token(ENROL, &odd).await;
+    assert_eq!(res.status, 403, "{}", res.text);
     // A machine that enrolled but has not beaten yet is running too.
     let res = app
         .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-03" }))
@@ -415,6 +429,18 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(listed(&res.body, "lab-02")["username"], "cap_alpha");
     // A machine enrolled once is no re-enrolment.
     assert_eq!(listed(&res.body, "lab-01")["reenrolled"], false);
+    // Staff confirm the machines their page lists, and no other.
+    for (agents, still) in [(json!([lab2 + 1_000]), true), (json!([lab2]), false)] {
+        let res = app
+            .post_with_token(
+                &studio(contest, "capture/confirm"),
+                &json!({ "agents": agents }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(listed(&res.body, "lab-02")["reenrolled"], still);
+    }
     let res = app
         .post_with_token(
             &studio(contest, &format!("capture/agents/{lab2}/confirm")),
@@ -425,6 +451,49 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(listed(&res.body, "lab-02")["reenrolled"], false);
     let t2 = token(&beat(renewed.clone()).await);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+
+    // A lab image copied after it enrolled gives two machines one secret:
+    // the enrolment sends nothing until staff confirm the machine it is.
+    let beat_as = |hostname: &'static str, id: &'static str| {
+        let (app, secret) = (&app, renewed.clone());
+        async move {
+            let mut report = report();
+            report["hostname"] = json!(hostname);
+            report["machine_id"] = json!(id);
+            let res = app.post_without_token(&beat_route(&secret), &report).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    let confirm = |id: i64| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let route = studio(contest, &format!("capture/agents/{id}/confirm"));
+            let res = app.post_with_token(&route, &json!({}), admin).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    confirm(lab2).await;
+    let t2 = token(&beat_as("lab-02", "one").await);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    beat_as("lab-02", "two").await;
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 403);
+    assert_eq!(beat_as("lab-02", "one").await["idle"], "unconfirmed");
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    let row = listed(&res.body, "lab-02");
+    assert_eq!(row["identity_changed"], true, "{}", res.text);
+    assert_eq!(row["reenrolled"], true, "{}", res.text);
+    assert!(row["report"].get("machine_id").is_none(), "{}", res.text);
+    // A renamed machine is the same case, and one confirm puts it right.
+    assert_eq!(
+        listed(&confirm(lab2).await, "lab-02")["identity_changed"],
+        false
+    );
+    let t2 = token(&beat_as("lab-20", "one").await);
     assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
 
     // Forgetting a machine ends its secret at once.
@@ -616,6 +685,102 @@ async fn a_machine_the_seat_plan_names_gets_its_team_when_it_enrols() {
     };
     assert_eq!(team_of("lab-01"), "plan_alpha", "{}", res.text);
     assert_eq!(team_of("lab-03"), Value::Null, "{}", res.text);
+}
+
+/// The seat plan puts another team at a machine after it enrolled: the
+/// machine keeps its team until staff apply the plan, and its row says both
+/// what the plan has there and where it has the machine's team.
+#[tokio::test]
+async fn a_seat_changed_after_enrolling_shows_until_staff_apply_the_plan() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("move_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    for name in ["move_alpha", "move_beta"] {
+        let token = app.create_authenticated_user(name, "pass1234").await;
+        app.register_for_contest(contest, &token).await;
+    }
+    let seat = |alpha: &'static str, beta: &'static str| {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .put_with_token(
+                    &format!("/api/v1/contests/{contest}/participants/seats"),
+                    &json!({ "seats": [
+                        { "username": "move_alpha", "machine": alpha },
+                        { "username": "move_beta", "machine": beta },
+                    ] }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+        }
+    };
+    let capture = || {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .get_with_token(&studio(contest, "capture"), &admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    let stands = |view: &Value, hostname: &str| {
+        let agent = view["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["hostname"] == hostname)
+            .unwrap();
+        json!([agent["username"], agent["plan_team"], agent["plan_machine"]])
+    };
+    seat("LAB-01", "lab-02").await;
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let code = res.body["code"].as_str().unwrap().to_string();
+    for hostname in ["lab-01", "lab-02", "spare"] {
+        let res = app
+            .post_without_token(ENROL, &json!({ "code": code, "hostname": hostname }))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+    let view = capture().await;
+    assert_eq!(stands(&view, "lab-01"), json!(["move_alpha", null, null]));
+    assert_eq!(stands(&view, "lab-02"), json!(["move_beta", null, null]));
+    assert_eq!(stands(&view, "spare"), json!([null, null, null]));
+
+    // The two swap seats, then alpha moves on to the spare.
+    seat("lab-02", "lab-01").await;
+    let view = capture().await;
+    assert_eq!(
+        stands(&view, "lab-01"),
+        json!(["move_alpha", "move_beta", "lab-02"])
+    );
+    assert_eq!(
+        stands(&view, "lab-02"),
+        json!(["move_beta", "move_alpha", "lab-01"])
+    );
+    seat("spare", "lab-01").await;
+    let view = capture().await;
+    assert_eq!(
+        stands(&view, "spare"),
+        json!([null, "move_alpha", null]),
+        "{view}"
+    );
+    let res = app
+        .post_with_token(&studio(contest, "capture/seats"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let view = &res.body["capture"];
+    assert_eq!(stands(view, "lab-01"), json!(["move_beta", null, null]));
+    assert_eq!(stands(view, "lab-02"), json!([null, null, null]));
+    assert_eq!(stands(view, "spare"), json!(["move_alpha", null, null]));
 }
 
 #[tokio::test]
@@ -836,4 +1001,111 @@ async fn on_demand_feeds_need_the_small_copies_and_a_confirm_once_the_contest_ru
     assert_eq!(res.body["thumbs"], false);
     let feeds = app.get_with_token(&studio(contest, "feeds"), &admin).await;
     assert_eq!(feeds.body["small_copies"], false);
+}
+
+/// A machine nobody removed the agent from films nobody: capture ends by
+/// itself some time after the contest, comes back with an extension, goes
+/// on when staff ask, and ends with a deleted contest.
+#[tokio::test]
+async fn capture_ends_with_the_contest_unless_staff_keep_it_on() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("over_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let token = app
+        .create_authenticated_user("over_alpha", "pass1234")
+        .await;
+    app.register_for_contest(contest, &token).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest}/participants/seats"),
+            &json!({ "seats": [{ "username": "over_alpha", "machine": "lab-01" }] }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": "http://10.0.0.5:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    let code = res.body["code"].as_str().unwrap().to_string();
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-01" }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let secret = res.body["secret"].as_str().unwrap().to_string();
+    let idle = || {
+        let (app, secret) = (&app, secret.clone());
+        async move {
+            let res = app
+                .post_without_token(&beat_route(&secret), &report())
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            assert_eq!(
+                res.body["publish_token"].is_null(),
+                !res.body["idle"].is_null(),
+                "{}",
+                res.text
+            );
+            res.body["idle"].clone()
+        }
+    };
+    let sql = |statement: String| {
+        let app = &app;
+        async move { app.db.execute_unprepared(&statement).await.unwrap() }
+    };
+    let ended = |ago: &str| {
+        sql(format!(
+            "UPDATE contest SET start_time = now() - interval '6 hours', \
+               end_time = now() - interval '{ago}' WHERE id = {contest}"
+        ))
+    };
+    let over = || {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            app.get_with_token(&studio(contest, "capture"), &admin)
+                .await
+                .body["over"]
+                .clone()
+        }
+    };
+
+    ended("29 minutes").await;
+    assert_eq!(idle().await, Value::Null);
+    assert_eq!(over().await, false);
+    ended("31 minutes").await;
+    assert_eq!(idle().await, "over");
+    assert_eq!(over().await, true);
+
+    // An extension brings it back, and so do staff for the ceremony.
+    ended("-1 hour").await;
+    assert_eq!(idle().await, Value::Null);
+    ended("31 minutes").await;
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "after_end": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["over"], false);
+    assert_eq!(idle().await, Value::Null);
+
+    // A deleted contest films nobody, whatever staff asked before.
+    sql(format!(
+        "UPDATE contest SET deleted_at = now() WHERE id = {contest}"
+    ))
+    .await;
+    assert_eq!(idle().await, "over");
 }

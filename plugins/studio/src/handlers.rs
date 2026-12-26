@@ -7,12 +7,12 @@ use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
 
 use crate::answers::{
-    ActivityFeed, AutoPauseRequest, CaptureSwitch, ClearedScreens, CreateSlate, DanmakuPick,
-    DanmakuSwitch, DanmakuToken, Done, Enrolment, FeedSettings, FeedToken, ForgottenScreen, Hello,
-    HelloRequest, Hold, HoldRequest, Log, LogExport, Looking, LookingRequest, PairScreen,
-    PinRequest, PlaybackGrant, PostedSuggestions, PreviewRequest, RelayConfig, ReplayEndRequest,
-    ReplayEnded, ReplayGrant, SaveKit, SaveSlate, SaveVenue, ScreenId, ScreensWhileHeld,
-    SeatsAnswer, ShowView, SlateList, UpdateScreen, Venue, Versioned,
+    ActivityFeed, AutoPauseRequest, CaptureSwitch, ClearedScreens, ConfirmedMachines, CreateSlate,
+    DanmakuPick, DanmakuSwitch, DanmakuToken, Done, Enrolment, FeedSettings, FeedToken,
+    ForgottenScreen, Hello, HelloRequest, Hold, HoldRequest, Log, LogExport, Looking,
+    LookingRequest, PairScreen, PinRequest, PlaybackGrant, PostedSuggestions, PreviewRequest,
+    RelayConfig, ReplayEndRequest, ReplayEnded, ReplayGrant, SaveKit, SaveSlate, SaveVenue,
+    ScreenId, ScreensWhileHeld, SeatsAnswer, ShowView, SlateList, UpdateScreen, Venue, Versioned,
 };
 use crate::auto;
 use crate::capture::{self, AgentReport, AssignRefused, Assignment, CaptureView, EnrolRefused};
@@ -723,7 +723,7 @@ pub fn handle_relay_config(
         .into());
     };
     Ok(Answer(RelayConfig {
-        mediamtx: relay::mediamtx_config(info.id, recording::retention_days(host, info.id)?),
+        mediamtx: relay::mediamtx_config(info.id, recording::keep(host, info.id)?),
         auth_path: relay::auth_path(&secret),
         report_path: relay::report_path(&secret),
         warm_path: relay::warm_path(&secret),
@@ -781,6 +781,7 @@ pub fn handle_relay_report(
         answer.record = Some(recording::on_report(
             host,
             contest_id,
+            &report.name(),
             report.disk.as_ref(),
             report.deleted.as_deref(),
         )?);
@@ -946,6 +947,9 @@ pub fn handle_capture_switch(
     if let Some(paused) = switch.paused {
         capture::set_paused(host, contest_id, paused, by(req))?;
     }
+    if let Some(on) = switch.after_end {
+        capture::set_after_end(host, contest_id, on, by(req))?;
+    }
     // On-demand goes off before the small copies do, and on after they
     // are on, so the machines never see it on without them.
     if on_demand == Some(false) {
@@ -1031,6 +1035,25 @@ pub fn handle_capture_confirm(
     Ok(Answer(capture::read(host, contest_id)?))
 }
 
+/// Staff confirm every re-enrolled machine their page lists.
+pub fn handle_capture_confirm_all(
+    host: &Host,
+    req: &PluginHttpRequest,
+    confirmed: ConfirmedMachines,
+) -> Result<Answer<CaptureView>, ApiError> {
+    let contest_id = contest_id(req)?;
+    if confirmed.agents.len() as i64 > capture::AGENTS_MAX {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::TooManyMachines,
+            format!("A contest enrols at most {} machines", capture::AGENTS_MAX),
+        )
+        .into());
+    }
+    capture::confirm_all(host, contest_id, &confirmed.agents)?;
+    Ok(Answer(capture::read(host, contest_id)?))
+}
+
 /// Assigns every enrolled machine the team the contest's seat plan seats
 /// at it (each team's `machine`).
 pub fn handle_capture_seats(
@@ -1052,7 +1075,12 @@ pub fn handle_capture_enrol(
     _req: &PluginHttpRequest,
     enrolment: Enrolment,
 ) -> Result<Answer<capture::Enrolled>, ApiError> {
-    match capture::enrol(host, enrolment.code.trim(), enrolment.hostname.trim())? {
+    match capture::enrol(
+        host,
+        enrolment.code.trim(),
+        enrolment.hostname.trim(),
+        &enrolment.secret,
+    )? {
         Ok(enrolled) => Ok(Answer(enrolled)),
         Err(EnrolRefused::Code) => Err(PluginHttpResponse::refuse(
             403,
@@ -1146,6 +1174,18 @@ pub fn handle_delete_recordings(
 ) -> Result<Answer<RecordingView>, ApiError> {
     let contest_id = contest_id(req)?;
     recording::request_delete(host, contest_id, by(req))?;
+    Ok(Answer(recording::read(host, contest_id)?))
+}
+
+/// Takes a relay no longer in use off the list of those still holding
+/// recordings, once staff deleted them there by hand.
+pub fn handle_forget_recording_relay(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<Answer<RecordingView>, ApiError> {
+    let contest_id = contest_id(req)?;
+    let instance: String = req.param("instance")?;
+    recording::forget_relay(host, contest_id, &instance)?;
     Ok(Answer(recording::read(host, contest_id)?))
 }
 

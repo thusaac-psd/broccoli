@@ -213,6 +213,33 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let res = app.post_without_token(&report, &feeds).await;
     assert_eq!(res.status, 200, "{}", res.text);
 
+    // A contest at its largest, a thousand machines of four feeds each,
+    // reports them all; one feed more is refused.
+    let full = |feeds: usize| {
+        let listed: Vec<Value> = (0..feeds)
+            .map(|n| {
+                let kind = ["cam", "screen", "cam-thumb", "screen-thumb"][n % 4];
+                json!({ "path": format!("c{contest}/u{}/{kind}", 100_000 + n / 4),
+                        "ready": true, "readers": 1, "bytes_received": 123_456_789_u64,
+                        "ready_secs": 12_345.678 })
+            })
+            .collect();
+        json!({ "now_ms": 0, "feeds": listed })
+    };
+    let res = app.post_without_token(&report, &full(4_000)).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.post_without_token(&report, &full(4_001)).await;
+    assert_eq!(res.status, 413, "{}", res.text);
+    app.db
+        .execute_unprepared(
+            "DO $$ BEGIN EXECUTE format(\
+               'UPDATE %I.studio_feed SET relay_feeds = NULL', \
+               (SELECT table_schema FROM information_schema.tables \
+                WHERE table_name = 'studio_feed')); END $$",
+        )
+        .await
+        .unwrap();
+
     // Staff see every team with its feeds; a team's rate comes from the
     // bytes between two reports.
     let status_route = studio(contest, "relay/feeds");

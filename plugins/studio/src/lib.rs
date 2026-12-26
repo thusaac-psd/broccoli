@@ -95,12 +95,14 @@ mod entry {
     http_entry!(api_capture_assign(body) => handlers::handle_capture_assign);
     http_entry!(api_capture_forget => handlers::handle_capture_forget);
     http_entry!(api_capture_confirm => handlers::handle_capture_confirm);
+    http_entry!(api_capture_confirm_all(body) => handlers::handle_capture_confirm_all);
     http_entry!(api_capture_seats => handlers::handle_capture_seats);
     http_entry!(api_capture_enrol(body) => handlers::handle_capture_enrol);
     http_entry!(api_capture_beat(body) => handlers::handle_capture_beat);
     http_entry!(api_recording => handlers::handle_recording);
     http_entry!(api_save_recording(body) => handlers::handle_save_recording);
     http_entry!(api_delete_recordings => handlers::handle_delete_recordings);
+    http_entry!(api_forget_recording_relay => handlers::handle_forget_recording_relay);
     http_entry!(api_recording_notice => handlers::handle_recording_notice);
     http_entry!(api_activity => handlers::handle_activity);
     http_entry!(api_playback => handlers::handle_playback);
@@ -179,12 +181,20 @@ mod tests {
             .route_with_body("api_capture_assign", handlers::handle_capture_assign)
             .route("api_capture_forget", handlers::handle_capture_forget)
             .route("api_capture_confirm", handlers::handle_capture_confirm)
+            .route_with_body(
+                "api_capture_confirm_all",
+                handlers::handle_capture_confirm_all,
+            )
             .route("api_capture_seats", handlers::handle_capture_seats)
             .not_for_the_frontend("api_capture_enrol")
             .not_for_the_frontend("api_capture_beat")
             .route("api_recording", handlers::handle_recording)
             .route_with_body("api_save_recording", handlers::handle_save_recording)
             .route("api_delete_recordings", handlers::handle_delete_recordings)
+            .route(
+                "api_forget_recording_relay",
+                handlers::handle_forget_recording_relay,
+            )
             .route("api_recording_notice", handlers::handle_recording_notice)
             .route("api_activity", handlers::handle_activity)
             .route("api_playback", handlers::handle_playback)
@@ -227,6 +237,10 @@ mod tests {
             .limit("RELAY_URL_MAX", feeds::RELAY_URL_MAX)
             .limit("RELAY_QUIET_SECS", relay::RELAY_QUIET_SECS as usize)
             .limit("MACHINE_SILENT_SECS", capture::SILENT_SECS as usize)
+            .limit(
+                "CAPTURE_AFTER_END_MINUTES",
+                (recording::MARGIN_SECS / 60) as usize,
+            )
             .limit("RETENTION_MAX_DAYS", recording::RETENTION_MAX_DAYS as usize)
             .limit(
                 "REPLAY_KEEP_MINUTES",

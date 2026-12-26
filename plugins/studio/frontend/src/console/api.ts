@@ -196,6 +196,9 @@ export function useStudioApi(contestId: number) {
         routes.send('POST', `${CONTEST}/capture/code/revoke`, { path }),
       /** Stops or resumes capture on every machine. */
       setCapturePaused: (paused: boolean) => switchCapture({ paused }),
+      /** Keeps machines capturing after the contest is over, or lets them
+          stop. */
+      setCaptureAfterEnd: (on: boolean) => switchCapture({ after_end: on }),
       setCaptureThumbs: (thumbs: boolean) => switchCapture({ thumbs }),
       /** Machines send a feed at full rate only while it may be shown, or
           always. Once the contest runs it is refused (409
@@ -232,6 +235,12 @@ export function useStudioApi(contestId: number) {
         routes.send('POST', `${CONTEST}/capture/agents/{agent_id}/confirm`, {
           path: { ...path, agent_id: machineId },
         }),
+      /** Confirms several re-enrolled machines at once. */
+      confirmMachines: (agents: number[]) =>
+        routes.send('POST', `${CONTEST}/capture/confirm`, {
+          path,
+          body: { agents },
+        }),
       forgetMachine: (machineId: number) =>
         routes.send('POST', `${CONTEST}/capture/agents/{agent_id}/forget`, {
           path: { ...path, agent_id: machineId },
@@ -258,6 +267,12 @@ export function useStudioApi(contestId: number) {
       /** Has the relay delete every recording of the contest. */
       deleteRecordings: () =>
         routes.send('POST', `${CONTEST}/recording/delete`, { path }),
+      /** Takes a relay no longer in use off the list of those holding
+          recordings, once they are deleted there by hand. */
+      forgetRecordingRelay: (instance: string) =>
+        routes.send('POST', `${CONTEST}/recording/relays/{instance}/forget`, {
+          path: { ...path, instance },
+        }),
       /** Writes a problem's desk note; both fields empty clear it. */
       saveNote: (problemId: number, note: DeskNote) =>
         routes.send('PUT', `${CONTEST}/problems/{problem_id}/note`, {

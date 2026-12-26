@@ -23,6 +23,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
+import { LIMITS } from '../contract.gen.ts';
 import type {
   Capture,
   CaptureMachine,
@@ -38,10 +39,12 @@ import {
 } from './addresses.ts';
 import {
   behind,
+  bySeat,
   cpuLoad,
   expiresIn,
   machineNeedsAttention,
   type MachineState,
+  offPlan,
   troubleFirst,
 } from './machines.ts';
 import { useRelayStatus } from './TeamFeeds.tsx';
@@ -88,7 +91,7 @@ export function TeamMachines({ contestId }: { contestId: number }) {
             <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <EnrolCode contestId={contestId} capture={capture} />
               <div className="flex min-w-0 flex-col gap-3">
-                <PauseAll contestId={contestId} paused={capture.paused} />
+                <PauseAll contestId={contestId} capture={capture} />
                 <WallCopies
                   contestId={contestId}
                   thumbs={capture.thumbs}
@@ -332,23 +335,36 @@ function EnrolCode({
   );
 }
 
+/**
+ * The switch that stops every machine, and whether they go on once the
+ * contest is over, as for its closing ceremony: they stop by themselves
+ * otherwise.
+ */
 function PauseAll({
   contestId,
-  paused,
+  capture,
 }: {
   contestId: number;
-  paused: boolean;
+  capture: Capture;
 }) {
+  const { paused, over, after_end: afterEnd } = capture;
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const studio = useStudioApi(contestId);
   const setCapture = useSetCapture(contestId);
   const id = useId();
+  const afterId = useId();
+  const onError = (error: unknown) =>
+    toast.error(errorMessage(error, t('studio.setup.machines.failed')));
   const pause = useMutation({
     mutationFn: studio.setCapturePaused,
     onSuccess: setCapture,
-    onError: (error) =>
-      toast.error(errorMessage(error, t('studio.setup.machines.failed'))),
+    onError,
+  });
+  const after = useMutation({
+    mutationFn: studio.setCaptureAfterEnd,
+    onSuccess: setCapture,
+    onError,
   });
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3">
@@ -375,6 +391,35 @@ function PauseAll({
         {paused
           ? t('studio.setup.machines.paused')
           : t('studio.setup.machines.running')}
+      </p>
+      <div className="flex items-center gap-2">
+        <Switch
+          id={afterId}
+          checked={afterEnd}
+          disabled={after.isPending}
+          onCheckedChange={(on) => after.mutate(on)}
+          data-testid="capture-after-end"
+        />
+        <Label htmlFor={afterId} className="text-sm">
+          {t('studio.setup.machines.afterEnd')}
+        </Label>
+      </div>
+      <p
+        className={
+          over
+            ? 'text-xs text-amber-700 dark:text-amber-400'
+            : 'text-xs text-muted-foreground'
+        }
+        role="status"
+        data-testid="capture-after-end-state"
+      >
+        {over
+          ? t('studio.setup.machines.over')
+          : afterEnd
+            ? t('studio.setup.machines.afterEndOn')
+            : t('studio.setup.machines.afterEndOff', {
+                minutes: LIMITS.CAPTURE_AFTER_END_MINUTES,
+              })}
       </p>
     </div>
   );
@@ -608,6 +653,52 @@ function OnDemandFeeds({
 }
 
 /**
+ * Confirms every machine that enrolled again in one press, as after the lab
+ * was reinstalled. One alone is confirmed on its row, and so is one whose
+ * enrolment another machine uses: that one needs a look first.
+ */
+function ConfirmAll({
+  contestId,
+  machines,
+}: {
+  contestId: number;
+  /** The machines waiting to be confirmed. */
+  machines: CaptureMachine[];
+}) {
+  const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const n = machines.length;
+  // What the dialog says is what is confirmed: one that enrols while it is
+  // open waits for the next press.
+  const ask = () =>
+    confirm({
+      title: t('studio.setup.machines.confirmAll.title', { n }),
+      description: t('studio.setup.machines.confirmAll.hint'),
+      confirmLabel: t('studio.setup.machines.confirmAll.confirm'),
+      onConfirm: async () =>
+        setCapture(await studio.confirmMachines(machines.map(({ id }) => id))),
+    });
+  return (
+    <>
+      {n > 1 ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={ask}
+        >
+          {t('studio.setup.machines.confirmAll.open', { n })}
+        </Button>
+      ) : null}
+      {confirmDialog}
+    </>
+  );
+}
+
+/**
  * Gives each enrolled machine the team the contest's seat plan names for
  * it. Machines enrolled after this pick their team up on their own.
  */
@@ -696,6 +787,7 @@ function Unknown({ title, names }: { title: string; names: string[] }) {
 }
 
 const STATE_CLASS: Record<MachineState, string> = {
+  over: 'text-muted-foreground',
   silent: 'font-semibold text-red-700 dark:text-red-400',
   failing: 'font-semibold text-red-700 dark:text-red-400',
   unassigned: 'text-amber-700 dark:text-amber-400',
@@ -728,6 +820,7 @@ function Machines({
         machineNeedsAttention(machine, state),
       )
     : sorted;
+  const teams = bySeat(capture.teams);
   // Which machine holds each team, so the picker says a pick moves it.
   const holder = new Map<number, string>();
   for (const machine of capture.agents) {
@@ -760,6 +853,12 @@ function Machines({
               </Label>
             </div>
           ) : null}
+          <ConfirmAll
+            contestId={contestId}
+            machines={capture.agents.filter(
+              (agent) => agent.reenrolled && !agent.identity_changed,
+            )}
+          />
           <AssignFromSeatPlan contestId={contestId} />
         </div>
       </div>
@@ -800,7 +899,7 @@ function Machines({
                   contestId={contestId}
                   machine={machine}
                   state={state}
-                  teams={capture.teams}
+                  teams={teams}
                   holder={holder}
                 />
               ))}
@@ -879,6 +978,7 @@ function MachineRow({
         data-testid="machine"
         data-state={state}
         data-reenrolled={machine.reenrolled || undefined}
+        data-off-plan={offPlan(machine) || undefined}
       >
         <td className="px-1.5 py-1.5 align-top">
           <div className="flex min-w-0 items-start gap-1">
@@ -938,10 +1038,28 @@ function MachineRow({
               {t(`studio.setup.machines.states.${state}`)}
             </span>
             <Detail machine={machine} state={state} />
+            {machine.plan_team !== null ? (
+              <span className="break-words text-xs text-amber-700 dark:text-amber-400">
+                {t('studio.setup.machines.planTeam', {
+                  team: machine.plan_team,
+                })}
+              </span>
+            ) : null}
+            {machine.plan_machine !== null ? (
+              <span className="break-words text-xs text-amber-700 dark:text-amber-400">
+                {t('studio.setup.machines.planMachine', {
+                  hostname: machine.plan_machine,
+                })}
+              </span>
+            ) : null}
             {machine.reenrolled ? (
               <span className="flex flex-wrap items-center gap-x-2 text-xs">
                 <span className="text-amber-700 dark:text-amber-400">
-                  {t('studio.setup.machines.reenrolled')}
+                  {machine.identity_changed
+                    ? t('studio.setup.machines.identityChanged', {
+                        hostname: machine.report?.hostname || '?',
+                      })
+                    : t('studio.setup.machines.reenrolled')}
                 </span>
                 <Button
                   type="button"
