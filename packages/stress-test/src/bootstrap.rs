@@ -423,30 +423,9 @@ pub(crate) async fn create_problem_from_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{client_with_login, contest_json, problem_json, test_case_json};
-
-    fn types(names: &[&str]) -> Vec<String> {
-        names.iter().map(|n| n.to_string()).collect()
-    }
-
-    fn registries(
-        contest_types: &[&str],
-        practice: &[&str],
-        problem_types: &[&str],
-    ) -> RegistriesResponse {
-        RegistriesResponse {
-            problem_types: types(problem_types),
-            checker_formats: vec![],
-            default_checker_format: None,
-            contest_types: types(contest_types),
-            practice_contest_types: types(practice),
-            languages: vec![],
-            code_max_bytes: 0,
-            evaluators: vec![],
-            contest_type_handlers: vec![],
-            hooks: vec![],
-        }
-    }
+    use crate::test_support::{
+        client_with_login, contest_json, problem_json, registries, test_case_json,
+    };
 
     #[test]
     fn an_unnamed_contest_type_is_the_first_that_judges_practice() {
@@ -626,17 +605,11 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["problem-a"],
-                "checker_formats": ["exact", "tokens-case-insensitive"],
-                "default_checker_format": "lines",
-                "contest_types": ["alpha"],
-                "practice_contest_types": ["alpha"],
-                "languages": [],
-                "evaluators": [],
-                "contest_type_handlers": [],
-                "hooks": []
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(registries(
+                &["alpha"],
+                &["alpha"],
+                &["problem-a"],
+            )))
             .expect(1)
             .mount(&server)
             .await;
@@ -719,17 +692,11 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["problem-a", "interactive"],
-                "checker_formats": ["exact"],
-                "default_checker_format": "lines",
-                "contest_types": ["alpha", "beta"],
-                "practice_contest_types": ["alpha"],
-                "languages": [],
-                "evaluators": [],
-                "contest_type_handlers": [],
-                "hooks": []
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(registries(
+                &["alpha", "beta"],
+                &["alpha"],
+                &["problem-a", "interactive"],
+            )))
             .expect(1)
             .mount(&server)
             .await;
@@ -772,17 +739,11 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["problem-a"],
-                "checker_formats": ["exact"],
-                "default_checker_format": "lines",
-                "contest_types": ["alpha"],
-                "practice_contest_types": ["alpha"],
-                "languages": [],
-                "evaluators": [],
-                "contest_type_handlers": [],
-                "hooks": []
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(registries(
+                &["alpha"],
+                &["alpha"],
+                &["problem-a"],
+            )))
             .expect(1)
             .mount(&server)
             .await;
@@ -880,17 +841,7 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": [],
-                "checker_formats": [],
-                "default_checker_format": "lines",
-                "contest_types": [],
-                "practice_contest_types": [],
-                "languages": [],
-                "evaluators": [],
-                "contest_type_handlers": [],
-                "hooks": []
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(registries(&[], &[], &[])))
             .expect(1)
             .mount(&server)
             .await;
