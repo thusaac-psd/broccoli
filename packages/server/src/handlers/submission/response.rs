@@ -670,33 +670,28 @@ pub(super) async fn build_judgement_response(
     })
 }
 
-/// `judgement` as the submission it belongs to shows it. A current judgement
-/// that finished as a system error the system-error retry may still re-judge
-/// (one that does not stand, and that its submission does not already show
-/// as its final result) is not mirrored onto its submission until the
-/// retry decides (`judging::unit::awaits_retry_decision`): the submission
-/// keeps showing the attempt in flight. The judgement history shows that
-/// judgement the same way, from the submission's projection, so neither shows
-/// a system error the retry then takes back. Any other judgement is shown as
-/// it is.
+/// `judgement` as the submission it belongs to shows it. A judgement that
+/// finished as a system error the system-error retry may still re-judge
+/// (`judging::retry_undecided`) is shown as an attempt in flight until the
+/// retry decides, so no view shows a system error the retry then takes back:
+/// a current one from its submission's projection, which keeps showing the
+/// attempt, and a replacement of the submission's result, whose submission
+/// shows the result it would replace, as `Running` with no outcome. Any other
+/// judgement is shown as it is.
 pub(super) fn as_its_submission_shows(
     mut judgement: submission_judgement::Model,
     sub: &submission::Model,
 ) -> submission_judgement::Model {
-    let awaits_decision = judgement.is_current
-        && judgement.is_finalized
-        && is_system_error(&judgement.status, judgement.verdict.as_ref())
-        && !judgement.error_stands
-        && !(sub.status.is_terminal() && sub.judge_epoch == judgement.judge_epoch);
-    if awaits_decision {
-        judgement.status = sub.status;
-        judgement.verdict = sub.verdict.clone();
-        judgement.score = sub.score;
-        judgement.time_used = sub.time_used;
-        judgement.memory_used = sub.memory_used;
-        judgement.compile_output = sub.compile_output.clone();
-        judgement.error_code = sub.error_code.clone();
-        judgement.error_message = sub.error_message.clone();
+    if crate::services::judging::retry_undecided(&judgement, sub) {
+        let shown = judgement.is_current.then_some(sub);
+        judgement.status = shown.map_or(SubmissionStatus::Running, |s| s.status);
+        judgement.verdict = shown.and_then(|s| s.verdict.clone());
+        judgement.score = shown.and_then(|s| s.score);
+        judgement.time_used = shown.and_then(|s| s.time_used);
+        judgement.memory_used = shown.and_then(|s| s.memory_used);
+        judgement.compile_output = shown.and_then(|s| s.compile_output.clone());
+        judgement.error_code = shown.and_then(|s| s.error_code.clone());
+        judgement.error_message = shown.and_then(|s| s.error_message.clone());
         judgement.is_finalized = false;
         judgement.finalized_at = None;
     }
@@ -878,6 +873,23 @@ mod judgement_history_tests {
         assert_eq!(shown.verdict, None);
         assert_eq!(shown.error_code, None);
         assert_eq!(shown.error_message, None);
+        assert!(!shown.is_finalized);
+        assert_eq!(shown.finalized_at, None);
+    }
+
+    /// A replacement's undecided error shows as an attempt in flight, though
+    /// its submission shows the final result it would replace.
+    #[test]
+    fn an_undecided_replacement_shows_in_flight() {
+        let undecided = submission_judgement::Model {
+            apply_when_final: true,
+            judge_epoch: 3,
+            ..system_error(false, false)
+        };
+        let shown = as_its_submission_shows(undecided, &submission_row(SubmissionStatus::Judged));
+        assert_eq!(shown.status, SubmissionStatus::Running);
+        assert_eq!(shown.verdict, None);
+        assert_eq!(shown.error_code, None);
         assert!(!shown.is_finalized);
         assert_eq!(shown.finalized_at, None);
     }

@@ -116,7 +116,9 @@ real sandbox (`broccoli-isolate-suites`).
   `TestCaseVerdict::problem_failure`; the host never reads a plugin's verdict
   for it.
 - A system error the retry may still take back is not shown: the submission and
-  its judgement history show the attempt in flight until the retry decides.
+  its judgement history show the attempt in flight until the retry decides
+  (`retry_undecided`). Until then a replacement is neither applied nor
+  discarded.
 - A system error someone applies (`apply_judgement`) stands: they chose it as
   the result, so it shows at once and the retry leaves it alone.
 

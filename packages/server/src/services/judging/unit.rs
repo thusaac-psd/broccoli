@@ -321,6 +321,23 @@ pub(super) fn awaits_retry_decision(j: &str, s: &str) -> String {
     )
 }
 
+/// The Rust form of [`awaits_retry_decision`] for a judgement the retry
+/// decides (the current one, or a replacement of the result still waiting to
+/// apply): `judgement` of `sub` finished as a system error the retry may
+/// still take back, so nothing shows or acts on it as a result.
+pub(crate) fn retry_undecided(
+    judgement: &submission_judgement::Model,
+    sub: &submission::Model,
+) -> bool {
+    (judgement.is_current || judgement.apply_when_final)
+        && judgement.is_finalized
+        && judgement
+            .status
+            .ends_in_system_error(judgement.verdict == Some(common::Verdict::SystemError))
+        && !judgement.error_stands
+        && !(sub.status.is_terminal() && sub.judge_epoch == judgement.judge_epoch)
+}
+
 /// SQL: the unit row `alias` finished with a verdict that stands, anything
 /// terminal but a system error. Its dead letters are resolved.
 fn recovered(alias: &str) -> String {

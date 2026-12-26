@@ -570,6 +570,99 @@ async fn a_replacement_ending_in_a_retryable_system_error_is_retried_before_it_a
     );
 }
 
+/// Until the retry decides a replacement's system error, an operator can
+/// neither make it the submission's result nor discard it; once the error
+/// stands, it is a result like any other.
+#[tokio::test]
+async fn an_undecided_replacement_is_neither_applied_nor_discarded_by_hand() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+    let j2 = rejudge(&db, s.id, true).await;
+    claim_one(&db, "srv-a").await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'SystemError', \
+             is_finalized = TRUE, finalized_at = NOW() WHERE id = {}",
+            j2.id
+        ),
+    )
+    .await;
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, j2.id, false).await.unwrap(),
+        ApplyJudgement::NotFinalized
+    ));
+    assert!(matches!(
+        super::discard_judgement(&txn, s.id, j2.id, 1)
+            .await
+            .unwrap(),
+        super::DiscardJudgement::NotFinalized
+    ));
+    txn.rollback().await.unwrap();
+
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET error_stands = TRUE WHERE id = {}",
+            j2.id
+        ),
+    )
+    .await;
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, j2.id, false).await.unwrap(),
+        ApplyJudgement::Applied { .. }
+    ));
+}
+
+/// A dispatch that fails while a rejudge supersedes its judgement leaves it
+/// superseded: handing it back waits for the rejudge, then finds nothing to
+/// hand back, and only the rejudge is judged.
+#[tokio::test]
+async fn a_judgement_superseded_while_it_is_handed_back_stays_superseded() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv-a").await.judgement;
+
+    let rejudging = lock_submission(&db, s.id).await;
+    let failing = tokio::spawn({
+        let (db, id, epoch) = (db.clone(), claimed.id, claimed.judge_epoch);
+        async move {
+            let lost = DispatchFailure::from(super::fault::Recorded {
+                fault: DispatchFault::DatabaseUnavailable,
+                message: "the database is lost".into(),
+            });
+            fail_dispatch(&db, Unit::Judgement, id, epoch, &lost)
+                .await
+                .unwrap()
+        }
+    });
+    until_blocked_on_a_lock(&db).await;
+    let (_, later) = open_judgement(
+        &rejudging,
+        s.id,
+        OpenJudgement::Rejudge {
+            triggered_by_user_id: 1,
+            target_worker_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    rejudging.commit().await.unwrap();
+
+    assert_eq!(failing.await.unwrap(), DispatchFailed::Stale);
+    let old = judgement(&db, claimed.id).await;
+    assert_eq!(old.status, SubmissionStatus::Superseded);
+    assert!(!old.is_current);
+    assert_eq!(claim_one(&db, "srv-a").await.judgement.id, later.id);
+}
+
 /// A rejudge of a submission still being judged has no result to keep: it
 /// becomes current at once and supersedes the attempt in flight.
 #[tokio::test]
