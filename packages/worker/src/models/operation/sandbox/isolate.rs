@@ -214,9 +214,9 @@ async fn join_pipe_capture(
 /// program planted.
 ///
 /// - `Ok(text)` - the program's output: the file's text, or empty when the
-///   program deleted the file or left something other than a regular file in
-///   the box in its place (both are the program's own doing, scored as its
-///   output, never retried).
+///   program deleted the file or left something other than a readable regular
+///   file in the box in its place (both are the program's own doing, scored as
+///   its output, never retried).
 /// - `Err(())` - the box itself could not be inspected (torn down under us, an
 ///   I/O fault): the caller surfaces it as an internal sandbox error
 ///   (-> retryable SystemError), NOT as empty output.

@@ -84,6 +84,8 @@ macro_rules! sandbox_suite {
             a_pipe_naming_no_channel_fails_the_step,
             step_output_mount_exposes_only_that_file_to_dependent_step,
             step_output_mount_without_declared_dependency_fails_the_step,
+            a_program_taking_its_files_permissions_still_wrote_them,
+            a_program_replacing_its_output_file_wrote_nothing,
             stdin_fifo_consumer_observes_eof_when_writer_closes,
             a_producer_whose_consumer_finished_is_never_blocked_writing,
             the_arbiter_ending_stops_the_steps_still_running,
@@ -1511,6 +1513,47 @@ pub async fn step_output_mount_without_declared_dependency_fails_the_step<B: Bac
         !consumer.success,
         "a StepOutput mount without a declared dependency must fail the step"
     );
+}
+
+/// A producer whose standard output goes to `out.txt`, and a consumer that
+/// takes that file and prints its size.
+fn redirected_step_output_op<B: Backend>(producer_cmd: &str) -> OperationTask {
+    let mut op = step_output_op::<B>(producer_cmd, "wc -c < in.txt", vec!["producer".to_string()]);
+    op.tasks[0].io.stdout = file("out.txt");
+    op.tasks[0].io.stderr = file("err.txt");
+    op
+}
+
+/// A program can take the permissions off the files its output goes to, and
+/// off the box: what it wrote is its output all the same, read back inline
+/// and handed to the next step, never a sandbox failure to judge again.
+pub async fn a_program_taking_its_files_permissions_still_wrote_them<B: Backend>() {
+    let op = redirected_step_output_op::<B>("echo four; echo oops >&2; chmod 0 out.txt err.txt .");
+    let result = handler::<B>(None).execute(&op).await.unwrap();
+    assert!(result.success, "{result:?}");
+    let producer = &result.task_results["producer"].sandbox_result;
+    assert_eq!(producer.stdout, "four\n");
+    assert_eq!(producer.stderr, "oops\n");
+    let consumer = &result.task_results["consumer"].sandbox_result;
+    assert_eq!(consumer.stdout.trim(), "5");
+}
+
+/// A program that deletes the file its output goes to, or puts a FIFO, a link
+/// or a directory in its place, wrote nothing: the next step runs on an empty
+/// file.
+pub async fn a_program_replacing_its_output_file_wrote_nothing<B: Backend>() {
+    for replace in [
+        "true",
+        "mkfifo out.txt",
+        "ln -s /etc/passwd out.txt",
+        "mkdir out.txt",
+    ] {
+        let op = redirected_step_output_op::<B>(&format!("echo four; rm out.txt; {replace}"));
+        let result = handler::<B>(None).execute(&op).await.unwrap();
+        assert!(result.success, "{replace}: {result:?}");
+        let consumer = &result.task_results["consumer"].sandbox_result;
+        assert_eq!(consumer.stdout.trim(), "0", "{replace}");
+    }
 }
 
 // ---------------------------------------------------------------------------

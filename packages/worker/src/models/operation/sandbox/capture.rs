@@ -5,6 +5,7 @@
 //! every byte's text as captured, NUL included; the database handle replaces
 //! NUL when the text is stored (`common::db`).
 
+use super::leftover::{Left, left_at};
 use std::path::Path;
 use tokio::io::AsyncReadExt;
 
@@ -31,47 +32,23 @@ pub(super) enum Redirect {
     /// Nothing is there. The box uid owns the box while the program runs, so the
     /// program itself can delete the file: that is its output, not a fault.
     Missing,
-    /// A link, FIFO, directory or other special file, or a path that resolves
-    /// outside the box. The program planted it; it is never opened or followed.
-    NotRegular,
+    /// Something other than a file the worker can read (see
+    /// [`Left::NotUsable`]). The program planted it.
+    NotUsable,
 }
 
-/// Read a redirect file back after a run without trusting anything the program
-/// could have changed. The sandboxed program owns the box during its run, so it
-/// can replace its redirect file with a symlink to a host file (the worker's own
-/// `/proc/self/environ`, holding its credentials) or with a FIFO that blocks any
-/// open. Only a regular file whose real path stays inside the box is read, and it
-/// is opened with `O_NOFOLLOW | O_NONBLOCK` and checked again on the open handle.
+/// Read the redirect file at `resolved` in `box_dir` back after a run without
+/// trusting anything the program could have changed ([`left_at`]).
 /// An `Err` means the box itself could not be inspected: an infra fault.
 pub(super) async fn read_redirect(box_dir: &Path, resolved: &Path) -> std::io::Result<Redirect> {
-    let real_box = tokio::fs::canonicalize(box_dir).await?;
-    match tokio::fs::symlink_metadata(resolved).await {
-        Ok(meta) if meta.file_type().is_file() => {}
-        Ok(_) => return Ok(Redirect::NotRegular),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Redirect::Missing),
-        Err(e) => return Err(e),
-    }
-    match tokio::fs::canonicalize(resolved).await {
-        Ok(real) if real.starts_with(&real_box) => {}
-        Ok(_) => return Ok(Redirect::NotRegular),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Redirect::Missing),
-        Err(e) => return Err(e),
-    }
-    let mut options = tokio::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    let file = match options.open(resolved).await {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Redirect::Missing),
-        #[cfg(unix)]
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(Redirect::NotRegular),
-        Err(e) => return Err(e),
+    let Ok(relative) = resolved.strip_prefix(box_dir) else {
+        return Ok(Redirect::NotUsable);
     };
-    if !file.metadata().await?.file_type().is_file() {
-        return Ok(Redirect::NotRegular);
+    match left_at(box_dir, relative).await? {
+        Left::File { file, .. } => read_preview_from(file).await.map(Redirect::Text),
+        Left::Missing => Ok(Redirect::Missing),
+        Left::NotUsable => Ok(Redirect::NotUsable),
     }
-    read_preview_from(file).await.map(Redirect::Text)
 }
 
 async fn read_preview_from(file: tokio::fs::File) -> Result<String, std::io::Error> {
@@ -125,7 +102,7 @@ mod redirect_tests {
         std::fs::write(&secret, "SECRET_KEY=hunter2").expect("write");
         std::os::unix::fs::symlink(&secret, box_dir.join("stderr.txt")).expect("link");
         let read = read_redirect(&box_dir, &box_dir.join("stderr.txt")).await;
-        assert_eq!(read.expect("read"), Redirect::NotRegular);
+        assert_eq!(read.expect("read"), Redirect::NotUsable);
     }
 
     #[tokio::test]
@@ -136,7 +113,7 @@ mod redirect_tests {
         std::fs::write(outside.join("out.txt"), "SECRET").expect("write");
         std::os::unix::fs::symlink(&outside, box_dir.join("sub")).expect("link");
         let read = read_redirect(&box_dir, &box_dir.join("sub/out.txt")).await;
-        assert_eq!(read.expect("read"), Redirect::NotRegular);
+        assert_eq!(read.expect("read"), Redirect::NotUsable);
     }
 
     #[tokio::test]
@@ -147,7 +124,7 @@ mod redirect_tests {
         // SAFETY: a valid NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o666) }, 0);
         let read = read_redirect(&box_dir, &fifo).await;
-        assert_eq!(read.expect("read"), Redirect::NotRegular);
+        assert_eq!(read.expect("read"), Redirect::NotUsable);
     }
 
     #[tokio::test]

@@ -11,7 +11,7 @@ use super::channels::{ChannelDirs, ChannelRoles};
 use super::environment::EnvironmentFiles;
 use super::metrics::{sandbox_exit_kind, sandbox_status_label, step_kind};
 use super::paths::{
-    platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
+    StepOutputs, platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
     validate_outputs, validate_pipe_name,
 };
 use super::start_probe;
@@ -264,16 +264,16 @@ impl OperationHandler {
             .map(|(env, files)| (env.id.as_str(), files))
             .collect();
 
-        // Map each step id to its environment's working dir so a dependent step
-        // can mount a prior step's captured output file directly
+        // Map each step id to where its outputs are so a dependent step can
+        // mount a prior step's captured output file directly
         // (MountSource::StepOutput), no blob round-trip.
-        let step_working_dirs: HashMap<String, PathBuf> = operation
+        let step_outputs: HashMap<String, StepOutputs> = operation
             .tasks
             .iter()
             .filter_map(|t| {
                 environments
                     .get(&t.env_ref)
-                    .map(|env| (t.id.clone(), env.working_dir.clone()))
+                    .map(|env| (t.id.clone(), StepOutputs::of(t, &env.working_dir)))
             })
             .collect();
 
@@ -391,7 +391,7 @@ impl OperationHandler {
                 let step_future = self.execute_step_with_deps(
                     task,
                     environments,
-                    &step_working_dirs,
+                    &step_outputs,
                     deps_ok,
                     channel_dirs.of(task_id),
                     &channel_names,
@@ -551,7 +551,7 @@ impl OperationHandler {
         &self,
         step: &Step,
         environments: &HashMap<String, EnvironmentList>,
-        step_working_dirs: &HashMap<String, PathBuf>,
+        step_outputs: &HashMap<String, StepOutputs>,
         deps_ok: bool,
         channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
@@ -659,7 +659,7 @@ impl OperationHandler {
             .execute_step(
                 step,
                 environments,
-                step_working_dirs,
+                step_outputs,
                 channels_dir,
                 channel_names,
                 stop,
@@ -735,7 +735,7 @@ impl OperationHandler {
         &self,
         step: &Step,
         environments: &HashMap<String, EnvironmentList>,
-        step_working_dirs: &HashMap<String, PathBuf>,
+        step_outputs: &HashMap<String, StepOutputs>,
         channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
         stop: Stop,
@@ -769,14 +769,11 @@ impl OperationHandler {
                 // working dir (isolate cannot bind-mount a file, and the
                 // producer dir holds the contestant's source - never mount it).
                 MountSource::StepOutput { from_step, file } => {
-                    let src = resolve_step_output_src(
-                        from_step,
-                        file,
-                        step_working_dirs,
-                        &step.depends_on,
-                    )
-                    .await?;
-                    stage_step_output_file(&src, &mount.inside_path, &env.working_dir).await?;
+                    let src =
+                        resolve_step_output_src(from_step, file, step_outputs, &step.depends_on)
+                            .await?;
+                    stage_step_output_file(src.as_deref(), &mount.inside_path, &env.working_dir)
+                        .await?;
                 }
                 // PlatformTool is a read-only directory mount (the tools dir at
                 // the parent of inside_path) - see platform_tool_directory_rule.

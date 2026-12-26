@@ -1,4 +1,5 @@
-use super::super::models::OutputSpec;
+use super::super::models::{IOTarget, OutputSpec, Step};
+use super::super::sandbox::leftover::{Left, left_at, regain_access};
 use super::super::sandbox::{DirectoryOptions, DirectoryRule};
 use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
@@ -27,47 +28,22 @@ pub(super) struct BoxFile {
 }
 
 /// The files `output` names that are regular files inside the box at `base`,
-/// sorted. A path that is missing, a symlink, a directory or any other special
-/// file is left out, and so is one whose canonical path leaves the box. Every
-/// reader of a step's outputs resolves them here, so none of them follows a
-/// link the sandboxed program planted or blocks on a FIFO it made.
+/// sorted. Whatever else the program left at a path ([`Left`]) is left out.
 pub(super) async fn box_files(base: &Path, output: &OutputSpec) -> Result<Vec<BoxFile>> {
-    let real_base = tokio::fs::canonicalize(base)
-        .await
-        .with_context(|| format!("Failed to resolve the box {}", base.display()))?;
     let mut files = Vec::new();
     for relative in output_paths(base, output).await? {
-        let path = safe_join(base, &relative)?;
-        match tokio::fs::symlink_metadata(&path).await {
-            Ok(meta) if meta.file_type().is_file() => {}
-            Ok(_) => {
-                warn!(path = %path.display(), "Output is not a regular file; skipping");
-                continue;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                debug!(path = %path.display(), "Output not found; skipping");
-                continue;
-            }
-            Err(e) => {
-                return Err(e).with_context(|| format!("Failed to inspect output {relative}"));
+        let path = lexical_path(&relative);
+        safe_join(base, &relative)?;
+        let left = left_at(base, &path)
+            .await
+            .with_context(|| format!("Failed to inspect output {relative}"))?;
+        match left {
+            Left::File { real, .. } => files.push(BoxFile { relative, real }),
+            Left::Missing => debug!(output = %relative, "Output not found; skipping"),
+            Left::NotUsable => {
+                warn!(output = %relative, "Output is not a readable regular file of the box; skipping");
             }
         }
-        let real = match tokio::fs::canonicalize(&path).await {
-            Ok(real) => real,
-            Err(e) => {
-                warn!(path = %path.display(), error = %e, "Could not resolve output; skipping");
-                continue;
-            }
-        };
-        if !real.starts_with(&real_base) {
-            warn!(
-                path = %path.display(),
-                resolved = %real.display(),
-                "Output resolves outside the box; skipping"
-            );
-            continue;
-        }
-        files.push(BoxFile { relative, real });
     }
     Ok(files)
 }
@@ -118,9 +94,18 @@ async fn output_paths(base: &Path, output: &OutputSpec) -> Result<Vec<String>> {
         let last = depth + 1 == components.len();
         let mut next = Vec::new();
         for dir in &level {
+            regain_access(base, Path::new(dir));
             let mut entries = match tokio::fs::read_dir(base.join(dir)).await {
                 Ok(entries) => entries,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                // A directory the program gave to nobody holds no output.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    continue;
+                }
                 Err(e) => return Err(e).context("Failed to list a directory for an output glob"),
             };
             while let Some(entry) = entries.next_entry().await? {
@@ -184,6 +169,7 @@ pub(super) async fn make_way(base: &Path, relative: &str) -> Result<PathBuf> {
         return Err(anyhow!("'{relative}' names no file in the box"));
     };
     let context = || format!("Failed to make way for '{relative}'");
+    regain_access(base, parent);
     let mut dir = base.to_path_buf();
     for component in parent.components() {
         dir.push(component);
@@ -256,16 +242,46 @@ pub(super) fn platform_tool_directory_rule(
     })
 }
 
-/// Resolve a `MountSource::StepOutput { from_step, file }` to the absolute path
-/// of the producer step's captured `file`. This is the intra-op handoff: a
-/// dependent step consumes a prior step's output file directly from that step's
-/// working dir - no blob round-trip.
+/// Where a step's output files are, for the steps that take them
+/// (`MountSource::StepOutput`).
+#[derive(Debug)]
+pub(super) struct StepOutputs {
+    working_dir: PathBuf,
+    /// The files the step's standard output and error are redirected to.
+    redirects: Vec<PathBuf>,
+}
+
+impl StepOutputs {
+    pub(super) fn of(step: &Step, working_dir: &Path) -> Self {
+        let redirect = |target: &IOTarget| match target {
+            IOTarget::File { path } => Some(lexical_path(path)),
+            _ => None,
+        };
+        Self {
+            working_dir: working_dir.to_path_buf(),
+            redirects: [&step.io.stdout, &step.io.stderr]
+                .into_iter()
+                .filter_map(redirect)
+                .collect(),
+        }
+    }
+}
+
+/// Resolve a `MountSource::StepOutput { from_step, file }` to the canonical
+/// path of the producer step's `file`, or to `None` for an empty output. This
+/// is the intra-op handoff: a dependent step consumes a prior step's output
+/// file directly from that step's working dir - no blob round-trip.
 ///
-/// Safety: `from_step` must be in the consuming step's `depends_on` (so it has
-/// already run and the file exists) and `file` must resolve to a real path INSIDE
-/// the producer's working dir - both the string check ([`safe_join`], no
-/// `..`/absolute) AND symlink resolution (canonicalize + containment), because
-/// the producer box is writable by the contestant's program.
+/// `from_step` must be in the consuming step's `depends_on`, so it has already
+/// run. The producer's box is writable by the contestant's program, so what it
+/// left at `file` is read by [`left_at`]: only a regular file of the box is
+/// handed over, never a link, which could give the author-controlled checker
+/// a host file, nor a FIFO, whose copy would block forever.
+///
+/// The sandbox creates the files a step's standard streams are redirected to,
+/// so one that is gone or replaced is the program's own doing: its output is
+/// empty, as it is wherever else the redirect is read. Any other file the
+/// producer did not leave is an error.
 ///
 /// The resolved file is COPIED into the consumer's box by
 /// [`stage_step_output_file`], NOT bind-mounted. isolate's `--dir` bind-mounts
@@ -277,69 +293,50 @@ pub(super) fn platform_tool_directory_rule(
 pub(super) async fn resolve_step_output_src(
     from_step: &str,
     file: &str,
-    step_working_dirs: &HashMap<String, PathBuf>,
+    step_outputs: &HashMap<String, StepOutputs>,
     depends_on: &[String],
-) -> Result<PathBuf> {
+) -> Result<Option<PathBuf>> {
     if !depends_on.iter().any(|dep| dep == from_step) {
         return Err(anyhow!(
             "step mounts output of '{from_step}' but does not declare it in depends_on"
         ));
     }
-    let from_dir = step_working_dirs
+    let producer = step_outputs
         .get(from_step)
         .ok_or_else(|| anyhow!("step mounts output of unknown step '{from_step}'"))?;
-    // `safe_join` validates only the path STRING. The producer box is where the
-    // contestant's own program ran, so it can plant a symlink at the named output
-    // (or an intermediate dir) pointing at a host file - and the copy in
-    // `stage_step_output_file` follows symlinks. Resolve the real target and
-    // require it to stay inside the producer box, or a contestant could hand the
-    // author-controlled checker a host secret (exfiltration) or the reference
-    // answer (undeserved Accept). The producer step has already exited (layered
-    // execution), so there is no TOCTOU window after this check. Mirrors the
-    // hardening on `collect_output`; a handoff file is required, so an escape is a
-    // hard error rather than a skip.
-    let joined = safe_join(from_dir, file)?;
-    let real_base = tokio::fs::canonicalize(from_dir)
-        .await
-        .with_context(|| format!("canonicalizing producer box for step '{from_step}'"))?;
-    let real = tokio::fs::canonicalize(&joined).await.with_context(|| {
-        format!("resolving step output '{file}' from '{from_step}' (missing or dangling symlink?)")
-    })?;
-    if !real.starts_with(&real_base) {
-        return Err(anyhow!(
-            "step output '{file}' from '{from_step}' resolves outside the producer box \
-             ({}) - symlink escape rejected",
-            real.display()
-        ));
-    }
-    // The producer can also leave a FIFO (or a directory, a device) at the name.
-    // Copying a FIFO opens it for reading, which blocks forever with no writer and
-    // wedges the worker. `real` is canonical, so this metadata follows no link.
-    let meta = tokio::fs::metadata(&real)
+    safe_join(&producer.working_dir, file)?;
+    let path = lexical_path(file);
+    let left = left_at(&producer.working_dir, &path)
         .await
         .with_context(|| format!("inspecting step output '{file}' from '{from_step}'"))?;
-    if !meta.file_type().is_file() {
-        return Err(anyhow!(
-            "step output '{file}' from '{from_step}' is not a regular file - rejected"
-        ));
+    match left {
+        Left::File { real, .. } => Ok(Some(real)),
+        _ if producer.redirects.contains(&path) => {
+            warn!(from_step, file, found = ?left, "A step left no usable output file; handing over an empty one");
+            Ok(None)
+        }
+        _ => Err(anyhow!(
+            "step output '{file}' from '{from_step}' is not a regular file of its box: {left:?}"
+        )),
     }
-    Ok(real)
 }
 
-/// Copy a resolved [`resolve_step_output_src`] file (always a regular file) into the consuming step's box
-/// working dir at `inside_path` (a box-relative path; `safe_join` keeps it inside
-/// the box). See [`resolve_step_output_src`] for why the handoff is a copy rather
-/// than an isolate bind mount. The copy is read by the consumer from its own cwd.
+/// Copy a [`resolve_step_output_src`] file, or an empty file for `None`, into
+/// the consuming step's box working dir at `inside_path` (a box-relative path;
+/// [`make_way`] keeps it inside the box). See [`resolve_step_output_src`] for
+/// why the handoff is a copy rather than an isolate bind mount. The copy is
+/// read by the consumer from its own cwd.
 pub(super) async fn stage_step_output_file(
-    src: &Path,
+    src: Option<&Path>,
     inside_path: &str,
     consumer_working_dir: &Path,
 ) -> Result<()> {
     let dest = make_way(consumer_working_dir, inside_path).await?;
-    tokio::fs::copy(src, &dest)
-        .await
-        .with_context(|| format!("staging step output '{}' -> '{inside_path}'", src.display()))?;
-    Ok(())
+    let staged = match src {
+        Some(src) => tokio::fs::copy(src, &dest).await.map(|_| ()),
+        None => tokio::fs::write(&dest, "").await,
+    };
+    staged.with_context(|| format!("staging a step output at '{inside_path}'"))
 }
 
 pub(super) fn validate_pipe_name(name: &str) -> Result<()> {
@@ -458,10 +455,53 @@ mod mount_tests {
         }
     }
 
-    fn dirs_with(step: &str, dir: &str) -> HashMap<String, PathBuf> {
-        let mut m = HashMap::new();
-        m.insert(step.to_string(), PathBuf::from(dir));
-        m
+    fn dirs_with(step: &str, dir: &str) -> HashMap<String, StepOutputs> {
+        let outputs = StepOutputs {
+            working_dir: PathBuf::from(dir),
+            redirects: vec![],
+        };
+        HashMap::from([(step.to_string(), outputs)])
+    }
+
+    /// A program can delete the file its output goes to or put anything in its
+    /// place: its output is then empty, never an error, and what it planted is
+    /// never handed over.
+    #[tokio::test]
+    async fn a_redirect_the_producer_replaced_is_an_empty_output() {
+        let root = tempfile::tempdir().unwrap();
+        let secret = root.path().join("secret.txt");
+        std::fs::write(&secret, "host secret").unwrap();
+        type Plant<'a> = &'a dyn Fn(&Path);
+        let plants: [(&str, Plant); 4] = [
+            ("deleted", &|_| {}),
+            ("fifo", &|out| create_fifo(out).unwrap()),
+            ("link", &|out| {
+                std::os::unix::fs::symlink(&secret, out).unwrap();
+            }),
+            ("directory", &|out| std::fs::create_dir(out).unwrap()),
+        ];
+        for (name, plant) in plants {
+            let producer = root.path().join(name);
+            std::fs::create_dir(&producer).unwrap();
+            plant(&producer.join("output.txt"));
+            let outputs = StepOutputs {
+                working_dir: producer,
+                redirects: vec!["output.txt".into()],
+            };
+            let outputs = HashMap::from([("exec".to_string(), outputs)]);
+
+            let src = resolve_step_output_src("exec", "./output.txt", &outputs, &["exec".into()])
+                .await
+                .unwrap();
+            assert_eq!(src, None, "{name}");
+
+            let consumer = root.path().join(format!("{name}-consumer"));
+            std::fs::create_dir(&consumer).unwrap();
+            stage_step_output_file(src.as_deref(), "output.txt", &consumer)
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read(consumer.join("output.txt")).unwrap(), b"");
+        }
     }
 
     #[tokio::test]
@@ -472,7 +512,8 @@ mod mount_tests {
         let deps = ["producer".to_string()];
         let src = resolve_step_output_src("producer", "out.txt", &dirs, &deps)
             .await
-            .unwrap();
+            .unwrap()
+            .expect("the file is there");
         let base = tokio::fs::canonicalize(producer.path()).await.unwrap();
         assert!(
             src.starts_with(&base),
@@ -508,7 +549,7 @@ mod mount_tests {
 
     #[tokio::test]
     async fn step_output_src_unknown_from_step_errors() {
-        let dirs: HashMap<String, PathBuf> = HashMap::new();
+        let dirs: HashMap<String, StepOutputs> = HashMap::new();
         let deps = ["ghost".to_string()];
         assert!(
             resolve_step_output_src("ghost", "out.txt", &dirs, &deps)
@@ -579,7 +620,7 @@ mod mount_tests {
             .await
             .unwrap();
 
-        stage_step_output_file(&src, "output.txt", consumer.path())
+        stage_step_output_file(src.as_deref(), "output.txt", consumer.path())
             .await
             .unwrap();
 
