@@ -4,6 +4,8 @@ import type { ReplayEndRequest, ReplayGrant } from '../contract.gen.ts';
 import type { StudioCall } from '../feed/use-screen-feed.ts';
 import type { Slot } from '../split.ts';
 import {
+  ASK_TIMEOUT_MS,
+  CLIP_TIMEOUT_MS,
   holdsClip,
   readyInMs,
   type Recorded,
@@ -12,14 +14,6 @@ import {
 } from './clip.ts';
 
 type State = 'waiting' | 'loading' | 'playing' | 'failed';
-
-/** How long the server has to issue the token and the relay to list the
-    recording, and how long the relay has to serve the clip: one that hangs
-    makes the replay unavailable at once, and the server puts back what it
-    replaced, rather than the photo standing until the server's own clock
-    ends the replay. */
-export const ASK_TIMEOUT_MS = 3_000;
-export const CLIP_TIMEOUT_MS = 6_000;
 
 /** A signal that aborts with `outer`, or `ms` from now. */
 function within(outer: AbortSignal, ms: number): AbortSignal {

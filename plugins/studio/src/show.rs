@@ -281,9 +281,11 @@ pub const REPLAY_AFTER_MS: i64 = 7_000;
 /// A replay is ready once this long after the verdict is recorded: its
 /// end, and a second for the relay to write it.
 pub const REPLAY_READY_MS: i64 = REPLAY_AFTER_MS + 1_000;
-/// A replay on air longer than this is ended by the server, whatever the
-/// overlays say: the clip, and two seconds of slack.
-pub const REPLAY_LONGEST_MS: i64 = REPLAY_BEFORE_MS + REPLAY_AFTER_MS + 2_000;
+/// The longest an overlay takes besides playing a clip that is ready: to hear
+/// of the take, to get its token and the relay's list and to fetch the clip
+/// (`ASK_TIMEOUT_MS` twice and `CLIP_TIMEOUT_MS` in the frontend's `clip.ts`,
+/// pinned by `clip.test.ts`), and to report the end.
+pub const REPLAY_SLACK_MS: i64 = 15_000;
 
 /// A high story that went on air: what a replay replays.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +311,16 @@ impl Aired {
             params,
         }
     }
+}
+
+/// When a replay taken at `at_ms` is over, whatever the overlays say: they
+/// play it once it is recorded, [`REPLAY_READY_MS`] after its verdict, if it
+/// was taken before that.
+fn replay_deadline_ms(at_ms: i64, verdict_at_ms: i64) -> i64 {
+    at_ms.max(verdict_at_ms + REPLAY_READY_MS)
+        + REPLAY_BEFORE_MS
+        + REPLAY_AFTER_MS
+        + REPLAY_SLACK_MS
 }
 
 /// The team and verdict a replay shot plays.
@@ -513,7 +525,7 @@ pub fn replays(shot: &Shot, offer: &Offer) -> bool {
 pub struct Settled {
     /// Auto went unheard for [`UNHEARD_MS`] and turned off.
     pub lapsed: bool,
-    /// A replay ran past [`REPLAY_LONGEST_MS`] and ended.
+    /// A replay ran past its deadline ([`replay_deadline_ms`]) and ended.
     pub replay_ended: bool,
 }
 
@@ -702,7 +714,7 @@ pub fn standings(page: u32) -> Shot {
 
 /// `show` as it stands at `now_ms`, with suggestions last posted at
 /// `heard_at_ms`, and what the clock did to it: a replay on air past
-/// [`REPLAY_LONGEST_MS`] ends, as its overlay would have ended it, and Auto
+/// its deadline ([`replay_deadline_ms`]) ends, as its overlay would have ended it, and Auto
 /// turns off once no suggestions came for [`UNHEARD_MS`] since it turned on
 /// (the shot on air stays). The time comes from the clock on every read, so
 /// no timer is needed.
@@ -710,7 +722,8 @@ pub fn settle(show: &Show, now_ms: i64, heard_at_ms: Option<i64>) -> (Show, Sett
     let mut next = show.clone();
     let mut settled = Settled::default();
     if let Some(replay) = &show.replay
-        && now_ms - replay.at_ms > REPLAY_LONGEST_MS
+        && let verdict_at_ms = replayed(&show.program).map_or(0, |(_, verdict)| verdict)
+        && now_ms > replay_deadline_ms(replay.at_ms, verdict_at_ms)
         && let Some(ended) = end_replay(show)
     {
         next = ended;
@@ -1395,6 +1408,23 @@ mod tests {
         assert_eq!(on.auto.driver.as_ref().map(|d| d.on_at_ms), Some(21_000));
     }
 
+    #[test]
+    fn a_replay_taken_before_it_is_recorded_plays_whole() {
+        // The verdict at 10 s is recorded by 18 s; taken at 15 s, the clip
+        // starts at 18 s at the earliest and runs ten seconds.
+        let replaying = take_replay(&on_a_high_story(), 15_000);
+        assert!(
+            !settle(&replaying, 18_000 + 10_000 + REPLAY_SLACK_MS, Some(20_000))
+                .1
+                .any()
+        );
+        assert!(
+            settle(&replaying, 18_001 + 10_000 + REPLAY_SLACK_MS, Some(20_000))
+                .1
+                .replay_ended
+        );
+    }
+
     /// Auto on a high story of team 7, a first solve whose verdict came at
     /// 10 s, cut to at 15 s.
     fn on_a_high_story() -> Show {
@@ -1525,10 +1555,10 @@ mod tests {
     #[test]
     fn a_replay_no_overlay_ends_is_ended_by_the_clock() {
         let replaying = take_replay(&on_a_high_story(), 20_000);
-        let (same, settled) = settle(&replaying, 20_000 + REPLAY_LONGEST_MS, Some(20_000));
+        let (same, settled) = settle(&replaying, replay_deadline_ms(20_000, 10_000), Some(20_000));
         assert_eq!(settled, Settled::default());
         assert_eq!(same, replaying);
-        let (ended, settled) = settle(&replaying, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        let (ended, settled) = settle(&replaying, replay_deadline_ms(20_001, 10_000), Some(20_000));
         assert!(settled.replay_ended && !settled.lapsed);
         assert_eq!(ended.program, team(7));
         assert_eq!(ended.on_air_at_ms, Some(15_000));
@@ -1577,7 +1607,7 @@ mod tests {
             (ended.program, ended.held, ended.replay),
             (team(7), true, None)
         );
-        let (ended, settled) = settle(&held, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        let (ended, settled) = settle(&held, replay_deadline_ms(20_001, 10_000), Some(20_000));
         assert!(settled.replay_ended);
         assert_eq!(ended.program, team(7));
     }
@@ -1648,7 +1678,7 @@ mod tests {
         let ended = end(&replaying, 20_000, 30_000).unwrap();
         assert_eq!(ended.previous, show.previous);
         assert_eq!(undo(&ended).0, shot("board"));
-        let (settled, _) = settle(&replaying, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        let (settled, _) = settle(&replaying, replay_deadline_ms(20_001, 10_000), Some(20_000));
         assert_eq!(undo(&settled).0, shot("board"));
         // Undone while it plays, or replayed again, it leaves the same.
         assert_eq!(undo(&replaying), (team(7), Some(shot("board"))));

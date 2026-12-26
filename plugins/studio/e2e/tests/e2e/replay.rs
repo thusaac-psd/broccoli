@@ -238,18 +238,21 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     assert_eq!(res.body["on_air_at_ms"], story_on_air_at, "{}", res.text);
     assert_eq!(res.body["replay"], Value::Null, "{}", res.text);
 
-    // Taken again and never reported, the server ends it once it has run
-    // its length.
+    // Taken again and never reported, the server ends it once its clip was
+    // recorded and has run its length.
     let version = res.body["version"].as_i64().unwrap();
     let res = take(version).await;
     assert_eq!(res.body["program"]["scene"], "replay", "{}", res.text);
     as_owner(
         &app,
         "UPDATE studio_show SET replay = jsonb_set(replay, '{at_ms}', \
-           to_jsonb((replay->>'at_ms')::bigint - 13000));",
+             to_jsonb((replay->>'at_ms')::bigint - 40000)), \
+           program = jsonb_set(program, '{params,verdict_at_ms}', \
+             to_jsonb((program->'params'->>'verdict_at_ms')::bigint - 40000));",
     )
     .await;
     let res = show().await;
+    assert_eq!(res.body["program"]["scene"], "team", "{}", res.text);
     assert_eq!(res.body["program"]["params"]["team"], t1, "{}", res.text);
     let res = app.get_with_token(&studio(contest, "log"), &admin).await;
     let ends: Vec<&str> = res.body["entries"]

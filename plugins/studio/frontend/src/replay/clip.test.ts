@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { holdsClip, readyInMs, REPLAY_READY_MS, rfc3339 } from './clip.ts';
+import { LIMITS } from '../contract.gen.ts';
+import {
+  ASK_TIMEOUT_MS,
+  CLIP_TIMEOUT_MS,
+  holdsClip,
+  readyInMs,
+  REPLAY_READY_MS,
+  rfc3339,
+} from './clip.ts';
+
+test('the server waits out the slowest fetch of a clip before it ends a replay', () => {
+  // The token, the relay's list and the clip, and two seconds for the
+  // overlay to hear of the take and report the end.
+  assert.ok(
+    2 * ASK_TIMEOUT_MS + CLIP_TIMEOUT_MS + 2_000 <= LIMITS.REPLAY_SLACK_MS,
+  );
+});
 
 const AT = Date.parse('2026-12-18T20:00:00Z');
 const stretch = (fromS: number, seconds: number) => ({
