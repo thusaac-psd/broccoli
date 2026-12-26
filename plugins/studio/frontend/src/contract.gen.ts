@@ -616,6 +616,10 @@ export type HelloRequest = {
 export type Hold = "always" | "until_end" | "until_reveal" | "late" | "never" | "unknown";
 
 export type HoldRequest = {
+  /**
+   * The show version the console read. The hold is made whatever moves
+   * came since.
+   */
   version: number;
   held: boolean;
 };

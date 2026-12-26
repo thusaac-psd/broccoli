@@ -660,6 +660,14 @@ impl Move {
         }
     }
 
+    /// Whether it sets a state outright, whatever the show was: holding the
+    /// frame or stopping Auto means the same after a move the console has not
+    /// read yet, and is most wanted just when Auto cuts. Any other move is
+    /// made on the show the console read.
+    fn sets_state(&self) -> bool {
+        matches!(self, Move::Hold(_) | Move::AutoOff)
+    }
+
     /// Whether Auto makes it, not a person.
     pub fn by_auto(&self) -> bool {
         matches!(
@@ -822,7 +830,8 @@ pub fn auto_waits(show: &Show, now_ms: i64) -> Result<(), (Refusal, String)> {
 
 /// `show` after `mv` by `by`, made at `now_ms` on the show read at
 /// `expected`: a compare-and-set, so a move decided on an older show is
-/// refused.
+/// refused, unless it sets a state whatever the show was
+/// ([`Move::sets_state`]).
 pub fn apply(
     show: &Show,
     expected: i64,
@@ -830,7 +839,7 @@ pub fn apply(
     now_ms: i64,
     by: &str,
 ) -> Result<Show, (Refusal, String)> {
-    if expected != show.version {
+    if expected != show.version && !mv.sets_state() {
         return Err((
             Refusal::ShowChanged,
             format!(
@@ -929,6 +938,8 @@ pub fn apply(
                 };
             }
         }
+        // Off already, it keeps who turned it off, or why it stopped.
+        Move::AutoOff if show.auto.driver.is_none() => {}
         Move::AutoOff => next.auto = show.auto.off(OffReason::TurnedOff, by, now_ms),
         Move::AutoPause(paused) => {
             if next.auto.driver.is_none() {
@@ -1406,6 +1417,23 @@ mod tests {
         let on = apply(&off, off.version, Move::AutoOn, 21_000, "lee").unwrap();
         assert_eq!(on.auto.shown_at(7), Some(15_000));
         assert_eq!(on.auto.driver.as_ref().map(|d| d.on_at_ms), Some(21_000));
+    }
+
+    #[test]
+    fn a_hold_and_auto_off_are_made_whatever_move_came_first() {
+        let read = auto_on(shot("board"));
+        let show = cut(&read, 7, true, 15_000).unwrap();
+        let held = apply(&show, read.version, Move::Hold(true), 15_100, "lee").unwrap();
+        assert!(held.held && held.program == team(7));
+        assert_eq!(held.version, show.version + 1);
+        let off = apply(&show, read.version, Move::AutoOff, 15_100, "lee").unwrap();
+        assert_eq!(off.auto.driver, None);
+        assert_eq!(off.program, team(7));
+        // Turned off again by a console that had not heard, it says who did.
+        let twice = apply(&off, read.version, Move::AutoOff, 15_200, "sam").unwrap();
+        assert_eq!(twice.auto.last, off.auto.last);
+        let (code, _) = apply(&show, read.version, Move::Undo, 15_100, "lee").unwrap_err();
+        assert_eq!(code, Refusal::ShowChanged);
     }
 
     #[test]

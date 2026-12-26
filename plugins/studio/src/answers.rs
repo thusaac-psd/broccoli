@@ -174,6 +174,8 @@ pub struct PreviewRequest {
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct HoldRequest {
+    /// The show version the console read. The hold is made whatever moves
+    /// came since.
     pub version: i64,
     pub held: bool,
 }
