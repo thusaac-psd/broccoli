@@ -1,6 +1,6 @@
 use broccoli_server_sdk::evaluator::SandboxConfig;
 use broccoli_server_sdk::types::{
-    BuildEvalOpsInput, Channel, Environment, IOConfig, IOTarget, OperationTask,
+    BuildEvalOpsInput, Channel, Environment, IOConfig, IOTarget, JudgeFile, OperationTask,
     ResolveLanguageOutput, RunOptions, SessionFile, Step, StepKind,
 };
 
@@ -14,6 +14,9 @@ use crate::config::{
 pub(crate) const BUNDLED_TESTLIB_H: &str = include_str!("../vendor/testlib.h");
 
 const TESTLIB_HEADER: &str = "testlib.h";
+
+/// Where a testlib interactor finds the test's expected output.
+const ANSWER_FILE: &str = "answer.txt";
 
 /// Build the communication operation for one test case.
 pub fn build_operation(
@@ -85,6 +88,17 @@ pub fn build_operation(
         ));
     }
     manager_files_in.push(("input.txt".to_string(), req.test_input.to_session_file()));
+    // testlib's convention is `interactor <input> <output> <answer>`. A test
+    // without an expected output leaves the last argument out.
+    let interactor_answer = (comm_config.manager_protocol == ManagerProtocol::Testlib
+        && !matches!(req.expected_output, JudgeFile::Missing))
+    .then(|| {
+        manager_files_in.push((
+            ANSWER_FILE.to_string(),
+            req.expected_output.to_session_file(),
+        ));
+        ANSWER_FILE.to_string()
+    });
 
     environments.push(Environment {
         id: "manager_env".to_string(),
@@ -183,6 +197,7 @@ pub fn build_operation(
             let mut argv = manager_lang.run.command.clone();
             argv.push("input.txt".to_string());
             argv.push("tout.txt".to_string());
+            argv.extend(interactor_answer);
             let io = IOConfig {
                 stdin: IOTarget::Pipe {
                     name: "c0_to_m".to_string(),
@@ -292,7 +307,7 @@ pub fn build_operation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use broccoli_server_sdk::types::{CompileSpec, JudgeFile, OutputSpec, RunSpec, SourceFile};
+    use broccoli_server_sdk::types::{CompileSpec, OutputSpec, RunSpec, SourceFile};
 
     fn make_req() -> BuildEvalOpsInput {
         BuildEvalOpsInput {
@@ -473,6 +488,40 @@ mod tests {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, f)| f)
+    }
+
+    /// testlib's third argument is the test's expected output, given only
+    /// when the test has one. A CMS manager gets its FIFOs alone.
+    #[test]
+    fn a_testlib_interactor_gets_the_tests_answer() {
+        let mut req = make_req();
+        req.expected_output = JudgeFile::inline("42\n");
+        let ops = build(&req, &testlib_comm());
+        let argv = |ops: &[OperationTask]| {
+            let run = ops[0].tasks.iter().find(|s| s.id == "run_manager").unwrap();
+            run.argv.clone()
+        };
+        assert_eq!(
+            argv(&ops),
+            ["./manager", "input.txt", "tout.txt", "answer.txt"]
+        );
+        assert!(matches!(
+            manager_file(&ops, "answer.txt"),
+            Some(SessionFile::Content { content }) if content == "42\n"
+        ));
+        // The contestant never holds the answer.
+        assert!(
+            ops[0].environments[1..]
+                .iter()
+                .all(|env| env.files_in.iter().all(|(name, _)| name != "answer.txt"))
+        );
+
+        let cms = build(&req, &default_comm());
+        assert!(manager_file(&cms, "answer.txt").is_none());
+        assert!(!argv(&cms).contains(&"answer.txt".to_string()));
+
+        let without = build(&make_req(), &testlib_comm());
+        assert!(manager_file(&without, "answer.txt").is_none());
     }
 
     /// A testlib interactor uploaded without testlib.h compiles against the

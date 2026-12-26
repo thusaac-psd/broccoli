@@ -40,8 +40,10 @@ pub enum ManagerProtocol {
     /// stdout and a message on stderr.
     Cms,
     /// A Codeforces-style testlib interactor (`registerInteraction`): run as
-    /// `interactor input.txt tout.txt`, it talks to the one contestant on its
-    /// own stdin and stdout and says its verdict by testlib's exit code.
+    /// `interactor input.txt tout.txt answer.txt`, without the last argument
+    /// for a test that has no expected output, it talks to the one contestant
+    /// on its own stdin and stdout and says its verdict by testlib's exit
+    /// code.
     Testlib,
 }
 
